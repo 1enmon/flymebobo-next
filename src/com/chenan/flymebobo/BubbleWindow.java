@@ -1546,6 +1546,10 @@ public class BubbleWindow {
     // 摘要通知一直闪；打开面板才停；放歌跟词时不显
     // 示——歌词优先，音乐停了/词关了再接着闪）。
     private String lightAiFlashText;
+    // v703: 主动提醒「闪几下」档的已闪轮数（新提醒
+    // 到达时清零）；早报用它自己的 lightMorning-
+    // PulseCount。
+    private int lightNudgeRounds;
     // v701: 「闪几下」档的已闪轮数（一轮 = 一次亮出
     // 到收起，约 11 秒）；新摘要到达时清零。
     private int lightAiFlashRounds;
@@ -3883,10 +3887,13 @@ public class BubbleWindow {
                     stopLightNudgeFlash();
                 }
                 // v701: 切到「不显示」时，正在闪的摘要
-                // 立即收掉。
+                // 立即收掉。v703: 主动提醒与早报同档，
+                // 一并收（早报只停闪、不算看过）。
                 if ("never".equals(
                         FeatureFlags.aiSummaryShow)) {
                     stopLightSummaryFlash();
+                    stopLightNudgeFlash();
+                    stopLightMorningFlash();
                 }
                 lightAiReqSig = null;
                 lightAiInFlightSig = null;
@@ -5178,6 +5185,28 @@ public class BubbleWindow {
                                     if (outward) {
                                         dragging = false;
                                         dismissLightNudgeBySwipe();
+                                        return true;
+                                    }
+                                }
+                                // v703: 摘要闪着时同款横划
+                                // 划掉（wei 定：会闪的气泡都
+                                // 给横划消掉——早报/主动提醒
+                                // 已有，摘要补上）。
+                                if (e.getAction()
+                                        == android.view.MotionEvent
+                                                .ACTION_UP
+                                        && lightAiPillShowing
+                                        && !dragging) {
+                                    float dx = e.getRawX()
+                                            - downRawX;
+                                    boolean outward =
+                                            FeatureFlags
+                                                    .lightDotRight()
+                                                    ? dx > dp(40)
+                                                    : dx < -dp(40);
+                                    if (outward) {
+                                        dragging = false;
+                                        dismissLightSummaryBySwipe();
                                         return true;
                                     }
                                 }
@@ -8115,6 +8144,16 @@ public class BubbleWindow {
     private void maybeFlashMorning() {
         // v632: wei 定——早报跟摘要一样一直闪，直到打
         // 开面板看过、被划掉、或中午过期才停。
+        // v703: 与摘要共用显示三档——「不显示」时只进
+        // 面板不边缘闪；「闪几下」闪满三轮停（不停
+        // seen，面板里的早报卡照旧）。
+        if ("never".equals(FeatureFlags.aiSummaryShow)) {
+            return;
+        }
+        if ("few".equals(FeatureFlags.aiSummaryShow)
+                && lightMorningPulseCount >= 3) {
+            return;
+        }
         if (lightMorningBody == null || lightMorningSeen
                 || lightPanelAdded
                 || lightFlashKey != null || lightPulsing) {
@@ -8662,6 +8701,32 @@ public class BubbleWindow {
         }
     }
 
+    /** v703: 摘要被横划划掉——停闪（摘要文本还在面
+     * 板的摘要卡里，随时能看）。 */
+    private void dismissLightSummaryBySwipe() {
+        stopLightSummaryFlash();
+        refreshLightDot();
+        FileLog.i("Light summary swiped away");
+    }
+
+    /** v703: 早报停闪（不算看过）——面板里的早报卡
+     * 还在，只是不再边缘闪（切到「不显示」档时用）。 */
+    private void stopLightMorningFlash() {
+        if (!lightMorningPillShowing) {
+            return;
+        }
+        lightMorningPillShowing = false;
+        handler.removeCallbacks(lightPulseEndRunnable);
+        lightPulsing = false;
+        if (lightPill != null) {
+            lightPill.setVisibility(View.GONE);
+        }
+        if (lightDotTab != null && !lightSubShowing) {
+            lightDotTab.setVisibility(View.VISIBLE);
+        }
+        updateLightBadge();
+    }
+
     /** v640: 管家主动提醒入口（傍晚巡检挑出的那件
      * 事）——一直闪到打开面板或划掉，优先级低于摘
      * 要、高于早报。 */
@@ -8688,12 +8753,23 @@ public class BubbleWindow {
             return;
         }
         lightNudgeText = text.trim();
+        lightNudgeRounds = 0;
         maybeFlashLightNudge();
     }
 
     private void maybeFlashLightNudge() {
         if (lightNudgeText == null || lightPanelAdded
                 || lightFlashKey != null || lightPulsing) {
+            return;
+        }
+        // v703: 与摘要共用显示三档（wei 定：所有会闪
+        // 的气泡共用摘要这一档）。
+        if ("never".equals(FeatureFlags.aiSummaryShow)) {
+            return;
+        }
+        if ("few".equals(FeatureFlags.aiSummaryShow)
+                && lightNudgeRounds >= 3) {
+            stopLightNudgeFlash();
             return;
         }
         if (lightAiFlashText != null) {
@@ -8724,6 +8800,7 @@ public class BubbleWindow {
             lightPillIcon.setVisibility(View.GONE);
         }
         setLightPillLyricMode(true);
+        lightNudgeRounds++;
         lightPillLabel.setText((lightPersonaName.isEmpty()
                 ? "提醒：" : lightPersonaName + "：")
                 + lightNudgeText);

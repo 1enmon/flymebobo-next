@@ -3033,7 +3033,7 @@ public class MainActivity extends Activity {
         aiShowRowLp.topMargin = dp(10);
         aiShowRow.setLayoutParams(aiShowRowLp);
         TextView aiShowLabel = new TextView(this);
-        aiShowLabel.setText("摘要显示");
+        aiShowLabel.setText("气泡显示");
         aiShowLabel.setTextSize(14);
         aiShowLabel.setTextColor(L_INK);
         LinearLayout.LayoutParams aiShowLabelLp =
