@@ -1931,7 +1931,7 @@ public class NotificationService extends NotificationListenerService {
             jSONArray.put(jSONObject2);
             JSONObject jSONObject3 = new JSONObject();
             jSONObject3.put("role", "user");
-            jSONObject3.put("content", "给出歌曲《" + str + "》（歌手：" + (str2 == null ? "" : str2) + "）的完整歌词原文。只输出歌词，每行一句，不要解释、不要标题、不要标注主歌/副歌等段落名。不确定或不知道这首歌就只回复：不知道");
+            jSONObject3.put("content", "给出歌曲《" + str + "》（歌手：" + (str2 == null ? "" : str2) + "）的完整歌词原文。" + AiPrompts.get(this, AiPrompts.KEY_LYRIC, AiPrompts.LYRIC_DEFAULT));
             jSONArray.put(jSONObject3);
             jSONObject.put("messages", jSONArray);
             jSONObject.put("temperature", 0.2d);
@@ -3431,11 +3431,10 @@ public class NotificationService extends NotificationListenerService {
                     + "\n今天到现在的通知流水：\n"
                     + blob
                     + "\n现在是傍晚。请以" + who
-                    + "的身份，从没了结的事里挑今天最该提"
-                    + "醒用户的一件，用一句朋友口吻的话说"
-                    + "出来（30 字以内，带上具体信息）。"
-                    + "如果都没有值得提醒的，只输出空字符"
-                    + "串。只输出这句话或空。";
+                    + "的身份，"
+                    + AiPrompts.get(this,
+                            AiPrompts.KEY_NUDGE,
+                            AiPrompts.NUDGE_DEFAULT);
             String r = useAicy
                     ? aicyAsk("你是" + who
                             + "，只输出正文。", prompt)
@@ -3640,35 +3639,25 @@ public class NotificationService extends NotificationListenerService {
                                     ? ",\"todos\":[{\"text\":"
                                             + "\"\",\"due\":\"\"}]"
                                     : "")
-                            + "}。规矩：pending 只留还没了"
-                            + "结、值得日后提醒的事（有人找"
-                            + "没回、快递待取、将到的行程/"
-                            + "账单/停水停电），办完的、超"
-                            + "过 3 天没下文的删掉，新记的 "
-                            + "since 填 " + yday
-                            + "，老条目保留原 since；habits"
-                            + " 记长期习惯，places 记家和常"
-                            + "去的地方（结合补充事实与通知"
-                            + "里的地址），daily 记日常节奏"
-                            + "（出门/回家时间、每周固定安"
-                            + "排）；没有新发现就保留原来的"
-                            + "，不许编造；每组最多 8 条。"
+                            + "}。规矩："
+                            + AiPrompts.get(this,
+                                    AiPrompts.KEY_MEMORY,
+                                    AiPrompts.MEMORY_DEFAULT)
+                            + "新记的 since 填 " + yday
+                            + "，老条目保留原 since。"
                             + (combined
-                                    ? "digest 用第一人称口语"
-                                            + "写两三句，像朋友一"
-                                            + "样概括昨天，并自然"
-                                            + "带上还没了结的事提"
-                                            + "醒；highlights 最多"
-                                            + " 3 条，只挑真正重要"
-                                            + "的。"
+                                    ? AiPrompts.get(this,
+                                            AiPrompts
+                                                    .KEY_DIGEST,
+                                            AiPrompts
+                                                    .DIGEST_DEFAULT)
                                     : "")
                             + (wantTodo
-                                    ? "todos 把流水里明确要去办"
-                                            + "的事（要回复/要交/"
-                                            + "要取/要处理）摘出来，"
-                                            + "text 一句话说清办什"
-                                            + "么，最多 4 条，没有给"
-                                            + "空数组。"
+                                    ? AiPrompts.get(this,
+                                            AiPrompts
+                                                    .KEY_TODO,
+                                            AiPrompts
+                                                    .TODO_DEFAULT)
                                     : "")
                             + "只输出 JSON。";
                     String r = useAicy
@@ -3814,13 +3803,10 @@ public class NotificationService extends NotificationListenerService {
                             + "的身份输出 JSON："
                             + "{\"digest\":\"昨日回顾\","
                             + "\"highlights\":[\"重点\"]}"
-                            + "。digest 用第一人称口语写两三"
-                            + "句，像朋友提醒一样概括昨天谁"
-                            + "找过用户、有什么要紧事，并自"
-                            + "然带上记忆里还没了结的事；"
-                            + "highlights 只挑真正重要的（有"
-                            + "人找、待办、票证、账单、风险）"
-                            + "，最多 3 条，没有给空数组。"
+                            + "。"
+                            + AiPrompts.get(this,
+                                    AiPrompts.KEY_DIGEST,
+                                    AiPrompts.DIGEST_DEFAULT)
                             + "只输出 JSON。";
                     String r = useAicy
                             ? aicyAsk("你是" + who
@@ -3891,10 +3877,11 @@ public class NotificationService extends NotificationListenerService {
                                 + "\n请以" + who
                                 + "的身份输出 JSON："
                                 + "{\"weekly\":\"上周小结\"}"
-                                + "。weekly 用第一人称口语写"
-                                + "两三句，像朋友一样小结上周"
-                                + "：谁最常找用户、办了什么事"
-                                + "、还欠着什么。只输出 JSON。";
+                                + "。"
+                                + AiPrompts.get(this,
+                                        AiPrompts.KEY_WEEKLY,
+                                        AiPrompts.WEEKLY_DEFAULT)
+                                + "只输出 JSON。";
                         String wr = useAicy
                                 ? aicyAsk("你是" + who
                                         + "，只输出 JSON。", wp)
@@ -3944,11 +3931,10 @@ public class NotificationService extends NotificationListenerService {
                             + "%；空气质量 AQI "
                             + in.getStringExtra("aqi")
                             + "。请以" + who
-                            + "的身份写一段晨间早报正文，"
-                            + "2-3 句，第一人称、像朋友一样"
-                            + "亲切提醒；只用上面给的数据，"
-                            + "不许编造其他数字；可以给一句"
-                            + "生活建议。"
+                            + "的身份"
+                            + AiPrompts.get(this,
+                                    AiPrompts.KEY_MORNING,
+                                    AiPrompts.MORNING_DEFAULT)
                             + (memText.isEmpty() ? ""
                                     : "你的记忆本：\n"
                                             + memText
@@ -4090,8 +4076,6 @@ public class NotificationService extends NotificationListenerService {
             FileLog.i("Light ai skip: no key");
             return;
         }
-        final String sumPrompt = aiPrefs.getString(
-                "aiSummaryPrompt", "");
         final String apiBase = aiPrefs.getString("aiBase",
                 "https://api.deepseek.com");
         final String apiModel = aiPrefs.getString("aiModel",
@@ -4130,7 +4114,11 @@ public class NotificationService extends NotificationListenerService {
                             + itemCount
                             + "条通知，逐条打标后只输出一个 JSON 对象，不要解释。\n"
                             + itemsText
-                            + "输出格式：{\"tags\":[{\"i\":序号,\"tag\":\"suspect/promo/important/none\"}]}。tag 定义：suspect=疑似诈骗或账户风险；promo=促销广告营销；important=重要事务（账单到期、行程出行、停水停电、缴费提醒等）；none=普通。每条都要给 tag。";
+                            + "输出格式：{\"tags\":[{\"i\":序号,\"tag\":\"suspect/promo/important/none\"}]}。"
+                            + AiPrompts.get(
+                                    NotificationService.this,
+                                    AiPrompts.KEY_TAGS,
+                                    AiPrompts.TAGS_DEFAULT);
                     String out = aiChatOnce(apiBase, apiKey,
                             fastModel, prompt);
                     if (out == null) {
@@ -4200,10 +4188,10 @@ public class NotificationService extends NotificationListenerService {
                     // 里改），留空用默认朋友口吻；JSON
                     // 格式段由代码兜底拼接，用户改提示
                     // 词改不坏解析。
-                    String instr = sumPrompt == null
-                            || sumPrompt.trim().isEmpty()
-                            ? SUMMARY_PROMPT_DEFAULT
-                            : sumPrompt.trim();
+                    String instr = AiPrompts.get(
+                            NotificationService.this,
+                            AiPrompts.KEY_SUMMARY,
+                            SUMMARY_PROMPT_DEFAULT);
                     String prompt = instr
                             + "\n下面是手机通知收纳盒里的"
                             + itemCount
@@ -4299,14 +4287,12 @@ public class NotificationService extends NotificationListenerService {
                             + "\"train/flight/courier/bill"
                             + "/code/none\",\"code\":\"码"
                             + "或空\",\"label\":\"取件码"
-                            + "/取餐码或空\"}\nkind 定义："
-                            + "train=火车票/高铁票订单，"
-                            + "flight=机票/航班订单，courier"
-                            + "=快递物流，bill=信用卡账单，"
-                            + "code=含取件码或取餐码（且不"
-                            + "属于上面四类），都不是填 "
-                            + "none。验证码、校验码、动态码"
-                            + "不算 code，填 none。\n文字：\n"
+                            + "/取餐码或空\"}\n"
+                            + AiPrompts.get(
+                                    NotificationService.this,
+                                    AiPrompts.KEY_MANUAL,
+                                    AiPrompts.MANUAL_DEFAULT)
+                            + "\n文字：\n"
                             + clip;
                     String out = aiChatOnce(base, key, model,
                             prompt);
@@ -4530,7 +4516,7 @@ public class NotificationService extends NotificationListenerService {
                     if (arrayList.isEmpty()) {
                         return;
                     }
-                    sb.append("每条输出 {\"i\":序号,\"kind\":\"train/flight/courier/bill/none\",\"title\":\"...\",\"sub\":\"...\",\"event\":\"yyyy-MM-dd HH:mm 或空字符串\",\"copy\":\"快递单号或空字符串\"}。kind 定义：train=火车票/高铁票，flight=机票/航班，courier=快递物流，bill=信用卡账单，都不是填 none。title 格式：火车票「车次 次 · 出发站 → 到达站」；机票「航班号 · 出发 → 到达」；快递「公司 · 单号 xxx」；账单「信用卡账单 ¥金额」。sub 放日期时间、座位、检票口等要点（40 字内）。event 是发车/起飞/账单到期时间，没有填空字符串。带核对标记的：本地识别正确就保持 kind 并补全字段；明显不对就改成正确 kind 或 none。");
+                    sb.append("每条输出 {\"i\":序号,\"kind\":\"train/flight/courier/bill/none\",\"title\":\"...\",\"sub\":\"...\",\"event\":\"yyyy-MM-dd HH:mm 或空字符串\",\"copy\":\"快递单号或空字符串\"}。" + AiPrompts.get(NotificationService.this, AiPrompts.KEY_INFO, AiPrompts.INFO_DEFAULT));
                     JSONObject jSONObject = new JSONObject();
                     jSONObject.put("model", string2);
                     JSONArray jSONArray = new JSONArray();
