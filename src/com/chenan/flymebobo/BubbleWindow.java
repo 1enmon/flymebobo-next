@@ -4348,8 +4348,81 @@ public class BubbleWindow {
     // 度跟呼吸动画同拍，放歌时颜色跟签一起流转。
     private View lightGlowRoot;
     private GradientDrawable lightGlowBg;
+    // v681: 细贴边光效与呼吸灯绑定（wei 定）——窄带
+    // 不再是独立窗口，直接做呼吸灯窗口里的底层子视
+    // 图，跟灯同一个窗口、同一个布局过程，移动永不
+    // 错位。仅细贴边形态用；小签光晕仍走独立窗口。
+    private View lightBandView;
+    private GradientDrawable lightBandBg;
     private WindowManager.LayoutParams lightGlowParams;
     private boolean lightGlowAdded;
+
+    /** v681: 绑定窄带——建在呼吸灯根布局最底层，贴
+     * 边 18dp 宽、68dp 高（细条 56 上下各留 6；根有
+     * 12dp 上 padding，topMargin -6 抵掉后带顶正好
+     * 在细条顶上方 6dp）。线性渐变：边缘最亮、向内
+     * 淡出，方向随左右边翻。 */
+    private void ensureLightBand() {
+        if (lightBandView != null || lightDotRoot == null) {
+            return;
+        }
+        lightBandBg = new GradientDrawable();
+        lightBandBg.setGradientType(
+                GradientDrawable.LINEAR_GRADIENT);
+        applyLightBandColors();
+        lightBandView = new View(app);
+        lightBandView.setBackground(lightBandBg);
+        FrameLayout.LayoutParams blp = new FrameLayout
+                .LayoutParams(dp(18), dp(68));
+        blp.gravity = Gravity.TOP | (FeatureFlags
+                .lightDotRight() ? Gravity.END : Gravity.START);
+        blp.topMargin = -dp(6);
+        lightBandView.setLayoutParams(blp);
+        lightDotRoot.addView(lightBandView, 0);
+    }
+
+    private void applyLightBandColors() {
+        if (lightBandBg == null) {
+            return;
+        }
+        int dc = FeatureFlags.lightDotColorInt();
+        lightBandBg.setColors(new int[]{
+                Color.argb(150, Color.red(dc), Color.green(dc),
+                        Color.blue(dc)),
+                Color.argb(0, Color.red(dc), Color.green(dc),
+                        Color.blue(dc))});
+        lightBandBg.setOrientation(FeatureFlags.lightDotRight()
+                ? GradientDrawable.Orientation.RIGHT_LEFT
+                : GradientDrawable.Orientation.LEFT_RIGHT);
+        if (lightBandView != null) {
+            FrameLayout.LayoutParams blp = (FrameLayout
+                    .LayoutParams) lightBandView
+                            .getLayoutParams();
+            if (blp != null) {
+                blp.gravity = Gravity.TOP | (FeatureFlags
+                        .lightDotRight() ? Gravity.END
+                                : Gravity.START);
+                lightBandView.setLayoutParams(blp);
+            }
+        }
+    }
+
+    private void syncLightBand() {
+        if (lightDotRoot == null) {
+            return;
+        }
+        ensureLightBand();
+        if (lightBandView == null) {
+            return;
+        }
+        boolean show = FeatureFlags.lightDotGlow
+                && lightDotAdded;
+        lightBandView.setVisibility(
+                show ? View.VISIBLE : View.GONE);
+        if (show && !lightMusicPlaying) {
+            applyLightBandColors();
+        }
+    }
 
     /** v595: 光晕按当前呼吸灯颜色重设渐变（放歌流转时
      * 不调——流转自己在写颜色）。 */
@@ -4441,6 +4514,15 @@ public class BubbleWindow {
     }
 
     private void syncLightGlow() {
+        if (FeatureFlags.lightSlimDot) {
+            // v681: 细贴边走绑定窄带，独立光晕窗口撤掉。
+            removeLightGlow();
+            syncLightBand();
+            return;
+        }
+        if (lightBandView != null) {
+            lightBandView.setVisibility(View.GONE);
+        }
         if (!FeatureFlags.lightDotGlow || !lightDotAdded
                 || app == null || wm == null) {
             removeLightGlow();
@@ -5254,6 +5336,13 @@ public class BubbleWindow {
                             lightGlowRoot.setAlpha(
                                     (Float) a.getAnimatedValue());
                         }
+                        // v681: 绑定窄带同拍呼吸。
+                        if (lightBandView != null
+                                && lightBandView.getVisibility()
+                                        == View.VISIBLE) {
+                            lightBandView.setAlpha(
+                                    (Float) a.getAnimatedValue());
+                        }
                         if (lightMusicPlaying
                                 && lightTabBg != null) {
                             float hue = (System
@@ -5263,6 +5352,21 @@ public class BubbleWindow {
                                     new float[]{hue, 0.55f,
                                             0.95f});
                             lightTabBg.setColor(hc);
+                            if (lightBandBg != null
+                                    && lightBandView != null
+                                    && lightBandView
+                                            .getVisibility()
+                                            == View.VISIBLE) {
+                                lightBandBg.setColors(new int[]{
+                                        Color.argb(150,
+                                                Color.red(hc),
+                                                Color.green(hc),
+                                                Color.blue(hc)),
+                                        Color.argb(0,
+                                                Color.red(hc),
+                                                Color.green(hc),
+                                                Color.blue(hc))});
+                            }
                             if (lightGlowBg != null
                                     && lightGlowAdded) {
                                 lightGlowBg.setColors(new int[]{
