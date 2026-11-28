@@ -1780,6 +1780,12 @@ public class BubbleWindow {
     private final java.util.HashMap<String, String>
             lightAiTags = new java.util.HashMap<>();
     private String lightAiReqSig;
+    // v693: 在途请求签名+时刻——同一签名还在等结果时
+    // 不许重发（2026-11-28 22:55 实测：音乐单发请求
+    // 慢回，开面板刷新又把同一签名发了一遍，两份结
+    // 果前后脚回来、摘要连闪两遍）。
+    private String lightAiInFlightSig;
+    private long lightAiInFlightAt;
     // v663: 已送去分析过的通知 key——AI 只认新面孔
     // （wei 定：有新通知了再触发）。
     private final java.util.HashSet<String>
@@ -3756,6 +3762,17 @@ public class BubbleWindow {
         if (blob.length() == 0) {
             return;
         }
+        // v693: 同签名在途去重（90 秒内的重发一律跳
+        // 过；超时没回的允许再发，防把通道堵死）。
+        if (sig.equals(lightAiInFlightSig)
+                && System.currentTimeMillis()
+                        - lightAiInFlightAt < 90000) {
+            FileLog.i("Light ai request skipped"
+                    + " (in flight) sig=" + sig);
+            return;
+        }
+        lightAiInFlightSig = sig;
+        lightAiInFlightAt = System.currentTimeMillis();
         lightAiReqSig = sig;
         android.content.Intent intent =
                 new android.content.Intent(
@@ -3788,6 +3805,9 @@ public class BubbleWindow {
             // 当前这批通知，收下并认领签名；真有更新
             // 的请求在途时仍按过期处理。
             if (lightAiReqSig != null) {
+                if (sig.equals(lightAiInFlightSig)) {
+                    lightAiInFlightSig = null;
+                }
                 FileLog.i("Light ai result stale sig="
                         + sig);
                 return;
@@ -3796,6 +3816,9 @@ public class BubbleWindow {
             FileLog.i("Light ai result adopted"
                     + " after restart sig=" + sig);
         }
+        if (sig.equals(lightAiInFlightSig)) {
+            lightAiInFlightSig = null;
+        }
         String prevSummary = lightAiSummary;
         if (summary != null && !summary.isEmpty()) {
             lightAiSummary = summary;
@@ -3803,10 +3826,16 @@ public class BubbleWindow {
         // v611: 新摘要就绪 → 边缘药丸循环闪（wei 定：
         // 一直闪到打开面板；放歌跟词时先挂着不闪）。
         // 与上一份摘要相同就不重复打扰。
+        // v693: 栈空时这份摘要说的只是下载/音乐（音乐
+        // 卡自己在面板里躺着），不值得边缘闪一遍——
+        // 2026-11-28 22:56 实测音乐单发摘要先闪一遍、
+        // 19 秒后真通知的摘要又闪一遍，wei 看就是
+        // 「摘要弹了 2 遍」。面板里的摘要卡照常更新。
         if (lightAiSummary != null
                 && !lightAiSummary.equals(prevSummary)
                 && FeatureFlags.aiSummary
-                && !lightPanelAdded) {
+                && !lightPanelAdded
+                && !lightStack.isEmpty()) {
             lightAiFlashText = lightAiSummary;
             maybeFlashLightSummary();
             FileLog.i("Light ai summary flash start");
@@ -3848,6 +3877,7 @@ public class BubbleWindow {
                     stopLightNudgeFlash();
                 }
                 lightAiReqSig = null;
+                lightAiInFlightSig = null;
                 if (lightPanelAdded && !lightPanelRecallMode) {
                     rebuildLightPanelRows();
                 }

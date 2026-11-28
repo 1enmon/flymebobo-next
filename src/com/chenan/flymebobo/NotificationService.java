@@ -78,6 +78,9 @@ public class NotificationService extends NotificationListenerService {
     public static final String ACTION_LYRIC_LISTEN = "com.chenan.flymebobo.LYRIC_LISTEN";
     public static final String ACTION_AI_ANALYZE = "com.chenan.flymebobo.AI_ANALYZE";
     public static final String ACTION_AI_RESULT = "com.chenan.flymebobo.AI_RESULT";
+    // v693: 概览（最近任务）显隐——启动器进程的探针
+    // 钩到后广播给 SystemUI 的 BubbleWindow 让位/恢复。
+    public static final String ACTION_OVERVIEW = "com.chenan.flymebobo.OVERVIEW";
     public static final String ACTION_AI_INFO_RESULT = "com.chenan.flymebobo.AI_INFO_RESULT";
     // v647: 手动识别（识屏栏按钮 / 选中文字 / 分享 /
     // 快捷方式）——SystemUI 本地没认出时托 NS 用 AI

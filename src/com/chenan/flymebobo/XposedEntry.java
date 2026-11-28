@@ -104,6 +104,15 @@ public class XposedEntry extends XposedModule {
             log(4, TAG, "flymebobo 2.0 loaded in Aicy");
             aicyClassLoader = param.getDefaultClassLoader();
             hookAppOnCreateAicy();
+        } else if ("com.meizu.flyme.launcher".equals(pkg)) {
+            // v693: 概览（最近任务）探针——Flyme 系统界
+            // 面里没有 AOSP 的 OverviewProxy 类（v691 实
+            // 测 no candidate），改到启动器进程里探
+            // RecentsView 的可见性与 ISystemUiProxy 回
+            // 调，钩到哪个用哪个，广播回 SystemUI。
+            log(4, TAG, "flymebobo 2.0 loaded in launcher");
+            launcherClassLoader = param.getDefaultClassLoader();
+            hookAppOnCreateLauncher();
         } else if ("com.meizu.media.music".equals(pkg)) {
             // v334: QQ音乐 Flyme 版免费听（自动补时长到 4 小时）。
             // 开关在 APP 里，只有一个，叫“QQ音乐flyme版免费听”。
@@ -165,6 +174,136 @@ public class XposedEntry extends XposedModule {
             if (app instanceof Application) {
                 tryInitAicy((Application) app);
             }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // v693: 启动器概览探针（同 Aicy 套路：onCreate 钩
+    // 子 + 立即初始化）。
+    private static volatile boolean launcherInitialized = false;
+    private static ClassLoader launcherClassLoader;
+    private static Application launcherApp;
+
+    private void hookAppOnCreateLauncher() {
+        try {
+            Method onCreate = Application.class.getMethod("onCreate");
+            hook(onCreate).intercept(new XposedInterface.Hooker() {
+                @Override
+                public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    Object result = chain.proceed();
+                    try {
+                        Object thisObj = chain.getThisObject();
+                        if (thisObj instanceof Application) {
+                            tryInitLauncher((Application) thisObj);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    return result;
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        tryInitLauncherNow();
+    }
+
+    private void tryInitLauncherNow() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Method m = at.getMethod("currentApplication");
+            Object app = m.invoke(null);
+            if (app instanceof Application) {
+                tryInitLauncher((Application) app);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void tryInitLauncher(Application app) {
+        if (launcherInitialized) {
+            return;
+        }
+        launcherInitialized = true;
+        launcherApp = app;
+        ClassLoader cl = launcherClassLoader != null
+                ? launcherClassLoader : app.getClassLoader();
+        int probes = 0;
+        // 探针一：RecentsView 的可见性聚合回调——概览
+        // 态时 RecentsView 可见、桌面态不可见。
+        try {
+            Class<?> rv = Class.forName(
+                    "com.android.quickstep.views.RecentsView",
+                    false, cl);
+            for (Method m : rv.getDeclaredMethods()) {
+                if (!m.getName().equals("onVisibilityAggregated")) {
+                    continue;
+                }
+                hook(m).intercept(new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain)
+                            throws Throwable {
+                        Object r = chain.proceed();
+                        try {
+                            Object a0 = chain.getArg(0);
+                            if (a0 instanceof Boolean) {
+                                sendOverviewBroadcast(
+                                        (Boolean) a0);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        return r;
+                    }
+                });
+                probes++;
+            }
+        } catch (Throwable ignored) {
+        }
+        // 探针二：启动器调 ISystemUiProxy 的概览回调
+        // （共享库的 Stub Proxy 类在启动器进程里）。
+        try {
+            Class<?> proxy = Class.forName(
+                    "com.android.systemui.shared.recents"
+                            + ".ISystemUiProxy$Stub$Proxy",
+                    false, cl);
+            for (Method m : proxy.getDeclaredMethods()) {
+                final boolean shown;
+                if (m.getName().equals("onOverviewShown")) {
+                    shown = true;
+                } else if (m.getName().equals("onOverviewHidden")) {
+                    shown = false;
+                } else {
+                    continue;
+                }
+                hook(m).intercept(new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain)
+                            throws Throwable {
+                        Object r = chain.proceed();
+                        try {
+                            sendOverviewBroadcast(shown);
+                        } catch (Throwable ignored) {
+                        }
+                        return r;
+                    }
+                });
+                probes++;
+            }
+        } catch (Throwable ignored) {
+        }
+        FileLog.i("OverviewLauncherHook: probes=" + probes);
+    }
+
+    private static void sendOverviewBroadcast(boolean shown) {
+        try {
+            Application app = launcherApp;
+            if (app == null) {
+                return;
+            }
+            android.content.Intent intent =
+                    new android.content.Intent(
+                            NotificationService.ACTION_OVERVIEW);
+            intent.putExtra("shown", shown);
+            app.sendBroadcast(intent);
+            FileLog.i("OverviewLauncherHook: shown=" + shown);
         } catch (Throwable ignored) {
         }
     }
@@ -407,6 +546,7 @@ public class XposedEntry extends XposedModule {
         filter.addAction(NotificationService.ACTION_MUSIC_PROGRESS);
         filter.addAction(NotificationService.ACTION_FEATURE_TOGGLE);
         filter.addAction(NotificationService.ACTION_AI_RESULT);
+        filter.addAction(NotificationService.ACTION_OVERVIEW);
         filter.addAction(
                 NotificationService.ACTION_AI_INFO_RESULT);
         filter.addAction(
@@ -1329,6 +1469,21 @@ public class XposedEntry extends XposedModule {
                                 intent.getStringExtra(
                                         "summaryText"),
                                 intent.getStringExtra("tagsBlob"));
+                    }
+                    return;
+                }
+                // v693: 概览显隐（启动器进程探针广播回
+                // 来）——呼吸灯在最近任务里让位/恢复。
+                if (NotificationService.ACTION_OVERVIEW.equals(
+                        intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        if (intent.getBooleanExtra("shown",
+                                false)) {
+                            bw.onOverviewShown();
+                        } else {
+                            bw.onOverviewHidden();
+                        }
                     }
                     return;
                 }
