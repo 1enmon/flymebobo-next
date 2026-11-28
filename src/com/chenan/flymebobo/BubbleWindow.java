@@ -5305,7 +5305,7 @@ public class BubbleWindow {
             lightPillLabel.setText(lightAppLabel(dpkg, d));
         }
         lightPill.setVisibility(View.VISIBLE);
-        lightDotTab.setVisibility(View.GONE);
+        // v679: 呼吸灯不消失（wei 定：胶囊类通知出来时灯留着，不再藏签）。
         updateLightBadge();
         lightPulsing = true;
         lightFlashKey = d.key;
@@ -5341,7 +5341,7 @@ public class BubbleWindow {
         }
         lightSubPillLabel.setText(lightAppLabel(dpkg, d));
         lightSubPill.setVisibility(View.VISIBLE);
-        lightDotTab.setVisibility(View.GONE);
+        // v679: 呼吸灯不消失（wei 定：胶囊类通知出来时灯留着，不再藏签）。
         updateLightBadge();
         lightSubShowing = true;
         lightSubFlashKey = d.key;
@@ -7585,7 +7585,7 @@ public class BubbleWindow {
         setLightPillLyricMode(true);
         lightPillLabel.setText(line);
         lightPill.setVisibility(View.VISIBLE);
-        lightDotTab.setVisibility(View.GONE);
+        // v679: 呼吸灯不消失（wei 定：胶囊类通知出来时灯留着，不再藏签）。
         updateLightBadge();
         lightPulsing = true;
         handler.removeCallbacks(lightPulseEndRunnable);
@@ -7686,7 +7686,7 @@ public class BubbleWindow {
         setLightPillLyricMode(true);
         lightPillLabel.setText(label);
         lightPill.setVisibility(View.VISIBLE);
-        lightDotTab.setVisibility(View.GONE);
+        // v679: 呼吸灯不消失（wei 定：胶囊类通知出来时灯留着，不再藏签）。
         updateLightBadge();
         lightPulsing = true;
         lightFlashKey = d.key;
@@ -7800,7 +7800,7 @@ public class BubbleWindow {
                         + (lightMorningLine == null
                                 ? "" : lightMorningLine));
         lightPill.setVisibility(View.VISIBLE);
-        lightDotTab.setVisibility(View.GONE);
+        // v679: 呼吸灯不消失（wei 定：胶囊类通知出来时灯留着，不再藏签）。
         updateLightBadge();
         lightPulsing = true;
         lightMorningPillShowing = true;
@@ -8259,7 +8259,7 @@ public class BubbleWindow {
                 ? "✦ AI 摘要：" : lightPersonaName + "：")
                 + lightAiFlashText);
         lightPill.setVisibility(View.VISIBLE);
-        lightDotTab.setVisibility(View.GONE);
+        // v679: 呼吸灯不消失（wei 定：胶囊类通知出来时灯留着，不再藏签）。
         // v630: 先置位再刷角标，角标才会当场藏起来。
         lightAiPillShowing = true;
         updateLightBadge();
@@ -8373,7 +8373,7 @@ public class BubbleWindow {
                 ? "提醒：" : lightPersonaName + "：")
                 + lightNudgeText);
         lightPill.setVisibility(View.VISIBLE);
-        lightDotTab.setVisibility(View.GONE);
+        // v679: 呼吸灯不消失（wei 定：胶囊类通知出来时灯留着，不再藏签）。
         lightNudgeShowing = true;
         updateLightBadge();
         lightPulsing = true;
