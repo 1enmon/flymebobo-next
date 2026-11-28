@@ -413,6 +413,7 @@ public class SettingsStore {
                             || "lightDotPos".equals(key)
                             || "lightDotY".equals(key)
                             || "aiSummaryShow".equals(key)
+                            || "lightSlimLen".equals(key)
                             || "lightDotColor".equals(key)
                             || "lightPanelStyle".equals(key)) {
                         fEd.putString(key, v);

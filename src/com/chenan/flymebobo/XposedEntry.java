@@ -980,6 +980,27 @@ public class XposedEntry extends XposedModule {
                             }
                         }
                     }
+                    // v706: 细条长度是数字字符串——设置页
+                    // 滑条借这条广播带 len extra，SystemUI
+                    // 即时按新长度重排呼吸灯。
+                    if ("lightSlimLen".equals(fkey)) {
+                        String len = intent.getStringExtra(
+                                "len");
+                        if (len != null) {
+                            FeatureFlags.lightSlimLen =
+                                    FeatureFlags
+                                            .parseLightSlimLen(
+                                                    len);
+                            FileLog.i("Light slimLen -> "
+                                    + FeatureFlags
+                                            .lightSlimLen);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.refreshLightDot();
+                            }
+                        }
+                    }
                     // v567: 面板外观是打包字符串——设置页滑条
                     // 借这条广播带 style extra，SystemUI 侧更
                     // 新静态值，下次开面板按新外观建。

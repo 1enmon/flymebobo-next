@@ -4464,9 +4464,11 @@ public class BubbleWindow {
         applyLightBandColors();
         lightBandView = new View(app);
         lightBandView.setBackground(lightBandBg);
-        // v686: 画布高随细条（72）收到 80。
+        // v686: 画布高随细条（72）收到 80；v706: 长度
+        // 自定义后画布 = 细条长 + 8（两头各探 4dp）。
         FrameLayout.LayoutParams blp = new FrameLayout
-                .LayoutParams(dp(12), dp(80));
+                .LayoutParams(dp(12),
+                        dp(FeatureFlags.lightSlimLen + 8));
         blp.gravity = Gravity.TOP | (FeatureFlags
                 .lightDotRight() ? Gravity.END : Gravity.START);
         blp.topMargin = -dp(4);
@@ -5415,8 +5417,10 @@ public class BubbleWindow {
             // 才是线）。
             int tw = slim ? dp(3) : dp(13);
             // v684: 细条长度对齐预览 96dp；v686:
-            // wei 实测后定短一点，收到 72。
-            int th = slim ? dp(72) : dp(38);
+            // wei 实测后定短一点，收到 72；v706: 长度
+            // 自定义（FeatureFlags.lightSlimLen）。
+            int th = slim ? dp(FeatureFlags.lightSlimLen)
+                    : dp(38);
             if (tlp != null && (tlp.width != tw
                     || tlp.height != th)) {
                 tlp.width = tw;
@@ -5424,7 +5428,21 @@ public class BubbleWindow {
                 lightDotTab.setLayoutParams(tlp);
             }
         }
-        lightDotParams.height = slim ? dp(96) : dp(64);
+        // v706: 窗口高随细条长（长 + 上下触摸扩区 24）。
+        lightDotParams.height = slim
+                ? dp(FeatureFlags.lightSlimLen + 24)
+                : dp(64);
+        // v706: 光带画布高同步（长 + 8）。
+        if (slim && lightBandView != null) {
+            FrameLayout.LayoutParams blp2 = (FrameLayout
+                    .LayoutParams) lightBandView
+                            .getLayoutParams();
+            int wantH = dp(FeatureFlags.lightSlimLen + 8);
+            if (blp2 != null && blp2.height != wantH) {
+                blp2.height = wantH;
+                lightBandView.setLayoutParams(blp2);
+            }
+        }
         // v688: 窗口横向钉在 12dp（光带画布本身的宽
         // 度）：落在光带上的划动归呼吸灯接住，12dp 之
         // 外的点击全部透给后面的应用，呼吸灯不再挡人

@@ -219,6 +219,30 @@ public class FeatureFlags {
     // show extra 通道（同 lightDotPos 口径）。
     public static volatile String aiSummaryShow = "always";
 
+    // v706: 细贴边呼吸灯长度（dp，wei 点名自定义长
+    // 短）——细条本体、光带画布（+8）、窗口高（+24）
+    // 三处绑同一个数，光晕按层边距收分、跟着等比拉
+    // 长，浓度与柔边不变（wei 问过影不影响光效）。
+    public static volatile int lightSlimLen = 72;
+
+    /** v706: 细条长度解析：夹在 36–160，坏值回 72。 */
+    public static int parseLightSlimLen(String raw) {
+        if (raw != null) {
+            try {
+                int v = Integer.parseInt(raw.trim());
+                if (v < 36) {
+                    return 36;
+                }
+                if (v > 160) {
+                    return 160;
+                }
+                return v;
+            } catch (Throwable ignored) {
+            }
+        }
+        return 72;
+    }
+
     /** v701: 摘要显示档解析：坏值回默认 always。 */
     public static String parseAiSummaryShow(String raw) {
         if (raw != null) {
@@ -736,6 +760,9 @@ public class FeatureFlags {
                     "aiEnabled", prefs, false);
             aiSummary = fileOrPrefsBool(
                     "aiSummary", prefs, true);
+            lightSlimLen = parseLightSlimLen(
+                    fileOrPrefsString("lightSlimLen",
+                            prefs, "72"));
             aiSummaryShow = parseAiSummaryShow(
                     fileOrPrefsString("aiSummaryShow",
                             prefs, "always"));

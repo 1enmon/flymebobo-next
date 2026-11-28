@@ -3836,6 +3836,11 @@ public class MainActivity extends Activity {
                 "", Color.rgb(59, 130, 246), "细", false,
                 null)));
 
+        // v706: 细条长度自定义（wei 点名）——滑杆
+        // 36–160dp，默认 72；光带与窗口绑同一个数一
+        // 起动，光效质感不变。
+        body.addView(buildLightSlimLenRow());
+
         // v595: 呼吸灯颜色（wei 点名）——六色点选，点完
         // 立即生效；呼吸照旧（wei 定：不是常亮），放歌
         // 时仍按色相流转。
@@ -4678,6 +4683,102 @@ public class MainActivity extends Activity {
         i.putExtra("yfrac", "");
         sendBroadcast(i);
         refreshLightPosChips();
+    }
+
+    /** v706: 细条长度滑杆行——样式照面板外观滑条
+     * （浅色轨行）：拖动只改数字，松手落盘广播。 */
+    private View buildLightSlimLenRow() {
+        final int min = 36;
+        final int max = 160;
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(rounded(L_TRACK, dp(10)));
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams blp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(8);
+        box.setLayoutParams(blp);
+        LinearLayout labelRow = new LinearLayout(this);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText("细条长度（细贴边时）");
+        label.setTextSize(14);
+        label.setTextColor(L_INK);
+        label.setTypeface(label.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        labelRow.addView(label);
+        final TextView val = new TextView(this);
+        val.setTextSize(13);
+        val.setTextColor(L_ACCENT);
+        val.setTypeface(val.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        final int cur = FeatureFlags.parseLightSlimLen(
+                prefs.getString("lightSlimLen", "72"));
+        val.setText(cur + "dp");
+        labelRow.addView(val);
+        box.addView(labelRow);
+        final SeekBar seek = new SeekBar(this);
+        seek.setMax(max - min);
+        seek.setProgress(cur - min);
+        try {
+            android.content.res.ColorStateList accent =
+                    android.content.res.ColorStateList.valueOf(
+                            L_ACCENT);
+            seek.setProgressTintList(accent);
+            seek.setThumbTintList(accent);
+            seek.setProgressBackgroundTintList(
+                    android.content.res.ColorStateList.valueOf(
+                            L_LINE));
+        } catch (Throwable ignored) {
+        }
+        LinearLayout.LayoutParams slp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        seek.setLayoutParams(slp);
+        box.addView(seek);
+        seek.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb,
+                            int progress, boolean fromUser) {
+                        val.setText((progress + min) + "dp");
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(
+                            SeekBar sb) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(
+                            SeekBar sb) {
+                        setLightSlimLen(sb.getProgress()
+                                + min);
+                    }
+                });
+        return box;
+    }
+
+    /** v706: 细条长度落盘：prefs + 备份 + 广播给
+     * SystemUI 即时重排（走 FEATURE_TOGGLE 的 len
+     * extra 通道）。 */
+    private void setLightSlimLen(int len) {
+        prefs.edit().putString("lightSlimLen",
+                String.valueOf(len)).commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "lightSlimLen");
+        i.putExtra("enabled", true);
+        i.putExtra("len", String.valueOf(len));
+        sendBroadcast(i);
     }
 
     /** v595: 呼吸灯颜色色点——药丸底就是那一色、白字，
