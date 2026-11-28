@@ -4861,15 +4861,30 @@ public class BubbleWindow {
         }
     }
 
-    /** v564: 拖动松手吸附最近档（只改档位不改边，同两点
-     * 口径）→ 本地先改 FeatureFlags，再发广播让 App 进程
-     * 落盘并回推（ACTION_SET_LIGHT_DOT_POS）。 */
+    /** v564: 拖动落盘→广播让 App 进程存并回推
+     * （ACTION_SET_LIGHT_DOT_POS）。v666: 不再吸附
+     * 档位（wei 选自由停放）——松手停在哪就记哪：签
+     * 顶占屏高比例存 lightDotY，档位只按最近一档记
+     * 给设置页 chips 显示；设置页点档位会清掉自定义
+     * 高度、回到档位。 */
     private void persistLightPosFromDrag() {
         if (lightDotParams == null) {
             return;
         }
         int h = app.getResources().getDisplayMetrics()
                 .heightPixels;
+        float topFrac = h > 0
+                ? (lightDotParams.y + dp(12)) / (float) h
+                : 0.46f;
+        if (topFrac < 0.01f) {
+            topFrac = 0.01f;
+        }
+        if (topFrac > 0.95f) {
+            topFrac = 0.95f;
+        }
+        String yStr = String.format(java.util.Locale.US,
+                "%.3f", topFrac);
+        FeatureFlags.lightDotY = yStr;
         float centerFrac = h > 0
                 ? (lightDotParams.y + dp(12) + dp(19))
                         / (float) h : 0.46f;
@@ -4878,13 +4893,15 @@ public class BubbleWindow {
         String pos = (FeatureFlags.lightDotRight() ? "R" : "L")
                 + band;
         FeatureFlags.lightDotPos = pos;
-        FileLog.i("Light pos drag -> " + pos);
+        FileLog.i("Light pos drag -> " + pos
+                + " y=" + yStr);
         applyLightDotPos();
         try {
             Intent intent = new Intent(
                     NotificationService.ACTION_SET_LIGHT_DOT_POS);
             intent.setPackage("com.chenan.flymebobo");
             intent.putExtra("pos", pos);
+            intent.putExtra("yfrac", yStr);
             app.sendBroadcast(intent);
         } catch (Throwable ignored) {
         }

@@ -4580,13 +4580,17 @@ public class MainActivity extends Activity {
     /** 小签位置落盘：prefs + 备份 + 广播给 SystemUI 对齐
      * （字符串键走 FEATURE_TOGGLE 的 pos extra 通道）。 */
     private void setLightDotPos(String pos) {
-        prefs.edit().putString("lightDotPos", pos).commit();
+        // v666: 点档位 = 回到档位，清掉拖出来的自定
+        // 义高度（自由停放只由拖动产生）。
+        prefs.edit().putString("lightDotPos", pos)
+                .putString("lightDotY", "").commit();
         SettingsStore.saveAll(MainActivity.this);
         Intent i = new Intent(
                 "com.chenan.flymebobo.FEATURE_TOGGLE");
         i.putExtra("key", "lightDotPos");
         i.putExtra("enabled", true);
         i.putExtra("pos", pos);
+        i.putExtra("yfrac", "");
         sendBroadcast(i);
         refreshLightPosChips();
     }

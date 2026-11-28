@@ -221,6 +221,9 @@ public class FeatureFlags {
     // 走 FEATURE_TOGGLE 带 pos extra（设置页）或拖动经
     // NotificationService.ACTION_SET_LIGHT_DOT_POS 落盘回推。
     public static volatile String lightDotPos = "L1";
+    // v666: 拖动自由停放的高度（签顶占屏高比例的文
+    // 本，空 = 用档位）——wei 选自由停放、不再吸附。
+    public static volatile String lightDotY = "";
 
     // v567: 收纳面板外观（wei 定：面板要能调整大小——
     // 圆角、长宽、透明度、比例都要能调）。五项打包成一个
@@ -369,8 +372,19 @@ public class FeatureFlags {
         }
     }
 
-    /** v564: 小签顶边占屏高比例。 */
+    /** v564: 小签顶边占屏高比例。v666: 拖出来的
+     * 自定义高度优先于档位。 */
     public static float lightDotYFrac() {
+        if (lightDotY != null && !lightDotY.isEmpty()) {
+            try {
+                float f = Float.parseFloat(
+                        lightDotY.trim());
+                if (f >= 0.01f && f <= 0.97f) {
+                    return f;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         return posYFrac(lightDotBand());
     }
 
@@ -700,6 +714,8 @@ public class FeatureFlags {
                     "infoRemind", prefs, true);
             lightDotPos = parseLightDotPos(
                     fileOrPrefsString("lightDotPos", prefs, "L1"));
+            lightDotY = fileOrPrefsString(
+                    "lightDotY", prefs, "");
             lightPanelStyle = parseLightPanelStyle(
                     fileOrPrefsString("lightPanelStyle", prefs,
                             "292,5,18,94,100"));

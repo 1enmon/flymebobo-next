@@ -235,10 +235,16 @@ public class NotificationService extends NotificationListenerService {
             if (NotificationService.ACTION_SET_LIGHT_DOT_POS.equals(intent.getAction())) {
                 String parseLightDotPos = FeatureFlags.parseLightDotPos(intent.getStringExtra("pos"));
                 context.getSharedPreferences("flymebobo_features", 0).edit().putString("lightDotPos", parseLightDotPos).commit();
+                if (intent.getStringExtra("yfrac") != null) {
+                    context.getSharedPreferences("flymebobo_features", 0).edit().putString("lightDotY", intent.getStringExtra("yfrac")).commit();
+                }
                 SettingsStore.saveAll(context);
                 Intent intent2 = new Intent(NotificationService.ACTION_FEATURE_TOGGLE);
                 intent2.putExtra("key", "lightDotPos");
                 intent2.putExtra("pos", parseLightDotPos);
+                if (intent.getStringExtra("yfrac") != null) {
+                    intent2.putExtra("yfrac", intent.getStringExtra("yfrac"));
+                }
                 context.sendBroadcast(intent2);
                 FileLog.i("SetLightDotPos pos=" + parseLightDotPos);
                 return;

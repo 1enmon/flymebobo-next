@@ -801,6 +801,13 @@ public class XposedEntry extends XposedModule {
                             FeatureFlags.lightDotPos =
                                     FeatureFlags
                                             .parseLightDotPos(pos);
+                            // v666: 自定义高度同行（拖动
+                            // 自由停放 / 设置页点档位清零）。
+                            String yf = intent
+                                    .getStringExtra("yfrac");
+                            if (yf != null) {
+                                FeatureFlags.lightDotY = yf;
+                            }
                             FileLog.i("Light pos -> "
                                     + FeatureFlags.lightDotPos);
                             BubbleWindow bw =
