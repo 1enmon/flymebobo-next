@@ -1791,6 +1791,13 @@ public class BubbleWindow {
     // 不许重发（2026-11-28 22:55 实测：音乐单发请求
     // 慢回，开面板刷新又把同一签名发了一遍，两份结
     // 果前后脚回来、摘要连闪两遍）。
+    // v708: 请求序号——每次真发出的分析请求 +1，结
+    // 果带序号回来。摘要按序号认新旧：迟到的摘要只
+    // 要比已采用的那份新就收下，不再按签名一刀切判
+    // stale（Aicy 慢时请求排队超车，旧逻辑能把连串
+    // 摘要全扔掉，wei 实测「有时候不会摘要」）。
+    private int lightAiReqSeq;
+    private int lightAiSummarySeq;
     private String lightAiInFlightSig;
     private long lightAiInFlightAt;
     // v663: 已送去分析过的通知 key——AI 只认新面孔
@@ -3781,10 +3788,12 @@ public class BubbleWindow {
         lightAiInFlightSig = sig;
         lightAiInFlightAt = System.currentTimeMillis();
         lightAiReqSig = sig;
+        int seq = ++lightAiReqSeq;
         android.content.Intent intent =
                 new android.content.Intent(
                         NotificationService.ACTION_AI_ANALYZE);
         intent.putExtra("sig", sig);
+        intent.putExtra("seq", seq);
         intent.putExtra("blob", blob.toString());
         intent.putExtra("summary", FeatureFlags.aiSummary);
         intent.putExtra("tags", FeatureFlags.aiTags);
@@ -3799,10 +3808,11 @@ public class BubbleWindow {
      * 签名对得上当前栈才收；标签只留栈里还存在的
      * key。面板开着就重建行。 */
     public void onAiResult(String sig, String summary,
-            String tagsBlob) {
+            String tagsBlob, int seq) {
         if (sig == null) {
             return;
         }
+        boolean adoptedStale = false;
         if (!sig.equals(lightAiReqSig)) {
             // v668: 本进程还没发过请求（lightAiReqSig
             // 为空）却收到结果 = 上一代进程发的请求在
@@ -3815,9 +3825,19 @@ public class BubbleWindow {
                 if (sig.equals(lightAiInFlightSig)) {
                     lightAiInFlightSig = null;
                 }
-                FileLog.i("Light ai result stale sig="
-                        + sig);
-                return;
+                // v708: 迟到的摘要——比已采用的那份新
+                // 就收下（只收摘要，标签仍按签名严判）。
+                if (summary != null && !summary.isEmpty()
+                        && seq > 0
+                        && seq > lightAiSummarySeq) {
+                    adoptedStale = true;
+                    FileLog.i("Light ai summary adopted"
+                            + " (stale seq=" + seq + ")");
+                } else {
+                    FileLog.i("Light ai result stale sig="
+                            + sig);
+                    return;
+                }
             }
             lightAiReqSig = sig;
             FileLog.i("Light ai result adopted"
@@ -3829,6 +3849,9 @@ public class BubbleWindow {
         String prevSummary = lightAiSummary;
         if (summary != null && !summary.isEmpty()) {
             lightAiSummary = summary;
+            if (seq > lightAiSummarySeq) {
+                lightAiSummarySeq = seq;
+            }
         }
         // v611: 新摘要就绪 → 边缘药丸循环闪（wei 定：
         // 一直闪到打开面板；放歌跟词时先挂着不闪）。
@@ -3850,7 +3873,8 @@ public class BubbleWindow {
             maybeFlashLightSummary();
             FileLog.i("Light ai summary flash start");
         }
-        if (tagsBlob != null && !tagsBlob.isEmpty()) {
+        if (!adoptedStale && tagsBlob != null
+                && !tagsBlob.isEmpty()) {
             java.util.HashSet<String> live =
                     new java.util.HashSet<>();
             for (NotifData d : lightStack) {

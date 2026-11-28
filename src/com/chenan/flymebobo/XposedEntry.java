@@ -1512,7 +1512,8 @@ public class XposedEntry extends XposedModule {
                                 intent.getStringExtra("sig"),
                                 intent.getStringExtra(
                                         "summaryText"),
-                                intent.getStringExtra("tagsBlob"));
+                                intent.getStringExtra("tagsBlob"),
+                                intent.getIntExtra("seq", 0));
                     }
                     return;
                 }

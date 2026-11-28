@@ -4085,6 +4085,8 @@ public class NotificationService extends NotificationListenerService {
         // 记忆本学「家」靠它。
         MorningReceiver.samplePlace(this);
         final String sig = intent.getStringExtra("sig");
+        // v708: 请求序号原样带回结果（迟到摘要认新旧）。
+        final int seq = intent.getIntExtra("seq", 0);
         final String blob = intent.getStringExtra("blob");
         final boolean wantSummary =
                 intent.getBooleanExtra("summary", true);
@@ -4191,6 +4193,7 @@ public class NotificationService extends NotificationListenerService {
                                 new android.content.Intent(
                                         ACTION_AI_RESULT);
                         result.putExtra("sig", sig);
+                        result.putExtra("seq", seq);
                         result.putExtra("tagsBlob",
                                 tagsBlob.toString());
                         sendBroadcast(result);
@@ -4248,6 +4251,7 @@ public class NotificationService extends NotificationListenerService {
                                 new android.content.Intent(
                                         ACTION_AI_RESULT);
                         result.putExtra("sig", sig);
+                        result.putExtra("seq", seq);
                         result.putExtra("summaryText", summary);
                         sendBroadcast(result);
                         FileLog.i("Light ai summary sig=" + sig
