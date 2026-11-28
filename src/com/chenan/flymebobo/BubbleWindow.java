@@ -1773,6 +1773,10 @@ public class BubbleWindow {
     private final java.util.HashMap<String, String>
             lightAiTags = new java.util.HashMap<>();
     private String lightAiReqSig;
+    // v663: 已送去分析过的通知 key——AI 只认新面孔
+    // （wei 定：有新通知了再触发）。
+    private final java.util.HashSet<String>
+            lightAiKnownKeys = new java.util.HashSet<>();
     private Runnable lightAiDebounce;
     // v601: 信息卡片（本地解析）——收纳到的普通通知里
     // 认出火车票/机票/快递/账单的，在面板里成票面卡
@@ -3549,6 +3553,28 @@ public class BubbleWindow {
         if (!any) {
             return;
         }
+        // v663: 没有新面孔就不触发（wei 定）——纯
+        // 移除/同条更新/开面板都不再反复识别。顺手
+        // 把已离栈的 key 从已知集合清掉，它日后重
+        // 新出现仍算新通知。
+        java.util.HashSet<String> curKeys =
+                new java.util.HashSet<>();
+        for (NotifData d : lightStack) {
+            if (d.code == null && d.key != null) {
+                curKeys.add(d.key);
+            }
+        }
+        lightAiKnownKeys.retainAll(curKeys);
+        boolean hasNew = false;
+        for (String k : curKeys) {
+            if (!lightAiKnownKeys.contains(k)) {
+                hasNew = true;
+                break;
+            }
+        }
+        if (!hasNew) {
+            return;
+        }
         final String sig = lightAiSignature();
         if (sig.equals(lightAiReqSig)) {
             return;
@@ -3597,6 +3623,9 @@ public class BubbleWindow {
                     .append(x.replace("\u0001", " ")
                             .replace("\n", " "))
                     .append("\n");
+            // v663: 真送出去了才记为已知（中途签名
+            // 变了没发成的，下轮还当新面孔）。
+            lightAiKnownKeys.add(d.key);
             if (++n >= 20) {
                 break;
             }
