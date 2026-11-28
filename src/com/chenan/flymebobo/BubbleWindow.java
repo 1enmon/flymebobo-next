@@ -4533,13 +4533,31 @@ public class BubbleWindow {
         } else {
             lightGlowBg.setGradientType(
                     GradientDrawable.RADIAL_GRADIENT);
-            lightGlowBg.setGradientCenter(
-                    right ? 1f : 0f, 0.5f);
             lightGlowBg.setGradientRadius(dp(80));
             lightGlowParams.width = dp(84);
             lightGlowParams.height = dp(170);
-            lightGlowParams.y = lightDotParams.y + dp(12)
-                    + dp(19) - dp(85);
+            // v689: 小签移到屏幕顶时光晕跟不上去（wei
+            // 报）——光晕窗高 170、中心要对齐签中心时窗
+            // 口 y 算出负数，被系统钳回屏内、中心就落到
+            // 签下方了。改法：窗口 y 钳在屏内，改为移动
+            // 渐变中心在窗内的相对位置，让光团中心始终
+            // 钉在签中心上，顶/底都跟得住。
+            int centerAbs = lightDotParams.y + dp(12)
+                    + dp(19);
+            int sh = app.getResources().getDisplayMetrics()
+                    .heightPixels;
+            int gy = centerAbs - dp(85);
+            if (gy < 0) {
+                gy = 0;
+            }
+            if (gy > sh - dp(170)) {
+                gy = sh - dp(170);
+            }
+            lightGlowParams.y = gy;
+            float cy = (float) (centerAbs - gy)
+                    / (float) dp(170);
+            lightGlowBg.setGradientCenter(
+                    right ? 1f : 0f, cy);
         }
         if (!lightMusicPlaying) {
             applyLightGlowColors();
