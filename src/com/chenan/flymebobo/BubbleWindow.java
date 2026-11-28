@@ -3759,9 +3759,25 @@ public class BubbleWindow {
      * key。面板开着就重建行。 */
     public void onAiResult(String sig, String summary,
             String tagsBlob) {
-        if (sig == null || !sig.equals(lightAiReqSig)) {
-            FileLog.i("Light ai result stale sig=" + sig);
+        if (sig == null) {
             return;
+        }
+        if (!sig.equals(lightAiReqSig)) {
+            // v668: 本进程还没发过请求（lightAiReqSig
+            // 为空）却收到结果 = 上一代进程发的请求在
+            // SystemUI 重启后才回来（日志 0 实证：请求
+            // 发出 1 秒后重启、结果被判 stale 扔掉，
+            // wei 感觉「没触发」）。这份结果说的就是
+            // 当前这批通知，收下并认领签名；真有更新
+            // 的请求在途时仍按过期处理。
+            if (lightAiReqSig != null) {
+                FileLog.i("Light ai result stale sig="
+                        + sig);
+                return;
+            }
+            lightAiReqSig = sig;
+            FileLog.i("Light ai result adopted"
+                    + " after restart sig=" + sig);
         }
         String prevSummary = lightAiSummary;
         if (summary != null && !summary.isEmpty()) {
