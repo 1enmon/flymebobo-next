@@ -5679,6 +5679,39 @@ public class BubbleWindow {
         if (lightGlowAdded) {
             applyLightGlowPos();
         }
+        updateLightGestureExclusion();
+    }
+
+    /** v712: 呼吸灯区域屏蔽系统手势（wei 定）——
+     * 把灯窗口整幅登记为系统手势豁免区：从灯的位
+     * 置起手滑动只归呼吸灯（呼出面板/拖动），不再
+     * 被系统抢去当返回。布局完成后按实际宽高登记，
+     * 每次落位刷新。 */
+    private void updateLightGestureExclusion() {
+        if (lightDotRoot == null
+                || android.os.Build.VERSION.SDK_INT < 29) {
+            return;
+        }
+        lightDotRoot.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    int w = lightDotRoot.getWidth();
+                    int h = lightDotRoot.getHeight();
+                    if (w <= 0 || h <= 0) {
+                        return;
+                    }
+                    java.util.List<android.graphics.Rect>
+                            rects = new java.util.ArrayList<>();
+                    rects.add(new android.graphics.Rect(
+                            0, 0, w, h));
+                    lightDotRoot
+                            .setSystemGestureExclusionRects(
+                                    rects);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
     }
 
     /** v564: 拖动落盘→广播让 App 进程存并回推
