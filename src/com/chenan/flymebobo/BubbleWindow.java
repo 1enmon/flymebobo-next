@@ -4353,7 +4353,10 @@ public class BubbleWindow {
     // 图，跟灯同一个窗口、同一个布局过程，移动永不
     // 错位。仅细贴边形态用；小签光晕仍走独立窗口。
     private View lightBandView;
-    private GradientDrawable lightBandBg;
+    private android.graphics.drawable.Drawable lightBandBg;
+    // v685: 发光层三张同心圆角矩形（外→内渐亮），
+    // 贴着细条轮廓收分，像线自己在发光。
+    private GradientDrawable[] lightBandLayers;
     private WindowManager.LayoutParams lightGlowParams;
     private boolean lightGlowAdded;
 
@@ -4369,46 +4372,71 @@ public class BubbleWindow {
         if (lightBandView != null || lightDotRoot == null) {
             return;
         }
-        lightBandBg = new GradientDrawable();
-        lightBandBg.setGradientType(
-                GradientDrawable.RADIAL_GRADIENT);
-        lightBandBg.setGradientRadius(dp(53));
+        // v685: 三层同心圆角矩形叠出贴轮廓的晕：
+        // 画布 12×104，外层 12 宽淡光、中层 8 宽、
+        // 内层 6 宽渐亮，芯是 3dp 细条本体——光从
+        // 线身上长出来，不是线后面挂一团云。
+        lightBandLayers = new GradientDrawable[3];
+        int[] layerR = new int[]{dp(6), dp(4), dp(3)};
+        for (int i = 0; i < 3; i++) {
+            lightBandLayers[i] = new GradientDrawable();
+            lightBandLayers[i].setCornerRadius(layerR[i]);
+        }
+        android.graphics.drawable.LayerDrawable layers =
+                new android.graphics.drawable.LayerDrawable(
+                        lightBandLayers);
+        layers.setLayerInset(0, 0, 0, 0, 0);
+        layers.setLayerInset(1, dp(2), dp(2), dp(2), dp(2));
+        layers.setLayerInset(2, dp(3), dp(3), dp(3), dp(3));
+        lightBandBg = layers;
         applyLightBandColors();
         lightBandView = new View(app);
         lightBandView.setBackground(lightBandBg);
         FrameLayout.LayoutParams blp = new FrameLayout
-                .LayoutParams(dp(16), dp(106));
+                .LayoutParams(dp(12), dp(104));
         blp.gravity = Gravity.TOP | (FeatureFlags
                 .lightDotRight() ? Gravity.END : Gravity.START);
-        blp.topMargin = -dp(5);
+        blp.topMargin = -dp(4);
+        if (FeatureFlags.lightDotRight()) {
+            blp.rightMargin = -dp(4);
+        } else {
+            blp.leftMargin = -dp(4);
+        }
         lightBandView.setLayoutParams(blp);
         lightDotRoot.addView(lightBandView, 0);
     }
 
     private void applyLightBandColors() {
-        if (lightBandBg == null) {
+        if (lightBandLayers == null) {
             return;
         }
-        int dc = FeatureFlags.lightDotColorInt();
-        lightBandBg.setColors(new int[]{
-                Color.argb(120, Color.red(dc), Color.green(dc),
-                        Color.blue(dc)),
-                Color.argb(0, Color.red(dc), Color.green(dc),
-                        Color.blue(dc))});
-        // v682: 椭圆晕的圆心贴边、垂直居中（径向在
-        // 非正方框里自动拉成椭圆）。
-        lightBandBg.setGradientCenter(
-                FeatureFlags.lightDotRight() ? 1f : 0f, 0.5f);
+        applyLightBandColorInt(
+                FeatureFlags.lightDotColorInt());
         if (lightBandView != null) {
             FrameLayout.LayoutParams blp = (FrameLayout
                     .LayoutParams) lightBandView
                             .getLayoutParams();
             if (blp != null) {
-                blp.gravity = Gravity.TOP | (FeatureFlags
-                        .lightDotRight() ? Gravity.END
-                                : Gravity.START);
+                boolean right = FeatureFlags.lightDotRight();
+                blp.gravity = Gravity.TOP | (right
+                        ? Gravity.END : Gravity.START);
+                blp.leftMargin = right ? 0 : -dp(4);
+                blp.rightMargin = right ? -dp(4) : 0;
                 lightBandView.setLayoutParams(blp);
             }
+        }
+    }
+
+    /** v685: 三层浓度 40/75/115 由外向内渐亮。 */
+    private void applyLightBandColorInt(int color) {
+        if (lightBandLayers == null) {
+            return;
+        }
+        int[] alphas = new int[]{40, 75, 115};
+        for (int i = 0; i < 3; i++) {
+            lightBandLayers[i].setColor(Color.argb(alphas[i],
+                    Color.red(color), Color.green(color),
+                    Color.blue(color)));
         }
     }
 
@@ -5169,7 +5197,9 @@ public class BubbleWindow {
             android.widget.LinearLayout.LayoutParams tlp =
                     (android.widget.LinearLayout.LayoutParams)
                             lightDotTab.getLayoutParams();
-            int tw = slim ? dp(4) : dp(13);
+            // v685: 芯收细到 3dp（4dp 读成管子，3dp
+            // 才是线）。
+            int tw = slim ? dp(3) : dp(13);
             // v684: 细条长度对齐预览（预览自注「中段
             // 细线 · 约 96dp」，此前 56 是估的、短了）。
             int th = slim ? dp(96) : dp(38);
@@ -5364,20 +5394,12 @@ public class BubbleWindow {
                                     new float[]{hue, 0.55f,
                                             0.95f});
                             lightTabBg.setColor(hc);
-                            if (lightBandBg != null
+                            if (lightBandLayers != null
                                     && lightBandView != null
                                     && lightBandView
                                             .getVisibility()
                                             == View.VISIBLE) {
-                                lightBandBg.setColors(new int[]{
-                                        Color.argb(120,
-                                                Color.red(hc),
-                                                Color.green(hc),
-                                                Color.blue(hc)),
-                                        Color.argb(0,
-                                                Color.red(hc),
-                                                Color.green(hc),
-                                                Color.blue(hc))});
+                                applyLightBandColorInt(hc);
                             }
                             if (lightGlowBg != null
                                     && lightGlowAdded) {
