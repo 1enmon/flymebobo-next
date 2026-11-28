@@ -1777,6 +1777,10 @@ public class BubbleWindow {
     // （wei 定：有新通知了再触发）。
     private final java.util.HashSet<String>
             lightAiKnownKeys = new java.util.HashSet<>();
+    // v665: 被手动删掉的下载卡 key——删了就别再被
+    // 后续进度/重发拉回来（通知真撤时清名）。
+    private final java.util.HashSet<String>
+            lightDlDismissed = new java.util.HashSet<>();
     private Runnable lightAiDebounce;
     // v601: 信息卡片（本地解析）——收纳到的普通通知里
     // 认出火车票/机票/快递/账单的，在面板里成票面卡
@@ -2323,6 +2327,10 @@ public class BubbleWindow {
         if (d == null || d.key == null) {
             return;
         }
+        // v665: 手动删过的卡不再回来。
+        if (lightDlDismissed.contains(d.key)) {
+            return;
+        }
         boolean isNew = !lightDownloads.containsKey(d.key);
         if (isNew) {
             lightDownloads.put(d.key, d);
@@ -2568,6 +2576,36 @@ public class BubbleWindow {
         pct.setTextSize(11.5f);
         pct.setTextColor(lpTextC());
         top.addView(pct);
+        // v665: 卡边「删除」（wei 定，跟票务卡一样）
+        // ——自动识别漏了状态时也能手动删卡；只删我
+        // 们的卡，不动商店里真在下的任务。
+        android.widget.TextView del =
+                new android.widget.TextView(app);
+        del.setText("删除");
+        del.setTextSize(11.5f);
+        del.setTextColor(Color.rgb(220, 38, 38));
+        del.setPadding(dp(8), dp(2), dp(2), dp(2));
+        del.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (d.key != null) {
+                    lightDlDismissed.add(d.key);
+                    lightDownloads.remove(d.key);
+                    lightDlBars.remove(d.key);
+                    lightDlTitles.remove(d.key);
+                    lightDlTexts.remove(d.key);
+                    lightDlPcts.remove(d.key);
+                    FileLog.i("Light download card"
+                            + " deleted by hand");
+                }
+                refreshLightDot();
+                if (lightPanelAdded
+                        && !lightPanelRecallMode) {
+                    rebuildLightPanelRows();
+                }
+            }
+        });
+        top.addView(del);
         card.addView(top);
         android.widget.ProgressBar bar =
                 new android.widget.ProgressBar(app, null,
@@ -10644,6 +10682,11 @@ public class BubbleWindow {
             @Override
             public void run() {
                 // v576: 轻气泡下载卡随通知移除一起撤。
+                if (FeatureFlags.lightMode) {
+                    // v665: 通知真撤了，手动删除的记名
+                    // 一并清掉。
+                    lightDlDismissed.remove(key);
+                }
                 if (FeatureFlags.lightMode
                         && lightDownloads.remove(key) != null) {
                     FileLog.i("Light download removed");
