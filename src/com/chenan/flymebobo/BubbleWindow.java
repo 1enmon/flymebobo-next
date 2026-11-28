@@ -4392,8 +4392,9 @@ public class BubbleWindow {
         applyLightBandColors();
         lightBandView = new View(app);
         lightBandView.setBackground(lightBandBg);
+        // v686: 画布高随细条（72）收到 80。
         FrameLayout.LayoutParams blp = new FrameLayout
-                .LayoutParams(dp(12), dp(104));
+                .LayoutParams(dp(12), dp(80));
         blp.gravity = Gravity.TOP | (FeatureFlags
                 .lightDotRight() ? Gravity.END : Gravity.START);
         blp.topMargin = -dp(4);
@@ -5189,9 +5190,9 @@ public class BubbleWindow {
             }
         }
         // v673: 形态切换——细贴边时签换细条（长
-        // 度 v684 对齐预览 96dp）、窗口随之长高
-        // （96+上下触摸扩区 24=120），面板锚点仍按
-        // 签顶（y+12）算，不受影响。
+        // 度 v686 定 72dp）、窗口随之长高（72+上下
+        // 触摸扩区 24=96），面板锚点仍按签顶
+        // （y+12）算，不受影响。
         boolean slim = FeatureFlags.lightSlimDot;
         if (lightDotTab != null) {
             android.widget.LinearLayout.LayoutParams tlp =
@@ -5200,9 +5201,9 @@ public class BubbleWindow {
             // v685: 芯收细到 3dp（4dp 读成管子，3dp
             // 才是线）。
             int tw = slim ? dp(3) : dp(13);
-            // v684: 细条长度对齐预览（预览自注「中段
-            // 细线 · 约 96dp」，此前 56 是估的、短了）。
-            int th = slim ? dp(96) : dp(38);
+            // v684: 细条长度对齐预览 96dp；v686:
+            // wei 实测后定短一点，收到 72。
+            int th = slim ? dp(72) : dp(38);
             if (tlp != null && (tlp.width != tw
                     || tlp.height != th)) {
                 tlp.width = tw;
@@ -5210,7 +5211,22 @@ public class BubbleWindow {
                 lightDotTab.setLayoutParams(tlp);
             }
         }
-        lightDotParams.height = slim ? dp(120) : dp(64);
+        lightDotParams.height = slim ? dp(96) : dp(64);
+        // v686: 胶囊离呼吸灯的距离跟卡片一样（wei
+        // 定）——面板卡片离屏边 14dp，药丸也按 14dp
+        // 落位：药丸列与签之间留 14-签宽 的空（细条
+        // 3→11、小签 13→1），右边模式镜像到右侧距。
+        if (lightPillCol != null) {
+            android.widget.LinearLayout.LayoutParams clp =
+                    (android.widget.LinearLayout.LayoutParams)
+                            lightPillCol.getLayoutParams();
+            if (clp != null) {
+                int gap = dp(14) - (slim ? dp(3) : dp(13));
+                clp.leftMargin = right ? 0 : gap;
+                clp.rightMargin = right ? gap : 0;
+                lightPillCol.setLayoutParams(clp);
+            }
+        }
         // 签只圆内侧两角；细贴边时整条全圆（细线感）。
         if (lightTabBg != null) {
             float r = dp(9);
