@@ -4479,10 +4479,27 @@ public class BubbleWindow {
                             float dx = e.getRawX() - downX;
                             float dy = e.getRawY() - downY;
                             float inward = right ? -dx : dx;
-                            if (inward > dp(28)
-                                    && Math.abs(dy) < dp(48)) {
+                            if (inward > dp(18)
+                                    && Math.abs(dy) < dp(60)) {
                                 fired = true;
                                 FileLog.i("Light summon swipe");
+                                hideLightSwipeZone();
+                                showLightPanelSummoned();
+                            }
+                        }
+                        return true;
+                    case android.view.MotionEvent.ACTION_UP:
+                        // v676: MOVE 被系统吃掉时用总
+                        // 位移兜底（边缘手势区先天弱）。
+                        if (!fired) {
+                            float dx = e.getRawX() - downX;
+                            float dy = e.getRawY() - downY;
+                            float inward = right ? -dx : dx;
+                            if (inward > dp(18)
+                                    && Math.abs(dy) < dp(60)) {
+                                fired = true;
+                                FileLog.i("Light summon"
+                                        + " swipe (up)");
                                 hideLightSwipeZone();
                                 showLightPanelSummoned();
                             }
@@ -4494,7 +4511,7 @@ public class BubbleWindow {
             }
         });
         lightSwipeParams = new WindowManager.LayoutParams(
-                dp(16), dp(150),
+                dp(24), dp(150),
                 WindowManager.LayoutParams.TYPE_SYSTEM_ERROR,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                         | WindowManager.LayoutParams
@@ -4529,6 +4546,7 @@ public class BubbleWindow {
         try {
             wm.addView(lightSwipeZone, lightSwipeParams);
             lightSwipeZoneAdded = true;
+            FileLog.i("Light swipe zone shown");
         } catch (Throwable ignored) {
         }
     }
@@ -4821,6 +4839,35 @@ public class BubbleWindow {
                                     if (outward) {
                                         dragging = false;
                                         dismissLightNudgeBySwipe();
+                                        return true;
+                                    }
+                                }
+                                // v676: 向内横划呼吸灯本体
+                                // 也呼出面板（wei 报细条边
+                                // 缘呼不出来——细条看着就像
+                                // 拉手，且原先横划落在点按
+                                // 与拖动的缝里没人接）。
+                                if (e.getAction()
+                                        == android.view.MotionEvent
+                                                .ACTION_UP
+                                        && !dragging
+                                        && !lightPanelAdded) {
+                                    float sdx = e.getRawX()
+                                            - downRawX;
+                                    float sdy = e.getRawY()
+                                            - downRawY;
+                                    boolean inwardSwipe =
+                                            FeatureFlags
+                                                    .lightDotRight()
+                                                    ? sdx < -dp(36)
+                                                    : sdx > dp(36);
+                                    if (inwardSwipe
+                                            && Math.abs(sdy)
+                                                    < dp(40)) {
+                                        dragging = false;
+                                        FileLog.i("Light summon"
+                                                + " swipe on dot");
+                                        showLightPanelSummoned();
                                         return true;
                                     }
                                 }
