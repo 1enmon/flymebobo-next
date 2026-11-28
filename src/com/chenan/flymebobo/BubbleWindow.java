@@ -4360,9 +4360,11 @@ public class BubbleWindow {
     /** v681: 绑定窄带——建在呼吸灯根布局最底层。
      * v682: 改椭圆晕（wei 截图指正：线性带上下是直
      * 切边、看着像贴了块长方形淡蓝补丁）——径向渐
-     * 变在 30×76 的框里拉成椭圆，四周都化开、没有
-     * 硬边。框顶在细条顶上方 10dp（根 padding 12，
-     * topMargin -10 抵后带顶落在窗口坐标 2dp）。 */
+     * 变在框里拉成椭圆，四周都化开、没有硬边。
+     * v683: 框收紧到 16×66（wei 截图像素实测：晕
+     * 往里糊了约 32dp、比预览宽两倍多）——预览的
+     * 晕只往里十几 dp、上下只比细条多一点。框顶
+     * 在细条顶上方 5dp（topMargin -5）。 */
     private void ensureLightBand() {
         if (lightBandView != null || lightDotRoot == null) {
             return;
@@ -4370,15 +4372,15 @@ public class BubbleWindow {
         lightBandBg = new GradientDrawable();
         lightBandBg.setGradientType(
                 GradientDrawable.RADIAL_GRADIENT);
-        lightBandBg.setGradientRadius(dp(38));
+        lightBandBg.setGradientRadius(dp(33));
         applyLightBandColors();
         lightBandView = new View(app);
         lightBandView.setBackground(lightBandBg);
         FrameLayout.LayoutParams blp = new FrameLayout
-                .LayoutParams(dp(30), dp(76));
+                .LayoutParams(dp(16), dp(66));
         blp.gravity = Gravity.TOP | (FeatureFlags
                 .lightDotRight() ? Gravity.END : Gravity.START);
-        blp.topMargin = -dp(10);
+        blp.topMargin = -dp(5);
         lightBandView.setLayoutParams(blp);
         lightDotRoot.addView(lightBandView, 0);
     }
