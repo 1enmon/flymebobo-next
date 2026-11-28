@@ -3006,6 +3006,40 @@ public class MainActivity extends Activity {
                 "", Color.rgb(37, 99, 235), "AI", false,
                 null)));
         lightAiSubViews.clear();
+        // v704: 气泡显示三档移到 AI 助手开关正下方
+        // （wei 定）；改两行排——标签一行、药丸一行：
+        // v701 挤一行时标签加三药丸超宽、显示不全。
+        LinearLayout aiShowBox = new LinearLayout(this);
+        aiShowBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams aiShowBoxLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        aiShowBoxLp.topMargin = dp(10);
+        aiShowBox.setLayoutParams(aiShowBoxLp);
+        TextView aiShowLabel = new TextView(this);
+        aiShowLabel.setText("气泡显示");
+        aiShowLabel.setTextSize(14);
+        aiShowLabel.setTextColor(L_INK);
+        aiShowBox.addView(aiShowLabel);
+        LinearLayout aiShowRow = new LinearLayout(this);
+        aiShowRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams aiShowRowLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        aiShowRowLp.topMargin = dp(6);
+        aiShowRow.setLayoutParams(aiShowRowLp);
+        aiShowChips.clear();
+        aiShowRow.addView(buildAiShowChip(
+                "always", "一直显示"));
+        aiShowRow.addView(buildAiShowChip("few", "闪几下"));
+        aiShowRow.addView(buildAiShowChip(
+                "never", "不显示"));
+        aiShowBox.addView(aiShowRow);
+        lightAiSubViews.put("aiSummaryShow", aiShowBox);
+        body.addView(aiShowBox);
+        refreshAiShowChips();
         View aiSumRow = buildSubSwitch(new Feature(
                 "aiSummary", "收纳摘要",
                 "面板顶部一句话总结收纳里的通知",
@@ -3021,37 +3055,6 @@ public class MainActivity extends Activity {
                 null));
         lightAiSubViews.put("aiSummaryFast", aiSumFastRow);
         body.addView(aiSumFastRow);
-        // v701: 摘要显示三档（wei 定，放在收纳摘要下
-        // 面）：一直显示 / 闪几下 / 不显示。
-        LinearLayout aiShowRow = new LinearLayout(this);
-        aiShowRow.setOrientation(LinearLayout.HORIZONTAL);
-        aiShowRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams aiShowRowLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        aiShowRowLp.topMargin = dp(10);
-        aiShowRow.setLayoutParams(aiShowRowLp);
-        TextView aiShowLabel = new TextView(this);
-        aiShowLabel.setText("气泡显示");
-        aiShowLabel.setTextSize(14);
-        aiShowLabel.setTextColor(L_INK);
-        LinearLayout.LayoutParams aiShowLabelLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        aiShowLabelLp.rightMargin = dp(10);
-        aiShowLabel.setLayoutParams(aiShowLabelLp);
-        aiShowRow.addView(aiShowLabel);
-        aiShowChips.clear();
-        aiShowRow.addView(buildAiShowChip(
-                "always", "一直显示"));
-        aiShowRow.addView(buildAiShowChip("few", "闪几下"));
-        aiShowRow.addView(buildAiShowChip(
-                "never", "不显示"));
-        lightAiSubViews.put("aiSummaryShow", aiShowRow);
-        body.addView(aiShowRow);
-        refreshAiShowChips();
         // v662: 「提示词」入口（wei 预览定版）——点开
         // 提示词页，所有 AI 项目的提示词在一页里改；
         // v660 的内嵌摘要框收进该页，不再单放。
