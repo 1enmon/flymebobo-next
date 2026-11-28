@@ -4353,6 +4353,10 @@ public class BubbleWindow {
     // 图，跟灯同一个窗口、同一个布局过程，移动永不
     // 错位。仅细贴边形态用；小签光晕仍走独立窗口。
     private View lightBandView;
+    // v687: 细条触摸接住区（透明、不可点——触摸穿过它
+    // 落到根的手势监听上；只负责把窗口撑到 30dp 宽，
+    // 让点/划都落在窗口里，不漏给后面的应用）。
+    private View lightTouchCatcher;
     private android.graphics.drawable.Drawable lightBandBg;
     // v685: 发光层三张同心圆角矩形（外→内渐亮），
     // 贴着细条轮廓收分，像线自己在发光。
@@ -5103,10 +5107,17 @@ public class BubbleWindow {
                                                 - downRawY) < dp(10)
                                         && Math.abs(e.getRawX()
                                                 - downRawX) < dp(10)) {
-                                    if (lightPanelAdded) {
-                                        dismissLightPanel();
-                                    } else {
-                                        showLightPanel();
+                                    // v687: 细贴边形态点按不
+                                    // 开面板（wei 定：展开只
+                                    // 能手势——向内横划呼出）；
+                                    // 小签形态点按照旧。
+                                    if (!FeatureFlags
+                                            .lightSlimDot) {
+                                        if (lightPanelAdded) {
+                                            dismissLightPanel();
+                                        } else {
+                                            showLightPanel();
+                                        }
                                     }
                                 }
                                 return true;
@@ -5212,6 +5223,35 @@ public class BubbleWindow {
             }
         }
         lightDotParams.height = slim ? dp(96) : dp(64);
+        // v687: 细条只有 3dp 宽，手指点/划稍偏就落到窗
+        // 口外、点到后面的应用（wei 实测）。细条形态给
+        // 根里垫一块 30dp 宽透明接住区把窗口撑宽：视觉
+        // 还是 3dp 细条，触摸 30dp 内全由我们接住；药丸
+        // 展开时窗口按内容自然更宽，不受影响。
+        if (slim) {
+            if (lightTouchCatcher == null) {
+                lightTouchCatcher = new View(app);
+                lightTouchCatcher.setClickable(false);
+                lightTouchCatcher.setFocusable(false);
+                FrameLayout.LayoutParams clp2 =
+                        new FrameLayout.LayoutParams(dp(30),
+                                FrameLayout.LayoutParams
+                                        .MATCH_PARENT);
+                lightTouchCatcher.setLayoutParams(clp2);
+                lightDotRoot.addView(lightTouchCatcher, 0);
+            }
+            FrameLayout.LayoutParams clp2 = (FrameLayout
+                    .LayoutParams) lightTouchCatcher
+                            .getLayoutParams();
+            if (clp2 != null) {
+                clp2.gravity = Gravity.TOP | (right
+                        ? Gravity.END : Gravity.START);
+                lightTouchCatcher.setLayoutParams(clp2);
+            }
+            lightTouchCatcher.setVisibility(View.VISIBLE);
+        } else if (lightTouchCatcher != null) {
+            lightTouchCatcher.setVisibility(View.GONE);
+        }
         // v686: 胶囊离呼吸灯的距离跟卡片一样（wei
         // 定）——面板卡片离屏边 14dp，药丸也按 14dp
         // 落位：药丸列与签之间留 14-签宽 的空（细条
