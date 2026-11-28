@@ -1546,6 +1546,9 @@ public class BubbleWindow {
     // 摘要通知一直闪；打开面板才停；放歌跟词时不显
     // 示——歌词优先，音乐停了/词关了再接着闪）。
     private String lightAiFlashText;
+    // v701: 「闪几下」档的已闪轮数（一轮 = 一次亮出
+    // 到收起，约 11 秒）；新摘要到达时清零。
+    private int lightAiFlashRounds;
     private boolean lightAiPillShowing;
     // v640: AI 管家傍晚主动提醒药丸。
     private String lightNudgeText;
@@ -3835,7 +3838,10 @@ public class BubbleWindow {
                 && !lightAiSummary.equals(prevSummary)
                 && FeatureFlags.aiSummary
                 && !lightPanelAdded
-                && !lightStack.isEmpty()) {
+                && !lightStack.isEmpty()
+                && !"never".equals(
+                        FeatureFlags.aiSummaryShow)) {
+            lightAiFlashRounds = 0;
             lightAiFlashText = lightAiSummary;
             maybeFlashLightSummary();
             FileLog.i("Light ai summary flash start");
@@ -3875,6 +3881,12 @@ public class BubbleWindow {
                     lightAiTags.clear();
                     stopLightSummaryFlash();
                     stopLightNudgeFlash();
+                }
+                // v701: 切到「不显示」时，正在闪的摘要
+                // 立即收掉。
+                if ("never".equals(
+                        FeatureFlags.aiSummaryShow)) {
+                    stopLightSummaryFlash();
                 }
                 lightAiReqSig = null;
                 lightAiInFlightSig = null;
@@ -8562,6 +8574,7 @@ public class BubbleWindow {
         if (lightAiFlashText == null) {
             return;
         }
+        lightAiFlashRounds++;
         if (!lightDotAdded) {
             refreshLightDot();
         }
@@ -8598,6 +8611,12 @@ public class BubbleWindow {
     private void maybeFlashLightSummary() {
         if (lightAiFlashText == null || lightPanelAdded
                 || lightFlashKey != null || lightPulsing) {
+            return;
+        }
+        // v701: 「闪几下」档——闪满三轮就收，不再续。
+        if ("few".equals(FeatureFlags.aiSummaryShow)
+                && lightAiFlashRounds >= 3) {
+            stopLightSummaryFlash();
             return;
         }
         if (lightMusicData != null && lightLyricFollow) {

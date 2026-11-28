@@ -212,6 +212,24 @@ public class FeatureFlags {
     // 不进本类（SystemUI 不碰 Key）。
     public static volatile boolean aiEnabled = false;
     public static volatile boolean aiSummary = true;
+    // v701: 摘要显示三档（wei 定：有些人不喜欢一直
+    // 显示）——always 一直闪到打开面板（原行为）/
+    // few 闪三轮自己收 / never 边缘不出现、只进面
+    // 板。字符串键走镜像文件 + FEATURE_TOGGLE 的
+    // show extra 通道（同 lightDotPos 口径）。
+    public static volatile String aiSummaryShow = "always";
+
+    /** v701: 摘要显示档解析：坏值回默认 always。 */
+    public static String parseAiSummaryShow(String raw) {
+        if (raw != null) {
+            String v = raw.trim().toLowerCase(
+                    java.util.Locale.US);
+            if ("few".equals(v) || "never".equals(v)) {
+                return v;
+            }
+        }
+        return "always";
+    }
     public static volatile boolean aiTags = true;
 
     // v601: 信息卡片（本地解析火车票/机票/快递/账单，
@@ -718,6 +736,9 @@ public class FeatureFlags {
                     "aiEnabled", prefs, false);
             aiSummary = fileOrPrefsBool(
                     "aiSummary", prefs, true);
+            aiSummaryShow = parseAiSummaryShow(
+                    fileOrPrefsString("aiSummaryShow",
+                            prefs, "always"));
             aiTags = fileOrPrefsBool("aiTags", prefs, true);
             infoCards = fileOrPrefsBool(
                     "infoCards", prefs, true);

@@ -522,6 +522,9 @@ public class MainActivity extends Activity {
     // v612: AI 风险告知书「同意」后回拨开关的一次性
     // 放行标记（防弹窗拦截把自己绕成死循环）。
     private boolean aiRiskAgreed;
+    // v701: 摘要显示三档 chips（id → chip）。
+    private final java.util.Map<String, TextView> aiShowChips =
+            new java.util.HashMap<>();
     private final java.util.Map<String, TextView> lightPosChips =
             new java.util.HashMap<>();
     // v595: 呼吸灯颜色色点（id → chip），同 lightPosChips。
@@ -3018,6 +3021,37 @@ public class MainActivity extends Activity {
                 null));
         lightAiSubViews.put("aiSummaryFast", aiSumFastRow);
         body.addView(aiSumFastRow);
+        // v701: 摘要显示三档（wei 定，放在收纳摘要下
+        // 面）：一直显示 / 闪几下 / 不显示。
+        LinearLayout aiShowRow = new LinearLayout(this);
+        aiShowRow.setOrientation(LinearLayout.HORIZONTAL);
+        aiShowRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams aiShowRowLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        aiShowRowLp.topMargin = dp(10);
+        aiShowRow.setLayoutParams(aiShowRowLp);
+        TextView aiShowLabel = new TextView(this);
+        aiShowLabel.setText("摘要显示");
+        aiShowLabel.setTextSize(14);
+        aiShowLabel.setTextColor(L_INK);
+        LinearLayout.LayoutParams aiShowLabelLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        aiShowLabelLp.rightMargin = dp(10);
+        aiShowLabel.setLayoutParams(aiShowLabelLp);
+        aiShowRow.addView(aiShowLabel);
+        aiShowChips.clear();
+        aiShowRow.addView(buildAiShowChip(
+                "always", "一直显示"));
+        aiShowRow.addView(buildAiShowChip("few", "闪几下"));
+        aiShowRow.addView(buildAiShowChip(
+                "never", "不显示"));
+        lightAiSubViews.put("aiSummaryShow", aiShowRow);
+        body.addView(aiShowRow);
+        refreshAiShowChips();
         // v662: 「提示词」入口（wei 预览定版）——点开
         // 提示词页，所有 AI 项目的提示词在一页里改；
         // v660 的内嵌摘要框收进该页，不再单放。
@@ -4583,6 +4617,46 @@ public class MainActivity extends Activity {
             }
             paintRecallTtlChip(e.getValue(), sel);
         }
+    }
+
+    /** v701: 摘要显示三档 chip。 */
+    private TextView buildAiShowChip(final String id,
+            String label) {
+        TextView chip = buildRecallTtlChip(label);
+        aiShowChips.put(id, chip);
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setAiSummaryShow(id);
+            }
+        });
+        return chip;
+    }
+
+    private void refreshAiShowChips() {
+        String cur = FeatureFlags.parseAiSummaryShow(
+                prefs.getString("aiSummaryShow", "always"));
+        for (java.util.Map.Entry<String, TextView> e
+                : aiShowChips.entrySet()) {
+            paintRecallTtlChip(e.getValue(),
+                    e.getKey().equals(cur));
+        }
+    }
+
+    /** v701: 摘要显示档落盘：prefs + 备份 + 广播给
+     * SystemUI 即时换档（字符串键走 FEATURE_TOGGLE 的
+     * show extra 通道，同 setLightDotPos 口径）。 */
+    private void setAiSummaryShow(String mode) {
+        prefs.edit().putString("aiSummaryShow", mode)
+                .commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "aiSummaryShow");
+        i.putExtra("enabled", true);
+        i.putExtra("show", mode);
+        sendBroadcast(i);
+        refreshAiShowChips();
     }
 
     /** 小签位置落盘：prefs + 备份 + 广播给 SystemUI 对齐

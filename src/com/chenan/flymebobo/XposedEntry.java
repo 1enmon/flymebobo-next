@@ -957,6 +957,29 @@ public class XposedEntry extends XposedModule {
                             }
                         }
                     }
+                    // v701: 摘要显示三档是字符串——设置页
+                    // chips 借这条广播带 show extra，
+                    // SystemUI 即时换档（切到 never 时正
+                    // 在闪的摘要由 onAiSettingsChanged 收
+                    // 掉）。
+                    if ("aiSummaryShow".equals(fkey)) {
+                        String show = intent.getStringExtra(
+                                "show");
+                        if (show != null) {
+                            FeatureFlags.aiSummaryShow =
+                                    FeatureFlags
+                                            .parseAiSummaryShow(
+                                                    show);
+                            FileLog.i("Light aiSummaryShow -> "
+                                    + FeatureFlags
+                                            .aiSummaryShow);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.onAiSettingsChanged();
+                            }
+                        }
+                    }
                     // v567: 面板外观是打包字符串——设置页滑条
                     // 借这条广播带 style extra，SystemUI 侧更
                     // 新静态值，下次开面板按新外观建。
