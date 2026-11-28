@@ -4357,26 +4357,28 @@ public class BubbleWindow {
     private WindowManager.LayoutParams lightGlowParams;
     private boolean lightGlowAdded;
 
-    /** v681: 绑定窄带——建在呼吸灯根布局最底层，贴
-     * 边 18dp 宽、68dp 高（细条 56 上下各留 6；根有
-     * 12dp 上 padding，topMargin -6 抵掉后带顶正好
-     * 在细条顶上方 6dp）。线性渐变：边缘最亮、向内
-     * 淡出，方向随左右边翻。 */
+    /** v681: 绑定窄带——建在呼吸灯根布局最底层。
+     * v682: 改椭圆晕（wei 截图指正：线性带上下是直
+     * 切边、看着像贴了块长方形淡蓝补丁）——径向渐
+     * 变在 30×76 的框里拉成椭圆，四周都化开、没有
+     * 硬边。框顶在细条顶上方 10dp（根 padding 12，
+     * topMargin -10 抵后带顶落在窗口坐标 2dp）。 */
     private void ensureLightBand() {
         if (lightBandView != null || lightDotRoot == null) {
             return;
         }
         lightBandBg = new GradientDrawable();
         lightBandBg.setGradientType(
-                GradientDrawable.LINEAR_GRADIENT);
+                GradientDrawable.RADIAL_GRADIENT);
+        lightBandBg.setGradientRadius(dp(38));
         applyLightBandColors();
         lightBandView = new View(app);
         lightBandView.setBackground(lightBandBg);
         FrameLayout.LayoutParams blp = new FrameLayout
-                .LayoutParams(dp(18), dp(68));
+                .LayoutParams(dp(30), dp(76));
         blp.gravity = Gravity.TOP | (FeatureFlags
                 .lightDotRight() ? Gravity.END : Gravity.START);
-        blp.topMargin = -dp(6);
+        blp.topMargin = -dp(10);
         lightBandView.setLayoutParams(blp);
         lightDotRoot.addView(lightBandView, 0);
     }
@@ -4391,9 +4393,10 @@ public class BubbleWindow {
                         Color.blue(dc)),
                 Color.argb(0, Color.red(dc), Color.green(dc),
                         Color.blue(dc))});
-        lightBandBg.setOrientation(FeatureFlags.lightDotRight()
-                ? GradientDrawable.Orientation.RIGHT_LEFT
-                : GradientDrawable.Orientation.LEFT_RIGHT);
+        // v682: 椭圆晕的圆心贴边、垂直居中（径向在
+        // 非正方框里自动拉成椭圆）。
+        lightBandBg.setGradientCenter(
+                FeatureFlags.lightDotRight() ? 1f : 0f, 0.5f);
         if (lightBandView != null) {
             FrameLayout.LayoutParams blp = (FrameLayout
                     .LayoutParams) lightBandView
