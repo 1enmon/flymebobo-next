@@ -181,6 +181,11 @@ public class FeatureFlags {
     // 起流转颜色。布尔键 "lightDotGlow"，文件镜像同
     // lightMode 口径。
     public static volatile boolean lightDotGlow = true;
+    // v673: 细贴边呼吸灯（wei 定：形态只留现有小签与
+    // 细贴边中段两种）——开了小签换成 4dp 宽、56dp
+    // 长的贴边细条，光晕同步调淡。默认关。布尔键
+    // "lightSlimDot"，文件镜像同 lightDotGlow 口径。
+    public static volatile boolean lightSlimDot = false;
     // v596: 呼吸灯常亮开关（wei 点名）——v597 定正语
     // 义：常亮 = 一直显示（栈空也不隐藏），不是不呼
     // 吸；呼吸与发光都照旧。默认关（栈空隐藏，现行口
@@ -563,6 +568,10 @@ public class FeatureFlags {
             lightDotGlow = enabled;
             FileLog.i("Light dotGlow -> "
                     + (enabled ? "on" : "off"));
+        } else if ("lightSlimDot".equals(key)) {
+            lightSlimDot = enabled;
+            FileLog.i("Light slimDot -> "
+                    + (enabled ? "on" : "off"));
         } else if ("lightDotSteady".equals(key)) {
             lightDotSteady = enabled;
             FileLog.i("Light dotSteady -> "
@@ -691,6 +700,8 @@ public class FeatureFlags {
                     "lightMusicCard", prefs, true);
             lightDotGlow = fileOrPrefsBool(
                     "lightDotGlow", prefs, true);
+            lightSlimDot = fileOrPrefsBool(
+                    "lightSlimDot", prefs, false);
             lightDotSteady = fileOrPrefsBool(
                     "lightDotSteady", prefs, false);
             msgRemind = fileOrPrefsBool(

@@ -3791,6 +3791,14 @@ public class MainActivity extends Activity {
                 "", Color.rgb(59, 130, 246), "光", true,
                 null)));
 
+        // v673: 细贴边呼吸灯（wei 定：形态只留现有小
+        // 签与细贴边中段两种）——开了换 4dp 贴边细条。
+        body.addView(buildSubSwitch(new Feature(
+                "lightSlimDot", "细贴边呼吸灯",
+                "呼吸灯换成贴边的细条，光晕也更淡",
+                "", Color.rgb(59, 130, 246), "细", false,
+                null)));
+
         // v595: 呼吸灯颜色（wei 点名）——六色点选，点完
         // 立即生效；呼吸照旧（wei 定：不是常亮），放歌
         // 时仍按色相流转。

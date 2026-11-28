@@ -4358,8 +4358,10 @@ public class BubbleWindow {
             return;
         }
         int dc = FeatureFlags.lightDotColorInt();
+        // v673: 细贴边时光晕调淡（wei 定：淡淡的）。
+        int ga = FeatureFlags.lightSlimDot ? 105 : 165;
         lightGlowBg.setColors(new int[]{
-                Color.argb(165, Color.red(dc), Color.green(dc),
+                Color.argb(ga, Color.red(dc), Color.green(dc),
                         Color.blue(dc)),
                 Color.argb(0, Color.red(dc), Color.green(dc),
                         Color.blue(dc))});
@@ -4398,7 +4400,11 @@ public class BubbleWindow {
                 : Gravity.START) | Gravity.TOP;
         // v596: 签顶 = 窗口 y + 12（触摸扩区 padding），
         // 光晕中心按签中心对齐：y + 12 + 19。
-        lightGlowParams.y = lightDotParams.y + dp(12) + dp(19)
+        // v673: 细条高 56，中心按半高 28 对齐（原签
+        // 38 按 19）。
+        lightGlowParams.y = lightDotParams.y + dp(12)
+                + (FeatureFlags.lightSlimDot
+                        ? dp(28) : dp(19))
                 - dp(85);
         lightGlowBg.setGradientCenter(right ? 1f : 0f, 0.5f);
         if (!lightMusicPlaying) {
@@ -4917,10 +4923,32 @@ public class BubbleWindow {
                 }
             }
         }
-        // 签只圆内侧两角。
+        // v673: 形态切换——细贴边时签换 4×56dp 细条、
+        // 窗口随之长高（56+上下触摸扩区 24=80），面板
+        // 锚点仍按签顶（y+12）算，不受影响。
+        boolean slim = FeatureFlags.lightSlimDot;
+        if (lightDotTab != null) {
+            android.widget.LinearLayout.LayoutParams tlp =
+                    (android.widget.LinearLayout.LayoutParams)
+                            lightDotTab.getLayoutParams();
+            int tw = slim ? dp(4) : dp(13);
+            int th = slim ? dp(56) : dp(38);
+            if (tlp != null && (tlp.width != tw
+                    || tlp.height != th)) {
+                tlp.width = tw;
+                tlp.height = th;
+                lightDotTab.setLayoutParams(tlp);
+            }
+        }
+        lightDotParams.height = slim ? dp(80) : dp(64);
+        // 签只圆内侧两角；细贴边时整条全圆（细线感）。
         if (lightTabBg != null) {
             float r = dp(9);
-            if (right) {
+            if (slim) {
+                float r2 = dp(2);
+                lightTabBg.setCornerRadii(new float[]{
+                        r2, r2, r2, r2, r2, r2, r2, r2});
+            } else if (right) {
                 lightTabBg.setCornerRadii(new float[]{
                         r, r, 0, 0, 0, 0, r, r});
             } else {
