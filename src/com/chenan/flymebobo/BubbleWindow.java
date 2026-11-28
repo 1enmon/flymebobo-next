@@ -5210,6 +5210,44 @@ public class BubbleWindow {
                                         return true;
                                     }
                                 }
+                                // v705: 药丸亮着时向内横划
+                                // 也是划掉（wei 报：摘要右
+                                // 滑还是会展开面板——他定的
+                                // 是左右滑都消掉）。呼出面
+                                // 板的手势只管呼吸灯本人；
+                                // 药丸在场时横划一律先消药
+                                // 丸，点按才开面板。
+                                if (e.getAction()
+                                        == android.view.MotionEvent
+                                                .ACTION_UP
+                                        && !dragging
+                                        && (lightAiPillShowing
+                                                || lightNudgeShowing
+                                                || lightMorningPillShowing)) {
+                                    float sdx2 = e.getRawX()
+                                            - downRawX;
+                                    float sdy2 = e.getRawY()
+                                            - downRawY;
+                                    boolean inward2 =
+                                            FeatureFlags
+                                                    .lightDotRight()
+                                                    ? sdx2 < -dp(36)
+                                                    : sdx2 > dp(36);
+                                    if (inward2
+                                            && Math.abs(sdy2)
+                                                    < dp(40)) {
+                                        dragging = false;
+                                        if (lightAiPillShowing) {
+                                            dismissLightSummaryBySwipe();
+                                        } else if (
+                                                lightNudgeShowing) {
+                                            dismissLightNudgeBySwipe();
+                                        } else {
+                                            dismissLightMorningBySwipe();
+                                        }
+                                        return true;
+                                    }
+                                }
                                 // v676: 向内横划呼吸灯本体
                                 // 也呼出面板（wei 报细条边
                                 // 缘呼不出来——细条看着就像
