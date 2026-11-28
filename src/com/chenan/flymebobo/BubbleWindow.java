@@ -2380,7 +2380,9 @@ public class BubbleWindow {
     }
 
     /** v652: 完成文案判定（与 NS isDownloadComplete
-     * 同口径关键词）。 */
+     * 同口径关键词）。v664: 已取消/失败也算结束
+     * （wei 定：跟完成同等待遇，3 秒撤卡）——商店
+     * 取消后不撤通知时卡不会赖着。 */
     private static boolean lightDlLooksComplete(
             NotifData d) {
         if (d == null) {
@@ -2390,7 +2392,8 @@ public class BubbleWindow {
             return true;
         }
         String[] words = {"下载完成", "安装完成",
-                "已完成", "下载完毕", "已下载", "下载成功"};
+                "已完成", "下载完毕", "已下载", "下载成功",
+                "已取消", "下载失败", "安装失败", "下载出错"};
         for (String w : words) {
             if ((d.title != null && d.title.contains(w))
                     || (d.text != null
