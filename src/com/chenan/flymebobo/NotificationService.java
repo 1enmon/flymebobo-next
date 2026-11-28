@@ -4090,6 +4090,8 @@ public class NotificationService extends NotificationListenerService {
             FileLog.i("Light ai skip: no key");
             return;
         }
+        final String sumPrompt = aiPrefs.getString(
+                "aiSummaryPrompt", "");
         final String apiBase = aiPrefs.getString("aiBase",
                 "https://api.deepseek.com");
         final String apiModel = aiPrefs.getString("aiModel",
@@ -4194,11 +4196,23 @@ public class NotificationService extends NotificationListenerService {
                 public void run() {
                     aiFastOverride.set(Boolean.valueOf(
                             aiFastFor("aiSummaryFast")));
-                    String prompt = "下面是手机通知收纳盒里的"
+                    // v660: 摘要提示词可自定义（AI 卡
+                    // 里改），留空用默认朋友口吻；JSON
+                    // 格式段由代码兜底拼接，用户改提示
+                    // 词改不坏解析。
+                    String instr = sumPrompt == null
+                            || sumPrompt.trim().isEmpty()
+                            ? SUMMARY_PROMPT_DEFAULT
+                            : sumPrompt.trim();
+                    String prompt = instr
+                            + "\n下面是手机通知收纳盒里的"
                             + itemCount
-                            + "条通知，请处理后只输出一个 JSON 对象，不要解释。\n"
+                            + "条通知：\n"
                             + itemsText
-                            + "输出格式：{\"summary\":\"一句话总结这些通知（中文，30字以内，没有值得总结的就空字符串）\"}";
+                            + "只输出一个 JSON 对象，不要解释。"
+                            + "输出格式：{\"summary\":\"按上面"
+                            + "要求写的摘要，没有值得总结的就"
+                            + "空字符串\"}";
                     String out = aiChatOnce(apiBase, apiKey,
                             apiModel, prompt);
                     if (out == null) {
@@ -4376,6 +4390,15 @@ public class NotificationService extends NotificationListenerService {
             FileLog.i("Manual result send fail " + t);
         }
     }
+
+    /** v660: 摘要默认提示词——朋友口吻（wei：「摘要
+     * 不像你」）。AI 卡里可自定义（存 flymebobo_ai 的
+     * aiSummaryPrompt），留空用这份。 */
+    public static final String SUMMARY_PROMPT_DEFAULT =
+            "把这些通知当作朋友托你转告的话，用第一人称、"
+            + "口语亲切的语气写一句摘要：先说最要紧的一"
+            + "件，再顺带提其余的；不要用「共X条」「通知"
+            + "包括」这类报表说法，40 字以内。";
 
     private String aiChatOnce(String apiBase, String apiKey,
             String model, String userText) {

@@ -3018,6 +3018,36 @@ public class MainActivity extends Activity {
                 null));
         lightAiSubViews.put("aiSummaryFast", aiSumFastRow);
         body.addView(aiSumFastRow);
+        // v660: 摘要提示词自定义（wei 提：「能不能自
+        // 定义这些」）——多行输入框，留空用默认的朋
+        // 友口吻；随「保存 AI 设置」一起落盘。
+        final EditText aiSumPromptIn = new EditText(this);
+        aiSumPromptIn.setHint("摘要提示词（留空用默认）"
+                + "\n默认："
+                + NotificationService.SUMMARY_PROMPT_DEFAULT);
+        aiSumPromptIn.setText(getSharedPreferences(
+                "flymebobo_ai", MODE_PRIVATE).getString(
+                "aiSummaryPrompt", ""));
+        aiSumPromptIn.setTextSize(13);
+        aiSumPromptIn.setTextColor(L_INK);
+        aiSumPromptIn.setHintTextColor(L_SUB);
+        aiSumPromptIn.setSingleLine(false);
+        aiSumPromptIn.setMinLines(3);
+        aiSumPromptIn.setMaxLines(6);
+        aiSumPromptIn.setGravity(Gravity.TOP
+                | Gravity.START);
+        aiSumPromptIn.setInputType(android.text.InputType
+                .TYPE_CLASS_TEXT
+                | android.text.InputType
+                        .TYPE_TEXT_FLAG_MULTI_LINE);
+        LinearLayout.LayoutParams sumPromptLp =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        sumPromptLp.setMargins(0, dp(4), 0, dp(2));
+        body.addView(aiSumPromptIn, sumPromptLp);
+        lightAiSubViews.put("aiSummaryPrompt",
+                aiSumPromptIn);
         View aiTagRow = buildSubSwitch(new Feature(
                 "aiTags", "语义打标",
                 "给收纳通知打疑似诈骗 / 促销 / 重要标签",
@@ -3352,6 +3382,9 @@ public class MainActivity extends Activity {
                                 .toString().trim())
                         .putString("aiModelFast",
                                 aiModelFastIn.getText()
+                                        .toString().trim())
+                        .putString("aiSummaryPrompt",
+                                aiSumPromptIn.getText()
                                         .toString().trim())
                         .apply();
                 android.widget.Toast.makeText(
