@@ -4173,7 +4173,7 @@ public class MainActivity extends Activity {
         refreshLightMusicLinkage();
 
         // v567: 面板外观（wei 定：面板要能调整大小）——
-        // 宽/高（行数）/圆角/透明度/比例五条滑杆，松手
+        // 宽/高（行数）/圆角/不透明度/比例五条滑杆，松手
         // 落盘 + 广播，下次打开面板生效。
         TextView styleLabel = new TextView(this);
         styleLabel.setText("面板外观（下次打开面板生效）");
@@ -4225,7 +4225,7 @@ public class MainActivity extends Activity {
         body.addView(buildLightStyleSliderRow(
                 "圆角", 2, 0, 36, "dp"));
         body.addView(buildLightStyleSliderRow(
-                "透明度", 3, 30, 100, "%"));
+                "不透明度", 3, 30, 100, "%"));
         body.addView(buildLightStyleSliderRow(
                 "整体比例", 4, 80, 120, "%"));
 
