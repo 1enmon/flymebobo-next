@@ -73,6 +73,7 @@ public final class NotifCollectionHook {
         if (done) {
             return;
         }
+        installOverviewHook();
         try {
             Class<?> collection = Class.forName(
                     "com.android.systemui.statusbar.notification.collection.NotifCollection",
@@ -199,6 +200,81 @@ public final class NotifCollectionHook {
         } catch (Throwable th) {
             log("NotifCollectionHook install failed (broadcast fallback stays): " + th);
         }
+    }
+
+    // v691: 概览（最近任务）显隐钩——启动器进程经
+    // ISystemUiProxy 把 onOverviewShown/Hidden 报给
+    // SystemUI，这是区分「最近任务」与「桌面」的唯一
+    // 可靠信号（两者顶层 Activity 都是 Quickstep-
+    // Launcher，v690 拿顶层判把桌面呼吸灯误撤了）。
+    // 候选类挨个试，挂上哪个算哪个，日志留痕；全落空
+    // 只是退回没有概览让位，不影响其余功能。
+    private boolean overviewHookDone;
+
+    private void installOverviewHook() {
+        if (overviewHookDone) {
+            return;
+        }
+        String[][] candidates = new String[][]{
+                {"com.android.systemui.recents"
+                        + ".OverviewProxyService"},
+                {"com.android.systemui.recents"
+                        + ".SystemUiProxyWrapper"},
+        };
+        for (String[] cand : candidates) {
+            try {
+                Class<?> cls = Class.forName(cand[0], false,
+                        app.getClassLoader());
+                int hooked = 0;
+                for (java.lang.reflect.Method m
+                        : cls.getDeclaredMethods()) {
+                    String name = m.getName();
+                    final boolean shown;
+                    if (name.equals("onOverviewShown")) {
+                        shown = true;
+                    } else if (name.equals("onOverviewHidden")) {
+                        shown = false;
+                    } else {
+                        continue;
+                    }
+                    try {
+                        bridge.hook(m).intercept(
+                                new XposedInterface.Hooker() {
+                                    @Override
+                                    public Object intercept(
+                                            XposedInterface.Chain chain)
+                                            throws Throwable {
+                                        Object r = chain.proceed();
+                                        try {
+                                            BubbleWindow bw =
+                                                    BubbleWindow
+                                                            .getInstance();
+                                            if (bw != null) {
+                                                if (shown) {
+                                                    bw.onOverviewShown();
+                                                } else {
+                                                    bw.onOverviewHidden();
+                                                }
+                                            }
+                                        } catch (Throwable ignored) {
+                                        }
+                                        return r;
+                                    }
+                                });
+                        hooked++;
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (hooked > 0) {
+                    overviewHookDone = true;
+                    log("OverviewHook: hooked " + cand[0]
+                            + " n=" + hooked);
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        log("OverviewHook: no candidate class found");
     }
 
     private void onPosted(StatusBarNotification sbn) {

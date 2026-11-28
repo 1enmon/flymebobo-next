@@ -821,24 +821,6 @@ public class BubbleWindow {
                     // 浮层先收掉，别在概览里吃掉任务卡片的
                     // 左右滑（2026-11-26 23:54 事故）。
                     BubbleWindow.this.closeOverlays();
-                    // v690: 同一场事故的新形态（2026-11-28
-                    // 22:41 实测日志+录屏）——轻气泡的呼吸
-                    // 灯一家没领过这道让位令：在最近任务里
-                    // 左右滑划过边缘，横划被呼吸灯当成呼出
-                    // 手势，面板当场压在任务卡片上（日志两
-                    // 次 summon 都发生在启动器在顶层时），
-                    // 其间系统界面还死了一次。进壳界面呼吸
-                    // 灯全家撤下：点、呼出带、光晕全收。
-                    BubbleWindow.this.lightShellDown = true;
-                    BubbleWindow.this.hideLightSwipeZone();
-                    BubbleWindow.this.hideLightDot();
-                }
-
-                @Override
-                public void onShellExited() {
-                    // v690: 离开壳界面，呼吸灯按栈状态恢复。
-                    BubbleWindow.this.lightShellDown = false;
-                    BubbleWindow.this.refreshLightDot();
                 }
 
                 @Override
@@ -1543,9 +1525,12 @@ public class BubbleWindow {
     private boolean lightDotAdded;
     // v655: 边缘呼出带（小签隐藏时才在）+ 呼出面板
     // 标记（呼出的空面板不被显隐同步误关）。
-    // v690: 壳界面（桌面/最近任务）让位中——呼吸灯全家
-    // 撤下、手势失效，离开壳界面再恢复（见 sceneGuard
-    // 的 onShellTopShown/onShellExited）。
+    // v690/v691: 最近任务（概览）让位中——呼吸灯全家撤
+    // 下、手势失效，退出概览再恢复。信号来自 Overview-
+    // Proxy 的 shown/hidden 回调（NotifCollectionHook
+    // 挂），只认概览、不认桌面：v690 第一版拿启动器顶
+    // 层当信号，把桌面上的呼吸灯也撤了（wei 报「桌面
+    // 也看不见胶囊了」），已改。
     private boolean lightShellDown;
     private View lightSwipeZone;
     private boolean lightSwipeZoneAdded;
@@ -4758,6 +4743,38 @@ public class BubbleWindow {
             }
         }
         lightSwipeZoneAdded = false;
+    }
+
+    /** v691: 概览（最近任务）显示——呼吸灯全家让位：
+     * 在任务卡片上左右滑是人家的手势，呼吸灯的横划呼
+     * 出、点按、呼出带都不许在场（2026-11-28 22:41
+     * 实测：启动器顶层时两次 summon 把面板压在任务界
+     * 面上）。回调在 Binder 线程，先 post 回主线程。 */
+    public void onOverviewShown() {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                lightShellDown = true;
+                hideLightSwipeZone();
+                hideLightDot();
+                if (lightPanelAdded) {
+                    dismissLightPanel();
+                }
+                FileLog.i("Light overview down");
+            }
+        });
+    }
+
+    /** v691: 概览退出——呼吸灯按栈状态恢复。 */
+    public void onOverviewHidden() {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                lightShellDown = false;
+                refreshLightDot();
+                FileLog.i("Light overview up");
+            }
+        });
     }
 
     private void hideLightDot() {
