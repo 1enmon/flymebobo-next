@@ -5227,8 +5227,21 @@ public class BubbleWindow {
                                     // 开面板（wei 定：展开只
                                     // 能手势——向内横划呼出）；
                                     // 小签形态点按照旧。
+                                    // v702: wei 纠正「只去掉呼
+                                    // 吸灯的，不要去掉其他的」
+                                    // ——闸只管呼吸灯本人（没
+                                    // 药丸时点细条）；药丸亮着
+                                    // 时点药丸照常开面板（摘
+                                    // 要气泡点不开就是被这道
+                                    // 闸连坐了）。
+                                    boolean pillUp = lightPill
+                                            != null
+                                            && lightPill
+                                                    .getVisibility()
+                                                    == View.VISIBLE;
                                     if (!FeatureFlags
-                                            .lightSlimDot) {
+                                            .lightSlimDot
+                                            || pillUp) {
                                         if (lightPanelAdded) {
                                             dismissLightPanel();
                                         } else {
