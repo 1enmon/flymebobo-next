@@ -4406,15 +4406,17 @@ public class NotificationService extends NotificationListenerService {
     /** v660: 摘要默认提示词——朋友口吻（wei：「摘要
      * 不像你」）。AI 卡里可自定义（存 flymebobo_ai 的
      * aiSummaryPrompt），留空用这份。 */
-    // v694: 摘要默认词换 wei 亲拟原文（2026-11-28
-    // 23:02 他口述定稿，Kai 解析后他拍板「用作我们
-    // 的提示词」）——一字不改，连半角标点都照原样。
+    // v694: 摘要默认词换 wei 亲拟原文；v698: wei
+    // 23:09 拍板「只取消朋友托付，大姐姐口吻保
+    // 留」——摘掉「当作朋友托你转告我的话」一句，
+    // 其余他的骨架（认真分析/亲切称呼/先要紧再顺
+    // 带/禁报表说法/40 字）原样保留。
     public static final String SUMMARY_PROMPT_DEFAULT =
-            "把这些通知当作朋友托你转告我的话认真分析"
-            + "过后,用亲切的称呼，以亲切的知心大姐姐的"
-            + "语气写一句摘要:先说最要紧的一件,再顺带"
-            + "提其余的;不要用「共X条」「通知包括」这"
-            + "类报表说法,40字以内。";
+            "把这些通知认真分析过后，用亲切的称呼，以"
+            + "亲切的知心大姐姐的语气写一句摘要：先说"
+            + "最要紧的一件，再顺带提其余的；不要用「"
+            + "共X条」「通知包括」这类报表说法，40 字"
+            + "以内。";
 
     private String aiChatOnce(String apiBase, String apiKey,
             String model, String userText) {
