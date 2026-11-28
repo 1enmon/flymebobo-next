@@ -821,6 +821,24 @@ public class BubbleWindow {
                     // 浮层先收掉，别在概览里吃掉任务卡片的
                     // 左右滑（2026-11-26 23:54 事故）。
                     BubbleWindow.this.closeOverlays();
+                    // v690: 同一场事故的新形态（2026-11-28
+                    // 22:41 实测日志+录屏）——轻气泡的呼吸
+                    // 灯一家没领过这道让位令：在最近任务里
+                    // 左右滑划过边缘，横划被呼吸灯当成呼出
+                    // 手势，面板当场压在任务卡片上（日志两
+                    // 次 summon 都发生在启动器在顶层时），
+                    // 其间系统界面还死了一次。进壳界面呼吸
+                    // 灯全家撤下：点、呼出带、光晕全收。
+                    BubbleWindow.this.lightShellDown = true;
+                    BubbleWindow.this.hideLightSwipeZone();
+                    BubbleWindow.this.hideLightDot();
+                }
+
+                @Override
+                public void onShellExited() {
+                    // v690: 离开壳界面，呼吸灯按栈状态恢复。
+                    BubbleWindow.this.lightShellDown = false;
+                    BubbleWindow.this.refreshLightDot();
                 }
 
                 @Override
@@ -1525,6 +1543,10 @@ public class BubbleWindow {
     private boolean lightDotAdded;
     // v655: 边缘呼出带（小签隐藏时才在）+ 呼出面板
     // 标记（呼出的空面板不被显隐同步误关）。
+    // v690: 壳界面（桌面/最近任务）让位中——呼吸灯全家
+    // 撤下、手势失效，离开壳界面再恢复（见 sceneGuard
+    // 的 onShellTopShown/onShellExited）。
+    private boolean lightShellDown;
     private View lightSwipeZone;
     private boolean lightSwipeZoneAdded;
     private WindowManager.LayoutParams lightSwipeParams;
@@ -3510,6 +3532,16 @@ public class BubbleWindow {
             }
             return;
         }
+        // v690: 壳界面让位中——呼吸灯不回来（到达闪也
+        // 先攒着，出壳后 refresh 会统一重评）。
+        if (lightShellDown) {
+            hideLightDot();
+            hideLightSwipeZone();
+            if (lightPanelAdded) {
+                dismissLightPanel();
+            }
+            return;
+        }
         // v601: 信息卡懒加载（重启后恢复一次）。
         loadLightInfoCards();
         // v599: 先清扫僵尸下载卡，下面的显隐判断用清
@@ -4572,6 +4604,11 @@ public class BubbleWindow {
     }
 
     private void syncLightGlow() {
+        // v690: 壳界面让位中光晕不许自己回来。
+        if (lightShellDown) {
+            removeLightGlow();
+            return;
+        }
         if (FeatureFlags.lightSlimDot) {
             // v681: 细贴边走绑定窄带，独立光晕窗口撤掉。
             removeLightGlow();
@@ -5647,6 +5684,10 @@ public class BubbleWindow {
     /** v655: 主动呼出（边缘内滑）——没通知时也能开
      * 面板看今日卡/时光机，全空也开。 */
     private void showLightPanelSummoned() {
+        // v690: 壳界面里横划是任务卡片的，不呼面板。
+        if (lightShellDown) {
+            return;
+        }
         showLightPanelInternal(true);
     }
 
