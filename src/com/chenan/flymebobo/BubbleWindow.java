@@ -4731,6 +4731,58 @@ public class BubbleWindow {
                     private int startY;
                     private long downAt;
                     private boolean dragging;
+                    // v677: 拖动改长按解锁（wei 定）——
+                    // 按住约 380ms 震一下才进拖动态，普通
+                    // 划动/点按不再误触拖动，横划呼出也
+                    // 不再跟拖动抢手势。
+                    private boolean dragArmed;
+                    private boolean fingerDown;
+                    private final Runnable armDragRunnable =
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (!fingerDown || dragging) {
+                                        return;
+                                    }
+                                    // v677: 只能拖呼吸灯本
+                                    // 体（wei 定）——药丸显
+                                    // 示中（到达/歌词/摘要/
+                                    // 早报/提醒）不解锁拖动。
+                                    if (lightPill != null
+                                            && lightPill
+                                                    .getVisibility()
+                                                    == View.VISIBLE) {
+                                        return;
+                                    }
+                                    if (lightSubPill != null
+                                            && lightSubPill
+                                                    .getVisibility()
+                                                    == View.VISIBLE) {
+                                        return;
+                                    }
+                                    dragArmed = true;
+                                    try {
+                                        android.os.Vibrator vib =
+                                                (android.os.Vibrator)
+                                                        app.getSystemService(
+                                                                android.content.Context
+                                                                        .VIBRATOR_SERVICE);
+                                        if (vib != null) {
+                                            vib.vibrate(android.os
+                                                    .VibrationEffect
+                                                    .createOneShot(28,
+                                                            android.os
+                                                                    .VibrationEffect
+                                                                    .DEFAULT_AMPLITUDE));
+                                        }
+                                    } catch (Throwable ignored) {
+                                    }
+                                    if (lightDotTab != null) {
+                                        lightDotTab.setScaleX(1.18f);
+                                        lightDotTab.setScaleY(1.10f);
+                                    }
+                                }
+                            };
 
                     @Override
                     public boolean onTouch(View v,
@@ -4746,12 +4798,30 @@ public class BubbleWindow {
                                 startY = lightDotParams.y;
                                 downAt = System.currentTimeMillis();
                                 dragging = false;
+                                dragArmed = false;
+                                fingerDown = true;
+                                handler.removeCallbacks(
+                                        armDragRunnable);
+                                handler.postDelayed(
+                                        armDragRunnable, 380);
                                 return true;
                             case android.view.MotionEvent
                                     .ACTION_MOVE: {
                                 float dy = e.getRawY() - downRawY;
-                                if (!dragging
-                                        && Math.abs(dy) > dp(8)) {
+                                if (!dragging && !dragArmed
+                                        && (Math.abs(dy) > dp(10)
+                                                || Math.abs(
+                                                        e.getRawX()
+                                                                - downRawX)
+                                                        > dp(10))) {
+                                    // 没长按解锁就滑动：撤
+                                    // 长按计时，交给 UP 的点
+                                    // 按/横划判定。
+                                    handler.removeCallbacks(
+                                            armDragRunnable);
+                                }
+                                if (!dragging && dragArmed
+                                        && Math.abs(dy) > dp(6)) {
                                     dragging = true;
                                     handler.removeCallbacks(
                                             lightPulseEndRunnable);
@@ -4802,6 +4872,14 @@ public class BubbleWindow {
                                     .ACTION_UP:
                             case android.view.MotionEvent
                                     .ACTION_CANCEL: {
+                                handler.removeCallbacks(
+                                        armDragRunnable);
+                                fingerDown = false;
+                                dragArmed = false;
+                                if (lightDotTab != null) {
+                                    lightDotTab.setScaleX(1f);
+                                    lightDotTab.setScaleY(1f);
+                                }
                                 // v632: 早报闪着时朝屏幕外
                                 // 横划一下 = 划掉（wei 定）。
                                 if (e.getAction()
