@@ -1522,6 +1522,10 @@ public class BubbleWindow {
     };
     private android.widget.TextView lightBadge;
     private WindowManager.LayoutParams lightDotParams;
+    // v710: 上次落位时的屏宽高——refresh 时发现变了
+    // （旋转）就按新尺寸重落呼吸灯位置。
+    private int lightMetricsW;
+    private int lightMetricsH;
     private boolean lightDotAdded;
     // v655: 边缘呼出带（小签隐藏时才在）+ 呼出面板
     // 标记（呼出的空面板不被显隐同步误关）。
@@ -3556,6 +3560,18 @@ public class BubbleWindow {
             }
             return;
         }
+        // v710: 旋转检测——屏宽高变了按新尺寸重落位。
+        if (lightDotParams != null) {
+            android.util.DisplayMetrics dm = app
+                    .getResources().getDisplayMetrics();
+            if (dm.widthPixels != lightMetricsW
+                    || dm.heightPixels != lightMetricsH) {
+                lightMetricsW = dm.widthPixels;
+                lightMetricsH = dm.heightPixels;
+                applyLightDotPos();
+                applyLightGlowPos();
+            }
+        }
         // v601: 信息卡懒加载（重启后恢复一次）。
         loadLightInfoCards();
         // v599: 先清扫僵尸下载卡，下面的显隐判断用清
@@ -4644,6 +4660,29 @@ public class BubbleWindow {
                                 .FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
         lightGlowParams.setTitle("flymebobo-lightglow");
+        edgeToEdgeLp(lightGlowParams);
+    }
+
+    /** v710: 让边缘窗口真正贴到屏幕边——默认挖孔
+     * 策略只许窗口在「短边」进挖孔区：竖屏时左右边
+     * 是短边、贴得上；横屏时左右边变长边，窗口被
+     * 挖孔内边距整窗顶离边缘（wei 实测细条悬空约
+     * 13dp）。配方同 fullscreenAnimParams。 */
+    private static void edgeToEdgeLp(
+            WindowManager.LayoutParams lp) {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            lp.layoutInDisplayCutoutMode = WindowManager
+                    .LayoutParams
+                    .LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            try {
+                lp.setFitInsetsTypes(0);
+            } catch (Throwable ignored) {
+            }
+        } else if (android.os.Build.VERSION.SDK_INT >= 28) {
+            lp.layoutInDisplayCutoutMode = WindowManager
+                    .LayoutParams
+                    .LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
     }
 
     private void applyLightGlowPos() {
@@ -5408,6 +5447,7 @@ public class BubbleWindow {
                                 .FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);
         lightDotParams.setTitle("flymebobo-lightdot");
+        edgeToEdgeLp(lightDotParams);
         applyLightDotPos();
     }
 
