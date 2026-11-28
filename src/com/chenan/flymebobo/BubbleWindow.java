@@ -1804,6 +1804,15 @@ public class BubbleWindow {
     // （wei 定：有新通知了再触发）。
     private final java.util.HashSet<String>
             lightAiKnownKeys = new java.util.HashSet<>();
+    // v709: 已分析内容指纹（key→标题+全文哈希），
+    // 不随离栈/清空剪除（>200 条整表清空）——修
+    // 「清空后同一条通知被应用重发，又当新面孔整
+    // 轮重跑、摘要再生成一遍」（日志 22 实证）。
+    private final java.util.HashMap<String, Integer>
+            lightAiSeenHashes = new java.util.HashMap<>();
+    // v709: 上次摘要边缘闪时刻——迟到/重启收下的
+    // 摘要离上次闪不足 120 秒时只更新面板不再闪。
+    private long lightAiLastFlashAt;
     // v665: 被手动删掉的下载卡 key——删了就别再被
     // 后续进度/重发拉回来（通知真撤时清名）。
     private final java.util.HashSet<String>
@@ -3651,9 +3660,19 @@ public class BubbleWindow {
         // 新出现仍算新通知。
         java.util.HashSet<String> curKeys =
                 new java.util.HashSet<>();
+        java.util.HashMap<String, Integer> curHashes =
+                new java.util.HashMap<>();
         for (NotifData d : lightStack) {
             if (d.code == null && d.key != null) {
                 curKeys.add(d.key);
+                String t = d.title == null ? "" : d.title;
+                String x = d.fullText() == null
+                        ? "" : d.fullText();
+                if (x.length() > 160) {
+                    x = x.substring(0, 160);
+                }
+                curHashes.put(d.key,
+                        (t + "\u0001" + x).hashCode());
             }
         }
         // v667: 下载/音乐的伪 key 一并算面孔：新下载
@@ -3669,10 +3688,19 @@ public class BubbleWindow {
         lightAiKnownKeys.retainAll(curKeys);
         boolean hasNew = false;
         for (String k : curKeys) {
-            if (!lightAiKnownKeys.contains(k)) {
-                hasNew = true;
-                break;
+            if (lightAiKnownKeys.contains(k)) {
+                continue;
             }
+            // v709: 离过栈又被重发的老通知——指纹没
+            // 变就不算新面孔，补回已知集合保持安静。
+            Integer seen = lightAiSeenHashes.get(k);
+            if (seen != null
+                    && seen.equals(curHashes.get(k))) {
+                lightAiKnownKeys.add(k);
+                continue;
+            }
+            hasNew = true;
+            break;
         }
         if (!hasNew) {
             return;
@@ -3728,6 +3756,8 @@ public class BubbleWindow {
             // v663: 真送出去了才记为已知（中途签名
             // 变了没发成的，下轮还当新面孔）。
             lightAiKnownKeys.add(d.key);
+            lightAiSeenHashes.put(d.key,
+                    (t + "\u0001" + x).hashCode());
             if (++n >= 20) {
                 break;
             }
@@ -3773,6 +3803,9 @@ public class BubbleWindow {
                     + "|" + (lightMusicArtist == null
                             ? "" : lightMusicArtist));
         }
+        if (lightAiSeenHashes.size() > 200) {
+            lightAiSeenHashes.clear();
+        }
         if (blob.length() == 0) {
             return;
         }
@@ -3813,6 +3846,7 @@ public class BubbleWindow {
             return;
         }
         boolean adoptedStale = false;
+        boolean restartAdopted = false;
         if (!sig.equals(lightAiReqSig)) {
             // v668: 本进程还没发过请求（lightAiReqSig
             // 为空）却收到结果 = 上一代进程发的请求在
@@ -3839,6 +3873,7 @@ public class BubbleWindow {
                     return;
                 }
             }
+            restartAdopted = true;
             lightAiReqSig = sig;
             FileLog.i("Light ai result adopted"
                     + " after restart sig=" + sig);
@@ -3861,17 +3896,31 @@ public class BubbleWindow {
         // 2026-11-28 22:56 实测音乐单发摘要先闪一遍、
         // 19 秒后真通知的摘要又闪一遍，wei 看就是
         // 「摘要弹了 2 遍」。面板里的摘要卡照常更新。
+        // v709: 收下的（迟到/重启）摘要离上次闪太近
+        // 就只更新面板，不再闪第二遍。
+        boolean adoptedQuiet = (adoptedStale
+                || restartAdopted)
+                && System.currentTimeMillis()
+                        - lightAiLastFlashAt < 120000;
         if (lightAiSummary != null
                 && !lightAiSummary.equals(prevSummary)
                 && FeatureFlags.aiSummary
                 && !lightPanelAdded
                 && !lightStack.isEmpty()
+                && !adoptedQuiet
                 && !"never".equals(
                         FeatureFlags.aiSummaryShow)) {
             lightAiFlashRounds = 0;
             lightAiFlashText = lightAiSummary;
+            lightAiLastFlashAt =
+                    System.currentTimeMillis();
             maybeFlashLightSummary();
             FileLog.i("Light ai summary flash start");
+        } else if (adoptedQuiet
+                && lightAiSummary != null
+                && !lightAiSummary.equals(prevSummary)) {
+            FileLog.i("Light ai summary adopted"
+                    + " silently (recent flash)");
         }
         if (!adoptedStale && tagsBlob != null
                 && !tagsBlob.isEmpty()) {
