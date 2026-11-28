@@ -6397,6 +6397,93 @@ public class BubbleWindow {
         });
     }
 
+    /** v670: 标签中文名（15 类，wei 定细化）。不在
+     * 表内 = 不显示 chip。 */
+    private static String lightTagLabel(String tag) {
+        if (tag == null) {
+            return null;
+        }
+        switch (tag) {
+            case "suspect": return "疑似诈骗";
+            case "important": return "重要";
+            case "promo": return "促销";
+            case "express": return "快递";
+            case "travel": return "出行";
+            case "bill": return "账单";
+            case "social": return "社交";
+            case "work": return "工作";
+            case "life": return "生活";
+            case "job": return "招聘";
+            case "news": return "资讯";
+            case "video": return "视频";
+            case "game": return "游戏";
+            case "health": return "健康";
+            case "study": return "学习";
+            default: return null;
+        }
+    }
+
+    /** v670: 标签配色 {底, 字}——白卡浅底深字、黑卡
+     * 深底浅字，与既有三色同体系。 */
+    private static int[] lightTagColors(String tag,
+            boolean white) {
+        int lb, li, db, di;
+        switch (tag == null ? "" : tag) {
+            case "suspect":
+                lb = 0xFEE2E2; li = 0xB91C1C;
+                db = 0x451A1A; di = 0xFCA5A5; break;
+            case "important":
+                lb = 0xDBEAFE; li = 0x1D4ED8;
+                db = 0x1E3A5F; di = 0x93C5FD; break;
+            case "promo":
+                lb = 0xF1F5F9; li = 0x64748B;
+                db = 0x334155; di = 0xCBD5E1; break;
+            case "express":
+                lb = 0xFFEDD5; li = 0xC2410C;
+                db = 0x431C0C; di = 0xFDBA74; break;
+            case "travel":
+                lb = 0xCFFAFE; li = 0x0E7490;
+                db = 0x163D48; di = 0x67E8F9; break;
+            case "bill":
+                lb = 0xEDE9FE; li = 0x6D28D9;
+                db = 0x2E1C52; di = 0xC4B5FD; break;
+            case "social":
+                lb = 0xDCFCE7; li = 0x15803D;
+                db = 0x143522; di = 0x86EFAC; break;
+            case "work":
+                lb = 0xE0E7FF; li = 0x4338CA;
+                db = 0x26235C; di = 0xA5B4FC; break;
+            case "life":
+                lb = 0xFCE7F3; li = 0xBE185D;
+                db = 0x4A1830; di = 0xF9A8D4; break;
+            case "job":
+                lb = 0xFEF3C7; li = 0x92400E;
+                db = 0x452A07; di = 0xFCD34D; break;
+            case "news":
+                lb = 0xE9DDD2; li = 0x784814;
+                db = 0x39261A; di = 0xDEB887; break;
+            case "video":
+                lb = 0xFFE4E6; li = 0xBE123C;
+                db = 0x4C1423; di = 0xFDA4AF; break;
+            case "game":
+                lb = 0xECFCCB; li = 0x4D7C0F;
+                db = 0x283A0E; di = 0xBEF264; break;
+            case "health":
+                lb = 0xCCFBF1; li = 0x0F766E;
+                db = 0x103630; di = 0x5EEAD4; break;
+            case "study":
+                lb = 0xE0F2FE; li = 0x0369A1;
+                db = 0x0C304C; di = 0x7DD3FC; break;
+            default:
+                lb = 0xF1F5F9; li = 0x64748B;
+                db = 0x334155; di = 0xCBD5E1; break;
+        }
+        return white ? new int[]{0xFF000000 | lb,
+                0xFF000000 | li}
+                : new int[]{0xFF000000 | db,
+                        0xFF000000 | di};
+    }
+
     private View buildLightRow(final NotifData d,
             final boolean recall) {
         final android.widget.LinearLayout row =
@@ -6468,26 +6555,14 @@ public class BubbleWindow {
         if (!recall && FeatureFlags.aiEnabled
                 && FeatureFlags.aiTags && d.key != null) {
             String tag = lightAiTags.get(d.key);
-            String tagLabel = null;
+            // v670: 标签细化到 15 类，名字/配色走
+            // lightTagLabel/lightTagColors 一处。
+            String tagLabel = lightTagLabel(tag);
             int tagBg = 0, tagInk = 0;
-            if ("suspect".equals(tag)) {
-                tagLabel = "疑似诈骗";
-                tagBg = lpWhite() ? Color.rgb(254, 226, 226)
-                        : Color.rgb(69, 26, 26);
-                tagInk = lpWhite() ? Color.rgb(185, 28, 28)
-                        : Color.rgb(252, 165, 165);
-            } else if ("important".equals(tag)) {
-                tagLabel = "重要";
-                tagBg = lpWhite() ? Color.rgb(219, 234, 254)
-                        : Color.rgb(30, 58, 95);
-                tagInk = lpWhite() ? Color.rgb(29, 78, 216)
-                        : Color.rgb(147, 197, 253);
-            } else if ("promo".equals(tag)) {
-                tagLabel = "促销";
-                tagBg = lpWhite() ? Color.rgb(241, 245, 249)
-                        : Color.rgb(51, 65, 85);
-                tagInk = lpWhite() ? Color.rgb(100, 116, 139)
-                        : Color.rgb(203, 213, 225);
+            if (tagLabel != null) {
+                int[] tc = lightTagColors(tag, lpWhite());
+                tagBg = tc[0];
+                tagInk = tc[1];
             }
             if (tagLabel != null) {
                 android.widget.TextView chip =

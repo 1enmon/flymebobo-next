@@ -26,9 +26,18 @@ public final class AiPrompts {
 
     public static final String TAGS_DEFAULT =
             "tag 定义：suspect=疑似诈骗或账户风险；"
-            + "promo=促销广告营销；important=重要事务"
-            + "（账单到期、行程出行、停水停电、缴费提醒"
-            + "等）；none=普通。每条都要给 tag。";
+            + "important=重要事务（别错过的要紧事）；"
+            + "promo=促销广告营销；express=快递物流、"
+            + "待取件；travel=出行行程（火车航班打车）；"
+            + "bill=账单缴费、账户变动、还款；social="
+            + "社交聊天与互动（私聊群聊、点赞@）；"
+            + "work=工作办公（会议审批工作群）；life="
+            + "生活服务（外卖、物业、生活提醒）；job="
+            + "招聘求职（职位、HR、面试）；news=新闻"
+            + "资讯；video=视频娱乐更新开播；game=游戏"
+            + "活动与提醒；health=健康运动；study=学习"
+            + "教育（课程打卡考试）；none=普通。每条"
+            + "都要给 tag，只能选一个最贴切的。";
 
     public static final String MORNING_DEFAULT =
             "写一段晨间早报正文，2-3 句，第一人称、"

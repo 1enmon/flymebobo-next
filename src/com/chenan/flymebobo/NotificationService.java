@@ -4056,6 +4056,26 @@ public class NotificationService extends NotificationListenerService {
         return (String) slot[1];
     }
 
+    /** v670: 打标词表（15 类，wei 定细化）——AI 回
+     * 的 tag 在表内才收，防它自创词。 */
+    private static boolean isKnownAiTag(String tag) {
+        return "suspect".equals(tag)
+                || "important".equals(tag)
+                || "promo".equals(tag)
+                || "express".equals(tag)
+                || "travel".equals(tag)
+                || "bill".equals(tag)
+                || "social".equals(tag)
+                || "work".equals(tag)
+                || "life".equals(tag)
+                || "job".equals(tag)
+                || "news".equals(tag)
+                || "video".equals(tag)
+                || "game".equals(tag)
+                || "health".equals(tag)
+                || "study".equals(tag);
+    }
+
     private void handleAiAnalyze(
             final android.content.Intent intent) {
         // v635: 顺带攒位置样本（自带 3 小时节流），
@@ -4120,7 +4140,7 @@ public class NotificationService extends NotificationListenerService {
                             + itemCount
                             + "条通知，逐条打标后只输出一个 JSON 对象，不要解释。\n"
                             + itemsText
-                            + "输出格式：{\"tags\":[{\"i\":序号,\"tag\":\"suspect/promo/important/none\"}]}。"
+                            + "输出格式：{\"tags\":[{\"i\":序号,\"tag\":\"suspect/important/promo/express/travel/bill/social/work/life/job/news/video/game/health/study/none\"}]}。"
                             + AiPrompts.get(
                                     NotificationService.this,
                                     AiPrompts.KEY_TAGS,
@@ -4154,10 +4174,7 @@ public class NotificationService extends NotificationListenerService {
                                 String tag = t.optString("tag",
                                         "none");
                                 if (idx >= 0 && idx < keys.size()
-                                        && ("suspect".equals(tag)
-                                                || "promo".equals(tag)
-                                                || "important".equals(
-                                                        tag))) {
+                                        && isKnownAiTag(tag)) {
                                     tagsBlob.append(
                                                     keys.get(idx))
                                             .append("\u0001")
