@@ -4359,7 +4359,9 @@ public class BubbleWindow {
         }
         int dc = FeatureFlags.lightDotColorInt();
         // v673: 细贴边时光晕调淡（wei 定：淡淡的）。
-        int ga = FeatureFlags.lightSlimDot ? 105 : 165;
+        // v678: 105 太淡、亮壁纸上看不见（wei 报「没
+        // 有吗」）——提浓到 150，仍比小签的 165 略收。
+        int ga = FeatureFlags.lightSlimDot ? 150 : 165;
         lightGlowBg.setColors(new int[]{
                 Color.argb(ga, Color.red(dc), Color.green(dc),
                         Color.blue(dc)),
@@ -4407,6 +4409,10 @@ public class BubbleWindow {
                         ? dp(28) : dp(19))
                 - dp(85);
         lightGlowBg.setGradientCenter(right ? 1f : 0f, 0.5f);
+        // v678: 细贴边时光晕半径收紧（80→56），光聚
+        // 在细条边上、不摊开变淡。
+        lightGlowBg.setGradientRadius(
+                FeatureFlags.lightSlimDot ? dp(56) : dp(80));
         if (!lightMusicPlaying) {
             applyLightGlowColors();
         }
@@ -5245,7 +5251,9 @@ public class BubbleWindow {
                             if (lightGlowBg != null
                                     && lightGlowAdded) {
                                 lightGlowBg.setColors(new int[]{
-                                        Color.argb(165,
+                                        Color.argb(FeatureFlags
+                                                        .lightSlimDot
+                                                        ? 150 : 165,
                                                 Color.red(hc),
                                                 Color.green(hc),
                                                 Color.blue(hc)),
