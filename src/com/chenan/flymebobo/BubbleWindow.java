@@ -3568,6 +3568,18 @@ public class BubbleWindow {
             sb.append(d.key).append('@')
                     .append(d.postTime).append(';');
         }
+        // v667: 下载与音乐也进签名——新下载到、切歌
+        // 了签名跟着变；进度 tick 不换 key，不扰动。
+        for (String dk : lightDownloads.keySet()) {
+            sb.append('d').append(dk).append(';');
+        }
+        if (lightMusicTitle != null) {
+            sb.append('m').append(lightMusicTitle)
+                    .append('|')
+                    .append(lightMusicArtist == null
+                            ? "" : lightMusicArtist)
+                    .append(';');
+        }
         return Integer.toHexString(sb.toString().hashCode())
                 + ":" + lightStack.size();
     }
@@ -3591,7 +3603,9 @@ public class BubbleWindow {
                 break;
             }
         }
-        if (!any) {
+        // v667: 栈空但有下载/在放歌，也算有东西可报。
+        if (!any && lightDownloads.isEmpty()
+                && lightMusicTitle == null) {
             return;
         }
         // v663: 没有新面孔就不触发（wei 定）——纯
@@ -3604,6 +3618,16 @@ public class BubbleWindow {
             if (d.code == null && d.key != null) {
                 curKeys.add(d.key);
             }
+        }
+        // v667: 下载/音乐的伪 key 一并算面孔：新下载
+        // 、新歌算新面孔，进度 tick 不算。
+        for (String dk : lightDownloads.keySet()) {
+            curKeys.add("dl:" + dk);
+        }
+        if (lightMusicTitle != null) {
+            curKeys.add("music:" + lightMusicTitle + "|"
+                    + (lightMusicArtist == null
+                            ? "" : lightMusicArtist));
         }
         lightAiKnownKeys.retainAll(curKeys);
         boolean hasNew = false;
@@ -3670,6 +3694,47 @@ public class BubbleWindow {
             if (++n >= 20) {
                 break;
             }
+        }
+        // v667: 下载与正在放的歌也报给摘要（wei
+        // 定）——伪 key 只借道组包，标签回填只认栈
+        // 内 key，它们不会被打标。
+        for (NotifData dd : lightDownloads.values()) {
+            if (dd.key == null) {
+                continue;
+            }
+            String t = "下载：" + (dd.title == null
+                    ? "" : dd.title);
+            String x = (dd.text == null ? "" : dd.text)
+                    + (dd.downloadPct >= 0
+                            ? " " + dd.downloadPct + "%"
+                            : "");
+            blob.append("dl:").append(dd.key)
+                    .append("\u0001")
+                    .append(t.replace("\u0001", " ")
+                            .replace("\n", " "))
+                    .append("\u0001")
+                    .append(x.replace("\u0001", " ")
+                            .replace("\n", " "))
+                    .append("\n");
+            lightAiKnownKeys.add("dl:" + dd.key);
+        }
+        if (lightMusicTitle != null) {
+            String t = "音乐：" + lightMusicTitle;
+            String x = (lightMusicArtist == null
+                    ? "" : lightMusicArtist)
+                    + (lightMusicPlaying ? "（播放中）"
+                            : "（已暂停）");
+            blob.append("music:now")
+                    .append("\u0001")
+                    .append(t.replace("\u0001", " ")
+                            .replace("\n", " "))
+                    .append("\u0001")
+                    .append(x.replace("\u0001", " ")
+                            .replace("\n", " "))
+                    .append("\n");
+            lightAiKnownKeys.add("music:" + lightMusicTitle
+                    + "|" + (lightMusicArtist == null
+                            ? "" : lightMusicArtist));
         }
         if (blob.length() == 0) {
             return;
