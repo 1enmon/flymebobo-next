@@ -4361,10 +4361,10 @@ public class BubbleWindow {
      * v682: 改椭圆晕（wei 截图指正：线性带上下是直
      * 切边、看着像贴了块长方形淡蓝补丁）——径向渐
      * 变在框里拉成椭圆，四周都化开、没有硬边。
-     * v683: 框收紧到 16×66（wei 截图像素实测：晕
-     * 往里糊了约 32dp、比预览宽两倍多）——预览的
-     * 晕只往里十几 dp、上下只比细条多一点。框顶
-     * 在细条顶上方 5dp（topMargin -5）。 */
+     * v683: 框收紧（实测晕糊太宽）。
+     * v684: 细条对齐预览 96dp 后带跟着长到 106，
+     * 峰值浓度 150→120 学预览的若有若无；框顶在
+     * 细条顶上方 5dp（topMargin -5）。 */
     private void ensureLightBand() {
         if (lightBandView != null || lightDotRoot == null) {
             return;
@@ -4372,12 +4372,12 @@ public class BubbleWindow {
         lightBandBg = new GradientDrawable();
         lightBandBg.setGradientType(
                 GradientDrawable.RADIAL_GRADIENT);
-        lightBandBg.setGradientRadius(dp(33));
+        lightBandBg.setGradientRadius(dp(53));
         applyLightBandColors();
         lightBandView = new View(app);
         lightBandView.setBackground(lightBandBg);
         FrameLayout.LayoutParams blp = new FrameLayout
-                .LayoutParams(dp(16), dp(66));
+                .LayoutParams(dp(16), dp(106));
         blp.gravity = Gravity.TOP | (FeatureFlags
                 .lightDotRight() ? Gravity.END : Gravity.START);
         blp.topMargin = -dp(5);
@@ -4391,7 +4391,7 @@ public class BubbleWindow {
         }
         int dc = FeatureFlags.lightDotColorInt();
         lightBandBg.setColors(new int[]{
-                Color.argb(150, Color.red(dc), Color.green(dc),
+                Color.argb(120, Color.red(dc), Color.green(dc),
                         Color.blue(dc)),
                 Color.argb(0, Color.red(dc), Color.green(dc),
                         Color.blue(dc))});
@@ -4956,8 +4956,12 @@ public class BubbleWindow {
                                     if (ny < 0) {
                                         ny = 0;
                                     }
-                                    if (ny > h - dp(64)) {
-                                        ny = h - dp(64);
+                                    if (ny > h
+                                            - lightDotParams
+                                                    .height) {
+                                        ny = h
+                                                - lightDotParams
+                                                        .height;
                                     }
                                     lightDotParams.y = ny;
                                     if (lightDotAdded) {
@@ -5156,16 +5160,19 @@ public class BubbleWindow {
                 }
             }
         }
-        // v673: 形态切换——细贴边时签换 4×56dp 细条、
-        // 窗口随之长高（56+上下触摸扩区 24=80），面板
-        // 锚点仍按签顶（y+12）算，不受影响。
+        // v673: 形态切换——细贴边时签换细条（长
+        // 度 v684 对齐预览 96dp）、窗口随之长高
+        // （96+上下触摸扩区 24=120），面板锚点仍按
+        // 签顶（y+12）算，不受影响。
         boolean slim = FeatureFlags.lightSlimDot;
         if (lightDotTab != null) {
             android.widget.LinearLayout.LayoutParams tlp =
                     (android.widget.LinearLayout.LayoutParams)
                             lightDotTab.getLayoutParams();
             int tw = slim ? dp(4) : dp(13);
-            int th = slim ? dp(56) : dp(38);
+            // v684: 细条长度对齐预览（预览自注「中段
+            // 细线 · 约 96dp」，此前 56 是估的、短了）。
+            int th = slim ? dp(96) : dp(38);
             if (tlp != null && (tlp.width != tw
                     || tlp.height != th)) {
                 tlp.width = tw;
@@ -5173,7 +5180,7 @@ public class BubbleWindow {
                 lightDotTab.setLayoutParams(tlp);
             }
         }
-        lightDotParams.height = slim ? dp(80) : dp(64);
+        lightDotParams.height = slim ? dp(120) : dp(64);
         // 签只圆内侧两角；细贴边时整条全圆（细线感）。
         if (lightTabBg != null) {
             float r = dp(9);
@@ -5363,7 +5370,7 @@ public class BubbleWindow {
                                             .getVisibility()
                                             == View.VISIBLE) {
                                 lightBandBg.setColors(new int[]{
-                                        Color.argb(150,
+                                        Color.argb(120,
                                                 Color.red(hc),
                                                 Color.green(hc),
                                                 Color.blue(hc)),
