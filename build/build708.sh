@@ -12,7 +12,7 @@ export BT=$HOME/workspace/tools/android-build/sdk/build-tools/34.0.0
 export PATH=$JDK/bin:$BT:$PATH
 SRC=$HOME/workspace/flymebobo-next/src
 APKTOOL_DIR=$HOME/workspace/flymebobo-next/build/apktool
-OUT=$HOME/workspace/flymebobo-2.5.1-v708.apk
+OUT=$HOME/workspace/flymebobo-2.5.0-v708-test.apk
 
 # 1. Compile (javac must use -source 17 -target 17; JDK 21 default is
 # class version 65 which d8 cannot eat).
