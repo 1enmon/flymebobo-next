@@ -4402,17 +4402,32 @@ public class BubbleWindow {
                 : Gravity.START) | Gravity.TOP;
         // v596: 签顶 = 窗口 y + 12（触摸扩区 padding），
         // 光晕中心按签中心对齐：y + 12 + 19。
-        // v673: 细条高 56，中心按半高 28 对齐（原签
-        // 38 按 19）。
-        lightGlowParams.y = lightDotParams.y + dp(12)
-                + (FeatureFlags.lightSlimDot
-                        ? dp(28) : dp(19))
-                - dp(85);
-        lightGlowBg.setGradientCenter(right ? 1f : 0f, 0.5f);
-        // v678: 细贴边时光晕半径收紧（80→56），光聚
-        // 在细条边上、不摊开变淡。
-        lightGlowBg.setGradientRadius(
-                FeatureFlags.lightSlimDot ? dp(56) : dp(80));
+        if (FeatureFlags.lightSlimDot) {
+            // v680: 细贴边光效改窄带（wei：和预览不一
+            // 样、还是有点大）——预览是贴着细条向内约
+            // 十几 dp 的线性窄带，不是径向光团：线性
+            // 渐变（边缘最亮、向内淡出）+ 窗口收成
+            // 18 宽、68 高（细条 56 上下各留 6）。
+            lightGlowBg.setGradientType(
+                    GradientDrawable.LINEAR_GRADIENT);
+            lightGlowBg.setOrientation(right
+                    ? GradientDrawable.Orientation.RIGHT_LEFT
+                    : GradientDrawable.Orientation.LEFT_RIGHT);
+            lightGlowParams.width = dp(18);
+            lightGlowParams.height = dp(68);
+            lightGlowParams.y = lightDotParams.y + dp(12)
+                    + dp(28) - dp(34);
+        } else {
+            lightGlowBg.setGradientType(
+                    GradientDrawable.RADIAL_GRADIENT);
+            lightGlowBg.setGradientCenter(
+                    right ? 1f : 0f, 0.5f);
+            lightGlowBg.setGradientRadius(dp(80));
+            lightGlowParams.width = dp(84);
+            lightGlowParams.height = dp(170);
+            lightGlowParams.y = lightDotParams.y + dp(12)
+                    + dp(19) - dp(85);
+        }
         if (!lightMusicPlaying) {
             applyLightGlowColors();
         }
