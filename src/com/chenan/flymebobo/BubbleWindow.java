@@ -8164,6 +8164,22 @@ public class BubbleWindow {
         if (!lightLyricFollow) {
             // v569: 词关了，歌词下面的副药丸一并收。
             lightSubEndRunnable.run();
+            // v713: 主药丸正显示歌词时立即收掉（wei
+            // 定：音乐卡片关歌词马上清理歌词气泡，不
+            // 等它自己闪完）；到达/摘要/提醒/早报占着
+            // 药丸时不动它们。
+            if (lightPill != null
+                    && lightPill.getVisibility()
+                            == View.VISIBLE
+                    && lightPulsing
+                    && lightFlashKey == null
+                    && !lightAiPillShowing
+                    && !lightNudgeShowing
+                    && !lightMorningPillShowing) {
+                handler.removeCallbacks(
+                        lightPulseEndRunnable);
+                lightPulseEndRunnable.run();
+            }
             // v611: 词关了——挂着的 AI 摘要可以闪了。
             maybeFlashLightSummary();
         }
