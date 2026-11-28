@@ -4353,9 +4353,11 @@ public class BubbleWindow {
     // 图，跟灯同一个窗口、同一个布局过程，移动永不
     // 错位。仅细贴边形态用；小签光晕仍走独立窗口。
     private View lightBandView;
-    // v687: 细条触摸接住区（透明、不可点——触摸穿过它
-    // 落到根的手势监听上；只负责把窗口撑到 30dp 宽，
-    // 让点/划都落在窗口里，不漏给后面的应用）。
+    // v687/v688: 细条窗口定宽块（透明、不可点——触摸
+    // 穿过它落到根的手势监听上）。作用是把窗口宽度钉
+    // 在光带本身的 12dp：不放大（不挡后面应用的点击，
+    // wei 定）、也不缩水（划动手势的起点稳稳落在窗
+    // 口里）。
     private View lightTouchCatcher;
     private android.graphics.drawable.Drawable lightBandBg;
     // v685: 发光层三张同心圆角矩形（外→内渐亮），
@@ -5174,8 +5176,14 @@ public class BubbleWindow {
         // 的档位高度上（面板锚点/光晕/拖拽落档都按「签
         // 顶 = 窗口 y + 12」对齐）。
         int touchExt = dp(12);
-        lightDotRoot.setPadding(right ? touchExt : 0,
-                touchExt, right ? 0 : touchExt, touchExt);
+        // v688: 细条形态内侧 padding 归零（wei 定：呼
+        // 吸灯不能挡他点后面的应用）——窗口横向只剩光
+        // 带本身的 12dp，点/划只有落在光带上才归呼吸
+        // 灯，其余全部透给后面的应用。小签形态照旧。
+        int innerExt = FeatureFlags.lightSlimDot
+                ? 0 : touchExt;
+        lightDotRoot.setPadding(right ? innerExt : 0,
+                touchExt, right ? 0 : innerExt, touchExt);
         lightDotParams.y = Math.round(
                 h * FeatureFlags.lightDotYFrac()) - touchExt;
         // body 子顺序：贴左=[签,药丸列]，贴右=[药丸列,签]。
@@ -5223,18 +5231,18 @@ public class BubbleWindow {
             }
         }
         lightDotParams.height = slim ? dp(96) : dp(64);
-        // v687: 细条只有 3dp 宽，手指点/划稍偏就落到窗
-        // 口外、点到后面的应用（wei 实测）。细条形态给
-        // 根里垫一块 30dp 宽透明接住区把窗口撑宽：视觉
-        // 还是 3dp 细条，触摸 30dp 内全由我们接住；药丸
-        // 展开时窗口按内容自然更宽，不受影响。
+        // v688: 窗口横向钉在 12dp（光带画布本身的宽
+        // 度）：落在光带上的划动归呼吸灯接住，12dp 之
+        // 外的点击全部透给后面的应用，呼吸灯不再挡人
+        // 家（wei 实测纠正 v687 的 30dp 撑宽方向反了）。
+        // 药丸展开时窗口按内容自然更宽，不受影响。
         if (slim) {
             if (lightTouchCatcher == null) {
                 lightTouchCatcher = new View(app);
                 lightTouchCatcher.setClickable(false);
                 lightTouchCatcher.setFocusable(false);
                 FrameLayout.LayoutParams clp2 =
-                        new FrameLayout.LayoutParams(dp(30),
+                        new FrameLayout.LayoutParams(dp(12),
                                 FrameLayout.LayoutParams
                                         .MATCH_PARENT);
                 lightTouchCatcher.setLayoutParams(clp2);
