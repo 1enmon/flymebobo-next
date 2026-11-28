@@ -4404,10 +4404,13 @@ public class NotificationService extends NotificationListenerService {
      * 不像你」）。AI 卡里可自定义（存 flymebobo_ai 的
      * aiSummaryPrompt），留空用这份。 */
     public static final String SUMMARY_PROMPT_DEFAULT =
-            "把这些通知当作朋友托你转告的话，用第一人称、"
-            + "口语亲切的语气写一句摘要：先说最要紧的一"
-            + "件，再顺带提其余的；不要用「共X条」「通知"
-            + "包括」这类报表说法，40 字以内。";
+            "把这些通知当作朋友托你转告给用户的话，直接"
+            + "对用户本人说：用第二人称「你」称呼他（不"
+            + "要用第一人称讲你自己，也不要拿「用户」当"
+            + "第三人称叙述），口语亲切地写一句摘要：先"
+            + "说最要紧的一件，再顺带提其余的；不要用「"
+            + "共X条」「通知包括」这类报表说法，40 字"
+            + "以内。";
 
     private String aiChatOnce(String apiBase, String apiKey,
             String model, String userText) {
