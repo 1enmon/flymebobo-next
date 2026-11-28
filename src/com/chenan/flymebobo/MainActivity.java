@@ -3022,7 +3022,7 @@ public class MainActivity extends Activity {
         // 定义这些」）——多行输入框，留空用默认的朋
         // 友口吻；随「保存 AI 设置」一起落盘。
         final EditText aiSumPromptIn = new EditText(this);
-        aiSumPromptIn.setHint("摘要提示词（留空用默认）"
+        aiSumPromptIn.setHint("提示词（留空用默认）"
                 + "\n默认："
                 + NotificationService.SUMMARY_PROMPT_DEFAULT);
         aiSumPromptIn.setText(getSharedPreferences(
