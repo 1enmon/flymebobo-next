@@ -5449,6 +5449,37 @@ public class BubbleWindow {
         lightDotParams.setTitle("flymebobo-lightdot");
         edgeToEdgeLp(lightDotParams);
         applyLightDotPos();
+        // v711: 盯住配置变化（旋转）——一翻转就立刻
+        // 按新尺寸重落位，再补一拍 250ms 的落定重落，
+        // 把「停在错位置等人纠正」压到最短。
+        try {
+            app.registerComponentCallbacks(
+                    new android.content.ComponentCallbacks() {
+                        @Override
+                        public void onConfigurationChanged(
+                                android.content.res.Configuration c) {
+                            handler.post(new Runnable() {
+                                @Override
+                                public void run() {
+                                    applyLightDotPos();
+                                    applyLightGlowPos();
+                                }
+                            });
+                            handler.postDelayed(new Runnable() {
+                                @Override
+                                public void run() {
+                                    applyLightDotPos();
+                                    applyLightGlowPos();
+                                }
+                            }, 250);
+                        }
+
+                        @Override
+                        public void onLowMemory() {
+                        }
+                    });
+        } catch (Throwable ignored) {
+        }
     }
 
     /** v564: 按 FeatureFlags.lightDotPos 落小签位置：贴边
@@ -5458,8 +5489,24 @@ public class BubbleWindow {
             return;
         }
         boolean right = FeatureFlags.lightDotRight();
-        int h = app.getResources().getDisplayMetrics()
-                .heightPixels;
+        // v711: 高度取窗口管理器的当前显示边界，不用
+        // 应用上下文的度量——旋转后上下文度量会滞后，
+        // 旧高度先落位、新高度再纠正，就是 wei 看到
+        // 的「先居中再蹦上去 / 先上浮再下沉」。
+        int h;
+        if (android.os.Build.VERSION.SDK_INT >= 30
+                && wm != null) {
+            try {
+                h = wm.getCurrentWindowMetrics()
+                        .getBounds().height();
+            } catch (Throwable e) {
+                h = app.getResources().getDisplayMetrics()
+                        .heightPixels;
+            }
+        } else {
+            h = app.getResources().getDisplayMetrics()
+                    .heightPixels;
+        }
         lightDotParams.gravity = (right ? Gravity.END
                 : Gravity.START) | Gravity.TOP;
         // v588: body 与角标在根里的水平贴边方向跟随左右
