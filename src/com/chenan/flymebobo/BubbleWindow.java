@@ -4766,6 +4766,11 @@ public class BubbleWindow {
                                         } catch (Throwable ignored) {
                                         }
                                     }
+                                    // v671: 光晕拖动中同步跟随
+                                    // （wei 报：移动呼吸灯时光效
+                                    // 还在原地——此前只在松手落
+                                    // 盘时才对齐一次）。
+                                    applyLightGlowPos();
                                 }
                                 return true;
                             }
