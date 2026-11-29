@@ -140,6 +140,18 @@ public class MorningReceiver extends BroadcastReceiver {
                 intent.getAction())) {
             reschedule(ctx);
             scheduleNudge(ctx);
+            // v715: 开机自愈——不等用户打开 App，广播一到就先
+            // 把设置镜像按当前 prefs 真值重写、lightMode 重广播
+            // 一次（用户反馈“重启后轻气泡变经典、开关还显示
+            // 开着”）。saveAll 可能走 su 等待，放后台线程跑，
+            // 不堵广播主线程。
+            final Context bootCtx = ctx.getApplicationContext();
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    SettingsStore.bootHeal(bootCtx);
+                }
+            }, "boot-heal").start();
             return;
         }
         if (ACTION_BUTLER_CHECK.equals(

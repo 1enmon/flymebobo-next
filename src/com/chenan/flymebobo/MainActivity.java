@@ -564,6 +564,9 @@ public class MainActivity extends Activity {
     // v572: 切换动画的入场衔接——recreate 后新页先盖一层
     // 新底色再淡出，落点不断层。
     private static boolean pendingModeAnimIn;
+    /** v715: 开机自愈每个 App 进程只跑一次（onCreate 可重入，
+     * 不能每次建页面都重写镜像+重广播）。 */
+    private static boolean sBootHealDone;
     // v555: 安静规则三件套（连发突破 / @我突破 / 关键词过滤）
     // 的行与开关——随通知气泡总开关联动置灰
     // （refreshQuietGateLinkage，同 refreshNotifSubLinkage
@@ -763,6 +766,16 @@ public class MainActivity extends Activity {
                 t.putExtra("enabled", f.def);
                 sendBroadcast(t);
             }
+        }
+        // v715: 开机自愈（每个 App 进程只跑一次）：用户反馈
+        // “重启后轻气泡变经典、但开关还显示轻气泡开”——
+        // SystemUI 开机时可能先于镜像文件就绪就载完了设置。
+        // restore 没改动时上面也不会发重载广播，所以这里无条件
+        // 用当前 prefs 真值重写镜像 + 重广播一次 lightMode，
+        // 让 SystemUI 收敛到开关状态。
+        if (!sBootHealDone) {
+            sBootHealDone = true;
+            SettingsStore.bootHeal(this);
         }
 
         ScrollView scroll = new ScrollView(this);

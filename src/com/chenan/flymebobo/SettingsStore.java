@@ -1,6 +1,7 @@
 package com.chenan.flymebobo;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import java.io.BufferedReader;
 import java.io.File;
@@ -114,35 +115,70 @@ public class SettingsStore {
         // 拦住了 App 直接写 /sdcard/ 下的自定义目录；用户是 root
         // 机，App 里已有 su（重启 SystemUI 按钮就走 su），用 su
         // 建文件夹+拷文件一定能写进去）。
+        // v715: 三个位置逐个记成败，最后打一行日志——用户反馈
+        // “重启后轻气泡变经典、开关还显示开着”时，能从日志直接
+        // 看出镜像文件到底写没写进去、写的哪。
+        StringBuilder okList = new StringBuilder();
+        StringBuilder failList = new StringBuilder();
+        boolean pubOk = false;
         try {
             File dir = new File(DIR_PUBLIC);
             dir.mkdirs();
             File dest = new File(dir, FILE_NAME);
-            boolean ok = writeFile(dest, content);
-            if (!ok) {
-                writeFileViaSu(appCtx, dest, content);
+            pubOk = writeFile(dest, content);
+            if (!pubOk) {
+                pubOk = writeFileViaSu(appCtx, dest, content);
             }
         } catch (Throwable ignored) {
         }
+        noteSave(okList, failList,
+                DIR_PUBLIC + "/" + FILE_NAME, pubOk);
         // 兜底位置 1：App 专属外部文件目录。
+        String extPath = null;
+        boolean extOk = false;
         try {
             File extDir = appCtx.getExternalFilesDir(null);
             if (extDir != null) {
                 extDir.mkdirs();
-                writeFile(new File(extDir, FILE_NAME), content);
+                File extFile = new File(extDir, FILE_NAME);
+                extPath = extFile.getAbsolutePath();
+                extOk = writeFile(extFile, content);
             }
         } catch (Throwable ignored) {
         }
+        if (extPath != null) {
+            noteSave(okList, failList, extPath, extOk);
+        }
         // 兜底位置 2：/data/local/tmp（能写就写，写不上拉倒）。
+        boolean tmpOk = false;
         try {
             File tmp = new File(FILE_TMP);
             File parent = tmp.getParentFile();
             if (parent != null) {
                 parent.mkdirs();
             }
-            writeFile(tmp, content);
+            tmpOk = writeFile(tmp, content);
         } catch (Throwable ignored) {
         }
+        noteSave(okList, failList, FILE_TMP, tmpOk);
+        try {
+            FileLog.i("SettingsStore save ok="
+                    + (okList.length() == 0 ? "-" : okList.toString())
+                    + " fail="
+                    + (failList.length() == 0
+                            ? "-" : failList.toString()));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v715: 把一个位置的写入结果记进 ok/fail 列表（逗号分隔）。 */
+    private static void noteSave(StringBuilder okList,
+            StringBuilder failList, String path, boolean success) {
+        StringBuilder list = success ? okList : failList;
+        if (list.length() > 0) {
+            list.append(',');
+        }
+        list.append(path);
     }
 
     private static String buildContent(Context appCtx) {
@@ -276,13 +312,15 @@ public class SettingsStore {
      * App 里已有 su（重启 SystemUI 按钮就走 su）。先把内容写到
      * App 缓存里的临时文件，再 su 拷过去并改成 644（SystemUI 和
      * 文件管理器都能读）。 */
-    private static void writeFileViaSu(Context appCtx, File dest,
+    /** v715: 改回 boolean——命令是 && 串起来的，退出码 0 就是
+     * mkdir+cp+chmod 全成了；saveAll 要拿这个结果打日志。 */
+    private static boolean writeFileViaSu(Context appCtx, File dest,
             String content) {
         try {
             File tmp = new File(appCtx.getCacheDir(),
                     "flymebobo_settings.tmp");
             if (!writeFile(tmp, content)) {
-                return;
+                return false;
             }
             String destPath = dest.getAbsolutePath();
             String tmpPath = tmp.getAbsolutePath();
@@ -291,14 +329,27 @@ public class SettingsStore {
                     + " && chmod 644 " + destPath;
             Process p = Runtime.getRuntime().exec(
                     new String[]{"su", "-c", cmd});
-            p.waitFor();
+            int rc = p.waitFor();
             try {
                 tmp.delete();
             } catch (Throwable ignored) {
             }
+            return rc == 0;
         } catch (Throwable ignored) {
             // su 也写不上就拉倒，prefs 本身还在。
+            return false;
         }
+    }
+
+    /** v715: 最近一次 readAll 实际命中的路径（哪个位置都没读到
+     * 为 null）。供 FeatureFlags 载入时打日志——用户反馈“重启
+     * 后变经典”时，能直接看出 SystemUI 读的是哪份镜像、还是
+     * 压根没读到文件（走 prefs 旧快照）。 */
+    private static volatile String lastReadPath = null;
+
+    /** v715: 最近一次 readAll 命中的路径，没命中返回 null。 */
+    public static String lastReadPath() {
+        return lastReadPath;
     }
 
     /** 读本地文件，返回全部 `key=value`（App 和 SystemUI 都能调）。
@@ -307,10 +358,44 @@ public class SettingsStore {
         for (String path : readPaths()) {
             Map<String, String> map = readOne(path);
             if (!map.isEmpty()) {
+                lastReadPath = path;
                 return map;
             }
         }
+        lastReadPath = null;
         return new HashMap<>();
+    }
+
+    /** v715: 开机自愈（App 进程调用：MainActivity.onCreate 和
+     * MorningReceiver 的 BOOT_COMPLETED 各一处）。用户反馈
+     * “重启手机后轻气泡会变成经典模式，但 App 里开关还显示
+     * 轻气泡开”——SystemUI 在开机时先于镜像文件就绪就把设置
+     * 载完了，读到默认值/旧快照，之后也没人再推它。这里用
+     * 当前 prefs 真值重写一份镜像，并把 lightMode 按拨开关的
+     * 同一条 FEATURE_TOGGLE 通道再广播一次，SystemUI 随即
+     * 收敛到开关状态，不用等用户手动重拨。 */
+    public static void bootHeal(Context ctx) {
+        if (ctx == null) {
+            return;
+        }
+        try {
+            saveAll(ctx);
+            boolean light = false;
+            try {
+                light = ctx.getSharedPreferences(
+                        "flymebobo_features", Context.MODE_PRIVATE)
+                        .getBoolean("lightMode", false);
+            } catch (Throwable ignored) {
+            }
+            Intent t = new Intent(
+                    "com.chenan.flymebobo.FEATURE_TOGGLE");
+            t.putExtra("key", "lightMode");
+            t.putExtra("enabled", light);
+            ctx.sendBroadcast(t);
+            FileLog.i("SettingsStore bootHeal lightMode=" + light);
+        } catch (Throwable ignored) {
+            // 自愈失败不影响主流程。
+        }
     }
 
     private static Map<String, String> readOne(String path) {

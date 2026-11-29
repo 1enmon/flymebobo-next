@@ -785,6 +785,14 @@ public class FeatureFlags {
                     + " pos=" + lightDotPos
                     + " style=" + lightPanelStyle
                     + " dotColor=" + lightDotColor);
+            // v715: 记下这次载入实际读到的设置镜像位置（没读到
+            // 文件就是 none，说明走的是 prefs——SystemUI 侧的
+            // prefs 可能是旧快照）。用户反馈“重启后变经典”时，
+            // 对着这行和 SettingsStore save 行就能定位断在哪环。
+            FileLog.i("SettingsStore read src="
+                    + (SettingsStore.lastReadPath() == null
+                            ? "none"
+                            : SettingsStore.lastReadPath()));
             // v534: 当前音效 id（字符串 prefs，默认 "soft" 轻木）。
             // v535: 自定义文件路径/名也是字符串——三个字符串键都
             // 走逐键安全读：某个键万一被旧备份写坏成别的类型，
