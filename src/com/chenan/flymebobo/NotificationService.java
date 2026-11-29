@@ -3393,28 +3393,20 @@ public class NotificationService extends NotificationListenerService {
                 String today = new java.text.SimpleDateFormat(
                         "yyyy-MM-dd", java.util.Locale.US)
                         .format(new java.util.Date());
-                java.io.File jf = new java.io.File(
+                // v716: 同 buildDigest 的坑——裸 FileInputStream
+                // 读 /sdcard/flymebobo 的流水会被分区存储拦、
+                // 异常被吞、blob 静默为空。统一走稳健读法。
+                String jContent = SettingsStore.readTextRobust(
                         SettingsStore.DIR_PUBLIC
                                 + "/journal-" + today
                                 + ".txt");
-                if (jf.exists()) {
-                    java.io.BufferedReader br =
-                            new java.io.BufferedReader(
-                                    new java.io.InputStreamReader(
-                                            new java.io.FileInputStream(
-                                                    jf), "UTF-8"));
-                    java.util.ArrayList<String> lines =
-                            new java.util.ArrayList<>();
-                    String ln;
-                    while ((ln = br.readLine()) != null) {
-                        lines.add(ln);
-                    }
-                    br.close();
+                if (jContent != null) {
+                    String[] lines = jContent.split("\n");
                     int from = Math.max(0,
-                            lines.size() - 40);
-                    for (int i = from; i < lines.size();
+                            lines.length - 40);
+                    for (int i = from; i < lines.length;
                             i++) {
-                        String[] parts = lines.get(i)
+                        String[] parts = lines[i]
                                 .split("\u0001", -1);
                         if (parts.length >= 6
                                 && "1".equals(parts[5])) {

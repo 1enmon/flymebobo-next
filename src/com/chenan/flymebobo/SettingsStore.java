@@ -4,11 +4,15 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileReader;
 import java.io.FileWriter;
+import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * flymebobo 2.0 — 设置本地备份（v464 建，v469 修）。
@@ -338,6 +342,117 @@ public class SettingsStore {
         } catch (Throwable ignored) {
             // su 也写不上就拉倒，prefs 本身还在。
             return false;
+        }
+    }
+
+    /** v716: readTextRobust 的结果分类（供调用方打日志区分
+     * “文件根本不在”和“在但读不出来”）。 */
+    public static final int TEXT_READ_OK = 0;
+    public static final int TEXT_READ_MISSING = 1;
+    public static final int TEXT_READ_FAIL = 2;
+
+    private static volatile int lastTextStatus = TEXT_READ_MISSING;
+
+    /** v716: 最近一次 readTextRobust 的结果分类。 */
+    public static int lastTextReadStatus() {
+        return lastTextStatus;
+    }
+
+    /** v716: 稳健读整个文本文件（UTF-8）。先普通读；被分区
+     * 存储拦住/读失败时，再走 App 已有的 su 通道
+     * `su -c cat`（和 writeFileViaSu 同一条路，10 秒超时）。
+     * 两条路都拿不到才返回 null，并把分类记在
+     * lastTextReadStatus（OK / MISSING / FAIL）。
+     *
+     * 背景（用户 2026-11-29 “昨日回顾没出来”）：流水文件
+     * journal-*.txt 由 SystemUI 进程写在 /sdcard/flymebobo/
+     * （普通写没问题，文件 43KB、284 行都在），但早报在
+     * App 进程用普通 FileInputStream 读同一路径，被分区
+     * 存储拦截，异常又被 catch 吞掉——回顾静默消失，
+     * 日志里一行都没有。读文件统一走这里，不再裸读。 */
+    public static String readTextRobust(String path) {
+        // 第一条路：普通读。
+        boolean plainMissing = false;
+        try {
+            FileInputStream in = new FileInputStream(path);
+            try {
+                ByteArrayOutputStream bos =
+                        new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    bos.write(buf, 0, n);
+                }
+                lastTextStatus = TEXT_READ_OK;
+                return new String(bos.toByteArray(), "UTF-8");
+            } finally {
+                try {
+                    in.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (java.io.FileNotFoundException e) {
+            plainMissing = true;
+        } catch (Throwable ignored) {
+            // 权限被拦等：落到 su 路。
+        }
+        // 第二条路：su -c cat（root 机上 App 已有 su 通道）。
+        try {
+            Process p = Runtime.getRuntime().exec(
+                    new String[]{"su", "-c", "cat " + path});
+            final ByteArrayOutputStream bos =
+                    new ByteArrayOutputStream();
+            final InputStream stdout = p.getInputStream();
+            Thread drainer = new Thread(() -> {
+                try {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = stdout.read(buf)) > 0) {
+                        bos.write(buf, 0, n);
+                    }
+                } catch (Throwable ignored) {
+                }
+            });
+            drainer.setDaemon(true);
+            drainer.start();
+            // stderr 不排空可能堵住子进程，一并吞掉。
+            final InputStream stderr = p.getErrorStream();
+            Thread errDrainer = new Thread(() -> {
+                try {
+                    byte[] buf = new byte[4096];
+                    while (stderr.read(buf) > 0) {
+                        // 丢弃。
+                    }
+                } catch (Throwable ignored) {
+                }
+            });
+            errDrainer.setDaemon(true);
+            errDrainer.start();
+            boolean done = p.waitFor(10, TimeUnit.SECONDS);
+            if (!done) {
+                try {
+                    p.destroy();
+                } catch (Throwable ignored) {
+                }
+                lastTextStatus = plainMissing
+                        ? TEXT_READ_MISSING : TEXT_READ_FAIL;
+                return null;
+            }
+            try {
+                drainer.join(2000);
+            } catch (Throwable ignored) {
+            }
+            if (p.exitValue() == 0) {
+                lastTextStatus = TEXT_READ_OK;
+                return new String(bos.toByteArray(), "UTF-8");
+            }
+            lastTextStatus = plainMissing
+                    ? TEXT_READ_MISSING : TEXT_READ_FAIL;
+            return null;
+        } catch (Throwable ignored) {
+            lastTextStatus = plainMissing
+                    ? TEXT_READ_MISSING : TEXT_READ_FAIL;
+            return null;
         }
     }
 

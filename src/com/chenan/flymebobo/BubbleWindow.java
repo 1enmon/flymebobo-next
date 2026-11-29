@@ -2110,6 +2110,11 @@ public class BubbleWindow {
      * 天滚动删除。早报进程据此做昨日回顾统计。 */
     private static String lightJournalDay = "";
 
+    /** v716: 流水写失败最近一次打日志的日期（一天最多打
+     * 一行，防刷屏）。写侧现在是好的，这行是保险——将来
+     * 写坏了能从日志直接看见，不用再靠猜。 */
+    private static String lightJournalFailDay = "";
+
     private static String safeJ(String v) {
         return v == null ? "" : v.replace('\u0001', ' ')
                 .replace('\n', ' ').replace('\r', ' ');
@@ -2140,7 +2145,19 @@ public class BubbleWindow {
                     true);
             w.write(line);
             w.close();
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            // v716: 写失败一天打一行（成功不打，太吵）。
+            try {
+                String today = new java.text.SimpleDateFormat(
+                        "yyyy-MM-dd", java.util.Locale.US)
+                        .format(new java.util.Date());
+                if (!today.equals(lightJournalFailDay)) {
+                    lightJournalFailDay = today;
+                    FileLog.i("Journal write fail: "
+                            + t.getClass().getSimpleName());
+                }
+            } catch (Throwable ignored) {
+            }
         }
     }
 

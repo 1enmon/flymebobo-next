@@ -244,6 +244,9 @@ public class MorningReceiver extends BroadcastReceiver {
             }
             org.json.JSONObject mem = AiMemory.load(ctx);
             if (AiMemory.count(mem, "pending") == 0) {
+                // v716: 巡检结果留一行（触发已有
+                // “prep sent”那行），不再静默跳过。
+                FileLog.i("Butler check: nothing pending");
                 return;
             }
             ctx.sendBroadcast(new Intent(ACTION_NUDGE_PREP));
@@ -489,14 +492,25 @@ public class MorningReceiver extends BroadcastReceiver {
                     .format(new java.util.Date(
                             System.currentTimeMillis()
                                     - 86400000L));
-            File f = new File(SettingsStore.DIR_PUBLIC
-                    + "/journal-" + yday + ".txt");
-            if (!f.exists()) {
+            // v716: 走 SettingsStore.readTextRobust——普通读
+            // 被分区存储拦住时自动落 su 通道（用户 2026-11-29
+            // 实测：文件在、284 行，就是 App 进程裸读被拦、
+            // 异常被吞、回顾静默没出来）。结果三种都要打日志，
+            // 不再静默。
+            String jPath = SettingsStore.DIR_PUBLIC
+                    + "/journal-" + yday + ".txt";
+            String jContent = SettingsStore.readTextRobust(jPath);
+            if (jContent == null) {
+                if (SettingsStore.lastTextReadStatus()
+                        == SettingsStore.TEXT_READ_MISSING) {
+                    FileLog.i("Morning digest skip: journal missing");
+                } else {
+                    FileLog.i("Morning digest skip: read fail");
+                }
                 return null;
             }
             BufferedReader r = new BufferedReader(
-                    new InputStreamReader(
-                            new FileInputStream(f), "UTF-8"));
+                    new java.io.StringReader(jContent));
             Map<String, Integer> counts =
                     new LinkedHashMap<>();
             int total = 0;
@@ -570,6 +584,7 @@ public class MorningReceiver extends BroadcastReceiver {
             }
             r.close();
             if (total == 0) {
+                FileLog.i("Morning digest ok n=0");
                 return null;
             }
             StringBuilder tx = new StringBuilder();
@@ -614,6 +629,7 @@ public class MorningReceiver extends BroadcastReceiver {
             }
             dg.chips = cb.toString();
             dg.aiBlob = blob.toString();
+            FileLog.i("Morning digest ok n=" + total);
             return dg;
         } catch (Throwable t) {
             FileLog.i("Morning digest fail " + t);
@@ -785,18 +801,31 @@ public class MorningReceiver extends BroadcastReceiver {
             int blobLines = 0;
             long dayMs = 86400000L;
             long now = System.currentTimeMillis();
+            // v716: 同 buildDigest——7 天流水改走
+            // readTextRobust（裸读会被分区存储拦、异常被
+            // 吞、周回顾静默消失），并统计读到的天数打日志。
+            int daysRead = 0;
+            boolean anyFail = false;
             for (int back = 7; back >= 1; back--) {
                 String ds = df.format(new java.util.Date(
                         now - back * dayMs));
-                File f = new File(SettingsStore.DIR_PUBLIC
-                        + "/journal-" + ds + ".txt");
-                if (!f.exists()) {
+                String dayContent =
+                        SettingsStore.readTextRobust(
+                                SettingsStore.DIR_PUBLIC
+                                        + "/journal-" + ds
+                                        + ".txt");
+                if (dayContent == null) {
+                    if (SettingsStore.lastTextReadStatus()
+                            == SettingsStore
+                                    .TEXT_READ_FAIL) {
+                        anyFail = true;
+                    }
                     continue;
                 }
+                daysRead++;
                 BufferedReader br = new BufferedReader(
-                        new InputStreamReader(
-                                new FileInputStream(f),
-                                "UTF-8"));
+                        new java.io.StringReader(
+                                dayContent));
                 String ln;
                 while ((ln = br.readLine()) != null) {
                     String[] parts = ln.split("\u0001",
@@ -829,6 +858,14 @@ public class MorningReceiver extends BroadcastReceiver {
                 br.close();
             }
             if (total == 0) {
+                if (daysRead == 0) {
+                    FileLog.i(anyFail
+                            ? "Morning weekly skip: read fail"
+                            : "Morning weekly skip: journals missing");
+                } else {
+                    FileLog.i("Morning weekly ok days="
+                            + daysRead);
+                }
                 return null;
             }
             Weekly w = new Weekly();
@@ -879,8 +916,10 @@ public class MorningReceiver extends BroadcastReceiver {
             }
             w.text = t.toString();
             w.aiBlob = blob.toString();
+            FileLog.i("Morning weekly ok days=" + daysRead);
             return w;
         } catch (Throwable t) {
+            FileLog.i("Morning weekly skip: read fail");
             return null;
         }
     }
