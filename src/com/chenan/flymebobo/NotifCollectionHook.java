@@ -5,6 +5,7 @@ import android.app.Notification;
 import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
+import android.service.notification.NotificationListenerService.RankingMap;
 import android.util.Log;
 import io.github.libxposed.api.XposedInterface;
 import java.lang.reflect.Method;
@@ -179,7 +180,13 @@ public final class NotifCollectionHook {
                     }
                     Object result = chain.proceed();
                     try {
-                        onPosted((StatusBarNotification) chain.getArg(0));
+                        RankingMap rm = null;
+                        try {
+                            rm = (RankingMap) chain.getArg(1);
+                        } catch (Throwable ignored) {
+                        }
+                        onPosted((StatusBarNotification)
+                                chain.getArg(0), rm);
                     } catch (Throwable ignored) {
                     }
                     return result;
@@ -278,6 +285,11 @@ public final class NotifCollectionHook {
     }
 
     private void onPosted(StatusBarNotification sbn) {
+        onPosted(sbn, null);
+    }
+
+    private void onPosted(StatusBarNotification sbn,
+            RankingMap rm) {
         if (sbn == null || sbn.getKey() == null || sbn.getNotification() == null) {
             return;
         }
@@ -858,6 +870,25 @@ public final class NotifCollectionHook {
         data.isLive = isLive;
         try {
             data.contentIntent = n.contentIntent;
+        } catch (Throwable ignored) {
+        }
+        // v723: 原声 + 撤除标记（与 NS 广播路径同口径，供
+        // OrigSound 回放）：声音从 notification.sound /
+        // Ranking 解析；撤除标记按 FeatureFlags 同公式算
+        // （NS 对同一条通知做实际撤除，两边必须同值——
+        // keepOriginal 开 / 轻气泡放行 / 总开关关时为
+        // false，音乐/下载 NS 本来就不撤）。
+        try {
+            android.net.Uri snd = OrigSound.resolveSound(rm,
+                    sbn.getKey(), n);
+            if (snd != null) {
+                data.soundUri = snd.toString();
+            }
+            boolean released = FeatureFlags.lightMode
+                    && AppRules.modeFor(pkg) == 3;
+            data.origCancelled = FeatureFlags.notif
+                    && !isMusic && !isDownload
+                    && !FeatureFlags.keepOriginal && !released;
         } catch (Throwable ignored) {
         }
         // v564: 推送来源还原补强——v328 已用 key 第 2 段把

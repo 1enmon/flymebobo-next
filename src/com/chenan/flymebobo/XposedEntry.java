@@ -289,6 +289,80 @@ public class XposedEntry extends XposedModule {
             }
         } catch (Throwable ignored) {
         }
+        // v718 探针三：RecentsView 的 onVisibilityChanged
+        // （View 回调，部分版本概览显隐走这条）——
+        // VISIBLE 记 shown、其余记 hidden。v693 两探针实
+        // 测只报 shown 从不报 hidden，这里多备一条路；
+        // 就算这条也不报，SystemUI 侧看门狗兜底。
+        try {
+            Class<?> rv = Class.forName(
+                    "com.android.quickstep.views.RecentsView",
+                    false, cl);
+            for (Method m : rv.getDeclaredMethods()) {
+                if (!m.getName().equals("onVisibilityChanged")) {
+                    continue;
+                }
+                hook(m).intercept(new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain)
+                            throws Throwable {
+                        Object r = chain.proceed();
+                        try {
+                            Object a1 = chain.getArg(1);
+                            if (a1 instanceof Integer) {
+                                sendOverviewBroadcast(
+                                        (Integer) a1
+                                                == android.view.View
+                                                        .VISIBLE);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        return r;
+                    }
+                });
+                probes++;
+            }
+        } catch (Throwable ignored) {
+        }
+        // v718 探针四：View.setVisibility（启动器进程全
+        // 局钩，只认 RecentsView 实例）——概览退出时
+        // RecentsView 若被置 GONE/INVISIBLE，这条就是
+        // hidden 边；每次命中都留一行日志便于对账。
+        try {
+            Method sv = android.view.View.class
+                    .getDeclaredMethod("setVisibility",
+                            int.class);
+            hook(sv).intercept(new XposedInterface.Hooker() {
+                @Override
+                public Object intercept(XposedInterface.Chain chain)
+                        throws Throwable {
+                    Object r = chain.proceed();
+                    try {
+                        Object thiz = chain.getThisObject();
+                        if (thiz != null && thiz.getClass()
+                                .getName().equals(
+                                        "com.android.quickstep"
+                                                + ".views"
+                                                + ".RecentsView")) {
+                            Object a0 = chain.getArg(0);
+                            if (a0 instanceof Integer) {
+                                int v = (Integer) a0;
+                                FileLog.i("OverviewLauncherHook:"
+                                        + " recents visibility="
+                                        + v);
+                                sendOverviewBroadcast(v
+                                        == android.view.View
+                                                .VISIBLE);
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    return r;
+                }
+            });
+            probes++;
+        } catch (Throwable ignored) {
+        }
         FileLog.i("OverviewLauncherHook: probes=" + probes);
     }
 
@@ -839,27 +913,9 @@ public class XposedEntry extends XposedModule {
                     String fkey = intent.getStringExtra("key");
                     boolean fenabled = intent.getBooleanExtra("enabled", true);
                     FeatureFlags.set(fkey, fenabled);
-                    // v535: 提示音的音效选择不是布尔开关——设置页
-                    // 换音效时借这条广播带字符串 extra 过来，
-                    // SystemUI 立刻换上新音效（不必等重载）。
-                    if ("bubbleSoundId".equals(fkey)) {
-                        String sid = intent.getStringExtra("soundId");
-                        if (sid != null
-                                && BubbleSound.isSoundId(sid)) {
-                            FeatureFlags.bubbleSoundId = sid;
-                            FileLog.i("BubbleSound id -> " + sid);
-                        }
-                    }
-                    if ("bubbleSoundCustom".equals(fkey)) {
-                        String cpath = intent.getStringExtra("path");
-                        String cname = intent.getStringExtra("name");
-                        if (cpath != null) {
-                            FeatureFlags.bubbleCustomPath = cpath;
-                        }
-                        if (cname != null) {
-                            FeatureFlags.bubbleCustomName = cname;
-                        }
-                    }
+                    // v723: 气泡提示音整个取消——bubbleSoundId /
+                    // bubbleSoundCustom 的字符串开关通道随之
+                    // 摘除（设置页已无此功能，广播不会再来）。
                     // v262: scroll switch flips apply at once.
                     if ("scroll".equals(fkey)) {
                         BubbleWindow.getInstance().refreshLyricsScroll();
@@ -1384,21 +1440,7 @@ public class XposedEntry extends XposedModule {
                         android.app.Application app =
                                 (android.app.Application) m.invoke(null);
                         if (app != null) {
-                            FeatureFlags.load(app);
-                            Appearance.load(app);
-                            AppRules.load(app);
-                            SceneExceptions.load(app);
-                            SoundRules.load(app);
-                            GamePackages.load(app);
-                            // v525: temporary-silence state too,
-                            // and re-arm its expiry flush.
-                            TempSilence.load(app);
-                            BubbleWindow bw = BubbleWindow.getInstance();
-                            if (bw != null) {
-                                bw.onAppearanceChanged();
-                                bw.refreshCapsuleTint();
-                                bw.onTempSilenceStateChanged();
-                            }
+                            reloadSettingsFull(app);
                         }
                     } catch (Throwable ignored) {
                     }
@@ -1888,6 +1930,19 @@ public class XposedEntry extends XposedModule {
                             "content_intent");
                 } catch (Throwable ignored) {
                 }
+                // v723: 原通知声音 + 撤除标记（OrigSound 回放
+                // 用）：NS 只在确实撤除时带 origCancelled=true
+                // 并尽量带解析好的声音 Uri。
+                try {
+                    data.soundUri = intent.getStringExtra(
+                            "origSound");
+                } catch (Throwable ignored) {
+                }
+                try {
+                    data.origCancelled = intent.getBooleanExtra(
+                            "origCancelled", false);
+                } catch (Throwable ignored) {
+                }
                 BubbleWindow.getInstance().onNotification(data);
             }
         };
@@ -1931,7 +1986,79 @@ public class XposedEntry extends XposedModule {
         // silence may still be running across the restart; its
         // end timestamp is all SystemUI needs).
         TempSilence.load(app);
+        // v720: 与开关通道收敛——init 的纯 load 读到轻气泡
+        // 开时，把 FEATURE_TOGGLE 通道独有的激活
+        // （onLightModeChanged）当场补上，不等广播。
+        if (FeatureFlags.lightMode) {
+            BubbleWindow bw0 = BubbleWindow.getInstance();
+            if (bw0 != null) {
+                bw0.onLightModeChanged(true);
+            }
+        }
+        // v720: 开机自同步（wei 2026-11-29「重启后变经典、
+        // 开一次 App 才恢复」，他猜是启动处理不及时）——
+        // 开机头一分钟里镜像文件 / 跨进程 prefs 快照可能
+        // 还没就绪，init 这遍 load 可能读到旧值/默认值；
+        // 以前只有开 App 时 bootHeal 的重广播能把 SystemUI
+        // 拉回真值。这里在进程启动后 20 秒、60 秒各补一
+        // 遍与 App 打开时同款的全量重载（reloadSettingsFull，
+        // 含激活收敛），让「不开 App 就一直经典」结构上
+        // 不可能。tryInit 有 initialized 闸门，每进程只
+        // 排一次。
+        final android.app.Application selfSyncApp = app;
+        android.os.Handler bootHandler = new android.os.Handler(
+                android.os.Looper.getMainLooper());
+        long[] bootDelays = new long[]{20_000L, 60_000L};
+        for (final long delay : bootDelays) {
+            bootHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        FileLog.i("Boot self-sync reload");
+                        reloadSettingsFull(selfSyncApp);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }, delay);
+        }
         log(4, TAG, "flymebobo bubble window ready");
+    }
+
+    /** v720: 全量重载 + 应用（ACTION_RELOAD_SETTINGS 广播
+     * 与开机自同步共用同一条路，保证两边行为一致）：
+     * 重读全部设置，再让 BubbleWindow 按新值重排/重着色，
+     * 最后与开关通道收敛——load 读到轻气泡开时补上
+     * FEATURE_TOGGLE 独有的 onLightModeChanged 激活。
+     * 这一步以前只有拨开关 / 开 App 时 bootHeal 的重广播
+     * 才有，纯 load（init / 本广播）从来不跑，是「旗子
+     * 是开、激活没跟上」最可能的缺口。 */
+    private static void reloadSettingsFull(
+            android.app.Application app) {
+        if (app == null) {
+            return;
+        }
+        FeatureFlags.load(app);
+        Appearance.load(app);
+        AppRules.load(app);
+        SceneExceptions.load(app);
+        SoundRules.load(app);
+        GamePackages.load(app);
+        // v525: temporary-silence state too,
+        // and re-arm its expiry flush.
+        TempSilence.load(app);
+        BubbleWindow bw = BubbleWindow.getInstance();
+        if (bw != null) {
+            bw.onAppearanceChanged();
+            bw.refreshCapsuleTint();
+            bw.onTempSilenceStateChanged();
+            // v718: 设置重载顺带清掉过期的概览让位——
+            // hidden 边丢失时，重载必须能把呼吸灯救回来。
+            bw.onOverviewDownStale("reload");
+            // v720: 激活收敛（见方法头注释）。
+            if (FeatureFlags.lightMode) {
+                bw.onLightModeChanged(true);
+            }
+        }
     }
 
     /** v328: true when the package is installed (has an

@@ -3025,6 +3025,13 @@ public class NotificationService extends NotificationListenerService {
                         return;
                     }
                     FeatureFlags.set(intent.getStringExtra("key"), intent.getBooleanExtra("enabled", true));
+                    // v723: NS 应用 keepOriginal 新值的验收行——撤除
+                    // 决策读的就是 FeatureFlags.keepOriginal 本人，
+                    // 这行证明 NS 进程已跟上开关（SystemUI 侧是
+                    // 「Light keepOriginal ->」，两边对照看）。
+                    if ("keepOriginal".equals(intent.getStringExtra("key"))) {
+                        FileLog.i("NS keepOriginal -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                    }
                 }
             }, new IntentFilter(ACTION_FEATURE_TOGGLE), 2);
         } catch (Throwable th3) {
@@ -3036,6 +3043,13 @@ public class NotificationService extends NotificationListenerService {
                             return;
                         }
                         FeatureFlags.set(intent.getStringExtra("key"), intent.getBooleanExtra("enabled", true));
+                    // v723: NS 应用 keepOriginal 新值的验收行——撤除
+                    // 决策读的就是 FeatureFlags.keepOriginal 本人，
+                    // 这行证明 NS 进程已跟上开关（SystemUI 侧是
+                    // 「Light keepOriginal ->」，两边对照看）。
+                    if ("keepOriginal".equals(intent.getStringExtra("key"))) {
+                        FileLog.i("NS keepOriginal -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                    }
                     }
                 }, new IntentFilter(ACTION_FEATURE_TOGGLE));
             } catch (Throwable th4) {
@@ -3986,8 +4000,10 @@ public class NotificationService extends NotificationListenerService {
     }
 
     /** v637: 某个功能的快速模式取值——功能自己的开
-     * 关（flymebobo_features）优先，没设过就承接原全
-     * 局 aiAicyFast（默认开）。 */
+     * 关（flymebobo_features）优先。
+     * v721: wei 定——摘要/打标快速模式默认开，没设
+     * 过就直接 true，不再承接原全局 aiAicyFast（开
+     * 关已下线，存量值会把快速模式悄悄压成关）。 */
     private boolean aiFastFor(String featureKey) {
         android.content.SharedPreferences feats =
                 getSharedPreferences("flymebobo_features",
@@ -3995,9 +4011,7 @@ public class NotificationService extends NotificationListenerService {
         if (feats.contains(featureKey)) {
             return feats.getBoolean(featureKey, true);
         }
-        return getSharedPreferences("flymebobo_ai",
-                android.content.Context.MODE_PRIVATE)
-                .getBoolean("aiAicyFast", true);
+        return true;
     }
 
     private String aicyAsk(String system, String user) {
@@ -4417,6 +4431,8 @@ public class NotificationService extends NotificationListenerService {
             String model, String userText) {
         // v626: 系统 AI 通道优先借道 Aicy；借道失败且填过
         // Key 时静默回退自带 Key（预览定版行为）。
+        // v726: wei 拍板恢复——v724 测试期曾摘掉回退（验
+        // 档位纯粹性），现按原样加回：没填 Key 才干净失败。
         if (aiUseAicy()) {
             String aicyOut = aicyAsk(
                     "你是通知整理助手，只输出 JSON。", userText);
@@ -5388,6 +5404,42 @@ public class NotificationService extends NotificationListenerService {
                         this.currentMusicDurationMs = j3;
                     }
                 }
+                // v723: 撤除裁决改读 FeatureFlags 本人（NS 有
+                // FEATURE_TOGGLE 接收器实时跟随 + 连接时 load
+                // 收敛），不再直读 flymebobo_features prefs——
+                // 直读 prefs 是「保留原通知不生效」的根因：
+                // MainActivity.onCreate 的 SettingsStore
+                // .restoreToPrefs 会用备份镜像无条件回写 prefs，
+                // 镜像落盘慢/失败时是旧值，能把用户刚开的
+                // keepOriginal 在 prefs 里回滚成关，而各进程
+                // FeatureFlags（广播喂的）一直是对的，两边分裂
+                // （真机实证：18:17:38 还留着、18:18:17 又被撤）。
+                boolean z13 = z10;
+                boolean z14 = false;
+                boolean keepOrigShade = false;
+                if (!z6 && !z13) {
+                    try {
+                        // v654: 保留原通知是通用开关（wei
+                        // 定：两边通用）——经典/轻气泡都读，
+                        // 不再嵌在 lightMode 分支里。开着时
+                        // 气泡/收纳照常，但 NS 不撤这条，
+                        // 原通知留在通知栏，两边都能点开。
+                        keepOrigShade = FeatureFlags.keepOriginal;
+                        if (keepOrigShade) {
+                            FileLog.i("KeepOriginal keep shade pkg=" + statusBarNotification.getPackageName());
+                        }
+                        if (FeatureFlags.lightMode) {
+                            AppRules.load(this);
+                            z14 = AppRules.modeFor(statusBarNotification.getPackageName()) == 3;
+                            if (z14) {
+                                FileLog.i("Light release keep shade pkg=" + statusBarNotification.getPackageName());
+                            }
+                        }
+                    } catch (Throwable th25) {
+                    }
+                }
+                final boolean origCancelled = !z6 && !z13
+                        && FeatureFlags.notif && !z14 && !keepOrigShade;
                 Intent intent3 = new Intent(ACTION_NOTIFY);
                 intent3.putExtra("key", statusBarNotification.getKey());
                 intent3.putExtra("pkg", statusBarNotification.getPackageName());
@@ -5426,40 +5478,35 @@ public class NotificationService extends NotificationListenerService {
                     } catch (Throwable th23) {
                     }
                 }
+                // v723: 原声随广播带给 SystemUI——只在确实
+                // 撤除时带（防叠播门与撤除共用 origCancelled
+                // 这一个值算）：SystemUI 在气泡弹出/收纳到达
+                // 时用 OrigSound 补播原通知自带的声音。
+                if (origCancelled) {
+                    try {
+                        android.net.Uri origSnd = OrigSound
+                                .resolveSound(getCurrentRanking(),
+                                        statusBarNotification.getKey(),
+                                        notification);
+                        if (origSnd != null) {
+                            intent3.putExtra("origSound",
+                                    origSnd.toString());
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    intent3.putExtra("origCancelled", true);
+                }
                 try {
                     sendBroadcast(intent3);
                 } catch (Throwable th24) {
                 }
-                boolean z13 = z10;
-                boolean z14 = false;
-                boolean keepOrigShade = false;
-                if (!z6 && !z13) {
-                    try {
-                        // v654: 保留原通知是通用开关（wei
-                        // 定：两边通用）——经典/轻气泡都读，
-                        // 不再嵌在 lightMode 分支里。开着时
-                        // 气泡/收纳照常，但 NS 不撤这条，
-                        // 原通知留在通知栏，两边都能点开。
-                        keepOrigShade = getSharedPreferences("flymebobo_features", 0).getBoolean("keepOriginal", false);
-                        if (keepOrigShade) {
-                            FileLog.i("KeepOriginal keep shade pkg=" + statusBarNotification.getPackageName());
-                        }
-                        if (getSharedPreferences("flymebobo_features", 0).getBoolean("lightMode", false)) {
-                            AppRules.load(this);
-                            z14 = AppRules.modeFor(statusBarNotification.getPackageName()) == 3;
-                            if (z14) {
-                                FileLog.i("Light release keep shade pkg=" + statusBarNotification.getPackageName());
-                            }
-                        }
-                    } catch (Throwable th25) {
-                    }
-                }
-                if (!z6 && !z13 && FeatureFlags.notif && !z14 && !keepOrigShade) {
+                if (origCancelled) {
                     try {
                         cancelNotif(statusBarNotification);
                     } catch (Throwable th26) {
                     }
                 }
+
             }
         } catch (Throwable th27) {
         }

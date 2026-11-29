@@ -139,10 +139,20 @@ public final class SoundRules {
         }
         if (VALUE_FOLLOW.equals(v) || VALUE_NONE.equals(v)
                 || VALUE_MUTE.equals(v)
-                || BubbleSound.isSoundId(v)) {
+                || isLegacySoundId(v)) {
             return v;
         }
         return null;
+    }
+
+    /** v723: 气泡提示音取消后本类只剩存量数据的兼容解析
+     * （备份/恢复仍会搬运 s.* 键），不再有播放方查规则。
+     * 旧音效 id 集合在此内联校验，不再依赖已删除的
+     * BubbleSound 目录。 */
+    private static boolean isLegacySoundId(String v) {
+        return "pop".equals(v) || "ding".equals(v)
+                || "dingdong".equals(v) || "drop".equals(v)
+                || "soft".equals(v) || "custom".equals(v);
     }
 
     /** SystemUI 侧：某应用的原始存储值（null = 没存规则；

@@ -20,6 +20,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * Aicy 借道（装在超级 Aicy 进程 com.meizu.voiceassistant 里）。
@@ -110,6 +112,7 @@ public class AicyBorrow {
             log("install failed " + t);
         }
         registerAskReceiver();
+        installCatalogExport();
         // v648: OCR 探针钩子撤下（诊断已完结，
         // 不留无谓的拦截面）。
     }
@@ -266,6 +269,7 @@ public class AicyBorrow {
                     }
                     final String id = intent.getStringExtra("id");
                     if (ACTION_AICY_PING.equals(intent.getAction())) {
+                        scheduleCatalogExport("ping");
                         Intent pong = new Intent(ACTION_AICY_PONG);
                         pong.putExtra("id", id);
                         pong.putExtra("ok", !clients.isEmpty());
@@ -275,6 +279,7 @@ public class AicyBorrow {
                         }
                         return;
                     }
+                    scheduleCatalogExport("ask");
                     final String system =
                             intent.getStringExtra("system");
                     final String user = intent.getStringExtra("user");
@@ -352,7 +357,11 @@ public class AicyBorrow {
             final int[] thinkChunks = new int[1];
             final CountDownLatch done = new CountDownLatch(1);
             final String[] error = new String[1];
-            Object collector = makeCollector(content, thinkChunks);
+            // v723: 实际模型名收集（chunk 字段 h=actualModelId /
+            // i=degradeReason / j=tierId，见 makeCollector）。
+            final String[] modelInfo = new String[3];
+            Object collector = makeCollector(content, thinkChunks,
+                    modelInfo);
             Object continuation =
                     makeContinuation(done, error);
             Method collect = null;
@@ -381,7 +390,13 @@ public class AicyBorrow {
             }
             log("ask ok len=" + content.length()
                     + " thinkChunks=" + thinkChunks[0]
-                    + " fast=" + fast);
+                    + " fast=" + fast
+                    + " model=" + (modelInfo[0] != null
+                            ? modelInfo[0] : "?")
+                    + (modelInfo[2] != null
+                            ? " tier=" + modelInfo[2] : "")
+                    + (modelInfo[1] != null
+                            ? " degrade=" + modelInfo[1] : ""));
             reply(id, content.toString(), null);
         } catch (Throwable t) {
             Throwable cause = t;
@@ -397,7 +412,8 @@ public class AicyBorrow {
     // ---- Proxy collector / continuation ----
 
     private Object makeCollector(final StringBuilder content,
-            final int[] thinkChunks) throws Exception {
+            final int[] thinkChunks, final String[] modelInfo)
+            throws Exception {
         Class<?> collectorClass = Class.forName(
                 "kotlinx.coroutines.flow.i", false, cl);
         Class<?> unitClass = Class.forName("kotlin.Unit", false, cl);
@@ -405,6 +421,10 @@ public class AicyBorrow {
         InvocationHandler handler = new InvocationHandler() {
             private Field contentField;
             private Field thinkField;
+            private Field modelField;
+            private Field degradeField;
+            private Field tierField;
+            private boolean modelFieldsTried;
 
             @Override
             public Object invoke(Object proxy, Method method,
@@ -429,6 +449,57 @@ public class AicyBorrow {
                         if (rv instanceof String
                                 && !((String) rv).isEmpty()) {
                             thinkChunks[0]++;
+                        }
+                        // v723: chunk（d7.f / ChatChunk）序列化
+                        // 描述符实证的字段序：h=actualModelId、
+                        // i=degradeReason、j=tierId（C6331d 描述
+                        // 符 10 项与字段 a–j 一一对应）。服务端
+                        // 实际用的模型名在 h 里——快速模式下到底
+                        // 是深度档模型关思考、轻量档模型还是独立
+                        // 通道，看这行日志对目录 modelIds 即可
+                        // 定性。取最后一个非空值（通常只在首/尾
+                        // chunk 带）。
+                        if (!modelFieldsTried) {
+                            modelFieldsTried = true;
+                            try {
+                                modelField = args[0].getClass()
+                                        .getDeclaredField("h");
+                                modelField.setAccessible(true);
+                            } catch (Throwable ignored) {
+                            }
+                            try {
+                                degradeField = args[0].getClass()
+                                        .getDeclaredField("i");
+                                degradeField.setAccessible(true);
+                            } catch (Throwable ignored) {
+                            }
+                            try {
+                                tierField = args[0].getClass()
+                                        .getDeclaredField("j");
+                                tierField.setAccessible(true);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                        if (modelField != null) {
+                            Object mv = modelField.get(args[0]);
+                            if (mv instanceof String
+                                    && !((String) mv).isEmpty()) {
+                                modelInfo[0] = (String) mv;
+                            }
+                        }
+                        if (degradeField != null) {
+                            Object dv = degradeField.get(args[0]);
+                            if (dv instanceof String
+                                    && !((String) dv).isEmpty()) {
+                                modelInfo[1] = (String) dv;
+                            }
+                        }
+                        if (tierField != null) {
+                            Object tv = tierField.get(args[0]);
+                            if (tv instanceof String
+                                    && !((String) tv).isEmpty()) {
+                                modelInfo[2] = (String) tv;
+                            }
                         }
                     } catch (Throwable ignored) {
                     }
@@ -535,7 +606,8 @@ public class AicyBorrow {
     }
 
     private Object buildRequest(String system, String user,
-            Class<?> reqClass, boolean fast) throws Exception {
+            Class<?> reqClass, boolean fast)
+            throws Exception {
         List<Object> messages = new ArrayList<>();
         if (system != null && !system.isEmpty()) {
             messages.add(buildMessage("SYSTEM", system));
@@ -613,5 +685,666 @@ public class AicyBorrow {
             return Boolean.FALSE;
         }
         return null;
+    }
+
+    // ---- 档位目录导出（只读侦察，不改任何现有行为） ----
+    //
+    // v722 首版按反编译类名钩 catalog/KeyValueModelCatalogCache
+    // 真机失败：零售版该类名不存在（ClassNotFoundException，
+    // 样本与零售混淆名不一致），kv 也没截获。
+    // v723 换抓法：类名一律不写死——在 Aicy 进程内枚举它
+    // 自己 dex 的类名清单（BaseDexClassLoader pathList →
+    // dexElements → DexFile.entries），按结构特征认人：
+    //  ① core.storage 包里实现存储接口 i 的类 = KV 本体：
+    //     钩它的 getString c / putString i——任何调用先把
+    //     实例截获下来（之后主动 kvGetString 读目录 key）；
+    //     put 的 key 命中目录 key 时 value 就是新目录 JSON，
+    //     当场导出；
+    //  ② llm.api.model.catalog 包里持有 kv 字段（或构造参数
+    //     为 kv）的类 = 目录缓存：钩构造截获 kv，并钩它的
+    //     write(entry, cont) 被动截获目录 entry。
+    // 任一路拿到 kv 后走既有 kvGetString + exportCatalogJson。
+    // 结果经既有日志通道落 FileLog，行首统一
+    // 「Aicy catalog tiers: 」（log() 的 msg 以 catalog 开头）。
+
+    private static final String KV_STORE_INTERFACE =
+            "com.flyme.agentos.core.storage.i";
+    private static final String CATALOG_JSON_KEY =
+            "model_catalog_remote_json";
+
+    private volatile Object catalogKv;
+    private volatile boolean catalogExported;
+    private volatile boolean catalogHooksInstalled;
+    private boolean catalogDiscovering;
+    private final Object catalogLock = new Object();
+    private boolean catalogInFlight;
+    private int catalogFailCount;
+    private String catalogLastFailReason;
+
+    private void installCatalogExport() {
+        startCatalogDiscovery("install");
+        Handler handler = new Handler(Looper.getMainLooper());
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!catalogHooksInstalled) {
+                    startCatalogDiscovery("startup");
+                } else {
+                    scheduleCatalogExport("startup");
+                }
+            }
+        }, 8000);
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (!catalogHooksInstalled) {
+                    startCatalogDiscovery("startup2");
+                } else {
+                    scheduleCatalogExport("startup2");
+                }
+            }
+        }, 35000);
+    }
+
+    private void startCatalogDiscovery(final String why) {
+        synchronized (catalogLock) {
+            if (catalogHooksInstalled || catalogDiscovering) {
+                return;
+            }
+            catalogDiscovering = true;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    discoverCatalogHooks(why);
+                } finally {
+                    synchronized (catalogLock) {
+                        catalogDiscovering = false;
+                    }
+                }
+            }
+        }, "aicy-catalog-discover").start();
+    }
+
+    private void discoverCatalogHooks(String why) {
+        try {
+            List<String> names = enumerateClassNames();
+            if (names.isEmpty()) {
+                log("catalog export failed (" + why + "):"
+                        + " dex-scan-empty (no class names)");
+                return;
+            }
+            Class<?> kvIface = Class.forName(
+                    KV_STORE_INTERFACE, false, cl);
+            int implHooked = 0;
+            int cacheHooked = 0;
+            for (String name : names) {
+                if (!name.startsWith(
+                        "com.flyme.agentos.core.storage.")) {
+                    continue;
+                }
+                try {
+                    Class<?> c = Class.forName(name, false, cl);
+                    if (c.isInterface()
+                            || java.lang.reflect.Modifier
+                                    .isAbstract(
+                                            c.getModifiers())
+                            || !kvIface.isAssignableFrom(c)) {
+                        continue;
+                    }
+                    hookKvImpl(c);
+                    implHooked++;
+                } catch (Throwable ignored) {
+                }
+            }
+            for (String name : names) {
+                if (!name.startsWith("com.flyme.agentos.llm"
+                        + ".api.model.catalog.")
+                        || name.contains("$")) {
+                    continue;
+                }
+                try {
+                    Class<?> c = Class.forName(name, false, cl);
+                    if (!holdsKv(c, kvIface)) {
+                        continue;
+                    }
+                    hookCacheClass(c);
+                    cacheHooked++;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (implHooked + cacheHooked > 0) {
+                catalogHooksInstalled = true;
+                log("catalog discovery ok (" + why + "):"
+                        + " storageImpls=" + implHooked
+                        + " caches=" + cacheHooked);
+            } else {
+                log("catalog export failed (" + why + "):"
+                        + " no storage impl / catalog cache"
+                        + " class matched in dex scan (classes="
+                        + names.size() + ")");
+            }
+        } catch (Throwable t) {
+            log("catalog export failed (" + why + "):"
+                    + " discovery: " + rootCause(t));
+        }
+    }
+
+    /** 枚举 Aicy 自己 dex 里的全部类名（pathList 反射；
+     *  失败抛给上层记原因行）。 */
+    private List<String> enumerateClassNames() throws Exception {
+        List<String> out = new ArrayList<>();
+        Class<?> bdl = Class.forName(
+                "dalvik.system.BaseDexClassLoader", false, cl);
+        Field pathListF = bdl.getDeclaredField("pathList");
+        pathListF.setAccessible(true);
+        Object pathList = pathListF.get(cl);
+        Field elementsF = pathList.getClass()
+                .getDeclaredField("dexElements");
+        elementsF.setAccessible(true);
+        Object[] elements = (Object[]) elementsF.get(pathList);
+        for (Object el : elements) {
+            if (el == null) {
+                continue;
+            }
+            Field dfF = el.getClass().getDeclaredField("dexFile");
+            dfF.setAccessible(true);
+            Object df = dfF.get(el);
+            if (df == null) {
+                continue;
+            }
+            Method entriesM = df.getClass().getMethod("entries");
+            @SuppressWarnings("unchecked")
+            java.util.Enumeration<String> en =
+                    (java.util.Enumeration<String>)
+                            entriesM.invoke(df);
+            while (en.hasMoreElements()) {
+                out.add(en.nextElement());
+            }
+        }
+        return out;
+    }
+
+    private static boolean isContParam(Class<?> t) {
+        return t != null && t.getName().startsWith(
+                "kotlin.coroutines.")
+                && t.getName().contains("Continuation");
+    }
+
+    /** 类是否持有 kv：声明字段类型 = kv 接口，或任一构造
+     *  参数类型 = kv 接口。 */
+    private static boolean holdsKv(Class<?> c, Class<?> kvIface) {
+        try {
+            for (Field f : c.getDeclaredFields()) {
+                if (f.getType() == kvIface) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            for (Constructor<?> ctor : c.getDeclaredConstructors()) {
+                for (Class<?> pt : ctor.getParameterTypes()) {
+                    if (pt == kvIface) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** 钩 KV 本体：getString c(key, cont) / putString
+     *  i(key, value, cont)。任何调用先截获实例；put 命中
+     *  目录 key 时 value 即新目录 JSON，当场导出。 */
+    private void hookKvImpl(Class<?> impl) {
+        for (final Method m : impl.getDeclaredMethods()) {
+            Class<?>[] pt = m.getParameterTypes();
+            final boolean isGet = "c".equals(m.getName())
+                    && pt.length == 2 && pt[0] == String.class
+                    && isContParam(pt[1]);
+            final boolean isPut = "i".equals(m.getName())
+                    && pt.length == 3 && pt[0] == String.class
+                    && pt[1] == String.class
+                    && isContParam(pt[2]);
+            if (!isGet && !isPut) {
+                continue;
+            }
+            module.hook(m).intercept(
+                    new XposedInterface.Hooker() {
+                        @Override
+                        public Object intercept(
+                                XposedInterface.Chain chain)
+                                throws Throwable {
+                            try {
+                                captureKvInstance(
+                                        chain.getThisObject(),
+                                        isPut ? "kv-put" : "kv-get");
+                                if (isPut && CATALOG_JSON_KEY
+                                        .equals(chain.getArg(0))) {
+                                    Object v = chain.getArg(1);
+                                    if (v instanceof String
+                                            && ((String) v).trim()
+                                                    .startsWith("{")) {
+                                        exportCatalogJson(
+                                                (String) v,
+                                                "kv-put");
+                                    }
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            return chain.proceed();
+                        }
+                    });
+        }
+    }
+
+    /** 钩目录缓存类：构造截获 kv；write(entry, cont) 被动
+     *  截获目录 entry 里最长的 String 字段（即目录 JSON）。 */
+    private void hookCacheClass(Class<?> cacheClass) {
+        for (Constructor<?> ctor
+                : cacheClass.getDeclaredConstructors()) {
+            module.hook(ctor).intercept(
+                    new XposedInterface.Hooker() {
+                        @Override
+                        public Object intercept(
+                                XposedInterface.Chain chain)
+                                throws Throwable {
+                            Object result = chain.proceed();
+                            try {
+                                captureCatalogKv(
+                                        chain.getThisObject());
+                            } catch (Throwable t) {
+                                log("catalog capture err " + t);
+                            }
+                            return result;
+                        }
+                    });
+        }
+        for (final Method m : cacheClass.getDeclaredMethods()) {
+            Class<?>[] pt = m.getParameterTypes();
+            if (pt.length == 2 && pt[0] != String.class
+                    && isContParam(pt[1])) {
+                module.hook(m).intercept(
+                        new XposedInterface.Hooker() {
+                            @Override
+                            public Object intercept(
+                                    XposedInterface.Chain chain)
+                                    throws Throwable {
+                                try {
+                                    Object entry = chain.getArg(0);
+                                    String json =
+                                            longestStringField(
+                                                    entry);
+                                    if (json != null && json
+                                            .trim()
+                                            .startsWith("{")) {
+                                        exportCatalogJson(json,
+                                                "write-hook");
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                                return chain.proceed();
+                            }
+                        });
+            }
+        }
+    }
+
+    private void captureKvInstance(Object kv, String via) {
+        if (kv == null || catalogKv == kv) {
+            return;
+        }
+        catalogKv = kv;
+        log("catalog kv captured via "
+                + kv.getClass().getName() + " (" + via + ")");
+        scheduleCatalogExport("kv-captured");
+    }
+
+    private void captureCatalogKv(Object cache) {
+        if (cache == null || catalogKv != null) {
+            return;
+        }
+        Class<?> c = cache.getClass();
+        while (c != null) {
+            for (Field f : c.getDeclaredFields()) {
+                if (KV_STORE_INTERFACE.equals(
+                        f.getType().getName())) {
+                    try {
+                        f.setAccessible(true);
+                        Object kv = f.get(cache);
+                        if (kv != null) {
+                            captureKvInstance(kv, "cache-ctor");
+                            return;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            c = c.getSuperclass();
+        }
+    }
+
+    private static String longestStringField(Object obj) {
+        if (obj == null) {
+            return null;
+        }
+        String best = null;
+        Class<?> c = obj.getClass();
+        while (c != null) {
+            for (Field f : c.getDeclaredFields()) {
+                if (f.getType() == String.class) {
+                    try {
+                        f.setAccessible(true);
+                        Object v = f.get(obj);
+                        if (v instanceof String && (best == null
+                                || ((String) v).length()
+                                        > best.length())) {
+                            best = (String) v;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            c = c.getSuperclass();
+        }
+        return best;
+    }
+
+    private void scheduleCatalogExport(final String why) {
+        if (catalogExported) {
+            return;
+        }
+        synchronized (catalogLock) {
+            if (catalogInFlight) {
+                return;
+            }
+            catalogInFlight = true;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    attemptCatalogExport(why);
+                } finally {
+                    synchronized (catalogLock) {
+                        catalogInFlight = false;
+                    }
+                }
+            }
+        }, "aicy-catalog").start();
+    }
+
+    private void attemptCatalogExport(String why) {
+        Object kv = catalogKv;
+        if (kv == null) {
+            catalogFail(why, "kv-not-captured"
+                    + " (hooksInstalled=" + catalogHooksInstalled
+                    + ", no storage call / cache ctor seen yet)");
+            return;
+        }
+        String json;
+        try {
+            json = kvGetString(kv, CATALOG_JSON_KEY);
+        } catch (Throwable t) {
+            catalogFail(why, "kv-read-threw: " + rootCause(t));
+            return;
+        }
+        if (json == null) {
+            catalogFail(why, "catalog-json-null (key absent)");
+            return;
+        }
+        if (json.trim().isEmpty()) {
+            catalogFail(why, "catalog-json-empty");
+            return;
+        }
+        exportCatalogJson(json, "kv-read/" + why);
+    }
+
+    private void catalogFail(String why, String reason) {
+        boolean show;
+        synchronized (catalogLock) {
+            show = !reason.equals(catalogLastFailReason)
+                    || catalogFailCount < 3;
+            catalogLastFailReason = reason;
+            catalogFailCount++;
+        }
+        if (show) {
+            log("catalog export failed (" + why + "): " + reason);
+        }
+    }
+
+    private static Throwable rootCause(Throwable t) {
+        Throwable cause = t;
+        while (cause.getCause() != null
+                && cause.getCause() != cause) {
+            cause = cause.getCause();
+        }
+        return cause;
+    }
+
+    /** 反射调 KV 的 getString c(String, Continuation)：
+     *  末参声明为 Continuation 接口，Proxy 续体可过；
+     *  同步返回 String（未挂起）或挂起后由 resumeWith 回填。 */
+    private String kvGetString(Object kv, String key)
+            throws Exception {
+        Class<?> contClass = Class.forName(
+                "kotlin.coroutines.Continuation", false, cl);
+        Method get = null;
+        for (Method m : kv.getClass().getMethods()) {
+            if (isKvGetString(m)) {
+                get = m;
+                break;
+            }
+        }
+        if (get == null) {
+            for (Method m : kv.getClass().getDeclaredMethods()) {
+                if (isKvGetString(m)) {
+                    get = m;
+                    break;
+                }
+            }
+        }
+        if (get == null) {
+            Class<?> iface = Class.forName(
+                    KV_STORE_INTERFACE, false, cl);
+            get = iface.getMethod("c", String.class, contClass);
+        }
+        get.setAccessible(true);
+        Class<?> emptyClass = Class.forName(
+                "kotlin.coroutines.EmptyCoroutineContext", false,
+                cl);
+        final Object emptyContext =
+                emptyClass.getField("INSTANCE").get(null);
+        final CountDownLatch latch = new CountDownLatch(1);
+        final Object[] result = new Object[1];
+        final String[] error = new String[1];
+        InvocationHandler handler = new InvocationHandler() {
+            @Override
+            public Object invoke(Object proxy, Method method,
+                    Object[] args) {
+                String name = method.getName();
+                if ("getContext".equals(name)) {
+                    return emptyContext;
+                }
+                if ("resumeWith".equals(name)) {
+                    Object r = args == null || args.length == 0
+                            ? null : args[0];
+                    if (r != null && "kotlin.Result$Failure"
+                            .equals(r.getClass().getName())) {
+                        try {
+                            Field fe = r.getClass()
+                                    .getDeclaredField("exception");
+                            fe.setAccessible(true);
+                            error[0] = String.valueOf(fe.get(r));
+                        } catch (Throwable t) {
+                            error[0] = "failure-dump-err";
+                        }
+                    } else {
+                        result[0] = r;
+                    }
+                    latch.countDown();
+                }
+                return null;
+            }
+        };
+        Object cont = Proxy.newProxyInstance(cl,
+                new Class<?>[]{contClass}, handler);
+        Object ret = get.invoke(kv, key, cont);
+        Object suspended = coroutineSuspended();
+        if (ret != null && ret != suspended) {
+            return ret instanceof String ? (String) ret : null;
+        }
+        if (!latch.await(20, TimeUnit.SECONDS)) {
+            throw new Exception("kv getString timeout");
+        }
+        if (error[0] != null) {
+            throw new Exception("kv getString: " + error[0]);
+        }
+        return result[0] instanceof String
+                ? (String) result[0] : null;
+    }
+
+    private static boolean isKvGetString(Method m) {
+        if (!"c".equals(m.getName())) {
+            return false;
+        }
+        Class<?>[] pt = m.getParameterTypes();
+        return pt.length == 2 && pt[0] == String.class
+                && "kotlin.coroutines.Continuation"
+                        .equals(pt[1].getName());
+    }
+
+    private void exportCatalogJson(String json, String src) {
+        if (catalogExported) {
+            return;
+        }
+        try {
+            JSONObject root = new JSONObject(json);
+            JSONObject content = root;
+            Object c = root.opt("content");
+            if (c instanceof JSONObject) {
+                content = (JSONObject) c;
+            } else if (c instanceof String) {
+                try {
+                    content = new JSONObject((String) c);
+                } catch (Throwable ignored) {
+                }
+            }
+            JSONArray scenarios = content.optJSONArray("scenarios");
+            if (scenarios == null || scenarios.length() == 0) {
+                log("catalog tiers: no scenarios in json"
+                        + " src=" + src + ", dumping raw");
+                dumpRawCatalog(json, src);
+                catalogExported = true;
+                return;
+            }
+            log("catalog tiers: begin src=" + src
+                    + " len=" + json.length()
+                    + " version=" + root.optString("version", "")
+                    + " scenarios=" + scenarios.length());
+            int tierTotal = 0;
+            for (int i = 0; i < scenarios.length(); i++) {
+                JSONObject sc = scenarios.optJSONObject(i);
+                if (sc == null) {
+                    continue;
+                }
+                String scenario = sc.optString("scenario",
+                        sc.optString("scenario_id", "?"));
+                JSONArray tiers = sc.optJSONArray("tiers");
+                log("catalog tiers: scenario=" + clean(scenario)
+                        + " display="
+                        + clean(sc.optString("display_name", ""))
+                        + " default_tier_id="
+                        + clean(sc.optString("default_tier_id", ""))
+                        + " fallback_free_tier_id="
+                        + clean(sc.optString(
+                                "fallback_free_tier_id", ""))
+                        + " user_selectable="
+                        + sc.opt("user_selectable")
+                        + " tiers="
+                        + (tiers == null ? 0 : tiers.length()));
+                if (tiers == null) {
+                    continue;
+                }
+                for (int j = 0; j < tiers.length(); j++) {
+                    JSONObject t = tiers.optJSONObject(j);
+                    if (t == null) {
+                        continue;
+                    }
+                    StringBuilder ids = new StringBuilder();
+                    JSONArray mids = t.optJSONArray("model_ids");
+                    if (mids != null) {
+                        for (int k = 0; k < mids.length(); k++) {
+                            if (ids.length() > 0) {
+                                ids.append(',');
+                            }
+                            ids.append(mids.optString(k, ""));
+                        }
+                    }
+                    log("catalog tiers: scenario="
+                            + clean(scenario)
+                            + " tier_id="
+                            + clean(t.optString("tier_id", ""))
+                            + " name="
+                            + clean(t.optString("name", ""))
+                            + " is_default=" + t.opt("is_default")
+                            + " status="
+                            + clean(t.optString("status", ""))
+                            + " model_ids=" + ids);
+                    tierTotal++;
+                }
+            }
+            JSONArray models = content.optJSONArray("models");
+            if (models != null) {
+                int n = Math.min(models.length(), 60);
+                for (int k = 0; k < n; k++) {
+                    JSONObject md = models.optJSONObject(k);
+                    if (md == null) {
+                        continue;
+                    }
+                    String mid = md.optString("model_id", "");
+                    if (mid.isEmpty()) {
+                        mid = md.optString("id", "");
+                    }
+                    log("catalog tiers: model id=" + clean(mid)
+                            + " name="
+                            + clean(md.optString("name", ""))
+                            + " mode="
+                            + clean(md.optString("mode", "")));
+                }
+            }
+            log("catalog tiers: end tiers=" + tierTotal);
+            if (tierTotal == 0) {
+                dumpRawCatalog(json, src + "-no-tiers");
+            }
+            catalogExported = true;
+        } catch (Throwable t) {
+            log("catalog export failed (" + src + "):"
+                    + " json-parse: " + t);
+            dumpRawCatalog(json, src);
+            catalogExported = true;
+        }
+    }
+
+    private void dumpRawCatalog(String json, String src) {
+        String flat = json.replace('\n', ' ').replace('\r', ' ');
+        int chunk = 700;
+        int n = (flat.length() + chunk - 1) / chunk;
+        log("catalog tiers: raw src=" + src + " len="
+                + flat.length() + " chunks=" + n);
+        for (int i = 0; i < n; i++) {
+            int from = i * chunk;
+            int to = Math.min(flat.length(), from + chunk);
+            log("catalog tiers: raw[" + i + "] "
+                    + flat.substring(from, to));
+        }
+    }
+
+    private static String clean(String s) {
+        return s == null ? ""
+                : s.replace('\n', ' ').replace('\r', ' ');
     }
 }

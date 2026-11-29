@@ -98,26 +98,12 @@ public class FeatureFlags {
     // NotifCollectionHook.isVideoApp / NotificationService
     // .isVideoApp 的内置视频包名集合）。
     public static volatile boolean musicVideo = true;
-    // v534: 气泡提示音——普通气泡弹出时轻响一声。默认开（wei
-    // 明确要的）。只管普通气泡：音乐/下载/实况/导航/来电不响
-    // （BubbleWindow.popCapsule 里按类型排除后才调
-    // BubbleSound.play）。播放走系统通知音量，系统静音/勿扰
-    // 时不响（BubbleSound 里判断后安静跳过）。
-    public static volatile boolean bubbleSound = true;
-    // v534: 当前音效 id——存 flymebobo_features prefs 的
-    // "bubbleSoundId"（字符串），播放时 BubbleSound 按 id 查
-    // 音效目录拿素材，不写死路径。默认 "soft"（5 号「轻木」，
-    // wei 2026-11-26 试听后改选；最初选的 1 号「啵」是 "pop"）。
-    // v535 的音效选择 UI 只改这个 id，不动播放代码。
-    public static volatile String bubbleSoundId = "soft";
-    // v535: 自定义音效文件的公开副本路径（/sdcard/flymebobo/，
-    // SystemUI 能直读；App 选文件时写入，见 MainActivity 提示音卡）
-    // 和显示文件名。id 为 "custom" 时 BubbleSound 按这个路径播；
-    // 文件丢了/坏了回退默认轻木。都是字符串 prefs（features），
-    // SettingsStore 恢复时按字符串回（不能混进布尔恢复——v482
-    // musicLed_taps 同款坑：写成布尔后 getString 直接崩）。
-    public static volatile String bubbleCustomPath = "";
-    public static volatile String bubbleCustomName = "";
+    // v723: 气泡提示音（v534–v722 的模块自有音效）整个取消
+    // （wei 拍板）：bubbleSound / bubbleSoundId /
+    // bubbleCustomPath / bubbleCustomName 四个字段与全部
+    // 读取点已删。通知到达的声音改走 OrigSound 原声回放
+    // （原通知自带的声音）。旧 prefs 里残留的同名键无人再
+    // 读，无害。
     // v539: 回看胶囊——手动划掉的普通气泡收进屏幕左边缘的
     // 回看栈，点边缘把手逐个原样重弹（BubbleWindow 实现）。
     // 默认关（wei 特别要求：主动开关，用户自己在设置里开启
@@ -488,7 +474,7 @@ public class FeatureFlags {
     // v543: 回看保留时长（分钟）——回看栈/边缘把手没人点时
     // 保留多久自动清掉。v539 时写死 3 分钟，wei 要求可自定义。
     // 存 flymebobo_features prefs 的 "recallTtlMin"（字符串，
-    // 与 bubbleSoundId 同路：SettingsStore 恢复按字符串回，
+    // SettingsStore 恢复按字符串回，
     // 不混布尔恢复防 ClassCast）。默认 3（= v539 现状），
     // 范围 1–120，所有写入/读入都过 clampRecallTtlMin。
     public static final int RECALL_TTL_MIN_DEFAULT = 3;
@@ -574,9 +560,6 @@ public class FeatureFlags {
         } else if ("musicVideo".equals(key)) {
             musicVideo = enabled;
             FileLog.i("MusicVideo -> " + (enabled ? "on" : "off"));
-        } else if ("bubbleSound".equals(key)) {
-            bubbleSound = enabled;
-            FileLog.i("BubbleSound -> " + (enabled ? "on" : "off"));
         } else if ("recallCapsule".equals(key)) {
             recallCapsule = enabled;
             FileLog.i("RecallCapsule -> " + (enabled ? "on" : "off"));
@@ -708,8 +691,6 @@ public class FeatureFlags {
             sceneMode = fileOrPrefsBool("sceneMode", prefs, true);
             // v532: 视频App进不进音乐胶囊——默认开（与现状一致）。
             musicVideo = fileOrPrefsBool("musicVideo", prefs, true);
-            // v534: 气泡提示音——默认开（wei 明确要的）。
-            bubbleSound = fileOrPrefsBool("bubbleSound", prefs, true);
             // v539: 回看胶囊——默认关（主动开关，wei 定）。
             recallCapsule = fileOrPrefsBool("recallCapsule", prefs, false);
             // v540: 自动复制验证码——默认开（= v244 起的老行为）。
@@ -793,19 +774,6 @@ public class FeatureFlags {
                     + (SettingsStore.lastReadPath() == null
                             ? "none"
                             : SettingsStore.lastReadPath()));
-            // v534: 当前音效 id（字符串 prefs，默认 "soft" 轻木）。
-            // v535: 自定义文件路径/名也是字符串——三个字符串键都
-            // 走逐键安全读：某个键万一被旧备份写坏成别的类型，
-            // 只丢它自己，不连累整张开关表（load 外层还有兜底
-            // try，但那会把所有开关一起重置，能免则免）。
-            // v545: 三个键同样改走文件优先、prefs 兜底。
-            String sid = fileOrPrefsString(
-                    "bubbleSoundId", prefs, "soft");
-            bubbleSoundId = sid.isEmpty() ? "soft" : sid;
-            bubbleCustomPath = fileOrPrefsString(
-                    "bubbleCustomPath", prefs, "");
-            bubbleCustomName = fileOrPrefsString(
-                    "bubbleCustomName", prefs, "");
             // v545: 载入值打一行日志，下轮日志核对重启后读对没。
             FileLog.i("RecallTtl load -> " + recallTtlMin
                     + " min");

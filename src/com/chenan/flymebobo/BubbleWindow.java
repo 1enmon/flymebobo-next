@@ -824,6 +824,18 @@ public class BubbleWindow {
                 }
 
                 @Override
+                public void onTopChanged(String pkg, String cls,
+                        boolean shell) {
+                    // v718: 顶层已经离开壳界面、概览让位却
+                    // 还挂着（hidden 边没到）——立刻恢复，
+                    // 别等看门狗。在壳界面内不动。
+                    if (!shell) {
+                        BubbleWindow.this
+                                .onOverviewDownStale("shelltop");
+                    }
+                }
+
+                @Override
                 public void onSceneChanged(boolean immersive) {
                     BubbleWindow.this.sceneSuppressed = immersive;
                     if (immersive) {
@@ -1527,6 +1539,15 @@ public class BubbleWindow {
     private int lightMetricsW;
     private int lightMetricsH;
     private boolean lightDotAdded;
+    // v720: 入口裁决日志状态（见 logIntakeDecision）——
+    // 本进程前 20 条普通通知必打一行，之后只在裁决
+    // （light / collected 组合）变化时打，让「重启后
+    // 变经典」这类问题在日志里自证：旗子当时到底是
+    // 开还是关、这条到底收没收纳。
+    private int intakeLogCount;
+    private boolean intakeLogHasLast;
+    private boolean intakeLogLastLight;
+    private boolean intakeLogLastCollected;
     // v655: 边缘呼出带（小签隐藏时才在）+ 呼出面板
     // 标记（呼出的空面板不被显隐同步误关）。
     // v690/v691: 最近任务（概览）让位中——呼吸灯全家撤
@@ -1536,6 +1557,58 @@ public class BubbleWindow {
     // 层当信号，把桌面上的呼吸灯也撤了（wei 报「桌面
     // 也看不见胶囊了」），已改。
     private boolean lightShellDown;
+    // v718: 让位看门狗——v693 上线后实测 hidden 边从来
+    // 不到（启动器探针只报 shown、从不报 hidden），让位
+    // 成了单向陷阱：进过一次最近任务，呼吸灯要等
+    // SystemUI 重启才回来，还扛得住设置重载。down 后
+    // 5 秒自动恢复（每次新的 down 重置计时），另有
+    // shelltop / reload 两条更快的恢复路（见
+    // restoreOverviewDown）。
+    private static final long OVERVIEW_DOWN_WATCHDOG_MS =
+            5000L;
+    private final Runnable lightOverviewWatchdog =
+            new Runnable() {
+                @Override
+                public void run() {
+                    restoreOverviewDown("timeout");
+                }
+            };
+    // v719: 药丸看门狗——治「孤儿药丸」（wei 2026-11-29
+    // 实测：验证码药丸一直挂在屏幕上不消失，下一条通知
+    // 到了才被顶掉）。病根一类：药丸还亮着、收尾却没了
+    // ——到达闪的收尾回调被概览让位（hideLightDot 撤回
+    // 调）等路径摘掉后，让位恢复只把窗口挂回来，药丸的
+    // VISIBLE 状态跟着回来，却没有任何收尾在排队。修
+    // 法：药丸每次亮出（六个闪入口 + refreshLightDot
+    // 的重显同步）都挂 12 秒看门狗（比一轮闪的 11.2 秒
+    // 略长）；到点还亮着、且没有任何正主标记（闪周期
+    // 进行中 / 到达钥匙 / 摘要·提醒·早报的显示标记 /
+    // 面板开启）时，走正常收尾（lightPulseEndRunnable）
+    // 把它收掉，日志「Light pill watchdog dismiss」。
+    // 正主的周期自己会收尾，看门狗不干预。
+    private static final long LIGHT_PILL_WATCHDOG_MS =
+            12000L;
+    private long lightPillShownAt;
+    private final Runnable lightPillWatchdog =
+            new Runnable() {
+                @Override
+                public void run() {
+                    if (lightPill == null
+                            || lightPill.getVisibility()
+                                    != View.VISIBLE) {
+                        return;
+                    }
+                    if (lightPulsing || lightFlashKey != null
+                            || lightAiPillShowing
+                            || lightNudgeShowing
+                            || lightMorningPillShowing
+                            || lightPanelAdded) {
+                        return;
+                    }
+                    FileLog.i("Light pill watchdog dismiss");
+                    lightPulseEndRunnable.run();
+                }
+            };
     private View lightSwipeZone;
     private boolean lightSwipeZoneAdded;
     private WindowManager.LayoutParams lightSwipeParams;
@@ -1564,6 +1637,8 @@ public class BubbleWindow {
     private final Runnable lightPulseEndRunnable = new Runnable() {
         @Override
         public void run() {
+            // v719: 正常收尾——药丸看门狗一并撤掉。
+            handler.removeCallbacks(lightPillWatchdog);
             boolean wasArrival = lightFlashKey != null;
             lightPulsing = false;
             lightFlashKey = null;
@@ -3514,6 +3589,10 @@ public class BubbleWindow {
             @Override
             public void run() {
                 FileLog.i("Light mode changed -> " + on);
+                // v718: 手动切开关 = 明确的人工恢复信号——
+                // 让位若还挂着（hidden 边丢了），一并清掉，
+                // 别让呼吸灯继续装死。
+                restoreOverviewDown("reload");
                 if (on) {
                     refreshLightDot();
                     // v565: 开轻气泡的瞬间，经典回看边缘
@@ -3634,6 +3713,14 @@ public class BubbleWindow {
         startLightBreathing();
         syncLightGlow();
         maybeRequestAi();
+        // v719: 窗口（重）挂好后药丸若还亮着（让位恢复
+        // 等不走闪入口的重显），把药丸看门狗挂上——孤
+        // 儿药丸有兜底收尾；正主在闪时只是重置计时，其
+        // 自己的收尾（11.2 秒）仍先于看门狗（12 秒）。
+        if (lightPill != null
+                && lightPill.getVisibility() == View.VISIBLE) {
+            armLightPillWatchdog();
+        }
     }
 
     /** v600: 收纳栈签名——栈里普通条目（带码的除外）
@@ -4953,6 +5040,10 @@ public class BubbleWindow {
             @Override
             public void run() {
                 lightShellDown = true;
+                // v718: 挂上看门狗——hidden 边不可靠，
+                // 5 秒没等到就自动恢复；每次新的 down
+                // 都重置计时。
+                armOverviewWatchdog();
                 hideLightSwipeZone();
                 hideLightDot();
                 if (lightPanelAdded) {
@@ -4968,9 +5059,52 @@ public class BubbleWindow {
         handler.post(new Runnable() {
             @Override
             public void run() {
-                lightShellDown = false;
-                refreshLightDot();
-                FileLog.i("Light overview up");
+                restoreOverviewDown("hook");
+            }
+        });
+    }
+
+    /** v718: 让位恢复统一出口（须在主线程调用）：清标
+     * 记、撤看门狗、按当前栈状态重显呼吸灯。reason 记
+     * 进日志对账：hook = 真 hidden 边到了 / timeout =
+     * 看门狗 / shelltop = 顶层已离开壳界面 / reload =
+     * 设置重载或手动切开关。没在让位时调用是无操作
+     * （不打日志、不刷新）。 */
+    private void restoreOverviewDown(String reason) {
+        if (!lightShellDown) {
+            handler.removeCallbacks(lightOverviewWatchdog);
+            return;
+        }
+        lightShellDown = false;
+        handler.removeCallbacks(lightOverviewWatchdog);
+        refreshLightDot();
+        FileLog.i("Light overview up reason=" + reason);
+    }
+
+    private void armOverviewWatchdog() {
+        handler.removeCallbacks(lightOverviewWatchdog);
+        handler.postDelayed(lightOverviewWatchdog,
+                OVERVIEW_DOWN_WATCHDOG_MS);
+    }
+
+    /** v719: 药丸亮出/重显时挂（重置）看门狗，并记亮
+     * 出时刻。正常收尾与整窗撤下时撤掉（见
+     * lightPulseEndRunnable 与 hideLightDot）。 */
+    private void armLightPillWatchdog() {
+        lightPillShownAt =
+                android.os.SystemClock.uptimeMillis();
+        handler.removeCallbacks(lightPillWatchdog);
+        handler.postDelayed(lightPillWatchdog,
+                LIGHT_PILL_WATCHDOG_MS);
+    }
+
+    /** v718: 外部信号（设置重载 / 顶层变化）要求清掉可
+     * 能过期的让位——post 回主线程走统一恢复出口。 */
+    public void onOverviewDownStale(final String reason) {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                restoreOverviewDown(reason);
             }
         });
     }
@@ -4978,6 +5112,9 @@ public class BubbleWindow {
     private void hideLightDot() {
         removeLightGlow();
         handler.removeCallbacks(lightPulseEndRunnable);
+        // v719: 整窗撤下——药丸看门狗也撤（窗口重挂时
+        // refreshLightDot 的重显同步会重新挂上）。
+        handler.removeCallbacks(lightPillWatchdog);
         dismissLightSubPill();
         lightPulsing = false;
         lightFlashKey = null;
@@ -5968,6 +6105,7 @@ public class BubbleWindow {
         lightFlashKey = d.key;
         handler.removeCallbacks(lightPulseEndRunnable);
         handler.postDelayed(lightPulseEndRunnable, 11200);
+        armLightPillWatchdog();
         FileLog.i("Light pill pkg=" + d.pkg
                 + (d.srcPkg != null ? " src=" + d.srcPkg : ""));
     }
@@ -8267,6 +8405,7 @@ public class BubbleWindow {
         lightPulsing = true;
         handler.removeCallbacks(lightPulseEndRunnable);
         handler.postDelayed(lightPulseEndRunnable, 11200);
+        armLightPillWatchdog();
         FileLog.i("Light lyric line " + line);
     }
 
@@ -8369,6 +8508,7 @@ public class BubbleWindow {
         lightFlashKey = d.key;
         handler.removeCallbacks(lightPulseEndRunnable);
         handler.postDelayed(lightPulseEndRunnable, 11200);
+        armLightPillWatchdog();
         FileLog.i("Light msg remind pkg=" + d.pkg);
     }
 
@@ -8494,6 +8634,7 @@ public class BubbleWindow {
         lightMorningPulseCount++;
         handler.removeCallbacks(lightPulseEndRunnable);
         handler.postDelayed(lightPulseEndRunnable, 11200);
+        armLightPillWatchdog();
     }
 
     /** v632: 早报被划掉——停闪 + 卡片一并收（与看
@@ -8954,6 +9095,7 @@ public class BubbleWindow {
         lightPulsing = true;
         handler.removeCallbacks(lightPulseEndRunnable);
         handler.postDelayed(lightPulseEndRunnable, 11200);
+        armLightPillWatchdog();
     }
 
     /** v611: 摘要待闪的统一入口——占位/时机不对就
@@ -9111,6 +9253,7 @@ public class BubbleWindow {
         lightPulsing = true;
         handler.removeCallbacks(lightPulseEndRunnable);
         handler.postDelayed(lightPulseEndRunnable, 11200);
+        armLightPillWatchdog();
     }
 
     private void stopLightNudgeFlash() {
@@ -12062,6 +12205,35 @@ public class BubbleWindow {
         addPileIconForGroup(dg);
     }
 
+    /** v720: 入口裁决日志——popCapsule 对普通通知的
+     * 每个决定点调用（收纳 / 经典真弹 / 轻气泡放行）。
+     * 本进程前 20 条必打，之后只在裁决组合变化时打。
+     * wei 2026-11-29 实测「重启后变经典、开一次 App
+     * 才恢复」：日志里载入行全是 mode=true，却没有任何
+     * 一行记录入口当时按哪个模式处理——这行就是补上
+     * 的那只眼睛。再复现时看它：light=false 是旗子被
+     * 写回了关；light=true collected=false 是分支里
+     * 另有闸门。只在主线程（handler）跑，无需同步。 */
+    private void logIntakeDecision(NotifData d, boolean collected) {
+        if (d == null) {
+            return;
+        }
+        boolean light = FeatureFlags.lightMode;
+        boolean changed = !intakeLogHasLast
+                || light != intakeLogLastLight
+                || collected != intakeLogLastCollected;
+        if (!changed && intakeLogCount >= 20) {
+            return;
+        }
+        intakeLogCount++;
+        intakeLogHasLast = true;
+        intakeLogLastLight = light;
+        intakeLogLastCollected = collected;
+        FileLog.i("Intake light=" + light
+                + " collected=" + collected
+                + " pkg=" + d.pkg);
+    }
+
     private void popCapsule(NotifData data) {
         if (dock == null) {
             return;
@@ -12147,10 +12319,12 @@ public class BubbleWindow {
             }
             if (isOrdinaryForLight(data)) {
                 if (!FeatureFlags.notif) {
+                    logIntakeDecision(data, false);
                     return;
                 }
                 if (AppRules.modeFor(data.pkg) == AppRules.POP) {
                     FileLog.i("Light release pkg=" + data.pkg);
+                    logIntakeDecision(data, false);
                     return;
                 }
                 // v587: 验证码识别搬进轻气泡——经典路径的
@@ -12184,6 +12358,7 @@ public class BubbleWindow {
                         }
                     }
                 }
+                logIntakeDecision(data, true);
                 lightCollect(data);
                 // v587: 验证码自动复制搬过来（wei 定）——
                 // 与经典同口径：只复制验证码不复制取件码，
@@ -12194,13 +12369,15 @@ public class BubbleWindow {
                     autoCopyVerifyCode(data.code);
                 }
                 // v586: 轻气泡新通知也响一声（wei 定：
-                // 「轻气泡新通知提示一下」）——与经典真弹
-                // 出同口径，走 BubbleSound 自己的门：提示
-                // 音总开关、按应用规则（默认不响，六个默
-                // 认应用跟随全局）、1 秒节流、勿扰压制全
-                // 在里面。菜单重收（collectCurrentIntoFan）
-                // 不走这里，不会响。
-                BubbleSound.play(app, data.pkg);
+                // 「轻气泡新通知提示一下」）。
+                // v723: 模块自有提示音整个取消——改由
+                // OrigSound 补播原通知自带的声音（系统那个
+                // 声）：原通知被撤除时系统音跟着消失，这里
+                // 补回来；静音/勿扰/1 秒节流在 OrigSound
+                // 里，防叠播门（origCancelled）保证保留原
+                // 通知/放行时不与系统音叠播。菜单重收
+                // （collectCurrentIntoFan）不走这里，不会响。
+                OrigSound.replay(app, data);
                 return;
             }
         }
@@ -12776,14 +12953,20 @@ public class BubbleWindow {
         // v534: 气泡提示音——走到这里的都是真弹出（更新刷新已在
         // 上面 return）。只给普通气泡响一声：音乐/下载/实况/
         // 导航/来电这些特殊胶囊各有自己的存在感，不响（wei 定）。
-        // 开关、节流、静音/勿扰判断都在 BubbleSound 里。场景/
-        // 静默排队时气泡根本走不到这里；补弹时逐条走 popCapsule，
-        // 按同一规则响（节流保证一波只响第一声）。
-        // v535: 带上包名——按应用规则（静音/指定音效）在
-        // BubbleSound.play 里查 SoundRules 定夺。
+        // 场景/静默排队时气泡根本走不到这里；补弹时逐条走
+        // popCapsule，按同一规则响（节流保证一波只响第一声）。
+        // v723: 模块自有提示音整个取消——改由 OrigSound 补播
+        // 原通知自带的声音（系统那个声）；节流、静音/勿扰、
+        // 防叠播门都在 OrigSound 里。
+        // v720: 入口裁决日志（经典真弹点）——普通通知
+        // 走到这里就是没被轻气泡收纳、按经典弹出了，
+        // 与轻气泡分支的 collected=true 正好成对。
+        if (isOrdinaryForLight(data)) {
+            logIntakeDecision(data, false);
+        }
         if (!data.isMusic && !data.isDownload && !data.isLive
                 && !data.isNavi && !data.isBus && !data.isCall) {
-            BubbleSound.play(app, data.pkg);
+            OrigSound.replay(app, data);
         }
         // v542: 回看重投真正上屏的回执——走到这里说明去重/门控
         // 全部放行、是真弹出（原地更新已在上方 return）。下一轮

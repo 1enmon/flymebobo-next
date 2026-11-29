@@ -179,22 +179,6 @@ public class MainActivity extends Activity {
             new Feature("fanAutoDim", "扇子自动变淡", "扇子闲置 5 秒变半透明",
                     "扇子出现后 5 秒没人点，自动变半透明，不挡屏幕。\n点一下扇子恢复并展开。关掉后一直不透明。",
                     Color.rgb(99, 102, 241), "淡", true, "notif"),
-            // v536: 提示音升为「通知气泡」卡下面的一张独立展开
-            // 卡（buildSoundCard 手工挂，parent 记 "soundcard"
-            // 只为不占顶层行、也不被任何顶层卡按 parent 自动
-            // 收编），取代 v535 的 SoundSettingsActivity 子页
-            // （wei 定：跟安静规则一样收回主页展开卡）。
-            // v534: 气泡提示音——最初嵌进「通知气泡」卡片里。普通气泡
-            // 弹出时轻响一声（默认音效是 wei 2026-11-26 试听选定
-            // 的 5 号「轻木」）；音乐/下载/实况/导航/来电不响。
-            // 默认开（wei 明确要的）。跟随系统通知音量，系统静音
-            // 或勿扰时不响；同一波连弹只响第一声。通知气泡总开关
-            // 关着时这行置灰禁用（refreshSoundLinkage 联动，同
-            // 打码/销毁的套路）；行为层本来也双保险——总开关关了
-            // 气泡根本不弹，自然不响。
-            new Feature("bubbleSound", "气泡提示音", "气泡弹出时轻响一声",
-                    "开着（默认）：普通气泡弹出来时轻响一声。\n音乐、下载、实况、导航、来电不响。\n跟着系统通知音量走：系统静音或勿扰时不响。\n同一波连弹多条只响第一声，不连珠炮。\n展开这张卡就能设置：换音效（5 个内置 + 自定义文件）、按应用单独设。",
-                    Color.rgb(59, 130, 246), "音", true, "soundcard"),
             new Feature("music", "音乐胶囊", "音乐通知变播放器样式",
                     "歌名、歌手、实时歌词、专辑圆盘和进度条都在胶囊和播放器卡片上。\n同个 App 只保留一个音乐胶囊。\n钉住后胶囊上显示一行加大滚动歌词。",
                     Color.rgb(236, 72, 153), "乐"),
@@ -525,6 +509,9 @@ public class MainActivity extends Activity {
     // v701: 摘要显示三档 chips（id → chip）。
     private final java.util.Map<String, TextView> aiShowChips =
             new java.util.HashMap<>();
+    // v725: v724 的「模型档位」节已整套删除（wei 拍
+    // 板：借道三档同落点，档位是摆设）。摘要/打标快
+    // 速开关两行与档位无关，原样保留（v721 口径）。
     private final java.util.Map<String, TextView> lightPosChips =
             new java.util.HashMap<>();
     // v595: 呼吸灯颜色色点（id → chip），同 lightPosChips。
@@ -599,43 +586,12 @@ public class MainActivity extends Activity {
     private final Map<Integer, TextView> recallTtlChips =
             new HashMap<>();
     private boolean recallTtlExpanded;
-    // v534: 气泡提示音开关（通知气泡总开关联动置灰用）。
-    // v537: 开关在展开区第一行（buildSoundMasterRow），
-    // 还是这个引用。
-    private View bubbleSoundSwitch;
-    // v535: 气泡提示音副标题（显示当前音效）。v536: 搬到展开
-    // 卡卡头，还是这个引用，refreshSoundSubtitle 照旧刷它。
-    private TextView bubbleSoundSub;
-    // v536: 提示音主页展开卡（代 SoundSettingsActivity 子页）。
-    private View soundCardView;
-    private LinearLayout soundBody;
-    private TextView soundChev;
-    private LinearLayout soundGlobalSection;
-    private LinearLayout soundAppSection;
-    private TextView soundCustomSub;
-    private final Map<String, View> soundRadioDots = new HashMap<>();
-    private final Map<String, TextView> soundNames = new HashMap<>();
-    private final Map<String, String> soundRuleMap = new HashMap<>();
-    private final List<QuietAppEntry> soundAllApps = new ArrayList<>();
-    private final Map<String, View> soundRowViews = new HashMap<>();
-    private final Set<String> soundShownExtra = new HashSet<>();
-    private EditText soundAppSearch;
-    private LinearLayout soundAppListBox;
-    private TextView soundAppCount;
-    private boolean soundAppsLoaded;
-    private boolean soundAppsLoading;
-    private MediaPlayer soundPreviewPlayer;
-    private static final int REQ_PICK_SOUND = 5351;
     // v628: 摘要形象（默认无，用户自设）。
     private static final int REQ_PICK_PERSONA = 5352;
     private static final String PERSONA_INTERNAL =
             "persona_avatar.png";
     private android.widget.ImageView personaPreview;
     private EditText personaNameIn;
-    private static final String SOUND_CUSTOM_INTERNAL =
-            "bubble_custom_sound";
-    private static final long SOUND_MAX_CUSTOM_BYTES =
-            20L * 1024 * 1024;
 
     private static final class SearchEntry {
         final String title;
@@ -687,7 +643,6 @@ public class MainActivity extends Activity {
             unregisterReceiver(silenceFlushedReceiver);
         } catch (Throwable ignored) {
         }
-        releaseSoundPreview();
         super.onDestroy();
     }
 
@@ -950,12 +905,6 @@ public class MainActivity extends Activity {
             View c = buildFeatureCard(TOP_FEATURES[i]);
             topCardViews.add(c);
             list.addView(c);
-            // v536: 提示音独立展开卡，贴着「通知气泡」卡、
-            // 归「胶囊类型」同一组（wei 定：跟安静规则一样
-            // 收回主页，不开子页）。
-            if ("notif".equals(TOP_FEATURES[i].key)) {
-                list.addView(buildSoundCard());
-            }
         }
         // v564: 呈现形式是经典专属，轻气泡下不出现（轻气泡
         // 不弹窗，没有呈现形式）。v571: 打开方式（小窗/全屏）
@@ -1517,11 +1466,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // v535/v536: 提示音当前音效和总开关涂色对一遍
-        // （备份恢复或别处改动后，回主页同步过来）。
-        refreshSoundSubtitle();
-        repaintBubbleSoundSwitch();
-        refreshSoundLinkage();
         refreshQuietSilence();
         if (quietBody != null
                 && quietBody.getVisibility() == View.VISIBLE) {
@@ -2468,28 +2412,6 @@ public class MainActivity extends Activity {
         refreshKeywordPanel();
     }
 
-    // ================= v536 提示音展开卡 =================
-
-    /**
-     * v536: 气泡提示音主页展开卡（wei 实测 v535 后定：子页
-     * 改成跟安静规则一样的主页展开卡）。位置贴着「通知气泡」
-     * 卡、归「胶囊类型」组。卡头 = 图标 + 标题 + 动态副标题
-     * （当前：X）+ 统一「›」展开箭头（v537: 卡头不再放开关，
-     * wei 定开关和展开只保留一个，跟安静规则卡头同款）。
-     * 总开关（bubbleSound 本人）挪进展开区第一行。展开区
-     * 上半 = 总开关行 + 全局音效
-     * （5 个内置单选 + 每行试听 + 自定义文件行），下半 =
-     * 按应用（照安静规则名单的做法：默认只列设过规则的，
-     * 没有就一行空态；卡内搜索找任意已装应用设规则；标签
-     * 点击循环）。行为层（BubbleSound / SoundRules / 自定
-     * 义文件双份存储与回退）全照 v535，只搬家不改语义。
-     * 原 SoundSettingsActivity 已删、Manifest 已注销。
-     * v538: 按应用默认语义反转（wei 拍板）——没设的应用
-     * 默认「无」（不响），循环改走有效值（无 → 跟随全局
-     * → 音效…）；默认名单（微信 / QQ / 默认短信应用 /
-     * 钉钉 / TIM / 企业微信）没设按跟随全局解析、直接
-     * 列进名单，点成「无」时存显式 none 压住默认。
-     */
     // ================= v564 轻气泡：设计模式 =================
 
     private static final int MODE_CARD_COLOR = Color.rgb(2, 132, 199);
@@ -2712,6 +2634,9 @@ public class MainActivity extends Activity {
      * 存。仅轻气泡模式出现（AI 只分析收纳栈）。 */
     private android.content.BroadcastReceiver aicyPongReceiver;
 
+    private android.content.BroadcastReceiver aicyTestReceiver;
+    private boolean aicyTestRunning;
+
     /** v626: AI 卡「系统 AI」状态检测：向 Aicy 进程发
      * PING，3.5 秒内收到 PONG(ok) 显示已连接，否则提示
      * 连不上与回退行为。 */
@@ -2793,6 +2718,191 @@ public class MainActivity extends Activity {
                         }
                     }
                 }, 3500);
+    }
+
+    /** v727: 系统 AI 连通测试（wei 定，与自带 Key 侧
+     * 「测试连接」对称）：先 PING 借道（3.5 秒，与状态
+     * 检测同口径），PONG ok 后经现有 ACTION_AICY_ASK
+     * 协议发一条最小真实请求（user=ping、快速模式），
+     * 等 ACTION_AICY_REPLY；ask 阶段上限 30 秒，不无限
+     * 等。结果 Toast 明示 + FileLog 一行；不落盘、不
+     * 改设置，等待期间按钮置灰防连点。 */
+    private void testAicyConnection(final TextView btn) {
+        if (aicyTestRunning) {
+            return;
+        }
+        aicyTestRunning = true;
+        btn.setEnabled(false);
+        final CharSequence btnText = btn.getText();
+        btn.setText("测试中…");
+        android.widget.Toast.makeText(this, "正在测试连接…",
+                android.widget.Toast.LENGTH_SHORT).show();
+        final String pingId = "uitest-ping-"
+                + System.currentTimeMillis();
+        final String askId = "uitest-ask-"
+                + System.currentTimeMillis();
+        // 0 等 PONG，1 等 REPLY，2 已收尾
+        final int[] phase = new int[1];
+        final long[] askT0 = new long[1];
+        final android.os.Handler handler = new android.os.Handler(
+                android.os.Looper.getMainLooper());
+        final android.content.BroadcastReceiver receiver =
+                new android.content.BroadcastReceiver() {
+            @Override
+            public void onReceive(android.content.Context context,
+                    android.content.Intent intent) {
+                if (intent == null) {
+                    return;
+                }
+                final android.content.BroadcastReceiver me =
+                        this;
+                String action = intent.getAction();
+                if (AicyBorrow.ACTION_AICY_PONG.equals(action)) {
+                    if (phase[0] != 0 || !pingId.equals(
+                            intent.getStringExtra("id"))) {
+                        return;
+                    }
+                    if (!intent.getBooleanExtra("ok", false)) {
+                        finishAicyTest(btn, btnText, phase,
+                                me,
+                                "连接失败：Aicy 还没准备好"
+                                        + "（打开一次超级 Aicy 再试）",
+                                "Aicy test fail pong-not-ready");
+                        return;
+                    }
+                    phase[0] = 1;
+                    askT0[0] = System.currentTimeMillis();
+                    try {
+                        android.content.Intent it =
+                                new android.content.Intent(
+                                        AicyBorrow
+                                                .ACTION_AICY_ASK);
+                        it.putExtra("id", askId);
+                        it.putExtra("system",
+                                "你是一个有帮助的 AI 助手。");
+                        it.putExtra("user", "ping");
+                        it.putExtra("fast", true);
+                        sendBroadcast(it);
+                    } catch (Throwable t) {
+                        finishAicyTest(btn, btnText, phase,
+                                me,
+                                "连接失败：" + t.getClass()
+                                        .getSimpleName() + "："
+                                        + t.getMessage(),
+                                "Aicy test fail send-ask " + t);
+                        return;
+                    }
+                    handler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (phase[0] == 1) {
+                                finishAicyTest(btn, btnText,
+                                        phase, me,
+                                        "连接失败：模型请求超时",
+                                        "Aicy test fail ask-timeout");
+                            }
+                        }
+                    }, 30000);
+                } else if (AicyBorrow.ACTION_AICY_REPLY
+                        .equals(action)) {
+                    if (phase[0] != 1 || !askId.equals(
+                            intent.getStringExtra("id"))) {
+                        return;
+                    }
+                    String text = intent.getStringExtra("text");
+                    String err = intent.getStringExtra("err");
+                    long ms = System.currentTimeMillis()
+                            - askT0[0];
+                    if (text != null) {
+                        String snip = text
+                                .replaceAll("\\s+", " ").trim();
+                        snip = snip.isEmpty() ? "（回复为空）"
+                                : (snip.length() > 30
+                                        ? snip.substring(0, 30)
+                                                + "…"
+                                        : snip);
+                        finishAicyTest(btn, btnText, phase,
+                                me,
+                                "连接成功（" + ms
+                                        + " ms）：模型回复「"
+                                        + snip + "」",
+                                "Aicy test ok ms=" + ms);
+                    } else {
+                        String e = err == null ? "未知错误" : err;
+                        String eShort = e.length() > 60
+                                ? e.substring(0, 60) + "…" : e;
+                        finishAicyTest(btn, btnText, phase,
+                                me,
+                                "连接失败：" + eShort,
+                                "Aicy test fail " + e);
+                    }
+                }
+            }
+        };
+        aicyTestReceiver = receiver;
+        android.content.IntentFilter testFilter =
+                new android.content.IntentFilter(
+                        AicyBorrow.ACTION_AICY_PONG);
+        testFilter.addAction(AicyBorrow.ACTION_AICY_REPLY);
+        try {
+            java.lang.reflect.Method m =
+                    android.content.Context.class.getMethod(
+                            "registerReceiver",
+                            android.content.BroadcastReceiver.class,
+                            android.content.IntentFilter.class,
+                            int.class);
+            m.invoke(this, receiver, testFilter,
+                    Integer.valueOf(2));
+        } catch (Throwable t) {
+            try {
+                registerReceiver(receiver, testFilter);
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            android.content.Intent it =
+                    new android.content.Intent(
+                            AicyBorrow.ACTION_AICY_PING);
+            it.putExtra("id", pingId);
+            sendBroadcast(it);
+        } catch (Throwable ignored) {
+        }
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (phase[0] == 0) {
+                    finishAicyTest(btn, btnText, phase, receiver,
+                            "连接失败：借道未响应（确认超级 Aicy "
+                                    + "在跑、模块作用域勾了它）",
+                            "Aicy test fail no-pong");
+                }
+            }
+        }, 3500);
+    }
+
+    /** v727: 系统 AI 连通测试收尾——注销接收器、恢复
+     * 按钮、打日志、弹结果（只执行一次）。 */
+    private void finishAicyTest(TextView btn,
+            CharSequence btnText, int[] phase,
+            android.content.BroadcastReceiver receiver,
+            String toast, String log) {
+        if (phase[0] == 2) {
+            return;
+        }
+        phase[0] = 2;
+        FileLog.i(log);
+        try {
+            unregisterReceiver(receiver);
+        } catch (Throwable ignored) {
+        }
+        if (aicyTestReceiver == receiver) {
+            aicyTestReceiver = null;
+        }
+        aicyTestRunning = false;
+        btn.setEnabled(true);
+        btn.setText(btnText);
+        android.widget.Toast.makeText(this, toast,
+                android.widget.Toast.LENGTH_LONG).show();
     }
 
     /** v612: AI 风险告知书（wei 定：每次打开 AI 助
@@ -3061,10 +3171,11 @@ public class MainActivity extends Activity {
         body.addView(aiSumRow);
         // v637: 快速模式归摘要/打标（wei 纠正：快速开
         // 关是给这两个的，早报/回顾不需要）。
+        // v721: wei 定——摘要/打标快速模式默认开。
         View aiSumFastRow = buildSubSwitch(new Feature(
                 "aiSummaryFast", "摘要快速模式",
                 "关掉思考过程，摘要出得更快",
-                "", Color.rgb(37, 99, 235), "速", false,
+                "", Color.rgb(37, 99, 235), "速", true,
                 null));
         lightAiSubViews.put("aiSummaryFast", aiSumFastRow);
         body.addView(aiSumFastRow);
@@ -3099,7 +3210,7 @@ public class MainActivity extends Activity {
         View aiTagFastRow = buildSubSwitch(new Feature(
                 "aiTagsFast", "打标快速模式",
                 "关掉思考过程，打标出得更快",
-                "", Color.rgb(37, 99, 235), "速", false,
+                "", Color.rgb(37, 99, 235), "速", true,
                 null));
         lightAiSubViews.put("aiTagsFast", aiTagFastRow);
         body.addView(aiTagFastRow);
@@ -3255,11 +3366,41 @@ public class MainActivity extends Activity {
         aiAicyStatus.setTextColor(L_INK);
         aiAicyBox.addView(aiAicyStatus);
         TextView aiAicyNote = new TextView(this);
-        aiAicyNote.setText("借用 Aicy 的免费档，不用填 Key、不花钱。Key 输入框和模型选择随即隐藏。");
+        // v727: 文案定稿（wei 亲定）：借道走的是老
+        // Aicy 遗留的免费 DeepSeek 线、不分档，说明
+        // 行只留这一句，赘述删掉。
+        aiAicyNote.setText("借用 Aicy 遗留免费通道，不涉及收费项目。");
         aiAicyNote.setTextSize(12.5f);
         aiAicyNote.setTextColor(L_SUB);
         aiAicyBox.addView(aiAicyNote);
+        // v727: 风险提示小字（wei 要求加在说明行下方，
+        // 样式同说明行次级灰字；wei 后续给原词再替换）。
+        TextView aiAicyRisk = new TextView(this);
+        aiAicyRisk.setText("本通道为借用通道，分析结果可能不准确，仅供参考。");
+        aiAicyRisk.setTextSize(12.5f);
+        aiAicyRisk.setTextColor(L_SUB);
+        aiAicyBox.addView(aiAicyRisk);
         body.addView(aiAicyBox);
+        // v727: 系统 AI 侧「测试连接」（wei 定，与自带
+        // Key 侧对称）：先 ping 借道、再发最小真实请求
+        // 验模型回话。不进 byokViews、不随通道显隐——
+        // 通道选哪边都能测系统 AI 这套；不落盘不改设置。
+        final TextView aiAicyTest = buildWhitePillButton(
+                "测试连接", L_ACCENT);
+        LinearLayout.LayoutParams aiAicyTestLp =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        aiAicyTestLp.setMargins(0, dp(10), 0, 0);
+        body.addView(aiAicyTest, aiAicyTestLp);
+        aiAicyTest.setOnClickListener(
+                new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                testAicyConnection(aiAicyTest);
+            }
+        });
+        // v725: 模型档位节已删除（见类头字段处注）。
         final Runnable refreshAiChannel = new Runnable() {
             @Override
             public void run() {
@@ -3391,6 +3532,27 @@ public class MainActivity extends Activity {
         aiPickLp2.setMargins(0, dp(10), 0, 0);
         body.addView(aiPickFast, aiPickLp2);
         byokViews.add(aiPickFast);
+        // v726: API 连通测试（wei 加）——拿当前填的地址+
+        // Key+摘要模型发一条最小 chat 请求验连通；不管通
+        // 道选哪个，测的永远是 BYOK 这套，不落盘不改设置。
+        TextView aiTest = buildWhitePillButton(
+                "测试连接", L_ACCENT);
+        LinearLayout.LayoutParams aiTestLp =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        aiTestLp.setMargins(0, dp(10), 0, 0);
+        body.addView(aiTest, aiTestLp);
+        byokViews.add(aiTest);
+        aiTest.setOnClickListener(
+                new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                testAiConnection(aiBaseIn.getText().toString(),
+                        aiKeyIn.getText().toString(),
+                        aiModelIn.getText().toString());
+            }
+        });
         aiPickSummary.setOnClickListener(
                 new View.OnClickListener() {
             @Override
@@ -3578,6 +3740,146 @@ public class MainActivity extends Activity {
         refreshPersonaPreview();
         refreshAiLinkage();
         return card;
+    }
+
+    /** v726: BYOK 连通测试——用当前填的地址+Key+摘要模
+     * 型发一条最小 chat 请求（user 只说 ping、max_tokens
+     * 16），App 进程 HTTP 直连（与 fetchAiModels 同一套
+     * 线程/回主线程模式）。成功 Toast 显示耗时与回复首
+     * 段，失败显示 HTTP 状态码/异常原文，不吞。测试不
+     * 落盘、不改任何设置。 */
+    private void testAiConnection(String base, String key,
+            String model) {
+        final String b = base == null ? "" : base.trim()
+                .replaceAll("/+$", "");
+        final String k = key == null ? "" : key.trim();
+        final String m = model == null ? "" : model.trim();
+        if (b.isEmpty() || k.isEmpty() || m.isEmpty()) {
+            android.widget.Toast.makeText(this,
+                    "先填接口地址、Key 和摘要模型",
+                    android.widget.Toast.LENGTH_SHORT)
+                    .show();
+            return;
+        }
+        android.widget.Toast.makeText(this,
+                "正在测试连接…",
+                android.widget.Toast.LENGTH_SHORT).show();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final long t0 = System.currentTimeMillis();
+                String reply = null;
+                String err = null;
+                try {
+                    org.json.JSONObject req =
+                            new org.json.JSONObject();
+                    req.put("model", m);
+                    org.json.JSONArray msgs =
+                            new org.json.JSONArray();
+                    org.json.JSONObject usr =
+                            new org.json.JSONObject();
+                    usr.put("role", "user");
+                    usr.put("content", "ping");
+                    msgs.put(usr);
+                    req.put("messages", msgs);
+                    req.put("max_tokens", 16);
+                    req.put("temperature", 0);
+                    java.net.HttpURLConnection conn =
+                            (java.net.HttpURLConnection)
+                                    new java.net.URL(b
+                                            + "/chat/completions")
+                                            .openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(20000);
+                    conn.setRequestProperty("Content-Type",
+                            "application/json");
+                    conn.setRequestProperty("Authorization",
+                            "Bearer " + k);
+                    conn.setDoOutput(true);
+                    java.io.OutputStream os =
+                            conn.getOutputStream();
+                    os.write(req.toString().getBytes(
+                            java.nio.charset.StandardCharsets
+                                    .UTF_8));
+                    os.close();
+                    int code = conn.getResponseCode();
+                    java.io.BufferedReader br =
+                            new java.io.BufferedReader(
+                                    new java.io.InputStreamReader(
+                                            code >= 200 && code < 300
+                                                    ? conn.getInputStream()
+                                                    : conn.getErrorStream(),
+                                            java.nio.charset
+                                                    .StandardCharsets
+                                                    .UTF_8));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line);
+                    }
+                    br.close();
+                    if (code < 200 || code >= 300) {
+                        String body = sb.toString()
+                                .replaceAll("\\s+", " ")
+                                .trim();
+                        err = "HTTP " + code + (body.isEmpty()
+                                ? ""
+                                : "：" + (body.length() > 120
+                                        ? body.substring(0, 120)
+                                        : body));
+                    } else {
+                        reply = new org.json.JSONObject(
+                                sb.toString())
+                                .getJSONArray("choices")
+                                .getJSONObject(0)
+                                .getJSONObject("message")
+                                .optString("content", "")
+                                .replaceAll("\\s+", " ")
+                                .trim();
+                    }
+                } catch (Throwable t) {
+                    err = t.getClass().getSimpleName()
+                            + "：" + t.getMessage();
+                }
+                final long ms = System.currentTimeMillis() - t0;
+                final String fReply = reply;
+                final String fErr = err;
+                if (fReply != null) {
+                    FileLog.i("API test ok ms=" + ms);
+                } else {
+                    FileLog.i("API test fail " + fErr);
+                }
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (fReply != null) {
+                            String snip = fReply.isEmpty()
+                                    ? "（回复为空）"
+                                    : (fReply.length() > 30
+                                            ? fReply.substring(
+                                                    0, 30) + "…"
+                                            : fReply);
+                            android.widget.Toast.makeText(
+                                    MainActivity.this,
+                                    "连接成功（" + ms
+                                            + " ms）：模型回复「"
+                                            + snip + "」",
+                                    android.widget.Toast
+                                            .LENGTH_LONG)
+                                    .show();
+                        } else {
+                            android.widget.Toast.makeText(
+                                    MainActivity.this,
+                                    "连接失败：" + fErr,
+                                    android.widget.Toast
+                                            .LENGTH_LONG)
+                                    .show();
+                        }
+                    }
+                });
+            }
+        }).start();
     }
 
     /** v614: 拉厂商 /models 列表（OpenAI 兼容，wei 提
@@ -4664,6 +4966,10 @@ public class MainActivity extends Activity {
         }
     }
 
+    // v725: 模型档位节的辅助方法（currentAiTier /
+    // buildTierRow / buildTierFastRow / setTreeEnabled
+    // 等）已随节一并删除。
+
     /** v701: 摘要显示档落盘：prefs + 备份 + 广播给
      * SystemUI 即时换档（字符串键走 FEATURE_TOGGLE 的
      * show extra 通道，同 setLightDotPos 口径）。 */
@@ -5585,617 +5891,23 @@ public class MainActivity extends Activity {
                 }, 970);
     }
 
-    private View buildSoundCard() {
-        final Feature f = featureFor("bubbleSound");
-        final int color = f != null ? f.color
-                : Color.rgb(59, 130, 246);
-        soundRuleMap.putAll(SoundRules.readAll(this));
 
-        final LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        // v572: 轻气泡下统一白卡细线。
-        card.setBackground(lightUi ? lightCardBg()
-                : rounded(color, dp(22)));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = dp(10);
-        card.setLayoutParams(clp);
-        soundCardView = card;
 
-        // ---- 卡头 ----
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(12), dp(12), dp(12), dp(12));
-        TextView icon = new TextView(this);
-        icon.setText(f != null ? f.icon : "音");
-        icon.setTextSize(15);
-        icon.setTextColor(lightUi ? L_ACCENT : color);
-        icon.setGravity(Gravity.CENTER);
-        icon.setBackground(lightUi
-                ? rounded(L_ACCENT_BG, dp(8))
-                : rounded(Color.WHITE, dp(10)));
-        icon.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(36), dp(36)));
-        head.addView(icon);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
-        texts.setLayoutParams(tlp);
-        TextView title = new TextView(this);
-        title.setText("气泡提示音");
-        title.setTextSize(15);
-        title.setTextColor(lightUi ? L_INK : Color.WHITE);
-        title.setTypeface(title.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        texts.addView(title);
-        bubbleSoundSub = new TextView(this);
-        bubbleSoundSub.setText("气泡弹出时轻响一声");
-        bubbleSoundSub.setTextSize(12);
-        bubbleSoundSub.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
-        texts.addView(bubbleSoundSub);
-        head.addView(texts);
-        // v537: 卡头只留展开箭头（wei 定：开关和展开保留
-        // 一个）；总开关在展开区第一行（buildSoundMasterRow）。
-        final TextView chev = buildExpandChevron();
-        head.addView(chev);
-        card.addView(head);
 
-        final LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setVisibility(View.GONE);
-        body.setPadding(0, 0, 0, dp(12));
-        card.addView(body);
-        soundBody = body;
-        soundChev = chev;
-        final boolean[] expanded = new boolean[]{false};
-        body.setTag(expanded);
-        head.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                expanded[0] = !expanded[0];
-                body.setVisibility(expanded[0]
-                        ? View.VISIBLE : View.GONE);
-                setChevronExpanded(chev, expanded[0]);
-                if (expanded[0]) {
-                    refreshSoundSelection();
-                    ensureSoundAppsLoaded();
-                }
-            }
-        });
 
-        // ---- 展开区第一行：总开关 ----
-        body.addView(buildSoundMasterRow(f));
 
-        // ---- 展开区上半：全局音效 ----
-        soundGlobalSection = new LinearLayout(this);
-        soundGlobalSection.setOrientation(LinearLayout.VERTICAL);
-        soundGlobalSection.addView(buildZoneLabel("全局音效"));
-        // v538: 按应用默认不响之后，全局音效只对设了
-        // 「跟随全局」的应用生效，加一行小字说清。
-        soundGlobalSection.addView(cardDesc(
-                "全局音效给设了『跟随全局』的应用用"));
-        for (String[] row : BubbleSound.CATALOG) {
-            soundGlobalSection.addView(buildSoundRow(row[0],
-                    row[1], row[3]));
-        }
-        soundGlobalSection.addView(buildSoundCustomRow());
-        body.addView(soundGlobalSection);
 
-        // ---- 展开区下半：按应用 ----
-        soundAppSection = new LinearLayout(this);
-        soundAppSection.setOrientation(LinearLayout.VERTICAL);
-        soundAppSection.addView(buildZoneLabel("按应用设置"));
-        // v538: 默认语义反转后的说明（没设 = 不响；默认
-        // 名单六个除外，它们默认跟随全局且直接列在名单里）。
-        soundAppSection.addView(cardDesc("没设的应用默认不响；"
-                + "微信、QQ、短信、钉钉、TIM、企业微信默认"
-                + "跟随全局。要给别的应用设，用下面搜索找"
-                + "出来，点它右边的标签切换。"));
-        soundAppSearch = new EditText(this);
-        soundAppSearch.setHint("搜索应用");
-        soundAppSearch.setSingleLine(true);
-        soundAppSearch.setTextSize(13.5f);
-        soundAppSearch.setTextColor(Color.rgb(17, 24, 39));
-        soundAppSearch.setHintTextColor(Color.rgb(156, 163, 175));
-        GradientDrawable sb = new GradientDrawable();
-        // v582: 同安静规则那个搜索框——轻气泡下浅灰底
-        // + 细线描边，白药丸在白卡上看不见框。
-        sb.setColor(lightUi ? L_TRACK : Color.WHITE);
-        if (lightUi) {
-            sb.setStroke(dp(1), L_LINE);
-        }
-        sb.setCornerRadius(dp(999));
-        soundAppSearch.setBackground(sb);
-        soundAppSearch.setPadding(dp(14), dp(9), dp(14), dp(9));
-        LinearLayout.LayoutParams seLp = quietRowLp();
-        seLp.topMargin = dp(10);
-        soundAppSearch.setLayoutParams(seLp);
-        soundAppSearch.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int a,
-                    int b, int c) {
-            }
 
-            @Override
-            public void onTextChanged(CharSequence s, int a,
-                    int b, int c) {
-                ensureSoundAppsLoaded();
-                applySoundFilter();
-            }
 
-            @Override
-            public void afterTextChanged(Editable s) {
-            }
-        });
-        soundAppSection.addView(soundAppSearch);
-        soundAppListBox = new LinearLayout(this);
-        soundAppListBox.setOrientation(LinearLayout.VERTICAL);
-        soundAppSection.addView(soundAppListBox);
-        soundAppCount = new TextView(this);
-        soundAppCount.setTextSize(12);
-        soundAppCount.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
-        LinearLayout.LayoutParams ctLp = quietRowLp();
-        ctLp.topMargin = dp(10);
-        soundAppCount.setLayoutParams(ctLp);
-        soundAppSection.addView(soundAppCount);
-        body.addView(soundAppSection);
 
-        body.addView(cardDesc("提示音走系统通知音量；"
-                + "系统静音或勿扰时不响。"));
-
-        refreshSoundSelection();
-        refreshSoundSubtitle();
-        refreshSoundLinkage();
-        return card;
-    }
-
-    /** v537: 提示音总开关行——展开区第一行，在「全局音效」
-     * 列表之上。样式照 v535 子页顶部那行：♪ 图标盘 +「提示
-     * 音」+ 副标题「气泡弹出时轻响一声」+ 开关。开关本体走
-     * buildSwitch 通用拨动（落盘 + 备份 + 广播 + 涂色，拨动
-     * 钩子里会调 refreshSoundLinkage 刷展开区置灰）。第三个
-     * 参数 card 只被点击处理拿去 setAlpha——置灰统一归
-     * refreshSoundLinkage 管，所以传一个不挂载的空容器把那
-     * 一下 alpha 吃掉，别跟联动打架。这一行不进
-     * soundGlobalSection / soundAppSection，所以总开关关时
-     * 它自己不置灰，方便再打开（refreshSoundLinkage 只灰
-     * 它下面两个区段）。 */
-    private View buildSoundMasterRow(Feature f) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(lightUi ? rounded(L_TRACK, dp(10))
-                : rounded(Color.argb(60, 255, 255, 255),
-                        dp(16)));
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        row.setLayoutParams(soundRowLp());
-        TextView disc = new TextView(this);
-        disc.setText("♪");
-        disc.setTextSize(14);
-        disc.setTextColor(Color.rgb(59, 130, 246));
-        disc.setGravity(Gravity.CENTER);
-        disc.setBackground(rounded(Color.WHITE, dp(999)));
-        disc.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(30), dp(30)));
-        row.addView(disc);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tLp.leftMargin = dp(10);
-        texts.setLayoutParams(tLp);
-        TextView nm = new TextView(this);
-        nm.setText("提示音");
-        nm.setTextSize(14.5f);
-        nm.setTextColor(lightUi ? L_INK : Color.WHITE);
-        texts.addView(nm);
-        TextView ds = new TextView(this);
-        ds.setText("气泡弹出时轻响一声");
-        ds.setTextSize(11.5f);
-        ds.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
-        texts.addView(ds);
-        row.addView(texts);
-        if (f != null) {
-            View sw = buildSwitch(f, new LinearLayout(this));
-            sw.setLayoutParams(new LinearLayout.LayoutParams(
-                    dp(48), dp(28)));
-            bubbleSoundSwitch = sw;
-            row.addView(sw);
-        }
-        return row;
-    }
-
-    /** 卡内一行布局参数（左右各留 12dp，行距 8dp）。 */
-    private LinearLayout.LayoutParams soundRowLp() {
-        LinearLayout.LayoutParams lp = quietRowLp();
-        lp.topMargin = dp(8);
-        return lp;
-    }
-
-    private View buildSoundRow(final String id, String name,
-            String desc) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(lightUi ? rounded(L_TRACK, dp(10))
-                : rounded(Color.argb(60, 255, 255, 255),
-                        dp(16)));
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        row.setLayoutParams(soundRowLp());
-        TextView play = new TextView(this);
-        play.setText("▶");
-        play.setTextSize(12);
-        play.setTextColor(Color.rgb(59, 130, 246));
-        play.setGravity(Gravity.CENTER);
-        play.setBackground(rounded(Color.WHITE, dp(999)));
-        play.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(30), dp(30)));
-        play.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (soundUsable()) {
-                    previewSound(id);
-                }
-            }
-        });
-        row.addView(play);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tLp.leftMargin = dp(10);
-        texts.setLayoutParams(tLp);
-        TextView nm = new TextView(this);
-        nm.setText(name);
-        nm.setTextSize(14.5f);
-        nm.setTextColor(lightUi ? L_INK : Color.WHITE);
-        texts.addView(nm);
-        soundNames.put(id, nm);
-        TextView ds = new TextView(this);
-        ds.setText(desc);
-        ds.setTextSize(11.5f);
-        ds.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
-        texts.addView(ds);
-        row.addView(texts);
-        row.addView(buildSoundRadio(id));
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (soundUsable()) {
-                    selectSound(id);
-                }
-            }
-        });
-        return row;
-    }
-
-    private View buildSoundCustomRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(lightUi ? rounded(L_TRACK, dp(10))
-                : rounded(Color.argb(60, 255, 255, 255),
-                        dp(16)));
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        row.setLayoutParams(soundRowLp());
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        texts.setLayoutParams(tLp);
-        TextView nm = new TextView(this);
-        nm.setText("自定义音效");
-        nm.setTextSize(14.5f);
-        nm.setTextColor(lightUi ? L_INK : Color.WHITE);
-        texts.addView(nm);
-        soundNames.put(BubbleSound.CUSTOM_ID, nm);
-        soundCustomSub = new TextView(this);
-        soundCustomSub.setTextSize(11.5f);
-        soundCustomSub.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
-        texts.addView(soundCustomSub);
-        row.addView(texts);
-        TextView pick = new TextView(this);
-        pick.setText("选择文件");
-        pick.setTextSize(12.5f);
-        pick.setTextColor(Color.rgb(59, 130, 246));
-        pick.setBackground(lightUi
-                ? rounded(L_ACCENT_BG, dp(999))
-                : rounded(Color.WHITE, dp(999)));
-        pick.setPadding(dp(12), dp(6), dp(12), dp(6));
-        pick.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (soundUsable()) {
-                    openSoundPicker();
-                }
-            }
-        });
-        row.addView(pick);
-        View radio = buildSoundRadio(BubbleSound.CUSTOM_ID);
-        LinearLayout.LayoutParams rLp =
-                (LinearLayout.LayoutParams) radio.getLayoutParams();
-        rLp.leftMargin = dp(10);
-        radio.setLayoutParams(rLp);
-        row.addView(radio);
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (!soundUsable()) {
-                    return;
-                }
-                // 已有自定义文件就直接选中；还没有就去挑文件。
-                if (soundCustomChosen()) {
-                    selectSound(BubbleSound.CUSTOM_ID);
-                } else {
-                    openSoundPicker();
-                }
-            }
-        });
-        refreshSoundCustomSub();
-        return row;
-    }
-
-    /** 单选圈（彩色卡版）：白圈描边 + 白点（选中才亮）。 */
-    private View buildSoundRadio(String id) {
-        FrameLayout ring = new FrameLayout(this);
-        ring.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(20), dp(20)));
-        View dot = new View(this);
-        dot.setBackground(rounded(lightUi ? L_ACCENT
-                : Color.WHITE, dp(999)));
-        FrameLayout.LayoutParams dLp = new FrameLayout.LayoutParams(
-                dp(10), dp(10));
-        dLp.gravity = Gravity.CENTER;
-        dot.setLayoutParams(dLp);
-        ring.addView(dot);
-        soundRadioDots.put(id, dot);
-        return ring;
-    }
-
-    private GradientDrawable soundRingDrawable(boolean selected) {
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        g.setColor(Color.TRANSPARENT);
-        g.setStroke(dp(2), selected
-                ? (lightUi ? L_ACCENT : Color.WHITE)
-                : (lightUi ? Color.rgb(203, 213, 225)
-                        : Color.argb(120, 255, 255, 255)));
-        return g;
-    }
-
-    private void refreshSoundSelection() {
-        String cur = currentSoundId();
-        for (Map.Entry<String, View> e : soundRadioDots
-                .entrySet()) {
-            boolean sel = e.getKey().equals(cur);
-            View dot = e.getValue();
-            dot.setVisibility(sel ? View.VISIBLE : View.INVISIBLE);
-            View ring = (View) dot.getParent();
-            if (ring != null) {
-                ring.setBackground(soundRingDrawable(sel));
-            }
-            TextView nm = soundNames.get(e.getKey());
-            if (nm != null) {
-                nm.setTypeface(nm.getTypeface(), sel
-                        ? android.graphics.Typeface.BOLD
-                        : android.graphics.Typeface.NORMAL);
-            }
-        }
-        refreshSoundCustomSub();
-    }
-
-    private void refreshSoundCustomSub() {
-        if (soundCustomSub == null) {
-            return;
-        }
-        String name = soundCustomName();
-        soundCustomSub.setText(name.isEmpty()
-                ? "未选择 · 从手机里挑一个音频文件"
-                : "已选：" + name);
-    }
-
-    private void selectSound(String id) {
-        if (!BubbleSound.isSoundId(id)) {
-            return;
-        }
-        prefs.edit().putString("bubbleSoundId", id).commit();
-        SettingsStore.saveAll(this);
-        Intent i = new Intent(
-                "com.chenan.flymebobo.FEATURE_TOGGLE");
-        i.putExtra("key", "bubbleSoundId");
-        i.putExtra("soundId", id);
-        sendBroadcast(i);
-        refreshSoundSelection();
-        refreshSoundSubtitle();
-    }
 
     // ================= 试听 =================
 
-    private void previewSound(String id) {
-        // 礼貌判断与实际播放同一套：静音/勿扰照实不响，不绕。
-        try {
-            AudioManager am = (AudioManager) getSystemService(
-                    Context.AUDIO_SERVICE);
-            if (am != null && am.getRingerMode()
-                    != AudioManager.RINGER_MODE_NORMAL) {
-                Toast.makeText(this, "系统静音或振动中，试听不出声",
-                        Toast.LENGTH_SHORT).show();
-                return;
-            }
-            NotificationManager nm = (NotificationManager)
-                    getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {
-                int filter = nm.getCurrentInterruptionFilter();
-                if (filter
-                        != NotificationManager.INTERRUPTION_FILTER_ALL
-                        && filter
-                                != NotificationManager
-                                        .INTERRUPTION_FILTER_UNKNOWN) {
-                    Toast.makeText(this, "勿扰开着，试听不出声",
-                            Toast.LENGTH_SHORT).show();
-                    return;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        releaseSoundPreview();
-        try {
-            MediaPlayer mp = new MediaPlayer();
-            mp.setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(
-                            AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build());
-            if (BubbleSound.CUSTOM_ID.equals(id)) {
-                File f = new File(getFilesDir(),
-                        SOUND_CUSTOM_INTERNAL);
-                if (!f.isFile() || f.length() <= 0) {
-                    Toast.makeText(this, "自定义文件不在了，重新选一个",
-                            Toast.LENGTH_SHORT).show();
-                    mp.release();
-                    return;
-                }
-                mp.setDataSource(f.getAbsolutePath());
-            } else {
-                String asset = null;
-                for (String[] row : BubbleSound.CATALOG) {
-                    if (row[0].equals(id)) {
-                        asset = row[2];
-                        break;
-                    }
-                }
-                if (asset == null) {
-                    mp.release();
-                    return;
-                }
-                // v536 修试听失败：wav 在包里是压缩存储的，
-                // openFd + setDataSource(fd, offset, length)
-                // 播不了（wei 实测 v535 点试听弹「试听失败」）。
-                // 稳妥路子：素材先落 cache 文件，再按文件路径
-                // 播——BubbleSound（SystemUI 侧）同款修法。
-                File f = soundAssetCacheFile(asset);
-                if (f == null) {
-                    FileLog.i("SoundPreview no cache file ("
-                            + id + "/" + asset + ")");
-                    Toast.makeText(this, "试听失败",
-                            Toast.LENGTH_SHORT).show();
-                    mp.release();
-                    return;
-                }
-                mp.setDataSource(f.getAbsolutePath());
-            }
-            mp.setOnCompletionListener(
-                    new MediaPlayer.OnCompletionListener() {
-                        @Override
-                        public void onCompletion(MediaPlayer p) {
-                            if (soundPreviewPlayer == p) {
-                                soundPreviewPlayer = null;
-                            }
-                            try {
-                                p.release();
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                    });
-            mp.prepare();
-            mp.start();
-            soundPreviewPlayer = mp;
-        } catch (Throwable t) {
-            // 失败要留痕：id + 异常写进日志，下次直接查因。
-            FileLog.i("SoundPreview failed (" + id + "): " + t);
-            Toast.makeText(this, "试听失败", Toast.LENGTH_SHORT)
-                    .show();
-        }
-    }
 
-    /** assets 里的音效素材先复制到 cache 再播（压缩存储的
-     * 资源不能 openFd 直读）。已落盘且大小对得上就复用。 */
-    private File soundAssetCacheFile(String asset) {
-        try {
-            File dir = new File(getCacheDir(), "sound_preview");
-            if (!dir.isDirectory()) {
-                dir.mkdirs();
-            }
-            File out = new File(dir, asset);
-            InputStream in = getAssets().open(asset);
-            try {
-                int avail = 0;
-                try {
-                    avail = in.available();
-                } catch (Throwable ignored) {
-                }
-                if (out.isFile() && out.length() > 0
-                        && (avail <= 0
-                                || out.length() == avail)) {
-                    return out;
-                }
-                File tmp = new File(dir, asset + ".tmp");
-                OutputStream os = new FileOutputStream(tmp);
-                try {
-                    byte[] buf = new byte[32 * 1024];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        os.write(buf, 0, n);
-                    }
-                } finally {
-                    os.close();
-                }
-                if (!tmp.renameTo(out)) {
-                    // rename 失败就直接拿 tmp 播，一样是文件路径。
-                    return tmp.isFile() && tmp.length() > 0
-                            ? tmp : null;
-                }
-                return out.isFile() && out.length() > 0
-                        ? out : null;
-            } finally {
-                in.close();
-            }
-        } catch (Throwable t) {
-            FileLog.i("SoundPreview asset copy failed ("
-                    + asset + "): " + t);
-            return null;
-        }
-    }
 
-    private void releaseSoundPreview() {
-        if (soundPreviewPlayer != null) {
-            try {
-                soundPreviewPlayer.release();
-            } catch (Throwable ignored) {
-            }
-            soundPreviewPlayer = null;
-        }
-    }
 
     // ================= 自定义文件 =================
 
-    private void openSoundPicker() {
-        try {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType("audio/*");
-            startActivityForResult(i, REQ_PICK_SOUND);
-        } catch (Throwable t) {
-            try {
-                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("audio/*");
-                startActivityForResult(i, REQ_PICK_SOUND);
-            } catch (Throwable t2) {
-                Toast.makeText(this, "打不开文件选择器",
-                        Toast.LENGTH_SHORT).show();
-            }
-        }
-    }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode,
@@ -6234,35 +5946,6 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        if (requestCode != REQ_PICK_SOUND
-                || resultCode != RESULT_OK
-                || data == null || data.getData() == null) {
-            return;
-        }
-        final Uri uri = data.getData();
-        Toast.makeText(this, "正在保存自定义音效…",
-                Toast.LENGTH_SHORT).show();
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final String err = importSoundCustom(uri);
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (err == null) {
-                            refreshSoundSelection();
-                            refreshSoundSubtitle();
-                            Toast.makeText(MainActivity.this,
-                                    "已设为自定义音效",
-                                    Toast.LENGTH_SHORT).show();
-                        } else {
-                            Toast.makeText(MainActivity.this,
-                                    err, Toast.LENGTH_LONG).show();
-                        }
-                    }
-                });
-            }
-        }).start();
     }
 
     // ================= v628 摘要形象 =================
@@ -6330,6 +6013,55 @@ public class MainActivity extends Activity {
             personaPreview.setImageBitmap(null);
             personaPreview.setBackground(rounded(
                     Color.rgb(226, 232, 240), dp(999)));
+        }
+    }
+
+    // v723: 原提示音的两个文件拷贝 helper——气泡提示音功能
+    // 已删，但 v628 摘要形象（importPersonaImage /
+    // personaWriteName）一直在借用它们把文件拷进公开目录，
+    // 故保留（名字带 sound 是历史遗留，语义是通用拷贝）。
+
+    private boolean soundCopyFile(File src, File dst) {
+        try {
+            File parent = dst.getParentFile();
+            if (parent != null) {
+                parent.mkdirs();
+            }
+            InputStream in = new FileInputStream(src);
+            try {
+                OutputStream out = new FileOutputStream(dst);
+                try {
+                    byte[] buf = new byte[64 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                    }
+                } finally {
+                    out.close();
+                }
+            } finally {
+                in.close();
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** 普通写不进 /sdcard/flymebobo 时走 su（同 SettingsStore
+     * 的兜底：root 机上一定能写，chmod 644 让 SystemUI 能读）。 */
+    private boolean soundCopyViaSu(File src, File dst) {
+        try {
+            String cmd = "mkdir -p " + SettingsStore.DIR_PUBLIC
+                    + " && cp " + src.getAbsolutePath() + " "
+                    + dst.getAbsolutePath() + " && chmod 644 "
+                    + dst.getAbsolutePath();
+            Process p = Runtime.getRuntime().exec(
+                    new String[]{"su", "-c", cmd});
+            p.waitFor();
+            return dst.isFile() && dst.length() > 0;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
@@ -6444,493 +6176,26 @@ public class MainActivity extends Activity {
     }
 
 
-    /** 把选中的音频拷成两份并切到 custom（照 v535 子页版）：
-     * App 私有目录给本卡试听，/sdcard/flymebobo/ 公开目录给
-     * SystemUI 播放。成功返回 null，失败返回给用户看的文案。 */
-    private String importSoundCustom(Uri uri) {
-        String displayName = soundQueryDisplayName(uri);
-        if (displayName == null || displayName.isEmpty()) {
-            displayName = "自定义音效";
-        }
-        File internal = new File(getFilesDir(),
-                SOUND_CUSTOM_INTERNAL);
-        try {
-            InputStream in = getContentResolver()
-                    .openInputStream(uri);
-            if (in == null) {
-                return "读不到这个文件";
-            }
-            try {
-                OutputStream out = new FileOutputStream(internal);
-                try {
-                    byte[] buf = new byte[64 * 1024];
-                    long total = 0;
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        total += n;
-                        if (total > SOUND_MAX_CUSTOM_BYTES) {
-                            return "文件太大了（上限 20MB）";
-                        }
-                        out.write(buf, 0, n);
-                    }
-                } finally {
-                    out.close();
-                }
-            } finally {
-                in.close();
-            }
-        } catch (Throwable t) {
-            FileLog.i("SoundCustom import failed: " + t);
-            return "保存失败：" + t.getMessage();
-        }
-        if (!internal.isFile() || internal.length() <= 0) {
-            return "保存失败：文件是空的";
-        }
-        // 公开副本：SystemUI 播放走这份（App 私有目录它读不到）。
-        String ext = "";
-        int dot = displayName.lastIndexOf('.');
-        if (dot > 0) {
-            String e = displayName.substring(dot).toLowerCase(
-                    Locale.US);
-            if (e.equals(".mp3") || e.equals(".wav")
-                    || e.equals(".ogg") || e.equals(".m4a")
-                    || e.equals(".aac") || e.equals(".flac")) {
-                ext = e;
-            }
-        }
-        File pub = new File(SettingsStore.DIR_PUBLIC,
-                SOUND_CUSTOM_INTERNAL + ext);
-        boolean ok = soundCopyFile(internal, pub)
-                && pub.isFile() && pub.length() > 0;
-        if (!ok) {
-            ok = soundCopyViaSu(internal, pub);
-        }
-        if (!ok) {
-            return "保存失败：公开目录写不进去";
-        }
-        String pubPath = pub.getAbsolutePath();
-        prefs.edit()
-                .putString("bubbleCustomName", displayName)
-                .putString("bubbleCustomPath", pubPath)
-                .putString("bubbleSoundId", BubbleSound.CUSTOM_ID)
-                .commit();
-        SettingsStore.saveAll(this);
-        Intent ci = new Intent(
-                "com.chenan.flymebobo.FEATURE_TOGGLE");
-        ci.putExtra("key", "bubbleSoundCustom");
-        ci.putExtra("path", pubPath);
-        ci.putExtra("name", displayName);
-        sendBroadcast(ci);
-        Intent si = new Intent(
-                "com.chenan.flymebobo.FEATURE_TOGGLE");
-        si.putExtra("key", "bubbleSoundId");
-        si.putExtra("soundId", BubbleSound.CUSTOM_ID);
-        sendBroadcast(si);
-        return null;
-    }
 
-    private String soundQueryDisplayName(Uri uri) {
-        Cursor c = null;
-        try {
-            c = getContentResolver().query(uri,
-                    new String[]{OpenableColumns.DISPLAY_NAME},
-                    null, null, null);
-            if (c != null && c.moveToFirst()) {
-                int idx = c.getColumnIndex(
-                        OpenableColumns.DISPLAY_NAME);
-                if (idx >= 0) {
-                    return c.getString(idx);
-                }
-            }
-        } catch (Throwable ignored) {
-        } finally {
-            if (c != null) {
-                c.close();
-            }
-        }
-        return null;
-    }
 
-    private boolean soundCopyFile(File src, File dst) {
-        try {
-            File parent = dst.getParentFile();
-            if (parent != null) {
-                parent.mkdirs();
-            }
-            InputStream in = new FileInputStream(src);
-            try {
-                OutputStream out = new FileOutputStream(dst);
-                try {
-                    byte[] buf = new byte[64 * 1024];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        out.write(buf, 0, n);
-                    }
-                } finally {
-                    out.close();
-                }
-            } finally {
-                in.close();
-            }
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
 
-    /** 普通写不进 /sdcard/flymebobo 时走 su（同 SettingsStore
-     * 的兜底：root 机上一定能写，chmod 644 让 SystemUI 能读）。 */
-    private boolean soundCopyViaSu(File src, File dst) {
-        try {
-            String cmd = "mkdir -p " + SettingsStore.DIR_PUBLIC
-                    + " && cp " + src.getAbsolutePath() + " "
-                    + dst.getAbsolutePath() + " && chmod 644 "
-                    + dst.getAbsolutePath();
-            Process p = Runtime.getRuntime().exec(
-                    new String[]{"su", "-c", cmd});
-            p.waitFor();
-            return dst.isFile() && dst.length() > 0;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
 
     // ================= 按应用（卡内） =================
 
-    private void ensureSoundAppsLoaded() {
-        if (soundAppsLoaded || soundAppsLoading
-                || soundAppListBox == null) {
-            return;
-        }
-        soundAppsLoading = true;
-        final TextView loading = new TextView(this);
-        loading.setText("正在读取应用列表…");
-        loading.setTextSize(13);
-        loading.setTextColor(Color.argb(230, 255, 255, 255));
-        loading.setPadding(0, dp(14), 0, dp(8));
-        loading.setGravity(Gravity.CENTER);
-        soundAppListBox.addView(loading);
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final List<QuietAppEntry> apps = loadSoundApps();
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        soundAppListBox.removeView(loading);
-                        soundAllApps.addAll(apps);
-                        for (QuietAppEntry e : apps) {
-                            View row = buildSoundAppRow(e);
-                            soundRowViews.put(e.pkg, row);
-                            soundAppListBox.addView(row);
-                        }
-                        soundAppsLoaded = true;
-                        soundAppsLoading = false;
-                        applySoundFilter();
-                    }
-                });
-            }
-        }).start();
-    }
 
-    /** 全部已装应用：设过规则的在前，再用户应用、系统应用，
-     * 组内按名称（同安静规则名单的排法）。 */
-    private List<QuietAppEntry> loadSoundApps() {
-        PackageManager pm = getPackageManager();
-        List<QuietAppEntry> apps = new ArrayList<>();
-        try {
-            List<ApplicationInfo> ais =
-                    pm.getInstalledApplications(0);
-            for (ApplicationInfo ai : ais) {
-                if (ai == null || ai.packageName == null) {
-                    continue;
-                }
-                QuietAppEntry e = new QuietAppEntry();
-                e.pkg = ai.packageName;
-                CharSequence label = pm.getApplicationLabel(ai);
-                e.label = label == null ? ai.packageName
-                        : label.toString();
-                e.system = (ai.flags & (ApplicationInfo.FLAG_SYSTEM
-                        | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))
-                        != 0;
-                try {
-                    e.icon = pm.getApplicationIcon(ai);
-                } catch (Throwable ignored) {
-                }
-                apps.add(e);
-            }
-        } catch (Throwable ignored) {
-        }
-        final Collator collator = Collator.getInstance(Locale.CHINA);
-        Collections.sort(apps, new Comparator<QuietAppEntry>() {
-            @Override
-            public int compare(QuietAppEntry a, QuietAppEntry b) {
-                int ra = rank(a);
-                int rb = rank(b);
-                if (ra != rb) {
-                    return ra - rb;
-                }
-                return collator.compare(a.label, b.label);
-            }
 
-            private int rank(QuietAppEntry e) {
-                // v538: 设过规则的和默认名单（默认跟随全局）
-                // 的都排最前。
-                if (soundRuleMap.containsKey(e.pkg)
-                        || SoundRules.isDefaultFollow(
-                                MainActivity.this, e.pkg)) {
-                    return 0;
-                }
-                return e.system ? 2 : 1;
-            }
-        });
-        return apps;
-    }
 
-    private View buildSoundAppRow(final QuietAppEntry e) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(lightUi ? rounded(L_TRACK, dp(10))
-                : rounded(Color.argb(60, 255, 255, 255),
-                        dp(16)));
-        row.setPadding(dp(12), dp(9), dp(12), dp(9));
-        LinearLayout.LayoutParams rlp = quietRowLp();
-        rlp.topMargin = dp(10);
-        row.setLayoutParams(rlp);
-        if (e.icon != null) {
-            ImageView iv = new ImageView(this);
-            iv.setImageDrawable(e.icon);
-            iv.setLayoutParams(new LinearLayout.LayoutParams(
-                    dp(32), dp(32)));
-            row.addView(iv);
-        } else {
-            View ph = new View(this);
-            ph.setBackground(lightUi
-                    ? rounded(L_ACCENT_BG, dp(9))
-                    : rounded(Color.WHITE, dp(9)));
-            ph.setLayoutParams(new LinearLayout.LayoutParams(
-                    dp(32), dp(32)));
-            row.addView(ph);
-        }
-        TextView nm = new TextView(this);
-        nm.setText(e.label);
-        nm.setTextSize(14.5f);
-        nm.setTextColor(lightUi ? L_INK : Color.WHITE);
-        nm.setSingleLine(true);
-        nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams nLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        nLp.leftMargin = dp(10);
-        nm.setLayoutParams(nLp);
-        row.addView(nm);
-        final TextView chip = new TextView(this);
-        chip.setTextSize(12.5f);
-        chip.setPadding(dp(12), dp(6), dp(12), dp(6));
-        paintSoundChip(chip, soundEffectiveValue(e.pkg));
-        chip.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (!soundUsable()) {
-                    return;
-                }
-                // v538: 循环走有效值（无 → 跟随全局 → 音效…），
-                // 落盘时映射回存储值：点成「无」时，默认名单
-                // 应用要存显式 none 压住默认 follow，普通
-                // 应用删条目即可（没存本来就是无）。
-                String next = nextSoundRuleValue(
-                        soundEffectiveValue(e.pkg));
-                String stored;
-                if (next == null && SoundRules.isDefaultFollow(
-                        MainActivity.this, e.pkg)) {
-                    stored = SoundRules.VALUE_NONE;
-                } else {
-                    stored = next;
-                }
-                if (stored == null) {
-                    soundRuleMap.remove(e.pkg);
-                } else {
-                    soundRuleMap.put(e.pkg, stored);
-                }
-                SoundRules.setRule(MainActivity.this, e.pkg,
-                        stored);
-                paintSoundChip(chip, next);
-                if (soundSearching()) {
-                    soundShownExtra.add(e.pkg);
-                }
-                applySoundFilter();
-            }
-        });
-        row.addView(chip);
-        // 搜索时点中这一行 → 清空搜索后它也留在名单里
-        // （同安静规则的做法）。
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (soundSearching()) {
-                    soundShownExtra.add(e.pkg);
-                }
-            }
-        });
-        return row;
-    }
 
-    /** 某应用的有效值：存了按存储值归一（none / 旧 mute
-     * 都算「无」）；没存看默认名单（名单内 = follow，其余
-     * = 无）。返回 follow / 音效 id / null（无）。 */
-    private String soundEffectiveValue(String pkg) {
-        String stored = soundRuleMap.get(pkg);
-        if (stored != null) {
-            return SoundRules.normalize(stored);
-        }
-        return SoundRules.isDefaultFollow(this, pkg)
-                ? SoundRules.VALUE_FOLLOW : null;
-    }
 
-    /** chip 按有效值绘制：无（灰）/ 跟随全局（蓝）/ 指定
-     * 音效（绿）。入参先归一，旧 mute 也画成「无」。 */
-    private void paintSoundChip(TextView chip, String value) {
-        value = SoundRules.normalize(value);
-        if (value == null) {
-            chip.setText("无");
-            chip.setTextColor(Color.rgb(102, 112, 127));
-            chip.setBackground(rounded(Color.rgb(238, 240, 244),
-                    dp(999)));
-        } else if (SoundRules.VALUE_FOLLOW.equals(value)) {
-            chip.setText("跟随全局");
-            chip.setTextColor(Color.rgb(37, 99, 235));
-            chip.setBackground(rounded(Color.rgb(224, 235, 255),
-                    dp(999)));
-        } else {
-            chip.setText(BubbleSound.nameFor(value));
-            chip.setTextColor(Color.rgb(29, 158, 87));
-            chip.setBackground(rounded(Color.rgb(231, 246, 236),
-                    dp(999)));
-        }
-    }
 
-    /** v538 循环顺序（走有效值）：无 → 跟随全局 → 轻木 →
-     * 气泡啵 → 清脆叮 → 叮咚 → 水滴 →（设了自定义才有）
-     * 自定义 → 回「无」。入参先归一，旧 mute 当「无」。 */
-    private String nextSoundRuleValue(String cur) {
-        List<String> cycle = new ArrayList<>();
-        cycle.add(null);
-        cycle.add(SoundRules.VALUE_FOLLOW);
-        cycle.add("soft");
-        cycle.add("pop");
-        cycle.add("ding");
-        cycle.add("dingdong");
-        cycle.add("drop");
-        if (soundCustomChosen()) {
-            cycle.add(BubbleSound.CUSTOM_ID);
-        }
-        int idx = cycle.indexOf(SoundRules.normalize(cur));
-        return cycle.get((idx + 1) % cycle.size());
-    }
 
-    private boolean soundSearching() {
-        return soundAppSearch != null
-                && soundAppSearch.getText() != null
-                && !soundAppSearch.getText().toString().trim()
-                        .isEmpty();
-    }
 
-    private void applySoundFilter() {
-        if (soundAppListBox == null || !soundAppsLoaded) {
-            return;
-        }
-        String q = soundAppSearch == null
-                || soundAppSearch.getText() == null ? ""
-                : soundAppSearch.getText().toString().trim()
-                        .toLowerCase(Locale.ROOT);
-        boolean searching = !q.isEmpty();
-        int shown = 0;
-        int ruledShown = 0;
-        for (QuietAppEntry e : soundAllApps) {
-            View row = soundRowViews.get(e.pkg);
-            if (row == null) {
-                continue;
-            }
-            boolean show;
-            if (searching) {
-                show = (e.label + "\n" + e.pkg)
-                        .toLowerCase(Locale.ROOT).contains(q);
-            } else {
-                // 默认列设过规则的 + 默认名单应用（v538：
-                // 微信 / QQ / 短信 / 钉钉 / TIM / 企业微信
-                // 没设也是「跟随全局」，直接出现在名单里，
-                // 同安静规则预置微信/QQ 的做法）。
-                show = soundRuleMap.containsKey(e.pkg)
-                        || soundShownExtra.contains(e.pkg)
-                        || SoundRules.isDefaultFollow(this, e.pkg);
-            }
-            row.setVisibility(show ? View.VISIBLE : View.GONE);
-            if (show) {
-                shown++;
-                if (soundRuleMap.containsKey(e.pkg)) {
-                    ruledShown++;
-                }
-            }
-        }
-        refreshSoundAppCount(searching, shown, ruledShown);
-    }
-
-    private void refreshSoundAppCount(boolean searching, int shown,
-            int ruledShown) {
-        if (soundAppCount == null) {
-            return;
-        }
-        if (!soundAppsLoaded) {
-            soundAppCount.setText("");
-            return;
-        }
-        if (searching) {
-            soundAppCount.setText("找到 " + shown
-                    + " 个应用，点它右边的标签就能设");
-        } else if (soundRuleMap.isEmpty()) {
-            soundAppCount.setText("还没给任何应用设过 · "
-                    + "没设的默认不响，用搜索找应用点标签设置");
-        } else {
-            soundAppCount.setText("已给 " + ruledShown
-                    + " 个应用单独设了提示音，其余默认不响");
-        }
-    }
 
     // ================= 提示音状态读 =================
 
-    /** 展开区可点的总闸：通知气泡开着、提示音也开着。 */
-    private boolean soundUsable() {
-        return isOn("notif") && isOn("bubbleSound");
-    }
 
-    private String currentSoundId() {
-        try {
-            String id = prefs.getString("bubbleSoundId", "soft");
-            if (id != null && BubbleSound.isSoundId(id)) {
-                return id;
-            }
-        } catch (Throwable ignored) {
-        }
-        return "soft";
-    }
 
-    private String soundCustomName() {
-        try {
-            String n = prefs.getString("bubbleCustomName", "");
-            return n == null ? "" : n;
-        } catch (Throwable ignored) {
-            return "";
-        }
-    }
 
-    private boolean soundCustomChosen() {
-        try {
-            String p = prefs.getString("bubbleCustomPath", "");
-            return p != null && !p.isEmpty();
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
 
 
     /** 卡内整行布局参数（左右各留 12dp，与其他卡内行对齐）。 */
@@ -7982,19 +7247,6 @@ public class MainActivity extends Activity {
             startQuietTicker();
             return;
         }
-        if ("sound".equals(key)) {
-            if (soundBody != null
-                    && soundBody.getVisibility() != View.VISIBLE) {
-                soundBody.setVisibility(View.VISIBLE);
-                Object tag = soundBody.getTag();
-                if (tag instanceof boolean[]) {
-                    ((boolean[]) tag)[0] = true;
-                }
-                setChevronExpanded(soundChev, true);
-            }
-            ensureSoundAppsLoaded();
-            return;
-        }
         if ("light".equals(key)) {
             if (lightBody != null
                     && lightBody.getVisibility() != View.VISIBLE) {
@@ -8096,11 +7348,6 @@ public class MainActivity extends Activity {
         addSearch("长按菜单", "通知气泡 › 长按菜单",
                 "长按 快捷回复 回复 菜单",
                 subRowViews.get("longPressMenu"), "notif");
-        // v536: 提示音是主页展开卡（贴着通知气泡卡），搜索
-        // 展开这张卡定位（同安静规则条目的做法）。
-        addSearch("气泡提示音", "胶囊类型 › 气泡提示音",
-                "提示音 声音 音效 响 啵 弹出声 自定义 按应用",
-                soundCardView, "sound");
         // v578: 轻气泡下没有经典「音乐胶囊」卡——搜索改
         // 指向轻气泡卡里的「音乐卡片」一节（模拟音乐不
         // 办过来，不建条目）。
@@ -8674,10 +7921,9 @@ public class MainActivity extends Activity {
             refreshMaskLinkage();
             refreshCodeLinkage();
         }
-        // v534: 通知气泡卡——子行建完后刷一次提示音的初始联动。
-        // v543: 同理刷一次回看保留时长行的初始联动。
+        // v543: 通知气泡卡——子行建完后刷一次回看保留
+        // 时长行的初始联动。
         if ("notif".equals(f.key)) {
-            refreshSoundLinkage();
             refreshRecallLinkage();
             refreshNotifSubLinkage();
         }
@@ -9070,6 +8316,18 @@ public class MainActivity extends Activity {
                     // 书弹窗取代（每次开启必弹、强制阅
                     // 读 10 秒），这里不再重复提示。
                 }
+                // v721: wei 定——摘要/打标快速模式拨到
+                // 关时提醒一句代价（改走云端思考）；拨
+                // 到开不提示。
+                if (("aiSummaryFast".equals(f.key)
+                        || "aiTagsFast".equals(f.key))
+                        && !now) {
+                    Toast.makeText(MainActivity.this,
+                            "已关闭快速模式：将改走云端思考，"
+                                    + "速度变慢、需要联网，"
+                                    + "可能会消耗 token。",
+                            Toast.LENGTH_LONG).show();
+                }
                 // v601: 信息卡片总开关——拨它时自动提醒
                 // 行跟着置灰/恢复（联动）。
                 if ("infoCards".equals(f.key)) {
@@ -9080,12 +8338,9 @@ public class MainActivity extends Activity {
                 if ("code".equals(f.key)) {
                     refreshCodeLinkage();
                 }
-                // v534: 通知气泡是提示音的总开关——拨它时同步
-                // 刷新提示音行的置灰/可点状态（联动，wei 定）。
-                // v543: 回看保留时长行也依附在通知气泡卡下，
-                // 一并刷新。
+                // v543: 回看保留时长行依附在通知气泡卡下，
+                // 拨总开关时一并刷新。
                 if ("notif".equals(f.key)) {
-                    refreshSoundLinkage();
                     refreshRecallLinkage();
                     refreshNotifSubLinkage();
                     // v555: 安静规则三件套也依附通知气泡
@@ -9101,11 +8356,6 @@ public class MainActivity extends Activity {
                 // 同步刷新时长行的置灰/可点状态（联动，wei 定）。
                 if ("recallCapsule".equals(f.key)) {
                     refreshRecallLinkage();
-                }
-                // v536: 提示音自己的总开关——拨它时同步刷新
-                // 展开区的置灰状态（联动，wei 定）。
-                if ("bubbleSound".equals(f.key)) {
-                    refreshSoundLinkage();
                 }
                 // v530: 场景模式是总开关——拨它时同步刷新名单
                 // 里「场景里」一列的置灰/可点状态（联动）。
@@ -9144,11 +8394,13 @@ public class MainActivity extends Activity {
         if ("aiNudge".equals(key)) return false;
         if ("aiTodo".equals(key)) return false;
         if ("aiWeekly".equals(key)) return false;
+        // v721: wei 定——摘要/打标快速模式默认开，
+        // 不再承接旧全局 aiAicyFast（那个开关已下线，
+        // 存量值会把快速模式悄悄压成关）。用户在开
+        // 关上手动拨过的值仍以 prefs 存值为准。
         if ("aiSummaryFast".equals(key)
                 || "aiTagsFast".equals(key)) {
-            return getSharedPreferences("flymebobo_ai",
-                    MODE_PRIVATE).getBoolean("aiAicyFast",
-                            true);
+            return true;
         }
         for (Feature f : FEATURES) {
             if (f.key.equals(key)) return f.def;
@@ -10081,83 +9333,8 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** v534 建，v536 改：气泡提示音的联动置灰（wei 定，与
-     * 打码/销毁同理）。提示音现在是独立展开卡：
-     * - 通知气泡总开关关 → 整张提示音卡置灰、总开关不可点；
-     * - 提示音自己的总开关关 → 它下面的展开区（音效列表 +
-     *   按应用段）置灰，总开关行自己保持亮着方便再打开
-     *   （v537: 开关已从卡头挪进展开区第一行）。
-     * 展开区里的点击处理另外都过 soundUsable() 双保险。
-     * 行为层本来也双保险：总开关关了气泡根本不弹，
-     * BubbleSound 也不会被调用。 */
-    private void refreshSoundLinkage() {
-        if (soundCardView == null) {
-            return;
-        }
-        boolean link = isOn("notif");
-        if (bubbleSoundSwitch != null) {
-            bubbleSoundSwitch.setEnabled(link);
-        }
-        soundCardView.setAlpha(link ? 1f : (lightUi ? 1f : 0.45f));
-        boolean bodyOn = isOn("bubbleSound");
-        if (soundGlobalSection != null) {
-            soundGlobalSection.setAlpha(bodyOn ? 1f : 0.38f);
-        }
-        if (soundAppSection != null) {
-            soundAppSection.setAlpha(bodyOn ? 1f : 0.38f);
-        }
-        if (soundAppSearch != null) {
-            soundAppSearch.setEnabled(bodyOn);
-        }
-    }
 
-    /** v535: 提示音副标题显示当前音效（卡头副标题，换了音效
-     * 一眼看得出来）。读字符串 prefs 包 try——旧备份万一
-     * 把键写坏成别的类型，只回默认名，不崩。 */
-    private void refreshSoundSubtitle() {
-        if (bubbleSoundSub == null || prefs == null) {
-            return;
-        }
-        String id = "soft";
-        try {
-            String v = prefs.getString("bubbleSoundId", "soft");
-            if (v != null && BubbleSound.isSoundId(v)) {
-                id = v;
-            }
-        } catch (Throwable ignored) {
-        }
-        bubbleSoundSub.setText("气泡弹出时轻响一声 · 当前："
-                + BubbleSound.nameFor(id));
-    }
 
-    /** v535: 提示音总开关涂色/圆点位置按 prefs 重涂一遍
-     * （buildSwitch 只在建卡时涂一次，备份恢复等外部改动后
-     * 不刷会显示旧状态）。v537: 开关在展开区第一行。 */
-    private void repaintBubbleSoundSwitch() {
-        if (!(bubbleSoundSwitch instanceof FrameLayout)) {
-            return;
-        }
-        FrameLayout sw = (FrameLayout) bubbleSoundSwitch;
-        boolean on = isOn("bubbleSound");
-        sw.setBackground(rounded(on
-                ? (lightUi ? L_ACCENT : Color.rgb(22, 163, 74))
-                : (lightUi ? Color.rgb(203, 213, 225)
-                        : Color.argb(120, 255, 255, 255)), dp(999)));
-        if (sw.getChildCount() > 0) {
-            View dot = sw.getChildAt(0);
-            if (dot.getLayoutParams()
-                    instanceof FrameLayout.LayoutParams) {
-                FrameLayout.LayoutParams p =
-                        (FrameLayout.LayoutParams)
-                                dot.getLayoutParams();
-                p.gravity = Gravity.CENTER_VERTICAL
-                        | (on ? Gravity.END : Gravity.START);
-                p.leftMargin = on ? 0 : dp(3);
-                p.rightMargin = on ? dp(3) : 0;
-                dot.setLayoutParams(p);
-            }
-        }
-    }
 
     /** v528: 自动销毁依附自动消散（wei 定，原有联动）：
      * 消散关 → 销毁行置灰且开关不可点；消散开 → 销毁行按

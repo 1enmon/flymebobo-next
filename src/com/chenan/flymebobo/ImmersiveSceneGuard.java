@@ -46,6 +46,12 @@ public class ImmersiveSceneGuard {
          * 全屏浮层（长按菜单、瞄一眼/收纳面板）在概览里会
          * 吃掉任务卡片的左右滑，一进壳界面就先把它们收掉。 */
         void onShellTopShown(String pkg, String cls);
+
+        /** v718: 顶层每次变化都回调（shell = 新顶层是否
+         * 桌面/最近任务）。概览让位的 hidden 边不可靠，
+         * 消费方靠这条判断「人已经离开壳界面」来兜底
+         * 恢复。 */
+        void onTopChanged(String pkg, String cls, boolean shell);
     }
 
     private static final boolean DEBUG_LOG = true;
@@ -321,6 +327,9 @@ public class ImmersiveSceneGuard {
             boolean shell = clsLow.contains("recents")
                     || clsLow.contains("overview")
                     || isLauncher(pkg);
+            if (listener != null) {
+                listener.onTopChanged(pkg, cls, shell);
+            }
             if (shell && listener != null) {
                 FileLog.i("ShellTop pkg=" + pkg + " cls=" + cls);
                 listener.onShellTopShown(pkg, cls);

@@ -115,6 +115,20 @@ public class NotifData {
      * 的包名），规则/分组仍按 pkg 走。 */
     public String srcPkg;
     public String srcLabel;
+    /** v723: 原通知自带的声音 Uri（字符串形式）——模块自有
+     * 气泡提示音取消后，气泡弹出/收纳到达时由 OrigSound
+     * 补播这个声音（即系统那个声）。NS 广播侧从
+     * notification.sound / Ranking 解析后带过来；hook 路径
+     * 在 NotifCollectionHook 里同样解析。null = 原通知无声
+     * 或没解析到，不播。 */
+    public String soundUri;
+    /** v723: 原通知确实被 NS 撤除（回放防叠播门）——NS 在
+     * 决策点用与撤除完全相同的条件算出并随广播带过来；
+     * keepOriginal 开着 / 轻气泡「放行」/ 未接管时为 false，
+     * 原通知还在、系统自己会响，OrigSound 不回放。hook
+     * 路径在 NotifCollectionHook 里按 FeatureFlags 同口径
+     * 算。 */
+    public boolean origCancelled;
 
     public NotifData(String key, String pkg, String title, String text,
                      long postTime, Bitmap icon, Bitmap largeIcon) {
