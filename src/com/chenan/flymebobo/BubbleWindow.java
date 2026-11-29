@@ -4258,6 +4258,24 @@ public class BubbleWindow {
                 continue;
             }
             if (cur == null) {
+                // v714: AI 补卡出卡前再过一道可信度
+                // 门——原文里没有对应种类的硬证据
+                // （单号/车次/航班号/金额+账单词）
+                // 就不出卡，防 AI 把促销文案认成快
+                // 递这类看错（NS 回递前已拦一道，
+                // 这里是出卡口的最后一道）。
+                String gateText = (d.title == null
+                        ? "" : d.title) + " "
+                        + (d.text == null ? "" : d.text)
+                        + " " + (d.bigText == null
+                                ? "" : d.bigText);
+                if (!InfoParse.aiCardPlausible(kind,
+                        gateText)) {
+                    FileLog.i("Light info ai card"
+                            + " rejected kind=" + kind
+                            + " (gate)");
+                    continue;
+                }
                 InfoParse.Card ic = new InfoParse.Card();
                 ic.kind = kind;
                 ic.ai = true;

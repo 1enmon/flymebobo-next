@@ -544,4 +544,82 @@ public class InfoParse {
         c.fp = c.id;
         return c;
     }
+
+    // ---------- v714: AI 补卡可信度门 ----------
+
+    /** AI 认出的种类要在原文里找到对应种类的硬
+     * 证据才放行出卡：快递要有单号或明确的物流状
+     * 态、火车票要有车次、机票要有航班号、账单要
+     * 有金额+账单词。只有快递公司名或「发货」两
+     * 字不算——淘宝促销文案「顺丰发货……【发现更
+     * 低价】」曾被 AI 认成快递卡（2026-11-29 wei
+     * 实测）。带强促销词又没单号的一律否决。只管
+     * AI 产出的卡，本地规则的卡不走这道门。 */
+    public static boolean aiCardPlausible(String kind,
+            String s) {
+        if (kind == null || s == null) {
+            return false;
+        }
+        if ("courier".equals(kind)) {
+            boolean waybill = Pattern.compile(
+                    "SF\\d{9,15}|[A-Za-z]{2,3}\\d{9,14}"
+                            + "|(?<!\\d)\\d{12,18}(?!\\d)",
+                    Pattern.CASE_INSENSITIVE)
+                    .matcher(s).find();
+            if (waybill) {
+                return true;
+            }
+            if (s.contains("发现更低价")
+                    || s.contains("为你推荐")
+                    || s.contains("种草")
+                    || s.contains("秒杀")
+                    || s.contains("直降")
+                    || s.contains("领券")
+                    || s.contains("特价推荐")) {
+                return false;
+            }
+            if (s.contains("已揽收") || s.contains("派送中")
+                    || s.contains("已签收")
+                    || s.contains("正在派送")
+                    || s.contains("已到达")
+                    || s.contains("运输中")) {
+                return true;
+            }
+            return s.contains("已发货")
+                    && (s.contains("订单")
+                            || s.contains("包裹")
+                            || s.contains("快件")
+                            || s.contains("运单"));
+        }
+        if ("train".equals(kind)) {
+            if (Pattern.compile("[GDCZTK]\\d{1,4}\\s*次")
+                    .matcher(s).find()) {
+                return true;
+            }
+            return (s.contains("订单号")
+                    || s.contains("订单编号"))
+                    && (s.contains("火车")
+                            || s.contains("高铁")
+                            || s.contains("列车")
+                            || s.contains("车次")
+                            || s.contains("动车"));
+        }
+        if ("flight".equals(kind)) {
+            return Pattern.compile("[A-Z]{2}\\d{3,4}")
+                    .matcher(s).find()
+                    || s.contains("航班号");
+        }
+        if ("bill".equals(kind)) {
+            boolean amount = Pattern.compile(
+                    "\\d+(\\.\\d{1,2})?\\s*元"
+                            + "|[¥￥]\\s*\\d")
+                    .matcher(s).find();
+            return amount && (s.contains("账单")
+                    || s.contains("还款")
+                    || s.contains("扣款")
+                    || s.contains("已消费")
+                    || s.contains("待还"));
+        }
+        return false;
+    }
 }

@@ -4531,6 +4531,7 @@ public class NotificationService extends NotificationListenerService {
                     ArrayList arrayList2 = new ArrayList();
                     ArrayList arrayList3 = new ArrayList();
                     ArrayList arrayList4 = new ArrayList();
+                    ArrayList arrayList5 = new ArrayList();
                     StringBuilder sb = new StringBuilder();
                     sb.append("下面是手机通知收纳盒里的").append(split.length).append("条通知，逐条处理后只输出一个 JSON 数组，不要解释。\n");
                     for (String str : split) {
@@ -4541,6 +4542,7 @@ public class NotificationService extends NotificationListenerService {
                             arrayList3.add(split2[2]);
                             arrayList4.add(split2.length >= 5
                                     ? split2[4] : "");
+                            arrayList5.add(split2[3]);
                             sb.append("[").append(arrayList.size() - 1).append("]");
                             if (!split2[1].isEmpty()) {
                                 sb.append("(本地已识别为 ").append(split2[1]).append("，请核对)");
@@ -4629,16 +4631,41 @@ public class NotificationService extends NotificationListenerService {
                             // v643: 本地没认出、AI 认出
                             // 了 → 学成本地规则（只轻气
                             // 泡这条线，经典不碰）。
+                            // v714: 学之前先过可信度门
+                            // （InfoParse.aiCardPlausible）
+                            // ——AI 看错的种类（如把淘宝
+                            // 促销文案认成快递）既不学也
+                            // 不回递出卡：把 kind 改回
+                            // none，BubbleWindow 那边
+                            // 自然不出卡。
                             if (((String) arrayList2
                                     .get(optInt)).isEmpty()
                                     && !"none".equals(
                                             optString)) {
-                                LearnedRules.learn(
-                                        (String) arrayList4
-                                                .get(optInt),
+                                String gateText =
                                         (String) arrayList3
-                                                .get(optInt),
-                                        optString);
+                                                .get(optInt)
+                                        + " "
+                                        + (String) arrayList5
+                                                .get(optInt);
+                                if (InfoParse
+                                        .aiCardPlausible(
+                                                optString,
+                                                gateText)) {
+                                    LearnedRules.learn(
+                                            (String) arrayList4
+                                                    .get(optInt),
+                                            (String) arrayList3
+                                                    .get(optInt),
+                                            optString);
+                                } else {
+                                    FileLog.i("Light info ai"
+                                            + " card rejected"
+                                            + " kind="
+                                            + optString
+                                            + " (gate)");
+                                    optString = "none";
+                                }
                             }
                             sb3.append((String) arrayList.get(optInt)).append("\u0001").append(optString).append("\u0001").append(jSONObject4.optString("title", "")).append("\u0001").append(jSONObject4.optString("sub", "")).append("\u0001").append(r33).append("\u0001").append(jSONObject4.optString("copy", "")).append("\n");
                         }
