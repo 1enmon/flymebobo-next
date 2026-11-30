@@ -25,6 +25,11 @@ import java.lang.reflect.Method;
  * 为什么要绕这一道：v645 实测那份 OCR 广播从
  * 外部进程收不到（疑似定向投递），只有在 Aicy
  * 自己的进程里才接得住。
+ *
+ * v728 起本类降为方案 B：请求统一由
+ * OcrDirectProbe 接单（先直调
+ * PlatformOcrEngine），A 路快速失败才经
+ * installResultOnly + armAndTrigger 走本类。
  */
 public class ScreenOcrRelay {
 
@@ -32,6 +37,17 @@ public class ScreenOcrRelay {
             "com.chenan.flymebobo.OCR_REQUEST";
     public static final String ACTION_OCR_TEXT =
             "com.chenan.flymebobo.OCR_TEXT";
+
+    /** v777: 原 RecognizeTileService 的常量搬家
+     * 至此（磁贴本体已撤，但广播字符串一字不
+     * 变——SystemUI 侧 XposedEntry 仍按它注册
+     * 接收、按 extra src 分发
+     * startScreenRecognize）。v789 起识屏菜单
+     * 「识别」改走选中文字、不再广播它；现仅
+     * RecognizeActivity 的 ACTION_SCREEN 中转
+     * 还引用（该中转已无发送方，保留无害）。 */
+    public static final String ACTION_TILE_RECOGNIZE =
+            "com.chenan.flymebobo.TILE_RECOGNIZE";
 
     private static final String OCR_ACTION =
             "com.meizu.voiceassistant"
@@ -87,6 +103,22 @@ public class ScreenOcrRelay {
                 }
             }
         }, new IntentFilter(ACTION_OCR_REQUEST));
+        registerResultReceiver();
+        log("installed");
+    }
+
+    /** v728: 只装 OCR 结果接收（请求分发归
+     * OcrDirectProbe，本类退居方案 B 时用）。 */
+    public void installResultOnly() {
+        if (installed) {
+            return;
+        }
+        installed = true;
+        registerResultReceiver();
+        log("installed (result only, plan B)");
+    }
+
+    private void registerResultReceiver() {
         // OCR 结果接收：只在 arm 窗口内转发。
         register(new BroadcastReceiver() {
             @Override
@@ -106,10 +138,9 @@ public class ScreenOcrRelay {
                         intent.getStringExtra("KEY_OCR_DATA"));
             }
         }, new IntentFilter(OCR_ACTION));
-        log("installed");
     }
 
-    private void armAndTrigger() {
+    void armAndTrigger() {
         armedUntil = System.currentTimeMillis() + 12000;
         try {
             Intent it = new Intent(TRIGGER_ACTION);

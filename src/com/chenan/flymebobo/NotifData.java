@@ -129,6 +129,12 @@ public class NotifData {
      * 路径在 NotifCollectionHook 里按 FeatureFlags 同口径
      * 算。 */
     public boolean origCancelled;
+    /** v800: 通知渠道 ID（Notification.getChannelId）——
+     * 两条投递路径都填（NotifCollectionHook 直读、NS 广播
+     * 带 channelId extra）。BubbleWindow 靠它认模块自家
+     * AI 类通知（心语/落卡/行程提醒），防自产自销进轻气
+     * 泡收纳栈。null = 没读到，按外部通知待。 */
+    public String channelId;
 
     public NotifData(String key, String pkg, String title, String text,
                      long postTime, Bitmap icon, Bitmap largeIcon) {

@@ -24,7 +24,7 @@ public class InfoParse {
 
     public static class Card {
         public String id;          // 去重主键
-        public String kind;        // train/flight/courier/bill
+        public String kind;        // train/flight/movie/show/bus/ticket/courier/bill
         public String title;
         public String sub;
         public String extra;
@@ -33,12 +33,99 @@ public class InfoParse {
         public boolean ai;         // v605: AI 兜底/核对产出的卡
         public String fp;          // v606: 票据指纹——判「同一张票」用（订单号优先）
         public long eventTime;     // 发车/起飞/到期，0=无
+        public int cores;          // v774: 本地实际抠到的核心字段数（标识/时间/地点组/座位/码，票类落卡分层用，不落盘）
         public long createdAt;
+        // v738: 快递一票一卡——并入的取件/取餐码（仅
+        // courier 卡有码时非空）：码本体、种类名、柜
+        // 号、码来源通知 key（联动/去重）、码到达时间
+        // （今日卡待取件行排序用）。跟卡一起落盘。
+        public String code;
+        public String codeLabel;
+        public String cabinet;
+        public String codeSrcKey;
+        public long codeTime;
     }
 
     private static String find(String s, String regex) {
         Matcher m = Pattern.compile(regex).matcher(s);
         return m.find() ? m.group(1) : null;
+    }
+
+    /** v791: 席别词表（座位串禁带；与 tryTrain 的
+     * seatClass 提取表同源，补「软座」）。 */
+    private static final String[] SEAT_CLASS_WORDS = {
+            "优选一等座", "商务座", "特等座", "一等座",
+            "二等座", "一等卧", "二等卧", "高级软卧",
+            "软卧", "硬卧", "硬座", "软座", "动卧",
+            "无座"};
+
+    /** v791: 剥掉串尾的席别词（AI 复核纠正值清洗
+     * 用：纠正后的座位值不带席别词）。剥完必须还
+     * 剩内容，否则原样返回。 */
+    public static String stripSeatClassSuffix(String v) {
+        if (v == null) {
+            return null;
+        }
+        for (String w : SEAT_CLASS_WORDS) {
+            if (v.endsWith(w)
+                    && v.length() > w.length()) {
+                return v.substring(0,
+                        v.length() - w.length());
+            }
+        }
+        return v;
+    }
+
+    /** v791: AI 复核「核查纠正」判定（wei 定：本地
+     * 识别出来了也要丢 AI 核查，能纠正残缺字段）：
+     * 本地值非空但被截断时，AI 值同时满足两条才
+     * 采——① AI 值完整出现在原文里（防 AI 编造）；
+     * ② 本地值是 AI 值的子串/前缀（截断形态）。
+     * 先整值判（单号这类整值字段），再按分隔符逐
+     * 词元判（座位/检票口这类词元藏在 sub/extra 组
+     * 合串里：本地词元是 AI 词元的前缀、AI 词元原
+     * 文可验 → 只换那个词元）。纠正词元先剥席别
+     * 词尾（纠正后的座位值不带席别词）。返回纠正
+     * 后的字段值；不纠正返回 null。 */
+    public static String reviewCorrectField(
+            String local, String ai, String body) {
+        if (local == null || ai == null
+                || body == null) {
+            return null;
+        }
+        String l = local.trim();
+        String a = ai.trim();
+        if (l.isEmpty() || a.isEmpty()
+                || l.equals(a)) {
+            return null;
+        }
+        if (a.length() > l.length() && a.contains(l)
+                && body.contains(a)) {
+            return a;
+        }
+        String[] lt = l.split("[\\s·、,，;；]+");
+        String[] at = a.split("[\\s·、,，;；]+");
+        for (String t2raw : at) {
+            String t2 = stripSeatClassSuffix(t2raw);
+            if (t2 == null || t2.length() < 3) {
+                continue;
+            }
+            for (String t1 : lt) {
+                if (t1.length() >= 2
+                        && t2.length() > t1.length()
+                        && t2.startsWith(t1)
+                        && body.contains(t2)) {
+                    int idx = local.indexOf(t1);
+                    if (idx >= 0) {
+                        return local.substring(0, idx)
+                                + t2
+                                + local.substring(
+                                        idx + t1.length());
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     /** v602: 地名清洗——正则贪心会把「分从重庆北」
@@ -184,6 +271,22 @@ public class InfoParse {
         if (c != null) {
             return c;
         }
+        c = tryMovie(all, pkg, when);
+        if (c != null) {
+            return c;
+        }
+        c = tryShow(all, pkg, when);
+        if (c != null) {
+            return c;
+        }
+        c = tryBus(all, pkg, when);
+        if (c != null) {
+            return c;
+        }
+        c = tryTicket(all, pkg, when);
+        if (c != null) {
+            return c;
+        }
         c = tryCourier(all, pkg, when);
         if (c != null) {
             return c;
@@ -207,6 +310,18 @@ public class InfoParse {
         if ("flight".equals(kind)) {
             return tryFlight(all, pkg, when);
         }
+        if ("movie".equals(kind)) {
+            return tryMovie(all, pkg, when);
+        }
+        if ("show".equals(kind)) {
+            return tryShow(all, pkg, when);
+        }
+        if ("bus".equals(kind)) {
+            return tryBus(all, pkg, when);
+        }
+        if ("ticket".equals(kind)) {
+            return tryTicket(all, pkg, when);
+        }
         if ("courier".equals(kind)) {
             return tryCourier(all, pkg, when);
         }
@@ -229,9 +344,27 @@ public class InfoParse {
 
     private static Card tryTrain(String s, String pkg,
             long when) {
-        String trainNo = find(s, "([GDCZKTS]\\d{1,4})\\s*次");
+        // 车次认格式不认字母（wei 05:48 定）：单个
+        // 大写字母 + 1–4 位数字，以后铁路加任何新
+        // 前缀都不用改代码；防乱认靠后面的硬门
+        // （时间等核心字段）与语境门把守。
+        String trainNo = find(s, "([A-Z]\\d{1,4})\\s*次");
         if (trainNo == null) {
-            trainNo = find(s, "车次[:：]?\\s*([GDCZKTS]\\d{1,4})");
+            trainNo = find(s, "车次[:：]?\\s*([A-Z]\\d{1,4})");
+        }
+        if (trainNo == null) {
+            // v790: 新版票面车次后面不带「次」（如
+            // 「V171 上海松江出发」）——有铁路语境
+            // 时裸认车次号；没语境不认，防字母+数
+            // 字在普通文字里误伤。
+            if (s.contains("火车票") || s.contains("火车")
+                    || s.contains("高铁")
+                    || s.contains("动车")
+                    || s.contains("列车")
+                    || s.contains("出发")) {
+                trainNo = find(s,
+                        "(?<![A-Za-z0-9])([A-Z]\\d{1,4})(?!\\d)");
+            }
         }
         if (trainNo == null) {
             // 纯数字车次（如 1461 次）要有铁路语境才认
@@ -268,11 +401,49 @@ public class InfoParse {
             return null;
         }
         String seat = null;
+        // v791: 座位串口径统一 = 车厢 + 号 + 铺位/字母，
+        // 席别词（一等座/硬卧…）不进座位串（另由
+        // seatClass 提取）。形态：07车14号下铺（号后
+        // 带铺位 上铺/中铺/下铺）、08车08C（号码后带
+        // 座位字母 A–F，可再带「号」字、输出不带）、
+        // 07车厢14号（厢字可有）。
+        // v792: 「车(厢)」前缀本身就是强锚点，裸数字
+        // 形态也认（14车021——无号、无字母、无铺位，
+        // wei 06:13 K4693 真票实证，v791 的至少居一
+        // 门槛把它整段误丢）。裸形态组装不补「号」，
+        // 原样输出；没有「车」锚点的裸数字仍不认。
         Matcher seatM = Pattern.compile(
-                "(\\d{1,2})\\s*车(?:厢)?\\s*(\\d{1,3}[A-Fa-f]?)\\s*号")
+                "(\\d{1,2})\\s*车(?:厢)?\\s*(\\d{1,3})"
+                        + "([A-Fa-f])?(号)?"
+                        + "\\s*(上铺|中铺|下铺)?")
                 .matcher(s);
         if (seatM.find()) {
-            seat = seatM.group(1) + "车" + seatM.group(2) + "号";
+            String letter = seatM.group(3);
+            String berth = seatM.group(5);
+            boolean hasHao = seatM.group(4) != null;
+            seat = seatM.group(1) + "车"
+                    + seatM.group(2)
+                    + (letter != null
+                            ? letter.toUpperCase(
+                                    java.util.Locale.US)
+                            : (hasHao || berth != null
+                                    ? "号" : ""))
+                    + (berth != null ? berth : "");
+        }
+        // v793: 无座票的车厢别丢——「05车无座」里
+        // 「车」后直接跟「无座」、没有数字，上面
+        // 数字形态不成立，座位整段落空、只剩
+        // seatClass 的裸「无座」（wei 06:16
+        // G3474 贵阳北-息烽真票实证）。带「车」
+        // 锚点时把车厢一起认进座位串；没有车厢
+        // 的裸「无座」仍走 seatClass、保持现状。
+        if (seat == null) {
+            Matcher wuM = Pattern.compile(
+                    "(\\d{1,2})\\s*车(?:厢)?\\s*无座")
+                    .matcher(s);
+            if (wuM.find()) {
+                seat = wuM.group(1) + "车无座";
+            }
         }
         String seatClass = find(s,
                 "(优选一等座|商务座|特等座|一等座|二等座|一等卧|二等卧|高级软卧|软卧|硬卧|硬座|动卧|无座)");
@@ -298,7 +469,11 @@ public class InfoParse {
         if (seat != null) {
             sub.append(" · ").append(seat);
         }
-        if (seatClass != null) {
+        // v793: 座位串已含「无座」（X车无座）时
+        // seatClass 的裸「无座」不再重复拼。
+        if (seatClass != null
+                && !(seat != null
+                        && seat.contains(seatClass))) {
             sub.append(" · ").append(seatClass);
         }
         c.sub = sub.toString();
@@ -326,6 +501,12 @@ public class InfoParse {
                 : "train|" + trainNo + "|" + dateLabel(date)
                         + "|" + (seat != null ? seat
                                 : from + ">" + to);
+        // v774 核心计数：车次 + 时间 + 双站（地点
+        // 组）+ 座位（号或等级任一）。
+        c.cores = 1 + (time != null ? 1 : 0)
+                + (stations.size() >= 2 ? 1 : 0)
+                + (seat != null || seatClass != null
+                        ? 1 : 0);
         return c;
     }
 
@@ -417,6 +598,557 @@ public class InfoParse {
         // 同座位 = 不同票）；没座位退到起飞时间。
         c.fp = "flight|" + flightNo + "|" + dateLabel(date)
                 + "|" + (seat != null ? seat : timeLabel(time));
+        // v774 核心计数：航班号 + 时间 + 双机场
+        // （地点组）+ 座位。
+        c.cores = 1 + (time != null ? 1 : 0)
+                + (route != null ? 1 : 0)
+                + (seat != null ? 1 : 0);
+        return c;
+    }
+
+    // ---------- 电影票（v766） ----------
+
+    /** v766: 电影票——猫眼/淘票票/影院出票通知。
+     * 关键字段门：片名 + 开场时间缺一不认（宁漏
+     * 不误）。字段落位（BubbleWindow 票面反解同
+     * 约定）：title=《片名》；sub 首段「日期 时
+     * 间 开场」，其后依次 · 影院 · 影厅 · 座位；
+     * extra=「取票码 X」；copyText=取票码；
+     * eventTime=开场绝对时间戳（走现有通道，票
+     * 类自动提醒同口径覆盖）。同票指纹：片名+
+     * 影院+场次时间+座位（沿 v606 口径，同票更
+     * 新并卡）。 */
+    private static Card tryMovie(String s, String pkg,
+            long when) {
+        if (!(s.contains("电影") || s.contains("影院")
+                || s.contains("影城") || s.contains("影厅")
+                || s.contains("猫眼") || s.contains("淘票票")
+                || s.contains("观影") || s.contains("场次")
+                || s.contains("取票码"))) {
+            return null;
+        }
+        // v774: 演出强信号让行给演出票（tryShow）
+        // ——演唱会出票通知同样是《》+时间+取票
+        // 码，与电影票只差影院/开场字样；满是开
+        // 演/演唱会字样又没有影院语境的不是电影
+        // 票，别抢在 tryShow 前面吞掉。
+        if ((s.contains("开演") || s.contains("演唱会")
+                || s.contains("音乐会") || s.contains("话剧")
+                || s.contains("舞台剧") || s.contains("脱口秀")
+                || s.contains("相声"))
+                && !s.contains("开场")
+                && !s.contains("影院")
+                && !s.contains("影城")
+                && !s.contains("影厅")) {
+            return null;
+        }
+        String name = find(s, "《([^》]{1,40})》");
+        if (name == null) {
+            name = find(s,
+                    "(?:片名|影片)[:：]?\\s*([^\\s，,。·]{2,20})");
+        }
+        if (name == null) {
+            return null;
+        }
+        name = name.trim();
+        if (name.isEmpty()) {
+            return null;
+        }
+        int[] date = findDate(s);
+        int[] time = findTime(s, "开场", "场次", "放映",
+                "开映");
+        if (time == null) {
+            return null;
+        }
+        // 影院：X影城/X影院（可带括号分店名）；剥
+        // 黏连介词，「电影院」这种泛称不算影院名。
+        String cinema = find(s,
+                "([\\u4e00-\\u9fa5A-Za-z0-9·]{2,20}?"
+                        + "(?:影城|影院)"
+                        + "(?:[（(][^）)]{1,12}[）)])?)");
+        if (cinema != null) {
+            cinema = cleanPlace(cinema);
+            if (cinema != null && cinema.length() > 3
+                    && (cinema.startsWith("到")
+                            || cinema.startsWith("去"))) {
+                cinema = cinema.substring(1);
+            }
+            if (cinema == null || cinema.length() < 3
+                    || "电影院".equals(cinema)) {
+                cinema = null;
+            }
+        }
+        if (cinema == null) {
+            cinema = find(s,
+                    "(?:影院|影城)[:：]\\s*([^，,。\\n]{2,24})");
+            if (cinema != null) {
+                cinema = cleanPlace(cinema.trim());
+            }
+        }
+        // 影厅：标签优先，其次特征写法。
+        String hall = find(s,
+                "影厅[:：]?\\s*([^，,。\\s]{1,12})");
+        if (hall == null) {
+            hall = find(s,
+                    "(IMAX\\s*厅|\\d{1,2}\\s*号[^，,。\\s]{0,6}厅"
+                            + "|杜比[^，,。\\s]{0,6}厅"
+                            + "|激光厅|巨幕厅|4DX\\s*厅)");
+            if (hall != null) {
+                hall = hall.replace(" ", "");
+            }
+        }
+        // 座位：可多张连排（8排12座、8排13座）。
+        String seat = null;
+        Matcher seatM = Pattern.compile(
+                "(\\d{1,2})\\s*排\\s*(\\d{1,2})\\s*座")
+                .matcher(s);
+        StringBuilder seatSb = new StringBuilder();
+        while (seatM.find()) {
+            String one = seatM.group(1) + "排"
+                    + seatM.group(2) + "座";
+            if (seatSb.indexOf(one) >= 0) {
+                continue;
+            }
+            if (seatSb.length() > 0) {
+                seatSb.append("、");
+            }
+            seatSb.append(one);
+            if (seatSb.length() > 40) {
+                break;
+            }
+        }
+        if (seatSb.length() > 0) {
+            seat = seatSb.toString();
+        }
+        String code = find(s,
+                "取票(?:码|号)[:：]?\\s*([0-9A-Za-z]{4,16})");
+        Card c = base("movie", pkg, when);
+        c.title = "《" + name + "》";
+        StringBuilder sub = new StringBuilder();
+        if (date != null) {
+            sub.append(dateLabel(date)).append(" ");
+        }
+        sub.append(timeLabel(time)).append(" 开场");
+        if (cinema != null) {
+            sub.append(" · ").append(cinema);
+        }
+        if (hall != null) {
+            sub.append(" · ").append(hall);
+        }
+        if (seat != null) {
+            sub.append(" · ").append(seat);
+        }
+        c.sub = sub.toString();
+        c.extra = code != null ? "取票码 " + code : "";
+        c.copyText = code;
+        c.eventTime = buildTime(date, time);
+        c.id = "movie:" + name + "|"
+                + (cinema != null ? cinema : "") + "|"
+                + dateLabel(date) + "|" + timeLabel(time);
+        c.fp = "movie|" + name + "|"
+                + (cinema != null ? cinema : "") + "|"
+                + dateLabel(date) + " " + timeLabel(time)
+                + "|" + (seat != null ? seat : "");
+        // v774 核心计数：片名 + 开场时间 + 影院
+        // （地点组）+ 座位 + 取票码。
+        c.cores = 1 + (time != null ? 1 : 0)
+                + (cinema != null ? 1 : 0)
+                + (seat != null ? 1 : 0)
+                + (code != null ? 1 : 0);
+        return c;
+    }
+
+    // ---------- 演出票（v774） ----------
+
+    /** v774: 演出票——大麦/猫眼演出/票牛的演唱
+     * 会、话剧、脱口秀等出票通知。上下文门 +
+     * 硬门：演出名（《》优先，其次演出/剧目标
+     * 签）与开演时间两者齐全才认。字段落位与
+     * 电影票同约定：title=《演出名》；sub 首段
+     * 「日期 时间 开演」，其后 · 场馆 · 座位；
+     * extra=「取票码 X」；copyText=取票码；
+     * eventTime=开演绝对时间（票类自动提醒同
+     * 口径覆盖）。指纹 show|演出名|场馆|日期
+     * 时间|座位。 */
+    private static Card tryShow(String s, String pkg,
+            long when) {
+        if (!(s.contains("演出") || s.contains("演唱会")
+                || s.contains("音乐会") || s.contains("话剧")
+                || s.contains("舞台剧") || s.contains("脱口秀")
+                || s.contains("相声") || s.contains("大麦")
+                || s.contains("猫眼演出") || s.contains("票牛")
+                || s.contains("场馆") || s.contains("体育馆")
+                || s.contains("剧院") || s.contains("大剧院")
+                || s.contains("音乐厅"))) {
+            return null;
+        }
+        String name = find(s, "《([^》]{1,40})》");
+        if (name == null) {
+            name = find(s,
+                    "(?:演出|剧目|节目|演出名称)[:：]\\s*([^\\s，,。·]{2,24})");
+        }
+        if (name == null) {
+            return null;
+        }
+        name = name.trim();
+        if (name.isEmpty()) {
+            return null;
+        }
+        int[] date = findDate(s);
+        int[] time = findTime(s, "开演", "开场", "开唱",
+                "演出");
+        if (time == null) {
+            return null;
+        }
+        // 场馆：标签优先，其次场所后缀（体育馆/
+        // 剧院/音乐厅/演艺中心…），剥黏连介词。
+        String venue = find(s,
+                "(?:场馆|演出场馆|地点|举办地)[:：]\\s*([^，,。\\n]{2,24})");
+        if (venue != null) {
+            venue = cleanPlace(venue.trim());
+        }
+        if (venue == null) {
+            venue = find(s,
+                    "([\\u4e00-\\u9fa5A-Za-z0-9·]{2,20}?"
+                            + "(?:体育馆|体育场|大剧院|剧院"
+                            + "|音乐厅|剧场|演艺中心|文化中心"
+                            + "|会展中心|大舞台)"
+                            + "(?:[（(][^）)]{1,12}[）)])?)");
+            if (venue != null) {
+                venue = cleanPlace(venue);
+            }
+        }
+        // 座位：标签优先，其次分区（内场A区）与
+        // 排座（可多张）拼合，再退区域标签。
+        String seat = find(s,
+                "(?:座位|座位号)[:：]?\\s*([^，,。\\s]{1,16})");
+        if (seat == null) {
+            String zone = find(s,
+                    "(内场[^，,。\\s]{0,6}区|看台[^，,。\\s]{0,6}区)");
+            Matcher seatM = Pattern.compile(
+                    "(\\d{1,2})\\s*排\\s*(\\d{1,2})\\s*座")
+                    .matcher(s);
+            StringBuilder seatSb = new StringBuilder();
+            while (seatM.find()) {
+                String one = seatM.group(1) + "排"
+                        + seatM.group(2) + "座";
+                if (seatSb.indexOf(one) >= 0) {
+                    continue;
+                }
+                if (seatSb.length() > 0) {
+                    seatSb.append("、");
+                }
+                seatSb.append(one);
+                if (seatSb.length() > 40) {
+                    break;
+                }
+            }
+            String seats = seatSb.length() > 0
+                    ? seatSb.toString() : null;
+            if (zone != null && seats != null) {
+                seat = zone + seats;
+            } else if (zone != null) {
+                seat = zone;
+            } else {
+                seat = seats;
+            }
+        }
+        if (seat == null) {
+            seat = find(s,
+                    "区域[:：]?\\s*([^，,。\\s]{1,16})");
+        }
+        String code = find(s,
+                "取票(?:码|号)[:：]?\\s*([0-9A-Za-z]{4,16})");
+        Card c = base("show", pkg, when);
+        c.title = "《" + name + "》";
+        StringBuilder sub = new StringBuilder();
+        if (date != null) {
+            sub.append(dateLabel(date)).append(" ");
+        }
+        sub.append(timeLabel(time)).append(" 开演");
+        if (venue != null) {
+            sub.append(" · ").append(venue);
+        }
+        if (seat != null) {
+            sub.append(" · ").append(seat);
+        }
+        c.sub = sub.toString();
+        c.extra = code != null ? "取票码 " + code : "";
+        c.copyText = code;
+        c.eventTime = buildTime(date, time);
+        c.id = "show:" + name + "|"
+                + (venue != null ? venue : "") + "|"
+                + dateLabel(date) + "|" + timeLabel(time);
+        c.fp = "show|" + name + "|"
+                + (venue != null ? venue : "") + "|"
+                + dateLabel(date) + " " + timeLabel(time)
+                + "|" + (seat != null ? seat : "");
+        // v774 核心计数：演出名 + 开演时间 + 场馆
+        // （地点组）+ 座位 + 取票码。
+        c.cores = 1 + (time != null ? 1 : 0)
+                + (venue != null ? 1 : 0)
+                + (seat != null ? 1 : 0)
+                + (code != null ? 1 : 0);
+        return c;
+    }
+
+    // ---------- 汽车票（v774） ----------
+
+    /** v774: 汽车票——巴巴快巴/巴士管家/携程汽
+     * 车票等客运出票通知。上下文门 + 硬门：出
+     * 发站、到达站、发车时间三者齐全才认。字
+     * 段落位与火车票同约定：title=「班次 · 出
+     * 发站 → 到达站」（认不出班次用「汽车
+     * 票」）；sub 首段「日期 时间 发车」，其
+     * 后 · 座位；extra=「检票口 X · 取票码/乘
+     * 车码 X」；copyText=码；eventTime=发车绝
+     * 对时间。指纹 bus|出发站|到达站|日期 时
+     * 间|座位。 */
+    private static Card tryBus(String s, String pkg,
+            long when) {
+        if (!(s.contains("汽车票") || s.contains("客运")
+                || s.contains("巴士") || s.contains("大巴")
+                || s.contains("长途汽车") || s.contains("汽车站")
+                || s.contains("客运站") || s.contains("巴巴快巴")
+                || s.contains("携程汽车票")
+                || s.contains("巴士管家"))) {
+            return null;
+        }
+        String from = find(s,
+                "(?:出发站|上车站|始发站|上车点)[:：]?\\s*([^，,。\\s→]{2,16})");
+        String to = find(s,
+                "(?:到达站|下车站|终点站|目的站|下车点)[:：]?\\s*([^，,。\\s→]{2,16})");
+        if (from == null || to == null) {
+            Matcher rm = Pattern.compile(
+                    "([\\u4e00-\\u9fa5A-Za-z0-9]{2,14}?"
+                            + "(?:站|枢纽|客运中心))"
+                            + "\\s*(?:→|->|—|至)\\s*"
+                            + "([\\u4e00-\\u9fa5A-Za-z0-9]{2,14}?"
+                            + "(?:站|枢纽|客运中心))")
+                    .matcher(s);
+            if (rm.find()) {
+                if (from == null) {
+                    from = rm.group(1);
+                }
+                if (to == null) {
+                    to = rm.group(2);
+                }
+            }
+        }
+        if (from == null || to == null) {
+            return null;
+        }
+        from = cleanPlace(from);
+        to = cleanPlace(to);
+        if (from == null || to == null
+                || from.length() < 2 || to.length() < 2
+                || from.equals(to)) {
+            return null;
+        }
+        int[] date = findDate(s);
+        int[] time = findTime(s, "发车", "出发", "开车");
+        if (time == null) {
+            return null;
+        }
+        String shift = find(s,
+                "(?:班次|车次)[:：]?\\s*([A-Za-z0-9\\u4e00-\\u9fa5]{2,14})");
+        String seat = find(s,
+                "(?:座位|座号)[:：]?\\s*(\\d{1,3}\\s*号)");
+        if (seat == null) {
+            seat = find(s, "(\\d{1,2})\\s*号座");
+            if (seat != null) {
+                seat = seat + "座";
+            }
+        }
+        String gate = find(s,
+                "检票口[:：]?\\s*([0-9A-Za-z]+)");
+        String codeLabel = null;
+        String code = null;
+        Matcher cm = Pattern.compile(
+                "(取票码|乘车码)[:：]?\\s*([0-9A-Za-z]{4,16})")
+                .matcher(s);
+        if (cm.find()) {
+            codeLabel = cm.group(1);
+            code = cm.group(2);
+        }
+        Card c = base("bus", pkg, when);
+        c.title = (shift != null ? shift : "汽车票")
+                + " · " + from + " → " + to;
+        StringBuilder sub = new StringBuilder();
+        if (date != null) {
+            sub.append(dateLabel(date)).append(" ");
+        }
+        sub.append(timeLabel(time)).append(" 发车");
+        if (seat != null) {
+            sub.append(" · ").append(seat);
+        }
+        c.sub = sub.toString();
+        StringBuilder ex = new StringBuilder();
+        if (gate != null) {
+            ex.append("检票口 ").append(gate);
+        }
+        if (code != null) {
+            if (ex.length() > 0) {
+                ex.append(" · ");
+            }
+            ex.append(codeLabel).append(" ").append(code);
+        }
+        c.extra = ex.toString();
+        c.copyText = code;
+        c.eventTime = buildTime(date, time);
+        c.id = "bus:" + (shift != null ? shift : "")
+                + "|" + from + ">" + to + "|"
+                + dateLabel(date) + "|" + timeLabel(time);
+        c.fp = "bus|" + from + "|" + to + "|"
+                + dateLabel(date) + " " + timeLabel(time)
+                + "|" + (seat != null ? seat : "");
+        // v774 核心计数：班次（标题兜底「汽车票」
+        // 不算）+ 发车时间 + 双站（地点组，硬门已
+        // 保证齐）+ 座位 + 码。
+        c.cores = (shift != null ? 1 : 0)
+                + (time != null ? 1 : 0) + 1
+                + (seat != null ? 1 : 0)
+                + (code != null ? 1 : 0);
+        return c;
+    }
+
+    // ---------- 门票（v774） ----------
+
+    /** v774: 门票——美团/携程/飞猪的景点、展
+     * 览、赛事门票（船票不做）。上下文门 + 硬
+     * 门：名称与使用日期（或入园/开赛时间）两
+     * 者齐全才认。防串门：带开演/演唱会/话剧
+     * 等演出强信号的直接让行给演出票（tryShow
+     * 本就排在前面，这里再堵 tryParseAs 的直
+     * 达路）。字段：title=门票名称；sub 首段
+     * 「日期 [时间 入园/开赛]」，其后 · 地点 ·
+     * 份数（有才写）；extra=「入园码/取票码
+     * X」；copyText=码；eventTime 只有日期没
+     * 时刻时按当天 09:00 排（提醒提前量照常
+     * 扣）。指纹 ticket|名称|地点|日期|码。 */
+    private static Card tryTicket(String s, String pkg,
+            long when) {
+        if (!(s.contains("门票") || s.contains("景点")
+                || s.contains("景区") || s.contains("展览")
+                || s.contains("博物馆") || s.contains("赛事")
+                || s.contains("球赛") || s.contains("入园")
+                || s.contains("游玩日期") || s.contains("大麦")
+                || s.contains("美团门票") || s.contains("携程门票")
+                || s.contains("飞猪"))) {
+            return null;
+        }
+        if (s.contains("开演") || s.contains("演唱会")
+                || s.contains("音乐会") || s.contains("话剧")
+                || s.contains("舞台剧") || s.contains("脱口秀")
+                || s.contains("相声")) {
+            return null;
+        }
+        String name = find(s,
+                "(?:景点|景区|门票名称|项目|活动)[:：]\\s*([^，,。\\n]{2,24})");
+        if (name == null) {
+            name = find(s, "《([^》]{1,40})》");
+        }
+        if (name == null) {
+            name = find(s,
+                    "([\\u4e00-\\u9fa5A-Za-z0-9·]{2,20}?"
+                            + "(?:景区|景点|博物馆|展览馆"
+                            + "|海洋公园|动物园|植物园|欢乐谷"
+                            + "|乐园|科技馆|美术馆))");
+            if (name != null) {
+                name = cleanPlace(name);
+            }
+        }
+        if (name == null) {
+            return null;
+        }
+        name = name.trim();
+        if (name.endsWith("门票") && name.length() > 2) {
+            name = name.substring(0, name.length() - 2);
+        }
+        if (name.isEmpty()) {
+            return null;
+        }
+        int[] date = findDate(s);
+        if (date == null) {
+            return null;
+        }
+        int[] time = findTime(s, "入园", "开赛", "开始",
+                "开场");
+        String place = find(s,
+                "(?:地点|场馆|地址|入园地点)[:：]\\s*([^，,。\\n]{2,30})");
+        if (place != null) {
+            place = cleanPlace(place.trim());
+        }
+        if (place == null) {
+            place = find(s,
+                    "([\\u4e00-\\u9fa5A-Za-z0-9·]{2,20}?"
+                            + "(?:体育场|体育馆|展览馆|博物馆"
+                            + "|景区|乐园|公园)"
+                            + "(?:[（(][^）)]{1,12}[）)])?)");
+            if (place != null) {
+                place = cleanPlace(place);
+            }
+            if (place != null && place.equals(name)) {
+                place = null;
+            }
+        }
+        String count = find(s, "(\\d{1,2})\\s*张");
+        if (count != null) {
+            count = count + "张";
+        } else {
+            count = find(s, "(\\d{1,2})\\s*份");
+            if (count != null) {
+                count = count + "份";
+            }
+        }
+        String codeLabel = null;
+        String code = null;
+        Matcher cm = Pattern.compile(
+                "(入园码|取票码|入园凭证|电子票号)[:：]?\\s*([0-9A-Za-z]{4,16})")
+                .matcher(s);
+        if (cm.find()) {
+            codeLabel = cm.group(1);
+            code = cm.group(2);
+            if (!"入园码".equals(codeLabel)
+                    && !"取票码".equals(codeLabel)) {
+                codeLabel = "入园码";
+            }
+        }
+        boolean match = s.contains("赛事")
+                || s.contains("球赛") || s.contains("开赛");
+        Card c = base("ticket", pkg, when);
+        c.title = name;
+        StringBuilder sub = new StringBuilder();
+        sub.append(dateLabel(date));
+        if (time != null) {
+            sub.append(" ").append(timeLabel(time))
+                    .append(match ? " 开赛" : " 入园");
+        }
+        if (place != null) {
+            sub.append(" · ").append(place);
+        }
+        if (count != null) {
+            sub.append(" · ").append(count);
+        }
+        c.sub = sub.toString();
+        c.extra = code != null ? codeLabel + " " + code : "";
+        c.copyText = code;
+        // 只有日期没时刻：按当天 09:00 排。
+        c.eventTime = time != null
+                ? buildTime(date, time)
+                : buildTime(date, new int[]{9, 0});
+        c.id = "ticket:" + name + "|" + dateLabel(date)
+                + "|" + (code != null ? code
+                        : timeLabel(time));
+        c.fp = "ticket|" + name + "|"
+                + (place != null ? place : "") + "|"
+                + dateLabel(date) + "|"
+                + (code != null ? code : "");
+        // v774 核心计数：名称 + 使用日期（时间，
+        // 硬门已保证）+ 地点 + 码。门票无座位核
+        // 心，满格 4。
+        c.cores = 1 + 1 + (place != null ? 1 : 0)
+                + (code != null ? 1 : 0);
         return c;
     }
 
@@ -592,8 +1324,22 @@ public class InfoParse {
                             || s.contains("运单"));
         }
         if ("train".equals(kind)) {
-            if (Pattern.compile("[GDCZTK]\\d{1,4}\\s*次")
+            if (Pattern.compile("[A-Z]\\d{1,4}\\s*次")
                     .matcher(s).find()) {
+                return true;
+            }
+            // v790: 车次后不带「次」的新版票面（如
+            // 「V171 上海松江出发」）：车次号在原文
+            // 出现且带铁路语境词也算过。
+            if (Pattern.compile(
+                    "(?<![A-Za-z0-9])[A-Z]\\d{1,4}(?!\\d)")
+                    .matcher(s).find()
+                    && (s.contains("火车票")
+                            || s.contains("火车")
+                            || s.contains("高铁")
+                            || s.contains("动车")
+                            || s.contains("列车")
+                            || s.contains("出发"))) {
                 return true;
             }
             return (s.contains("订单号")
@@ -609,6 +1355,76 @@ public class InfoParse {
                     .matcher(s).find()
                     || s.contains("航班号");
         }
+        if ("movie".equals(kind)) {
+            boolean name = s.contains("《")
+                    || s.contains("电影")
+                    || s.contains("影院")
+                    || s.contains("影城");
+            // v805: 详情页选字碎片可能一个场次
+            // 词都没有（「4号厅」不是「影厅」、
+            // 「取电影票」不是「取票码」），字
+            // 段全集齐了也被这道门拦死（雄狮少
+            // 年2 真机碎片实锤）。「几排几座」
+            // 的座位格式与影院语境同现本身就是
+            // 硬证据，同列放行；名称侧语境门不
+            // 动，无语境的促销文案照旧拦。
+            boolean seat = Pattern.compile(
+                    "\\d{1,2}\\s*排\\s*\\d{1,2}\\s*座")
+                    .matcher(s).find();
+            // v805: 组合语境——wei 实选碎片
+            // （乔妍的心事：片名+号厅+日期+
+            // 排座+时间段）连名称侧语境词也
+            // 一个没有（影院名那行没选上）。
+            // 「排座 + 号厅」同现是放映语境
+            // 的硬证据组合，认组合不认词表。
+            boolean hall = Pattern.compile(
+                    "\\d{1,2}\\s*号厅")
+                    .matcher(s).find();
+            if (seat && hall) {
+                return true;
+            }
+            return name && (s.contains("开场")
+                    || s.contains("场次")
+                    || s.contains("取票码")
+                    || s.contains("影厅")
+                    || s.contains("观影")
+                    || seat);
+        }
+        if ("show".equals(kind)) {
+            boolean name = s.contains("《")
+                    || s.contains("演出")
+                    || s.contains("演唱会")
+                    || s.contains("话剧");
+            return name && (s.contains("开演")
+                    || s.contains("开场")
+                    || s.contains("场馆")
+                    || s.contains("取票码")
+                    || s.contains("座位"));
+        }
+        if ("bus".equals(kind)) {
+            boolean ctx = s.contains("汽车票")
+                    || s.contains("客运")
+                    || s.contains("巴士")
+                    || s.contains("大巴");
+            return ctx && (s.contains("发车")
+                    || s.contains("汽车站")
+                    || s.contains("客运站")
+                    || s.contains("班次"));
+        }
+        if ("ticket".equals(kind)) {
+            boolean ctx = s.contains("门票")
+                    || s.contains("景点")
+                    || s.contains("景区")
+                    || s.contains("展览")
+                    || s.contains("博物馆")
+                    || s.contains("赛事");
+            return ctx && (s.contains("入园")
+                    || s.contains("使用日期")
+                    || s.contains("游玩日期")
+                    || s.contains("入园码")
+                    || s.contains("取票码")
+                    || s.contains("开赛"));
+        }
         if ("bill".equals(kind)) {
             boolean amount = Pattern.compile(
                     "\\d+(\\.\\d{1,2})?\\s*元"
@@ -621,5 +1437,991 @@ public class InfoParse {
                     || s.contains("待还"));
         }
         return false;
+    }
+
+    // ---------- v794: AI 摘录验真 + 组卡 ----------
+
+    /** v794 组卡结果：card 可空（没过门槛按没认
+     * 出处理）；fields = AI 摘录字段验真通过数；
+     * cores = 验真后的核心数（v774 同套计数）。 */
+    public static class AiCardResult {
+        public Card card;
+        public int fields;
+        public int cores;
+        /** v805: 字段验真去留报告（只列 AI 实
+         * 际回了的字段）：key✓=逐字通过、
+         * key≈=日期/时间数字等价通过、key✗=
+         * 被丢。供 NS 记账与 SystemUI 对账行
+         * 一眼定罪是哪个字段怎么没的。 */
+        public String fieldReport = "";
+    }
+
+    /** 摘录字段键全集（与 NS 骨架的平铺 JSON 键
+     * 一致；code 单独走，label/reply 不是摘录）。 */
+    private static final String[] AI_FIELD_KEYS = {
+            "title", "from", "to", "date", "time",
+            "seat", "gate", "order", "amount",
+            "venue", "hall", "tail", "ttype",
+            "status", "source"};
+
+    private static String stripWs(String v) {
+        return v == null ? "" : v.replaceAll(
+                "\\s+", "");
+    }
+
+    /** 验真结论：0 丢弃 / 1 逐字通过 / 2 日期
+     * 时间数字序列等价通过（v805）。 */
+    private static int verifyMode(String key,
+            String v, String flatBody,
+            String bodyDigits) {
+        if (v == null) {
+            return 0;
+        }
+        String t = v.trim();
+        if (t.isEmpty()) {
+            return 0;
+        }
+        String flat = stripWs(t);
+        if (flat.isEmpty()) {
+            return 0;
+        }
+        if (flatBody.contains(flat)) {
+            return 1;
+        }
+        // v805: 座位列表分隔等价——页面把连
+        // 排座位贴在一起写（9排10座9排11
+        // 座），模型爱用顿号列（9排10座、
+        // 9排11座），逐字必丢。逐个座位词
+        // 元（几排几座）仍须逐字在原文里找
+        // 到才放行，只放过分隔符差异，标识
+        // 本体不松口。
+        if ("seat".equals(key)) {
+            Matcher sm = Pattern.compile(
+                    "\\d{1,2}\\s*排\\s*\\d{1,2}\\s*座")
+                    .matcher(t);
+            boolean any = false;
+            boolean all = true;
+            while (sm.find()) {
+                any = true;
+                if (!flatBody.contains(
+                        stripWs(sm.group()))) {
+                    all = false;
+                    break;
+                }
+            }
+            if (any && all) {
+                return 2;
+            }
+        }
+        // v805: 日期/时间类字段加格式等价——
+        // thinking 模型爱改格式（原文「2024
+        // -12-14」回成「2024年12月14日」，或
+        // 反过来），逐字必丢。只比数字序列：
+        // 字段数字串 ≥4 位且能在原文数字串
+        // 里找到才放行——等价只认数字一致，
+        // 不认模型推算；座位/车次等标识类不
+        // 走这条，仍逐字（防编造口径不变）。
+        if (("date".equals(key)
+                || "time".equals(key))
+                && bodyDigits != null) {
+            String d = t.replaceAll(
+                    "\\D+", "");
+            if (d.length() >= 4
+                    && bodyDigits.contains(d)) {
+                return 2;
+            }
+            // 数字串对不齐的再比分量：ISO
+            // 零填充（20260105）与中文不填
+            // 充（202615）是同一个日期，逐
+            // 项数值全等才算一致。
+            if (dateTimeEquiv(key, t,
+                    flatBody)) {
+                return 2;
+            }
+        }
+        return 0;
+    }
+
+    /** v805: 日期/时间分量等价——把字段值与
+     * 原文里的每个日期/时间都解析成数值分量
+     * 逐项比：日期比月日（年任一侧缺省就不
+     * 论年、两侧都有年须相等），时间比时
+     * 分。只认分量全等，不认模型推算。 */
+    private static boolean dateTimeEquiv(
+            String key, String t,
+            String flatBody) {
+        if ("date".equals(key)) {
+            int[] fd = findDate(t);
+            if (fd == null) {
+                return false;
+            }
+            for (int[] bd : allDates(flatBody)) {
+                if (bd[1] == fd[1]
+                        && bd[2] == fd[2]
+                        && (fd[0] == 0
+                                || bd[0] == 0
+                                || fd[0] == bd[0])) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if ("time".equals(key)) {
+            int[] ft = findTime(t);
+            if (ft == null) {
+                return false;
+            }
+            for (int[] bt : allTimes(flatBody)) {
+                if (bt[0] == ft[0]
+                        && bt[1] == ft[1]) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private static java.util.List<int[]>
+            allDates(String s) {
+        java.util.List<int[]> out =
+                new java.util.ArrayList<>();
+        Matcher m = Pattern.compile(
+                "(?:(\\d{4})年)?(\\d{1,2})月(\\d{1,2})[日号]")
+                .matcher(s);
+        while (m.find()) {
+            out.add(new int[]{
+                    m.group(1) == null ? 0
+                            : Integer.parseInt(
+                                    m.group(1)),
+                    Integer.parseInt(m.group(2)),
+                    Integer.parseInt(m.group(3))});
+        }
+        m = Pattern.compile(
+                "(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})")
+                .matcher(s);
+        while (m.find()) {
+            out.add(new int[]{
+                    Integer.parseInt(m.group(1)),
+                    Integer.parseInt(m.group(2)),
+                    Integer.parseInt(m.group(3))});
+        }
+        return out;
+    }
+
+    private static java.util.List<int[]>
+            allTimes(String s) {
+        java.util.List<int[]> out =
+                new java.util.ArrayList<>();
+        Matcher m = Pattern.compile(
+                "(\\d{1,2})[:：](\\d{2})")
+                .matcher(s);
+        while (m.find()) {
+            out.add(new int[]{
+                    Integer.parseInt(m.group(1)),
+                    Integer.parseInt(m.group(2))});
+        }
+        m = Pattern.compile(
+                "(\\d{1,2})时(\\d{2})分")
+                .matcher(s);
+        while (m.find()) {
+            out.add(new int[]{
+                    Integer.parseInt(m.group(1)),
+                    Integer.parseInt(m.group(2))});
+        }
+        return out;
+    }
+
+    /** 单字段验真（wei 定，与 v791 复核纠正同一
+     * 条防编造口径）：字段去掉空白后必须能在同
+     * 样去掉空白的原文里找到。通过返回 trim 后
+     * 的原值，不过/为空返回 null。 */
+    private static String verifyField(String v,
+            String flatBody) {
+        return verifyMode(null, v, flatBody,
+                null) == 0 ? null : v.trim();
+    }
+
+    /** AI 座位清洗：去空白 + 剥纯席别词尾（一等
+     * 座/二等座/商务座/特等座/硬座/软座——这些
+     * 只是席别、不是座位本体）；铺位（上/中/下
+     * 铺）与「无座」是座位本体，不剥。 */
+    private static String stripAiSeat(String seat) {
+        String v = stripWs(seat);
+        String[] cls = {"优选一等座", "商务座",
+                "特等座", "一等座", "二等座",
+                "硬座", "软座"};
+        for (String w : cls) {
+            if (v.endsWith(w)
+                    && v.length() > w.length()) {
+                return v.substring(0,
+                        v.length() - w.length());
+            }
+        }
+        return v;
+    }
+
+    /** v794: 把验真过的完整值套进组合串：组合串
+     * 里若有词元是该值的真子串（截断/残缺形
+     * 态，如 sub 里的「无座」对 AI 座位「05车
+     * 无座」、「07车14号」对「07车14号下
+     * 铺」），只换那个词元；找不到返回 null。 */
+    public static String applyVerifiedToken(
+            String composed, String value,
+            String body) {
+        if (composed == null || value == null
+                || body == null) {
+            return null;
+        }
+        String v = value.trim();
+        if (v.isEmpty() || composed.contains(v)) {
+            return null;
+        }
+        if (!stripWs(body).contains(stripWs(v))) {
+            return null;
+        }
+        String[] toks = composed.split(
+                "[\\s·、,，;；|]+");
+        for (String t : toks) {
+            if (t.length() >= 2
+                    && v.length() > t.length()
+                    && v.contains(t)) {
+                int idx = composed.indexOf(t);
+                if (idx >= 0) {
+                    return composed.substring(0, idx)
+                            + v
+                            + composed.substring(
+                                    idx + t.length());
+                }
+            }
+        }
+        return null;
+    }
+
+    /** v774 同套核心计数，数的是 AI 验真后的字
+     * 段：标识/时间/地点组（双端齐才算）/座位/
+     * 码。courier 按自己的字段集（单号/公司/状
+     * 态/地点）。bill 不在四核心门内，返回 0。 */
+    private static int aiCores(String kind,
+            java.util.Map<String, String> f,
+            boolean hasCode) {
+        boolean title = f.get("title") != null;
+        boolean time = f.get("time") != null;
+        boolean place = f.get("from") != null
+                && f.get("to") != null;
+        boolean seat = f.get("seat") != null;
+        if ("train".equals(kind)
+                || "flight".equals(kind)) {
+            return (title ? 1 : 0) + (time ? 1 : 0)
+                    + (place ? 1 : 0) + (seat ? 1 : 0);
+        }
+        if ("movie".equals(kind)
+                || "show".equals(kind)) {
+            // v805: 地点核认影院/场馆或影厅居
+            // 一——详情页选字碎片常独缺影院名
+            // （没选上那行），影厅同为地点证
+            // 据（wei 实选碎片：片名+影厅+日
+            // 期+时间+座位，独缺影院）。
+            return (title ? 1 : 0) + (time ? 1 : 0)
+                    + ((f.get("venue") != null
+                            || f.get("hall") != null)
+                            ? 1 : 0)
+                    + (seat ? 1 : 0) + (hasCode ? 1 : 0);
+        }
+        if ("bus".equals(kind)) {
+            return (title ? 1 : 0) + (time ? 1 : 0)
+                    + (place ? 1 : 0) + (seat ? 1 : 0)
+                    + (hasCode ? 1 : 0);
+        }
+        if ("ticket".equals(kind)) {
+            // 门票核心按 v774：名称 + 使用日期 +
+            // 地点 + 码（满格 4）。
+            return (title ? 1 : 0)
+                    + (f.get("date") != null ? 1 : 0)
+                    + (f.get("venue") != null ? 1 : 0)
+                    + (hasCode ? 1 : 0);
+        }
+        if ("courier".equals(kind)) {
+            return (f.get("order") != null ? 1 : 0)
+                    + (title ? 1 : 0)
+                    + (f.get("status") != null ? 1 : 0)
+                    + (f.get("venue") != null ? 1 : 0);
+        }
+        return 0;
+    }
+
+    /** v794 入口（wei 06:17/06:20/06:21 定）：
+     * AI 摘回的字段逐个验真 → 组卡。本地
+     * tryParseAs 认出了：以本地卡为准，AI 验真
+     * 字段只做补全/纠正（本地直认口径不变）。
+     * 本地没认出、纯靠 AI 组卡：先过种类可信度
+     * 门（aiCardPlausible），票类（train/
+     * flight/movie/show/bus/ticket）与 courier
+     * 再过四核心 ≥4（courier 按自己字段集
+     * 数），不足不落卡；bill 只过可信度门。
+     * raw 是 AI 回包的平铺字段（含 code）。 */
+    public static AiCardResult assembleAiCard(
+            String kind, String pkg, String body,
+            long when,
+            java.util.Map<String, String> raw) {
+        AiCardResult r = new AiCardResult();
+        if (kind == null || body == null
+                || raw == null) {
+            return r;
+        }
+        String flatBody = stripWs(body);
+        String bodyDigits = body.replaceAll(
+                "\\D+", "");
+        java.util.Map<String, String> f =
+                new java.util.HashMap<>();
+        // v805: 逐字段记去留（✓逐字 / ≈日期
+        // 时间等价 / ✗丢），只记 AI 实回的。
+        StringBuilder fr = new StringBuilder();
+        for (String key : AI_FIELD_KEYS) {
+            String rawV = raw.get(key);
+            if (rawV == null
+                    || rawV.trim().isEmpty()) {
+                continue;
+            }
+            int mode = verifyMode(key, rawV,
+                    flatBody, bodyDigits);
+            if (fr.length() > 0) {
+                fr.append(' ');
+            }
+            fr.append(key).append(mode == 1
+                    ? "✓" : mode == 2 ? "≈"
+                            : "✗");
+            if (mode != 0) {
+                f.put(key, rawV.trim());
+                r.fields++;
+            }
+        }
+        String rawCode = raw.get("code");
+        int codeMode = verifyMode(null, rawCode,
+                flatBody, null);
+        if (rawCode != null
+                && !rawCode.trim().isEmpty()) {
+            if (fr.length() > 0) {
+                fr.append(' ');
+            }
+            fr.append("code").append(
+                    codeMode == 1 ? "✓" : "✗");
+        }
+        String code = codeMode == 0 ? null
+                : rawCode.trim();
+        r.fieldReport = fr.toString();
+        r.cores = aiCores(kind, f, code != null);
+        Card local = tryParseAs(kind, pkg, "",
+                body, when);
+        if (local != null) {
+            r.card = mergeAiIntoLocal(kind, local,
+                    f, code, body);
+            return r;
+        }
+        if (!aiCardPlausible(kind, body)) {
+            return r;
+        }
+        boolean gated = "train".equals(kind)
+                || "flight".equals(kind)
+                || "movie".equals(kind)
+                || "show".equals(kind)
+                || "bus".equals(kind)
+                || "ticket".equals(kind)
+                || "courier".equals(kind);
+        if (gated && r.cores < 4) {
+            return r;
+        }
+        r.card = composeAiCard(kind, pkg, body,
+                when, f, code);
+        return r;
+    }
+
+    // ---------- v802: 图片识别组卡 ----------
+
+    /** v802: 图片链的合理性门——aiCardPlausible
+     * 是对着原文文本查硬证据的，图片没有原文可
+     * 查，改成对 AI 摘回的字段本身查格式硬证据
+     * （与文本门口径同义：标识必须是真标识的格
+     * 式，宁严勿松）：火车票车次须是「单字母+数
+     * 字」的车次格式（或有订单号且双站齐）、机票
+     * 航班号须是「双字母+数字」格式、快递单号须
+     * 合运单号格式、账单须有金额格式且有银行名、
+     * 电影/演出票须有名称且开场时间可解析、汽车
+     * 票须双站齐且发车时间可解析、门票须有名称
+     * 且使用日期可解析。 */
+    private static boolean aiImagePlausible(
+            String kind,
+            java.util.Map<String, String> f,
+            String code) {
+        if (kind == null || f == null) {
+            return false;
+        }
+        String title = f.get("title");
+        if ("train".equals(kind)) {
+            if (title != null && Pattern.compile(
+                    "[A-Za-z]\\d{1,4}")
+                    .matcher(stripWs(title))
+                    .matches()) {
+                return true;
+            }
+            return f.get("order") != null
+                    && f.get("from") != null
+                    && f.get("to") != null;
+        }
+        if ("flight".equals(kind)) {
+            return title != null && Pattern.compile(
+                    "[A-Za-z]{2}\\d{3,4}")
+                    .matcher(stripWs(title))
+                    .matches();
+        }
+        if ("courier".equals(kind)) {
+            String order = f.get("order");
+            return order != null && Pattern.compile(
+                    "SF\\d{9,15}|[A-Za-z]{2,3}\\d{9,14}"
+                            + "|(?<!\\d)\\d{12,18}(?!\\d)",
+                    Pattern.CASE_INSENSITIVE)
+                    .matcher(stripWs(order)).find();
+        }
+        if ("bill".equals(kind)) {
+            String amount = f.get("amount");
+            return title != null && amount != null
+                    && Pattern.compile(
+                            "\\d+(\\.\\d{1,2})?\\s*元"
+                                    + "|[¥￥]\\s*\\d")
+                            .matcher(amount).find();
+        }
+        if ("movie".equals(kind)
+                || "show".equals(kind)) {
+            return title != null
+                    && f.get("time") != null
+                    && findTime(f.get("time")) != null;
+        }
+        if ("bus".equals(kind)) {
+            return f.get("from") != null
+                    && f.get("to") != null
+                    && f.get("time") != null
+                    && findTime(f.get("time")) != null;
+        }
+        if ("ticket".equals(kind)) {
+            return title != null
+                    && f.get("date") != null
+                    && findDate(f.get("date")) != null;
+        }
+        return false;
+    }
+
+    /** v802 入口（图片识别，wei 定版口径）：图
+     * 片没有原文，AI 摘回的字段不做逐字验真、
+     * 直接组卡；先过字段格式合理性门
+     * （aiImagePlausible，aiCardPlausible 的图
+     * 片版），票类（train/flight/movie/show/
+     * bus/ticket）与 courier 再过四核心 ≥4
+     * （v774 同套计数），bill 只过合理性门。
+     * raw 是 AI 回包的平铺字段（含 code）。组
+     * 卡版式与文本链共用 composeAiCard（body
+     * 传空串：日期/时间兜底提取无原文可依，字
+     * 段即全部依据）。 */
+    public static AiCardResult assembleAiImageCard(
+            String kind, String pkg, long when,
+            java.util.Map<String, String> raw) {
+        AiCardResult r = new AiCardResult();
+        if (kind == null || raw == null) {
+            return r;
+        }
+        java.util.Map<String, String> f =
+                new java.util.HashMap<>();
+        for (String key : AI_FIELD_KEYS) {
+            String v = raw.get(key);
+            if (v != null) {
+                v = v.trim();
+            }
+            if (v != null && !v.isEmpty()) {
+                f.put(key, v);
+                r.fields++;
+            }
+        }
+        String code = raw.get("code");
+        if (code != null) {
+            code = code.trim();
+            if (code.isEmpty()) {
+                code = null;
+            }
+        }
+        r.cores = aiCores(kind, f, code != null);
+        if (!aiImagePlausible(kind, f, code)) {
+            return r;
+        }
+        boolean gated = "train".equals(kind)
+                || "flight".equals(kind)
+                || "movie".equals(kind)
+                || "show".equals(kind)
+                || "bus".equals(kind)
+                || "ticket".equals(kind)
+                || "courier".equals(kind);
+        if (gated && r.cores < 4) {
+            return r;
+        }
+        r.card = composeAiCard(kind, pkg, "", when,
+                f, code);
+        return r;
+    }
+
+    /** 本地已认出时的合并：AI 验真字段补空缺、
+     * 纠残缺，不翻本地种类与主体。事件时间优先
+     * 用 AI 的 date/time 走现有解析（两个都解出
+     * 才覆盖；ticket/bill 的纯日期口径除外）。 */
+    private static Card mergeAiIntoLocal(
+            String kind, Card c,
+            java.util.Map<String, String> f,
+            String code, String body) {
+        // 座位：sub 里没有就先词元纠正、再整段补。
+        String seat = f.get("seat");
+        if (seat != null && c.sub != null) {
+            String sv = stripAiSeat(seat);
+            if (!stripWs(c.sub).contains(sv)) {
+                String fixed = applyVerifiedToken(
+                        c.sub, sv, body);
+                if (fixed != null) {
+                    c.sub = fixed;
+                    if (c.fp != null) {
+                        String ff = applyVerifiedToken(
+                                c.fp, sv, body);
+                        if (ff != null) {
+                            c.fp = ff;
+                        }
+                    }
+                } else if ("flight".equals(kind)) {
+                    c.sub = c.sub + " · 座位 " + sv;
+                } else if ("train".equals(kind)
+                        || "movie".equals(kind)
+                        || "show".equals(kind)
+                        || "bus".equals(kind)) {
+                    c.sub = c.sub + " · " + sv;
+                }
+            }
+        }
+        // 检票口/登机口：本地完全没有这个段才补。
+        String gate = f.get("gate");
+        if (gate != null) {
+            if (("train".equals(kind)
+                    || "bus".equals(kind))
+                    && c.extra != null
+                    && !c.extra.contains("检票口")
+                    && !c.extra.contains(gate)) {
+                c.extra = c.extra.isEmpty()
+                        ? "检票口 " + gate
+                        : c.extra + " · 检票口 "
+                                + gate;
+            } else if ("flight".equals(kind)
+                    && c.sub != null
+                    && !c.sub.contains("登机口")
+                    && !c.sub.contains(gate)) {
+                c.sub = c.sub + " · 登机口 " + gate;
+            }
+        }
+        // 订单号：train 补进 extra；courier 只在
+        // 本地没抠到单号时填 copyText（本地单号
+        // 正则可靠，不与 AI 争）。
+        String order = f.get("order");
+        if (order != null) {
+            if ("train".equals(kind)
+                    && c.extra != null
+                    && !c.extra.contains("订单号")
+                    && !c.extra.contains(order)) {
+                c.extra = c.extra.isEmpty()
+                        ? "订单号 " + order
+                        : c.extra + " · 订单号 "
+                                + order;
+            } else if ("courier".equals(kind)
+                    && (c.copyText == null
+                            || c.copyText.isEmpty())) {
+                c.copyText = order;
+            }
+        }
+        // 场馆/影院/地点（movie/show/ticket 的
+        // sub 段）：没有就补。
+        String venue = f.get("venue");
+        if (venue != null && c.sub != null
+                && ("movie".equals(kind)
+                        || "show".equals(kind)
+                        || "ticket".equals(kind))
+                && !c.sub.contains(venue)) {
+            String fixed = applyVerifiedToken(
+                    c.sub, venue, body);
+            c.sub = fixed != null ? fixed
+                    : c.sub + " · " + venue;
+        }
+        // 影厅（movie）：没有就补在 sub 尾。
+        String hall = f.get("hall");
+        if (hall != null && c.sub != null
+                && "movie".equals(kind)
+                && !c.sub.contains(hall)) {
+            c.sub = c.sub + " · " + stripWs(hall);
+        }
+        // 票种（ticket）：没有就补在 sub 尾。
+        String ttype = f.get("ttype");
+        if (ttype != null && c.sub != null
+                && "ticket".equals(kind)
+                && !c.sub.contains(ttype)) {
+            c.sub = c.sub + " · " + ttype;
+        }
+        // 卡尾号（bill）：extra 空着才放。
+        String tail = f.get("tail");
+        if (tail != null && "bill".equals(kind)
+                && (c.extra == null
+                        || c.extra.isEmpty())) {
+            c.extra = "卡尾号 " + tail;
+        }
+        // 金额（bill）：本地标题里的金额与 AI 验
+        // 真金额对不上时换成 AI 的（原文可验）。
+        String amount = f.get("amount");
+        if (amount != null && "bill".equals(kind)
+                && c.title != null) {
+            String an = amount.replace(" ", "");
+            if (!c.title.contains(an)) {
+                c.title = c.title.replaceFirst(
+                        "[¥￥]\\s*[\\d,]+\\.?\\d*"
+                                + "|[\\d,]+\\.\\d{2}"
+                                + "\\s*元",
+                        java.util.regex.Matcher
+                                .quoteReplacement(an));
+            }
+        }
+        // 事件时间：AI 的 date/time 优先。
+        if (f.get("date") != null
+                || f.get("time") != null) {
+            int[] d = f.get("date") != null
+                    ? findDate(f.get("date")) : null;
+            int[] t = f.get("time") != null
+                    ? findTime(f.get("time")) : null;
+            if (d == null && t != null) {
+                d = findDate(body);
+            }
+            if (d != null && t != null) {
+                long et = buildTime(d, t);
+                if (et > 0) {
+                    c.eventTime = et;
+                }
+            } else if (d != null
+                    && "ticket".equals(kind)) {
+                long et = buildTime(d,
+                        new int[]{9, 0});
+                if (et > 0) {
+                    c.eventTime = et;
+                }
+            } else if (d != null
+                    && "bill".equals(kind)) {
+                long et = buildTime(d, null);
+                if (et > 0) {
+                    c.eventTime = et;
+                }
+            }
+        }
+        return c;
+    }
+
+    /** 纯 AI 组卡（本地没认出、已过可信度与四
+     * 核心门）：按各 kind 本地卡的同一套版式拼
+     * title/sub/extra/指纹，字段只用验真过的。
+     * 核心字段实在凑不齐版式时返回 null。 */
+    private static Card composeAiCard(String kind,
+            String pkg, String body, long when,
+            java.util.Map<String, String> f,
+            String code) {
+        int[] date = f.get("date") != null
+                ? findDate(f.get("date")) : null;
+        if (date == null) {
+            date = findDate(body);
+        }
+        int[] time = f.get("time") != null
+                ? findTime(f.get("time")) : null;
+        String title = f.get("title");
+        String from = f.get("from");
+        String to = f.get("to");
+        String seat = f.get("seat") != null
+                ? stripAiSeat(f.get("seat")) : null;
+        String gate = f.get("gate");
+        String order = f.get("order");
+        String venue = f.get("venue");
+        String dl = dateLabel(date);
+        String tl = timeLabel(time);
+        Card c = base(kind, pkg, when);
+        c.ai = true;
+        if ("train".equals(kind)) {
+            if (title == null) {
+                return null;
+            }
+            c.title = title + " 次"
+                    + (from != null && to != null
+                            ? " · " + from + " → "
+                                    + to
+                            : "");
+            StringBuilder sub = new StringBuilder();
+            if (dl != null) {
+                sub.append(dl).append(" ");
+            }
+            if (tl != null) {
+                sub.append(tl).append(" 发车");
+            }
+            if (seat != null) {
+                sub.append(" · ").append(seat);
+            }
+            c.sub = sub.toString();
+            StringBuilder ex = new StringBuilder();
+            if (gate != null) {
+                ex.append("检票口 ").append(gate);
+            }
+            if (order != null) {
+                if (ex.length() > 0) {
+                    ex.append(" · ");
+                }
+                ex.append("订单号 ").append(order);
+            }
+            c.extra = ex.toString();
+            c.eventTime = buildTime(date, time);
+            c.id = "train:" + (order != null ? order
+                    : title + "|" + dl + "|" + tl);
+            c.fp = order != null
+                    ? "train|ord:" + order
+                    : "train|" + title + "|" + dl
+                            + "|" + (seat != null
+                                    ? seat
+                                    : (from != null
+                                            && to != null
+                                            ? from + ">"
+                                                    + to
+                                            : ""));
+            c.cores = aiCores(kind, f, code != null);
+            return c;
+        }
+        if ("flight".equals(kind)) {
+            if (title == null) {
+                return null;
+            }
+            c.title = title
+                    + (from != null && to != null
+                            ? " · " + from + " → "
+                                    + to
+                            : " 航班");
+            StringBuilder sub = new StringBuilder();
+            if (dl != null) {
+                sub.append(dl).append(" ");
+            }
+            if (tl != null) {
+                sub.append(tl).append(" 起飞");
+            }
+            if (gate != null) {
+                sub.append(" · 登机口 ")
+                        .append(gate);
+            }
+            if (seat != null) {
+                sub.append(" · 座位 ").append(seat);
+            }
+            c.sub = sub.toString();
+            c.extra = "";
+            c.eventTime = buildTime(date, time);
+            c.id = "flight:" + title + "|" + dl
+                    + "|" + tl;
+            c.fp = "flight|" + title + "|" + dl
+                    + "|" + (seat != null ? seat : tl);
+            c.cores = aiCores(kind, f, code != null);
+            return c;
+        }
+        if ("movie".equals(kind)
+                || "show".equals(kind)) {
+            boolean movie = "movie".equals(kind);
+            if (title == null) {
+                return null;
+            }
+            String name = title.replace("《", "")
+                    .replace("》", "").trim();
+            if (name.isEmpty()) {
+                return null;
+            }
+            if (time == null) {
+                time = findTime(body, movie
+                        ? new String[]{"开场", "场次",
+                                "放映", "开映"}
+                        : new String[]{"开演", "开场",
+                                "开唱", "演出"});
+                tl = timeLabel(time);
+            }
+            if (time == null) {
+                return null;
+            }
+            c.title = "《" + name + "》";
+            StringBuilder sub = new StringBuilder();
+            if (dl != null) {
+                sub.append(dl).append(" ");
+            }
+            sub.append(tl).append(
+                    movie ? " 开场" : " 开演");
+            if (venue != null) {
+                sub.append(" · ").append(venue);
+            }
+            if (movie && f.get("hall") != null) {
+                sub.append(" · ")
+                        .append(stripWs(
+                                f.get("hall")));
+            }
+            if (seat != null) {
+                sub.append(" · ").append(seat);
+            }
+            c.sub = sub.toString();
+            c.extra = code != null
+                    ? "取票码 " + code : "";
+            c.copyText = code;
+            c.eventTime = buildTime(date, time);
+            c.id = kind + ":" + name + "|"
+                    + (venue != null ? venue : "")
+                    + "|" + dl + "|" + tl;
+            c.fp = kind + "|" + name + "|"
+                    + (venue != null ? venue : "")
+                    + "|" + dl + " " + tl + "|"
+                    + (seat != null ? seat : "");
+            c.cores = aiCores(kind, f, code != null);
+            return c;
+        }
+        if ("bus".equals(kind)) {
+            if (from == null || to == null) {
+                return null;
+            }
+            if (time == null) {
+                time = findTime(body, "发车", "出发",
+                        "开车");
+                tl = timeLabel(time);
+            }
+            if (time == null) {
+                return null;
+            }
+            c.title = (title != null
+                    ? title : "汽车票")
+                    + " · " + from + " → " + to;
+            StringBuilder sub = new StringBuilder();
+            if (dl != null) {
+                sub.append(dl).append(" ");
+            }
+            sub.append(tl).append(" 发车");
+            if (seat != null) {
+                sub.append(" · ").append(seat);
+            }
+            c.sub = sub.toString();
+            StringBuilder ex = new StringBuilder();
+            if (gate != null) {
+                ex.append("检票口 ").append(gate);
+            }
+            if (code != null) {
+                if (ex.length() > 0) {
+                    ex.append(" · ");
+                }
+                ex.append("取票码 ").append(code);
+            }
+            c.extra = ex.toString();
+            c.copyText = code;
+            c.eventTime = buildTime(date, time);
+            c.id = "bus:" + (title != null
+                    ? title : "")
+                    + "|" + from + ">" + to + "|"
+                    + dl + "|" + tl;
+            c.fp = "bus|" + from + "|" + to + "|"
+                    + dl + " " + tl + "|"
+                    + (seat != null ? seat : "");
+            c.cores = aiCores(kind, f, code != null);
+            return c;
+        }
+        if ("ticket".equals(kind)) {
+            if (title == null || date == null) {
+                return null;
+            }
+            c.title = title;
+            StringBuilder sub = new StringBuilder();
+            sub.append(dl);
+            if (tl != null) {
+                sub.append(" ").append(tl)
+                        .append(" 入园");
+            }
+            if (venue != null) {
+                sub.append(" · ").append(venue);
+            }
+            if (f.get("ttype") != null) {
+                sub.append(" · ")
+                        .append(f.get("ttype"));
+            }
+            c.sub = sub.toString();
+            c.extra = code != null
+                    ? "入园码 " + code : "";
+            c.copyText = code;
+            c.eventTime = time != null
+                    ? buildTime(date, time)
+                    : buildTime(date,
+                            new int[]{9, 0});
+            c.id = "ticket:" + title + "|" + dl
+                    + "|" + (code != null ? code : tl);
+            c.fp = "ticket|" + title + "|"
+                    + (venue != null ? venue : "")
+                    + "|" + dl + "|"
+                    + (code != null ? code : "");
+            c.cores = aiCores(kind, f, code != null);
+            return c;
+        }
+        if ("courier".equals(kind)) {
+            if (order == null) {
+                return null;
+            }
+            c.title = (title != null
+                    ? title : "快递")
+                    + " · 单号 " + order;
+            StringBuilder sub = new StringBuilder();
+            if (f.get("status") != null) {
+                sub.append(f.get("status"));
+            }
+            if (venue != null) {
+                if (sub.length() > 0) {
+                    sub.append(" · ");
+                }
+                sub.append(venue);
+            }
+            if (sub.length() == 0) {
+                sub.append(body.length() > 60
+                        ? body.substring(0, 60) + "…"
+                        : body);
+            }
+            c.sub = sub.toString();
+            c.extra = code != null
+                    ? "取件码 " + code : "";
+            c.copyText = order;
+            c.id = "courier:" + order;
+            c.fp = c.id;
+            c.cores = aiCores(kind, f, code != null);
+            return c;
+        }
+        if ("bill".equals(kind)) {
+            String amount = f.get("amount");
+            if (amount == null) {
+                return null;
+            }
+            String an = amount.replace(" ", "");
+            c.title = "信用卡账单 " + an;
+            StringBuilder sub = new StringBuilder();
+            if (title != null) {
+                sub.append(title);
+            }
+            if (dl != null) {
+                if (sub.length() > 0) {
+                    sub.append(" · ");
+                }
+                sub.append(dl).append(" 到期");
+            }
+            c.sub = sub.toString();
+            c.extra = f.get("tail") != null
+                    ? "卡尾号 " + f.get("tail") : "";
+            c.eventTime = date != null
+                    ? buildTime(date, null) : 0;
+            c.id = "bill:" + pkg + "|" + an + "|"
+                    + dl;
+            c.fp = c.id;
+            return c;
+        }
+        return null;
     }
 }

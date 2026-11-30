@@ -87,7 +87,33 @@ public class NotificationService extends NotificationListenerService {
     // 兜底，结果回 SystemUI 弹悬浮卡。
     public static final String ACTION_MANUAL_RECOGNIZE = "com.chenan.flymebobo.MANUAL_RECOGNIZE";
     public static final String ACTION_MANUAL_RESULT = "com.chenan.flymebobo.MANUAL_RESULT";
+    // v733: 识屏 OCR 专线——SystemUI 拿到 OCR 全文
+    // 后直托 NS 组 AI 识别（不做本地规则前置解
+    // 析），结果回 SystemUI 自动落卡 / 出悬浮卡；
+    // 落卡后 NS 新发一条普通通知告知。
+    public static final String ACTION_OCR_AI_RECOGNIZE = "com.chenan.flymebobo.OCR_AI_RECOGNIZE";
+    public static final String ACTION_OCR_AI_RESULT = "com.chenan.flymebobo.OCR_AI_RESULT";
+    public static final String ACTION_OCR_CARD_NOTICE = "com.chenan.flymebobo.OCR_CARD_NOTICE";
+    // v738: 今日一句落定后由 SystemUI 回托发通知
+    // （优先级判定在 SystemUI：闲时句给未看过的摘
+    // 要句让路时不发）。发法同 OCR 落卡通知。
+    public static final String ACTION_TODAY_LINE_NOTICE = "com.chenan.flymebobo.TODAY_LINE_NOTICE";
     public static final String ACTION_MANUAL_TEXT = "com.chenan.flymebobo.MANUAL_TEXT";
+    // v755: 系统文本选择栏「识别」（PROCESS_TEXT）
+    // 送来的选中文字——SystemUI 先本地解析收卡，
+    // 没认出才托 OCR 专线 AI 兜底（落卡口径与识
+    // 屏链一致，不走悬浮卡的手动管线）。
+    public static final String ACTION_PICK_TEXT = "com.chenan.flymebobo.PICK_TEXT";
+    // v802: 图片识别——Aicy 识屏圈选后图片菜单
+    // 「识图」键截获裁图；v804 起裁图压成 JPEG
+    // 字节随广播 byte[] extra 直达 NS（原落盘
+    // 传路径被分区存储堵死，见 handlePickImage
+    // 注）；NS 走 BYOK 识图模型（借道纯文本不
+    // 参与），结果经
+    // ACTION_PICK_IMAGE_RESULT 回 SystemUI 落
+    // 卡/出结果卡（来源 chip「图片识别」）。
+    public static final String ACTION_PICK_IMAGE = "com.chenan.flymebobo.PICK_IMAGE";
+    public static final String ACTION_PICK_IMAGE_RESULT = "com.chenan.flymebobo.PICK_IMAGE_RESULT";
     public static final String ACTION_MANUAL_SHOW_INPUT = "com.chenan.flymebobo.MANUAL_SHOW_INPUT";
     public static final String ACTION_INFO_REMIND = "com.chenan.flymebobo.INFO_REMIND";
     public static final String ACTION_INFO_REMIND_CANCEL = "com.chenan.flymebobo.INFO_REMIND_CANCEL";
@@ -2995,6 +3021,7 @@ public class NotificationService extends NotificationListenerService {
         FileLog.i("Listener connected, FileLog ready");
         ensureMorningReceiver();
         ensureManualReceiver();
+        ensureOcrAiReceiver();
         FileLog.i("Version: " + appVersion());
         startUpdateCheck();
         try {
@@ -3182,6 +3209,15 @@ public class NotificationService extends NotificationListenerService {
     // 己的快速开关，不跟全局 aiAicyFast）。
     private final ThreadLocal<Boolean> aiFastOverride =
             new ThreadLocal<>();
+    // v805: 手动识别链关思考标记：aiChatOnce
+    // 的 BYOK 段见此标记在请求体带 enable_
+    // thinking=false（硅基流动 Qwen3 系口
+    // 径），接口因该参数回 4xx 时摘参数重试
+    // 一次。v806 起文字链改走借道优先 + 摘要
+    // 路线回退、已不再置位（摘要路线思考口径
+    // 随摘要侧现状）；机制保留，当前无置位方。
+    private final ThreadLocal<Boolean> aiNoThinking =
+            new ThreadLocal<>();
 
     private boolean aiUseAicy() {
         try {
@@ -3220,19 +3256,55 @@ public class NotificationService extends NotificationListenerService {
                         if (slot == null) {
                             return;
                         }
+                        // v809: 借道在 Aicy 每个进程各装
+                        // 一份、隐式广播全员作答，不能让
+                        // 第一个回包定案：PONG 只认
+                        // ok=true 落锤，ok=false 只记下
+                        // 继续在窗口内等别的实例；REPLY
+                        // 收到 err=no-client（空实例抢
+                        // 答，v809 起借道侧已闭嘴，此为
+                        // 兜底）同样不定案，继续等同 id
+                        // 的真回包，真回包后来居上记
+                        // late-win 一行对账。
                         if (AicyBorrow.ACTION_AICY_PONG.equals(
                                 intent.getAction())) {
-                            slot[3] = Boolean.valueOf(
-                                    intent.getBooleanExtra(
-                                            "ok", false));
+                            if (intent.getBooleanExtra(
+                                    "ok", false)) {
+                                slot[3] = Boolean.TRUE;
+                                ((java.util.concurrent
+                                        .CountDownLatch)
+                                        slot[0]).countDown();
+                            } else if (slot[3] == null) {
+                                slot[3] = Boolean.FALSE;
+                            }
                         } else {
-                            slot[1] = intent.getStringExtra(
-                                    "text");
-                            slot[2] = intent.getStringExtra(
-                                    "err");
+                            String text = intent
+                                    .getStringExtra("text");
+                            String err = intent
+                                    .getStringExtra("err");
+                            if (text == null
+                                    && "no-client".equals(
+                                            err)) {
+                                if (slot[1] == null
+                                        && slot[2] == null) {
+                                    slot[2] = err;
+                                    slot[4] = Boolean.TRUE;
+                                }
+                            } else {
+                                if (Boolean.TRUE.equals(
+                                        slot[4])) {
+                                    FileLog.i("Aicy reply"
+                                            + " late-win id="
+                                            + id);
+                                    slot[4] = Boolean.FALSE;
+                                }
+                                slot[1] = text;
+                                slot[2] = err;
+                                ((java.util.concurrent
+                                        .CountDownLatch)
+                                        slot[0]).countDown();
+                            }
                         }
-                        ((java.util.concurrent.CountDownLatch)
-                                slot[0]).countDown();
                     }
                 };
                 android.content.IntentFilter filter =
@@ -3278,6 +3350,17 @@ public class NotificationService extends NotificationListenerService {
                                     .equals(intent
                                             .getAction())) {
                                 handleNudgePrep();
+                            } else if (MorningReceiver
+                                    .ACTION_TODAY_LINE_PREP
+                                    .equals(intent
+                                            .getAction())) {
+                                handleTodayLinePrep(
+                                        intent);
+                            } else if (MorningReceiver
+                                    .ACTION_TODAY_WEATHER_REQ
+                                    .equals(intent
+                                            .getAction())) {
+                                handleTodayWeatherReq();
                             } else {
                                 handleMorningPrep(intent);
                             }
@@ -3303,6 +3386,81 @@ public class NotificationService extends NotificationListenerService {
                     }, "manual-recognize").start();
                 }
             };
+
+    private volatile boolean ocrAiReceiverReady = false;
+
+    private final android.content.BroadcastReceiver
+            ocrAiReceiver =
+            new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(
+                        android.content.Context c,
+                        final android.content.Intent intent) {
+                    if (intent == null) {
+                        return;
+                    }
+                    if (ACTION_OCR_CARD_NOTICE.equals(
+                            intent.getAction())) {
+                        // v798: 接收方入口对账日志（与
+                        // 发送方 OCR card notice sent 配
+                        // 对，定位广播到底有没有到）。
+                        FileLog.i("OCR card notice recv");
+                        handleOcrCardNotice(intent);
+                        return;
+                    }
+                    if (ACTION_TODAY_LINE_NOTICE.equals(
+                            intent.getAction())) {
+                        handleTodayLineNotice(intent);
+                        return;
+                    }
+                    if (ACTION_PICK_IMAGE.equals(
+                            intent.getAction())) {
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                handlePickImage(intent);
+                            }
+                        }, "pick-image").start();
+                        return;
+                    }
+                    new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            handleOcrAiRecognize(intent);
+                        }
+                    }, "ocr-ai-recognize").start();
+                }
+            };
+
+    private void ensureOcrAiReceiver() {
+        if (ocrAiReceiverReady) {
+            return;
+        }
+        ocrAiReceiverReady = true;
+        try {
+            android.content.IntentFilter filter =
+                    new android.content.IntentFilter(
+                            ACTION_OCR_AI_RECOGNIZE);
+            filter.addAction(ACTION_OCR_CARD_NOTICE);
+            filter.addAction(ACTION_TODAY_LINE_NOTICE);
+            filter.addAction(ACTION_PICK_IMAGE);
+            try {
+                java.lang.reflect.Method m = android.content
+                        .Context.class.getMethod(
+                                "registerReceiver",
+                                android.content.BroadcastReceiver
+                                        .class,
+                                android.content.IntentFilter
+                                        .class,
+                                Integer.TYPE);
+                m.invoke(this, ocrAiReceiver, filter, 2);
+            } catch (Throwable t) {
+                registerReceiver(ocrAiReceiver, filter);
+            }
+        } catch (Throwable t) {
+            FileLog.i("OcrAi receiver fail " + t);
+        }
+    }
 
     private void ensureManualReceiver() {
         if (manualReceiverReady) {
@@ -3336,12 +3494,21 @@ public class NotificationService extends NotificationListenerService {
             return;
         }
         morningReceiverReady = true;
+        // v735: 今日一句随机刷新链自恢复——NS 每次
+        // 起来都顺手把下一次排期续上（另有开机/早
+        // 报/到点自续三重保险）。
+        MorningReceiver.scheduleTodayLine(this);
         try {
             android.content.IntentFilter filter =
                     new android.content.IntentFilter(
                             MorningReceiver.ACTION_MORNING_PREP);
             filter.addAction(
                     MorningReceiver.ACTION_NUDGE_PREP);
+            filter.addAction(
+                    MorningReceiver.ACTION_TODAY_LINE_PREP);
+            filter.addAction(
+                    MorningReceiver
+                            .ACTION_TODAY_WEATHER_REQ);
             try {
                 java.lang.reflect.Method m = android.content
                         .Context.class.getMethod(
@@ -3460,9 +3627,11 @@ public class NotificationService extends NotificationListenerService {
                             aiPrefs.getString("aiModel",
                                     "deepseek-chat"), prompt);
             if (r != null) {
-                String t = r.trim().replace("\n", " ");
-                if (t.length() >= 4 && t.length() <= 80
-                        && !t.startsWith("{")) {
+                // v737: 同今日一句的防呆拆包（围栏
+                // JSON 回包别整坨上药丸）；拆不开就
+                // 当没这回事，不闪、不打扰。
+                String t = cleanNudgeReply(r);
+                if (t != null) {
                     android.content.Intent out =
                             new android.content.Intent(
                                     MorningReceiver
@@ -3470,6 +3639,8 @@ public class NotificationService extends NotificationListenerService {
                     out.putExtra("text", t);
                     sendBroadcast(out);
                     FileLog.i("Butler nudge sent");
+                } else {
+                    FileLog.i("Nudge parse fallback");
                 }
             }
         } catch (Throwable t) {
@@ -3546,6 +3717,572 @@ public class NotificationService extends NotificationListenerService {
         }
     }
 
+    /** v735: 今日卡实时天气——SystemUI 开面板发现
+     * 缓存过期时托过来：用早报同款 fetchWeather 拉
+     * 一份最新，落盘 weather_live.txt（带时间戳）
+     * 再广播回 SystemUI。拉不到就不回，卡上不占位。 */
+    private void handleTodayWeatherReq() {
+        try {
+            String[] w = MorningReceiver.fetchWeatherNow(
+                    this);
+            if (w == null || w.length < 6) {
+                FileLog.i("Today weather fetch fail");
+                return;
+            }
+            String city = MorningReceiver.cityOf(this);
+            String cur = w.length > 6 ? w[6] : w[2];
+            try {
+                java.io.FileWriter wr =
+                        new java.io.FileWriter(
+                                new java.io.File(
+                                        SettingsStore
+                                                .DIR_PUBLIC
+                                                + "/weather_live.txt"),
+                                false);
+                wr.write(city + "\u0001" + w[0]
+                        + "\u0001" + w[1] + "\u0001"
+                        + w[2] + "\u0001" + w[4]
+                        + "\u0001" + cur + "\u0001"
+                        + System.currentTimeMillis());
+                wr.close();
+            } catch (Throwable ignored) {
+            }
+            android.content.Intent out =
+                    new android.content.Intent(
+                            MorningReceiver
+                                    .ACTION_TODAY_WEATHER);
+            out.putExtra("city", city);
+            out.putExtra("cond", w[0]);
+            out.putExtra("tmin", w[1]);
+            out.putExtra("tmax", w[2]);
+            out.putExtra("aqi", w[4]);
+            out.putExtra("cur", cur);
+            sendBroadcast(out);
+            FileLog.i("Today weather sent city=" + city
+                    + " cond=" + w[0] + " cur=" + cur);
+        } catch (Throwable t) {
+            FileLog.i("Today weather fail " + t);
+        }
+    }
+
+    /** v735: 今日一句生成——SystemUI 把今日上下文
+     * （摘要为主料 + 天气/行程/待取/收纳概况/时段）
+     * 托过来，用当前 AI 通道出一句，回广播。AI 不
+     * 可用/失败也回一份 ok=false，SystemUI 那边退
+     * 回显示摘要原文或留上一句，不硬凑。 */
+    private void handleTodayLinePrep(
+            android.content.Intent in) {
+        android.content.Intent out =
+                new android.content.Intent(
+                        MorningReceiver.ACTION_TODAY_LINE);
+        // v800: 跟刷下线——prep 只剩心语本体（随机
+        // 闹钟/今日卡首建），摘要只是生成素材、不再
+        // 是驱动来源，fromSummary 恒 false（协议字段
+        // 保留，SystemUI 侧日志对账用）。v738 的按素
+        // 材分等随跟刷一并作废。
+        out.putExtra("fromSummary", false);
+        try {
+            android.content.SharedPreferences aiPrefs =
+                    getSharedPreferences("flymebobo_ai",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            String apiKey = AiKey.decrypt(
+                    aiPrefs.getString("aiKey", ""));
+            boolean useAicy = aiUseAicy();
+            if (!useAicy && (apiKey == null
+                    || apiKey.isEmpty())) {
+                out.putExtra("ok", false);
+                sendBroadcast(out);
+                FileLog.i("Today line skip: no channel");
+                return;
+            }
+            String name = morningPersonaName();
+            String who = name.isEmpty()
+                    ? "贴身助理" : "「" + name + "」";
+            StringBuilder blob = new StringBuilder();
+            appendTodayPart(blob, "现在时段",
+                    in.getStringExtra("period"));
+            appendTodayPart(blob, "天气",
+                    in.getStringExtra("weather"));
+            appendTodayPart(blob, "最近的行程",
+                    in.getStringExtra("trip"));
+            appendTodayPart(blob, "待取件",
+                    in.getStringExtra("pickup"));
+            appendTodayPart(blob, "收纳概况",
+                    in.getStringExtra("counts"));
+            // v788: 心语素材放宽（wei 定）——联网搜三
+            // 方向新鲜事（新闻/新歌/影视，Bing zh-CN，
+            // AicyChat v0.2 同款 App 侧搜索），按类别
+            // 标注、合并去重约 8 条封顶拼成一段；全
+            // 空/失败静默跳过（fail-open），只跟心语
+            // 生成同行拉，不新增唤醒。
+            // v788: 联网搜索两个通道都启用（wei 05:23
+            // 拍板：系统 AI 与自带 Key 都搜）。
+            appendTodayPart(blob, "最近的新鲜事",
+                    fetchTodayFreshNews());
+            appendTodayPart(blob,
+                    "手头通知的摘要（为主）",
+                    in.getStringExtra("summary"));
+            // v788: 心语禁用快速思考（wei 定）——这一
+            // 次调用强制 fast=false 走云端思考，不受
+            // aiSummaryFast 影响（摘要/打标照旧各走
+            // 各的开关）。
+            aiFastOverride.set(Boolean.FALSE);
+            FileLog.i("TodayLine fast forced off");
+            String prompt = blob.toString()
+                    + AiPrompts.get(this,
+                            AiPrompts.KEY_TODAY,
+                            AiPrompts.TODAY_DEFAULT);
+            String r = useAicy
+                    ? aicyAsk("你是" + who
+                            + "，只输出正文。", prompt)
+                    : aiChatOnce(
+                            aiPrefs.getString("aiBase",
+                                    "https://api.deepseek.com"),
+                            apiKey,
+                            aiPrefs.getString("aiModel",
+                                    "deepseek-chat"), prompt);
+            String t = cleanTodayLineReply(r);
+            if (t != null) {
+                out.putExtra("ok", true);
+                out.putExtra("text", t);
+                sendBroadcast(out);
+                FileLog.i("Today line ai ok len="
+                        + t.length());
+                return;
+            }
+            if (r != null) {
+                FileLog.i("Today line parse fallback");
+            }
+            out.putExtra("ok", false);
+            sendBroadcast(out);
+            FileLog.i("Today line ai empty/fail");
+        } catch (Throwable t) {
+            try {
+                out.putExtra("ok", false);
+                sendBroadcast(out);
+            } catch (Throwable ignored) {
+            }
+            FileLog.i("Today line fail " + t);
+        } finally {
+            aiFastOverride.remove();
+        }
+    }
+
+    /** v788: 心语的「最近的新鲜事」素材——Bing
+     * （zh-CN）三方向各搜一次（今日新闻热点带当天
+     * 日期 / 最近新歌 / 新上映电影·热播剧），每方向
+     * 取前 3 条标题+摘要，按类别标注、按标题去重、
+     * 总共 8 条封顶。任一方向失败/零结果只跳过该
+     * 方向；全空回 null（调用方不拼这一段，心语照
+     * 常用其他素材生成）。短超时 4s，只在心语生成
+     * 时顺带拉。做法同 AicyChat v0.2 的 App 侧搜索
+     * （借道模型没工具，检索增强在 App 侧做）。 */
+    private String fetchTodayFreshNews() {
+        String date = new java.text.SimpleDateFormat(
+                "yyyy年M月d日", java.util.Locale.CHINA)
+                .format(new java.util.Date());
+        String[][] dirs = {
+                {"新闻", date + " 今日新闻热点"},
+                {"新歌", "最近新歌发布"},
+                {"影视", "新上映电影 热播电视剧"},
+        };
+        StringBuilder sb = new StringBuilder();
+        java.util.HashSet<String> seen =
+                new java.util.HashSet<>();
+        int total = 0;
+        for (String[] d : dirs) {
+            if (total >= 8) {
+                break;
+            }
+            java.util.List<String[]> rs;
+            try {
+                rs = bingSearchTitles(d[1], 3);
+            } catch (Throwable t) {
+                continue;
+            }
+            for (String[] r : rs) {
+                if (total >= 8) {
+                    break;
+                }
+                if (!seen.add(r[0])) {
+                    continue;
+                }
+                if (sb.length() > 0) {
+                    sb.append("\n");
+                }
+                sb.append("[").append(d[0]).append("] ")
+                        .append(r[0]);
+                if (!r[1].isEmpty()) {
+                    String sn = r[1].length() > 70
+                            ? r[1].substring(0, 70)
+                            : r[1];
+                    sb.append("｜").append(sn);
+                }
+                total++;
+            }
+        }
+        if (total == 0) {
+            FileLog.i("TodayLine news fail");
+            return null;
+        }
+        FileLog.i("TodayLine news n=" + total);
+        return sb.toString();
+    }
+
+    /** v790（实验，wei 定）：手动识别 AI 检测前
+     * 的联网搜索参考——本地没认出、准备送 AI 时，
+     * 拿原文（压平空白、过长截前约 60 字）去 Bing
+     * （zh-CN，与心语同款 bingSearchTitles）搜一
+     * 把，取前 3 条标题+摘要拼成「联网搜索参考」
+     * 段。失败/无结果回空串静默跳过（fail-open），
+     * 短超时（httpGetShortTimeout 连/读各 4s），
+     * 只在本来就要送 AI 的线程里同行调用。 */
+    private static String fetchPickSearchRef(
+            String text) {
+        try {
+            String q = text.replaceAll("\\s+", " ")
+                    .trim();
+            if (q.length() > 60) {
+                q = q.substring(0, 60);
+            }
+            if (q.isEmpty()) {
+                FileLog.i("Pick ai search fail");
+                return "";
+            }
+            java.util.List<String[]> rs =
+                    bingSearchTitles(q, 3);
+            if (rs == null || rs.isEmpty()) {
+                FileLog.i("Pick ai search fail");
+                return "";
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("\n联网搜索参考（拿原文去网上搜"
+                    + "到的公开结果，仅供判断种类时参"
+                    + "考，不要把搜索结果当作原文内"
+                    + "容）：\n");
+            for (int i = 0; i < rs.size(); i++) {
+                String[] r = rs.get(i);
+                sb.append(i + 1).append(". ")
+                        .append(r[0]);
+                if (r[1] != null && !r[1].isEmpty()) {
+                    String sn = r[1].length() > 80
+                            ? r[1].substring(0, 80)
+                            : r[1];
+                    sb.append("｜").append(sn);
+                }
+                sb.append("\n");
+            }
+            FileLog.i("Pick ai search n=" + rs.size());
+            return sb.toString();
+        } catch (Throwable t) {
+            FileLog.i("Pick ai search fail");
+            return "";
+        }
+    }
+
+    private static final java.util.regex.Pattern
+            NEWS_BING_BLOCK =
+            java.util.regex.Pattern.compile(
+                    "<li class=\"b_algo\".*?</li>",
+                    java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern
+            NEWS_BING_LINK =
+            java.util.regex.Pattern.compile(
+                    "<a[^>]*href=\"([^\"]+)\"[^>]*>"
+                            + "\\s*<h2[^>]*>(.*?)</h2>",
+                    java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern
+            NEWS_BING_SNIPPET =
+            java.util.regex.Pattern.compile(
+                    "<p[^>]*>(.*?)</p>",
+                    java.util.regex.Pattern.DOTALL);
+    private static final java.util.regex.Pattern
+            NEWS_NUM_ENTITY =
+            java.util.regex.Pattern.compile(
+                    "&#(\\d+);");
+
+    /** v788: Bing 网页搜索（zh-CN）取前 max 条的标
+     * 题+摘要，解析法同 AicyChat v0.2 WebSearch。 */
+    private static java.util.List<String[]>
+            bingSearchTitles(String query, int max)
+                    throws Exception {
+        String url = "https://www.bing.com/search?q="
+                + java.net.URLEncoder.encode(
+                        query, "UTF-8")
+                + "&setlang=zh-CN";
+        String html = httpGetShortTimeout(url);
+        java.util.List<String[]> out =
+                new java.util.ArrayList<>();
+        java.util.regex.Matcher blocks =
+                NEWS_BING_BLOCK.matcher(html);
+        while (blocks.find() && out.size() < max) {
+            String block = blocks.group();
+            java.util.regex.Matcher lm =
+                    NEWS_BING_LINK.matcher(block);
+            if (!lm.find()) {
+                continue;
+            }
+            String title = cleanNewsText(lm.group(2));
+            java.util.regex.Matcher sm =
+                    NEWS_BING_SNIPPET.matcher(block);
+            String snip = sm.find()
+                    ? cleanNewsText(sm.group(1)) : "";
+            if (!title.isEmpty()) {
+                out.add(new String[]{title, snip});
+            }
+        }
+        return out;
+    }
+
+    /** v788: 短超时（连/读各 4s）GET，最多读约
+     * 300KB；非 2xx/3xx 抛异常，调用方 fail-open。 */
+    private static String httpGetShortTimeout(
+            String url) throws Exception {
+        java.net.HttpURLConnection c =
+                (java.net.HttpURLConnection)
+                        new java.net.URL(url)
+                                .openConnection();
+        c.setRequestMethod("GET");
+        c.setRequestProperty("User-Agent",
+                "Mozilla/5.0 (Linux; Android 13) "
+                        + "AppleWebKit/537.36 (KHTML, "
+                        + "like Gecko) Chrome/120.0 "
+                        + "Mobile Safari/537.36");
+        c.setRequestProperty("Accept-Language",
+                "zh-CN,zh;q=0.9");
+        c.setConnectTimeout(4000);
+        c.setReadTimeout(4000);
+        c.setInstanceFollowRedirects(true);
+        int code = c.getResponseCode();
+        java.io.InputStream in = code >= 400
+                ? c.getErrorStream() : c.getInputStream();
+        if (in == null) {
+            c.disconnect();
+            throw new Exception("HTTP " + code);
+        }
+        java.io.BufferedReader br =
+                new java.io.BufferedReader(
+                        new java.io.InputStreamReader(
+                                in, "UTF-8"));
+        StringBuilder sb = new StringBuilder();
+        char[] buf = new char[4096];
+        int n;
+        while ((n = br.read(buf)) > 0
+                && sb.length() < 300000) {
+            sb.append(buf, 0, n);
+        }
+        br.close();
+        c.disconnect();
+        if (code >= 400) {
+            throw new Exception("HTTP " + code);
+        }
+        return sb.toString();
+    }
+
+    /** v788: 搜索结果 HTML 碎片清洗（同 AicyChat
+     * WebSearch.cleanText/decodeEntities）。 */
+    private static String cleanNewsText(String html) {
+        if (html == null) {
+            return "";
+        }
+        String s = html.replaceAll("<[^>]+>", " ");
+        s = s.replace("&nbsp;", " ")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&amp;", "&");
+        java.util.regex.Matcher m =
+                NEWS_NUM_ENTITY.matcher(s);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            try {
+                int cp = Integer.parseInt(m.group(1));
+                m.appendReplacement(sb,
+                        java.util.regex.Matcher
+                                .quoteReplacement(
+                                        String.valueOf(
+                                                (char) cp)));
+            } catch (Throwable t) {
+                m.appendReplacement(sb, " ");
+            }
+        }
+        m.appendTail(sb);
+        return sb.toString()
+                .replaceAll("\\s+", " ").trim();
+    }
+
+    /** v736: 今日一句回包防御性拆包——不信任模型格
+     * 式：剥 markdown 围栏 → JSON 对象取 message/
+     * summary/text 等字段 → 正则抽最像句子的中文
+     * 段 → 终检（长度/含中文/无结构残渣）。全失败
+     * 回 null，调用方回 ok=false、SystemUI 保留上
+     * 一句，原文/JSON 绝不上卡。
+     * v737: 泛化为 cleanLineReply（长度界可传），
+     * 主动提醒同病同治；早报正文另走 cleanMorning
+     * BodyReply（正文口径，不套单句抽取）。 */
+    private static String cleanTodayLineReply(
+            String r) {
+        return cleanLineReply(r, 4, 100);
+    }
+
+    /** v737: 主动提醒同款单句拆包，长度界沿用它
+     * 原有的 4–80。拆不开回 null，调用方不闪药丸
+     * （保持它「没事不打扰」的原语义）。 */
+    private static String cleanNudgeReply(
+            String r) {
+        return cleanLineReply(r, 4, 80);
+    }
+
+    private static String cleanLineReply(
+            String r, int minLen, int maxLen) {
+        if (r == null) {
+            return null;
+        }
+        String t = r.trim();
+        // 1. 剥 markdown 代码围栏（```json / ```）。
+        t = t.replace("```json", " ")
+                .replace("```", " ").trim();
+        // 2. JSON 对象：取第一个非空的句字段。
+        if (t.startsWith("{")) {
+            try {
+                org.json.JSONObject o =
+                        new org.json.JSONObject(t);
+                String[] keys = {"message", "summary",
+                        "text", "content", "line"};
+                for (String k : keys) {
+                    String v = o.optString(k, "");
+                    if (v != null
+                            && v.trim().length() >= 4) {
+                        t = v.trim();
+                        break;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        // 3. 结构残渣还在（JSON 没拆开）：正则抽第
+        // 一段像句子的中文（够长优先，否则最长段）。
+        if (t.indexOf('{') >= 0 || t.indexOf('}') >= 0) {
+            java.util.regex.Matcher m =
+                    java.util.regex.Pattern.compile(
+                            "[\u4e00-\u9fa5]"
+                            + "[\u4e00-\u9fa5\uff0c\u3002"
+                            + "\uff01\uff1f\u3001\uff1b"
+                            + "\uff1a\u00b7\u00b0%~\\-"
+                            + " a-zA-Z0-9]*")
+                            .matcher(t);
+            String first = null;
+            String longest = null;
+            while (m.find()) {
+                String g = m.group().trim();
+                if (g.length() < 4) {
+                    continue;
+                }
+                if (first == null
+                        && g.length() >= 8) {
+                    first = g;
+                }
+                if (longest == null
+                        || g.length()
+                                > longest.length()) {
+                    longest = g;
+                }
+            }
+            String pick = first != null
+                    ? first : longest;
+            if (pick != null) {
+                t = pick;
+            }
+        }
+        // 4. 统一成一行，去掉整段包裹的引号。
+        t = t.replace("\n", " ").trim();
+        while (t.length() >= 2
+                && ((t.startsWith("\"")
+                        && t.endsWith("\""))
+                        || (t.startsWith("\u300c")
+                                && t.endsWith("\u300d")))) {
+            t = t.substring(1, t.length() - 1).trim();
+        }
+        // 5. 终检：长度、含中文、无结构残渣。
+        if (t.length() < minLen
+                || t.length() > maxLen) {
+            return null;
+        }
+        if (t.indexOf('{') >= 0 || t.indexOf('}') >= 0
+                || t.contains("```")) {
+            return null;
+        }
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c >= '\u4e00' && c <= '\u9fa5') {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    /** v737: 早报正文拆包——正文不是单句：只剥围
+     * 栏与 JSON 外壳（取 body/message/text 等字
+     * 段），保留多句与换行，长度界沿用原有的
+     * 8–400，不套单句的正则抽取（那会把正文砍成
+     * 一句）。拆不开回 null，调用方回退规则版。 */
+    private static String cleanMorningBodyReply(
+            String r) {
+        if (r == null) {
+            return null;
+        }
+        String t = r.trim()
+                .replace("```json", " ")
+                .replace("```", " ").trim();
+        if (t.startsWith("{")) {
+            try {
+                org.json.JSONObject o =
+                        new org.json.JSONObject(t);
+                String[] keys = {"body", "message",
+                        "text", "content", "digest",
+                        "summary"};
+                for (String k : keys) {
+                    String v = o.optString(k, "");
+                    if (v != null
+                            && v.trim().length() >= 8) {
+                        t = v.trim();
+                        break;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        // 壳没拆开（JSON 残体/数组/围栏残留）判失
+        // 败，带壳正文绝不上卡。
+        if (t.startsWith("{") || t.startsWith("[")
+                || t.contains("```")) {
+            return null;
+        }
+        if (t.length() < 8 || t.length() > 400) {
+            return null;
+        }
+        for (int i = 0; i < t.length(); i++) {
+            char c = t.charAt(i);
+            if (c >= '一' && c <= '龥') {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    /** v735: 今日一句上下文拼装——空段跳过。 */
+    private static void appendTodayPart(
+            StringBuilder blob, String label,
+            String value) {
+        if (value == null || value.trim().isEmpty()) {
+            return;
+        }
+        blob.append(label).append("：")
+                .append(value.trim()).append("\n");
+    }
+
     private void handleMorningPrep(
             android.content.Intent in) {
         android.content.Intent out =
@@ -3566,6 +4303,12 @@ public class NotificationService extends NotificationListenerService {
                 in.getStringExtra("weeklyHead"));
         out.putExtra("weeklyText",
                 in.getStringExtra("weeklyText"));
+        // v753: 回顾/周总结页统计段透传（待办数在下
+        // 面待办合并处往 digestStats 尾段追加）。
+        out.putExtra("digestStats",
+                in.getStringExtra("digestStats"));
+        out.putExtra("weeklyStats",
+                in.getStringExtra("weeklyStats"));
         try {
             android.content.SharedPreferences aiPrefs =
                     getSharedPreferences("flymebobo_ai",
@@ -3721,10 +4464,27 @@ public class NotificationService extends NotificationListenerService {
                                     FileLog.i("Morning memory updated");
                                 }
                                 if (wantTodo) {
-                                    mergeTodos(o.optJSONArray(
-                                            "todos"),
+                                    org.json.JSONArray tdArr =
+                                            o.optJSONArray(
+                                                    "todos");
+                                    mergeTodos(tdArr,
                                             in.getStringExtra(
                                                     "yday"));
+                                    if (tdArr != null
+                                            && tdArr.length()
+                                                    > 0) {
+                                        String dsNow = out
+                                                .getStringExtra(
+                                                        "digestStats");
+                                        out.putExtra(
+                                                "digestStats",
+                                                (dsNow == null
+                                                        ? ""
+                                                        : dsNow)
+                                                        + "\u0001"
+                                                        + tdArr
+                                                                .length());
+                                    }
                                 }
                                 if (combined) {
                                     String dg = o.optString(
@@ -3790,14 +4550,29 @@ public class NotificationService extends NotificationListenerService {
                             int l = tr.indexOf('{');
                             int rr = tr.lastIndexOf('}');
                             if (l >= 0 && rr > l) {
-                                mergeTodos(
+                                org.json.JSONArray tdArr =
                                         new org.json.JSONObject(
                                                 tr.substring(l,
                                                         rr + 1))
                                                 .optJSONArray(
-                                                        "todos"),
+                                                        "todos");
+                                mergeTodos(tdArr,
                                         in.getStringExtra(
                                                 "yday"));
+                                if (tdArr != null
+                                        && tdArr.length() > 0) {
+                                    String dsNow = out
+                                            .getStringExtra(
+                                                    "digestStats");
+                                    out.putExtra(
+                                            "digestStats",
+                                            (dsNow == null
+                                                    ? ""
+                                                    : dsNow)
+                                                    + "\u0001"
+                                                    + tdArr
+                                                            .length());
+                                }
                             }
                         } catch (Throwable ignored) {
                         }
@@ -3962,10 +4737,19 @@ public class NotificationService extends NotificationListenerService {
                                     + "，只输出正文。", prompt)
                             : aiChatOnce(apiBase, apiKey,
                                     apiModel, prompt);
-                    if (r != null && r.trim().length() >= 8
-                            && r.trim().length() <= 400) {
-                        out.putExtra("body", r.trim());
-                        FileLog.i("Morning ai body ok");
+                    if (r != null) {
+                        // v737: 正文也过防呆拆包（剥围
+                        // 栏/JSON 壳、保留多句）；拆不开
+                        // 不覆盖，out 里仍是规则版正文。
+                        String body =
+                                cleanMorningBodyReply(r);
+                        if (body != null) {
+                            out.putExtra("body", body);
+                            FileLog.i("Morning ai body ok");
+                        } else {
+                            FileLog.i("Morning digest"
+                                    + " parse fallback");
+                        }
                     }
                 }
             }
@@ -3980,9 +4764,13 @@ public class NotificationService extends NotificationListenerService {
     private boolean aicyPing() {
         ensureAicyReceiver();
         String id = "ping-" + java.util.UUID.randomUUID();
+        // v809: slot[4] = 见过 no-client 抢答（REPLY
+        // 侧用）；PONG 改为窗口内收集——任一实例
+        // ok=true 即判活（接收器只在 ok=true 时落
+        // 锤），全是 ok=false 时等满 3 秒自然判死。
         Object[] slot = new Object[]{
                 new java.util.concurrent.CountDownLatch(1),
-                null, null, null};
+                null, null, null, null};
         aicyPending.put(id, slot);
         try {
             android.content.Intent it =
@@ -4015,14 +4803,30 @@ public class NotificationService extends NotificationListenerService {
     }
 
     private String aicyAsk(String system, String user) {
-        if (!aicyPing()) {
+        return aicyAskInternal(system, user, true);
+    }
+
+    /** v809: 不带 ping 门的直问变体——手动识别文字
+     * 链第一腿专用。识屏触发时 picker 短命进程正活
+     * 着，先 ping 必被它的 ok=false 抢答毒掉（深查
+     * 实证）；问本身就是探活：有干活实例自然回，
+     * 没有就等超时由调用方按 borrow-null 回退摘要
+     * 线。其余调用方（摘要/打标等）维持 aicyAsk 的
+     * ping 门原口径。 */
+    private String aicyAskDirect(String system, String user) {
+        return aicyAskInternal(system, user, false);
+    }
+
+    private String aicyAskInternal(String system, String user,
+            boolean withPing) {
+        if (withPing && !aicyPing()) {
             FileLog.i("Light ai aicy: no pong");
             return null;
         }
         String id = java.util.UUID.randomUUID().toString();
         Object[] slot = new Object[]{
                 new java.util.concurrent.CountDownLatch(1),
-                null, null, null};
+                null, null, null, null};
         aicyPending.put(id, slot);
         try {
             android.content.Intent it =
@@ -4049,7 +4853,13 @@ public class NotificationService extends NotificationListenerService {
                             java.util.concurrent.TimeUnit
                                     .SECONDS);
             if (!done) {
-                FileLog.i("Light ai aicy: ask timeout");
+                // v809: 只收到过 no-client 抢答也算
+                // 没等到真回包，日志分开记、结果同
+                // 样回 null（文字腿记 borrow-null）。
+                FileLog.i(Boolean.TRUE.equals(slot[4])
+                        ? "Light ai aicy: only no-client"
+                                + " replies"
+                        : "Light ai aicy: ask timeout");
                 aicyPending.remove(id);
                 return null;
             }
@@ -4274,12 +5084,304 @@ public class NotificationService extends NotificationListenerService {
     /** v614: 一次 OpenAI 兼容 chat 调用（系统词固定
      * 为通知整理助手），返回 message content；任何
      * 失败返回 null 并记日志。 */
+    /** v794: 手动识别骨架（wei 06:17/06:18
+     * 定）——AI 不只判种类，还要按种类把卡面
+     * 字段从原文原样摘回，平铺一个 JSON：每
+     * 个种类有自己的字段集（以本地卡面字段为
+     * 准），字段只摘原文里有的、不许改写不许
+     * 推算，没有填空串。回来后由 InfoParse.
+     * assembleAiCard 逐字段验真组卡。 */
+    private static String manualPromptSkeleton(
+            boolean screen) {
+        return (screen
+                ? "下面是一段文字（来自屏幕识"
+                        + "别），判断它是不是火车票、"
+                        + "机票、快递、账单、电影票、"
+                        + "演出票、汽车票、门票，或包"
+                        + "含取件码/取餐码。只输出一个"
+                        + " JSON 对象，不要解释。\n"
+                : "下面是一段文字（可能来自通知"
+                        + "或屏幕识别），判断它是不是"
+                        + "火车票、机票、快递、账单、"
+                        + "电影票、演出票、汽车票、门"
+                        + "票，或包含取件码/取餐码。只"
+                        + "输出一个 JSON 对象，不要解"
+                        + "释。\n")
+                + "格式：{\"kind\":"
+                + "\"train/flight/courier/bill/movie"
+                + "/show/bus/ticket/code/none\",\"code\":\"码"
+                + "或空\",\"label\":\"取件码"
+                + "/取餐码或空\",\"reply\":"
+                + "\"kind 为 none 时用一句话"
+                + "概括这段文字讲了什么，否则"
+                + "空\",\"title\":\"\",\"from\":\"\","
+                + "\"to\":\"\",\"date\":\"\",\"time\":\"\","
+                + "\"seat\":\"\",\"gate\":\"\",\"order\":\"\","
+                + "\"amount\":\"\",\"venue\":\"\","
+                + "\"hall\":\"\",\"tail\":\"\","
+                + "\"ttype\":\"\",\"status\":\"\","
+                + "\"source\":\"\"}\n"
+                + "除 kind/code/label/reply 外，再按"
+                + "种类把卡面字段从原文里摘出来填"
+                + "进对应键：train 车次填 title、出"
+                + "发站 from、到达站 to、日期 "
+                + "date、发车时间 time、座位 seat"
+                + "（连车厢一起摘，如 05车无座、"
+                + "07车14号下铺、08车08C，不带一"
+                + "等座二等座这类席别词）、检票口"
+                + "编号 gate、订单号 order；"
+                + "flight 航班号 title、出发机场 "
+                + "from、到达机场 to、日期 date、"
+                + "起飞时间 time、座位 seat、登机"
+                + "口编号 gate；courier 快递公司 "
+                + "title、运单号 order、当前状态 "
+                + "status、所在驿站 venue、关联取"
+                + "件码 code；bill 银行 title、金"
+                + "额 amount（带 ¥ 原样）、到期或"
+                + "账单日期 date、卡尾号 tail；"
+                + "movie 片名 title、影院 venue、"
+                + "影厅 hall、日期 date、开场时间 "
+                + "time、座位 seat、取票码 code；"
+                + "show 演出名 title、场馆 venue、"
+                + "日期 date、开演时间 time、座位"
+                + "或区域 seat、取票码 code；bus "
+                + "班次 title、出发站 from、到达"
+                + "站 to、日期 date、发车时间 "
+                + "time、座位 seat、检票口编号 "
+                + "gate、取票码或乘车码 code；"
+                + "ticket 名称 title、场馆或地点 "
+                + "venue、使用日期 date、时间 "
+                + "time、票种 ttype、入园码或取票"
+                + "码 code；code 码填 code、label "
+                + "填取件码或取餐码、出处（商家或"
+                + "驿站）source。所有字段只摘原文"
+                + "里有的，原样摘录，不许改写、不"
+                + "许推算，没有就填空字符串。\n";
+    }
+
+    /** v794: 从 AI 回包 JSON 里摘平铺字段（空
+     * 的不放），交给 InfoParse 验真组卡。 */
+    private static java.util.Map<String, String>
+            pickAiFields(org.json.JSONObject jo) {
+        java.util.Map<String, String> m =
+                new java.util.HashMap<>();
+        String[] keys = {"title", "from", "to",
+                "date", "time", "seat", "gate",
+                "order", "amount", "venue", "hall",
+                "tail", "ttype", "status", "source",
+                "code"};
+        for (String k : keys) {
+            String v = jo.optString(k, "").trim();
+            if (!v.isEmpty()) {
+                m.put(k, v);
+            }
+        }
+        return m;
+    }
+
+    /** v794: code 类字段集计数（码/label/出处，
+     * 只记数不做四核心判定——wei 06:21 定，码
+     * 类不套 ≥4 门槛）。 */
+    private static int[] pickCodeCounts(
+            org.json.JSONObject jo, String text,
+            String code, String label) {
+        String src = jo.optString("source", "")
+                .trim();
+        boolean srcOk = !src.isEmpty()
+                && text.replaceAll("\\s+", "")
+                        .contains(src.replaceAll(
+                                "\\s+", ""));
+        int n = (code != null && !code.isEmpty()
+                ? 1 : 0)
+                + (label != null && !label.isEmpty()
+                        ? 1 : 0)
+                + (srcOk ? 1 : 0);
+        return new int[]{n, n};
+    }
+
+    /** v805: 从 AI 回包里摘第一个完整可解析的
+     * JSON 对象——thinking 模型（如 qwen3-vl
+     * -thinking）的回包前面常挂长段思考文本，
+     * 旧写法 indexOf('{') 到 lastIndexOf('}')
+     * 整段截，思考里的花括号或尾部截断都会把
+     * 真 JSON 拖坏。逐个 '{' 起点做括号配平
+     * 扫描（认字符串与转义），摘出对象就试解
+     * 析，带 kind 的优先；全摘不出返回 null
+     * （调用方按无 JSON / 失败口径走）。只
+     * 供文字链两个 handler 用，图片链不动。 */
+    private static org.json.JSONObject
+            extractAiJson(String out) {
+        if (out == null) {
+            return null;
+        }
+        org.json.JSONObject firstParsed = null;
+        int n = out.length();
+        for (int i = 0; i < n; i++) {
+            if (out.charAt(i) != '{') {
+                continue;
+            }
+            int depth = 0;
+            boolean inStr = false;
+            boolean esc = false;
+            int end = -1;
+            for (int j = i; j < n; j++) {
+                char c = out.charAt(j);
+                if (inStr) {
+                    if (esc) {
+                        esc = false;
+                    } else if (c == '\\') {
+                        esc = true;
+                    } else if (c == '"') {
+                        inStr = false;
+                    }
+                    continue;
+                }
+                if (c == '"') {
+                    inStr = true;
+                } else if (c == '{') {
+                    depth++;
+                } else if (c == '}') {
+                    depth--;
+                    if (depth == 0) {
+                        end = j;
+                        break;
+                    }
+                }
+            }
+            if (end < 0) {
+                continue;
+            }
+            try {
+                org.json.JSONObject jo =
+                        new org.json.JSONObject(
+                                out.substring(i,
+                                        end + 1));
+                if (jo.has("kind")) {
+                    return jo;
+                }
+                if (firstParsed == null) {
+                    firstParsed = jo;
+                }
+            } catch (Throwable ignored) {
+                // 这个起点不是真 JSON，换下一个。
+            }
+        }
+        return firstParsed;
+    }
+
+    /** v806: 手动文字链一腿 AI 回包的解析结果
+     * ——借道腿与摘要路线腿共用同一套解析/验
+     * 真/组卡（保证两腿口径完全一致，v794/
+     * v805 管线不动）。 */
+    private static class ManualAiOutcome {
+        String kind = "none";
+        String reply = "";
+        InfoParse.Card card = null;
+        String[] codeArr = null;
+        boolean aiFail = false;
+        String aiKind = "none";
+        int aiFields = 0;
+        int aiCores = 0;
+        String aiFv = "";
+    }
+
+    /** v806: 把一腿的 AI 原始回包走完现行解析
+     * 管线：extractAiJson 摘 JSON → 票类走
+     * InfoParse.assembleAiCard 逐字段验真组卡
+     * / code 类原文核对。ocrStyle=true 时带识
+     * 屏链的回复口径（out==null 记 aiFail；有
+     * 花括号却摘不出 JSON = 解析失败 aiFail；
+     * 纯文本整段作 reply 出悬浮卡）——与 v805
+     * 两条链各自的原行为逐项对齐。 */
+    private ManualAiOutcome parseManualAiReply(
+            String out, String text, boolean ocrStyle) {
+        ManualAiOutcome r = new ManualAiOutcome();
+        if (out == null) {
+            if (ocrStyle) {
+                r.aiFail = true;
+            }
+            return r;
+        }
+        try {
+            org.json.JSONObject jo = extractAiJson(out);
+            if (jo != null) {
+                String k = jo.optString("kind", "none");
+                r.aiKind = k;
+                r.reply = jo.optString("reply", "");
+                if ("train".equals(k)
+                        || "flight".equals(k)
+                        || "courier".equals(k)
+                        || "movie".equals(k)
+                        || "show".equals(k)
+                        || "bus".equals(k)
+                        || "ticket".equals(k)
+                        || "bill".equals(k)) {
+                    // v794: AI 摘字段 → 本地逐字
+                    // 段验真组卡（assembleAiCard
+                    // 内部含可信度门与四核心门）。
+                    InfoParse.AiCardResult ar = InfoParse
+                            .assembleAiCard(k, "screen",
+                                    text,
+                                    System
+                                            .currentTimeMillis(),
+                                    pickAiFields(jo));
+                    r.aiFields = ar.fields;
+                    r.aiCores = ar.cores;
+                    r.aiFv = ar.fieldReport;
+                    if (ar.card != null) {
+                        r.kind = k;
+                        r.card = ar.card;
+                    }
+                } else if ("code".equals(k)) {
+                    String code = jo.optString("code", "")
+                            .trim();
+                    String label = jo.optString("label",
+                            "取件码").trim();
+                    int[] cc = pickCodeCounts(jo, text,
+                            code, label);
+                    r.aiFields = cc[0];
+                    r.aiCores = cc[1];
+                    if (!code.isEmpty()
+                            && code.length() <= 12
+                            && text.contains(code)
+                            && code.matches(".*\\d.*")) {
+                        r.kind = "code";
+                        r.codeArr = new String[]{code,
+                                label.isEmpty()
+                                        ? "取件码"
+                                        : label,
+                                ""};
+                    }
+                }
+            } else if (out.indexOf('{') >= 0) {
+                // v805: 有花括号却摘不出完整
+                // JSON（thinking 截断/格式坏）
+                // ——解析失败（手动链借此区分
+                // 回退原因 borrow-parse）。
+                r.aiFail = true;
+            } else if (ocrStyle
+                    && !out.trim().isEmpty()) {
+                // 没按 JSON 回——整段当普通回
+                // 复出悬浮卡（识屏链口径）。
+                r.reply = out.trim();
+            }
+        } catch (Throwable t) {
+            FileLog.i("Pick ai parse err " + t);
+            if (ocrStyle && "none".equals(r.kind)
+                    && r.reply.isEmpty()) {
+                r.aiFail = true;
+            }
+        }
+        return r;
+    }
+
     /** v647: 手动识别的 AI 兜底——SystemUI 本地
      * 规则没认出的文字托过来，用当前 AI 通道判
-     * 种类（票四类 / 取件取餐码）；票类还要再过
-     * 一遍本地 tryParseAs 拿到票面字段才算数，
-     * 码必须能在原文里找到才算数，验证码永不
-     * 算。结果经 ACTION_MANUAL_RESULT 回 SystemUI。 */
+     * 种类（票四类 / 取件取餐码）；v794 起票类
+     * 改走 AI 摘字段 + 本地验真组卡（InfoParse
+     * .assembleAiCard），码必须能在原文里找到
+     * 才算数，验证码永不算。结果经
+     * ACTION_MANUAL_RESULT 回 SystemUI。 */
     private void handleManualRecognize(Intent intent) {
         final String text = intent.getStringExtra("text");
         if (text == null || text.trim().isEmpty()) {
@@ -4288,6 +5390,16 @@ public class NotificationService extends NotificationListenerService {
         }
         SharedPreferences features =
                 getSharedPreferences("flymebobo_features", 0);
+        // v805: NS 侧再判一道文字入口开关（防
+        // 入口残留，门控主落点在各入口与
+        // SystemUI）。
+        if (!features.getBoolean(
+                "manualRecognize", true)) {
+            FileLog.i("Manual recognize skipped"
+                    + " (text entry off)");
+            sendManualResult("none", text, null, null);
+            return;
+        }
         if (!features.getBoolean("aiEnabled", false)) {
             sendManualResult("none", text, null, null);
             return;
@@ -4296,15 +5408,25 @@ public class NotificationService extends NotificationListenerService {
                 getSharedPreferences("flymebobo_ai", 0);
         final String key = AiKey.decrypt(
                 aiPrefs.getString("aiKey", ""));
-        if (!aiUseAicy()
-                && (key == null || key.isEmpty())) {
-            sendManualResult("none", text, null, null);
-            return;
-        }
+        // v806: 文字链借道优先（wei 09:10/09:11
+        // 定「文字先走免费」）——入口不再按全局
+        // 通道/Key 先拦：先走借道腿，借道没成才
+        // 回摘要路线；没 Key 又借道没成，才按旧
+        // 口径回 none（在识别线程内收口）。
+        // v807 更正（wei 09:21 定版：所有通道正
+        // 常跟随选择，不搞文字链例外）：借道腿
+        // 只在全局通道=aicy 时启用；通道=byok
+        // 直走摘要路线，对账 miss=channel-byok。
+        final boolean hasKey = key != null
+                && !key.isEmpty();
         final String base = aiPrefs.getString("aiBase",
                 "https://api.deepseek.com");
-        final String model = aiPrefs.getString("aiModel",
-                "deepseek-chat");
+        // v806: 回退腿 = 摘要路线，模型只读摘要
+        // 模型 aiModel（aiChatOnce 常规口径）；
+        // aiManualModel 自此只服务图片链，文字
+        // 链不再读它。
+        final String model = aiPrefs.getString(
+                "aiModel", "deepseek-chat");
         final String clip = text.length() > 1500
                 ? text.substring(0, 1500) : text;
         new Thread(new Runnable() {
@@ -4313,85 +5435,212 @@ public class NotificationService extends NotificationListenerService {
                 String kind = "none";
                 InfoParse.Card card = null;
                 String[] codeArr = null;
+                String out = null;
+                String aiKind = "none";
+                int aiFields = 0;
+                int aiCores = 0;
+                long aiMs = -1;
+                boolean aiFast = false;
+                String aiFv = "";
+                // v806: 最终出结果的路线、借道回
+                // 退原因与实际模型（对账用，随回
+                // 执透传 SystemUI）。
+                String aiVia = "summary";
+                String aiMiss = "";
+                String usedModel = model;
                 try {
-                    String prompt = "下面是一段文字（可能"
-                            + "来自通知或屏幕识别），判断它"
-                            + "是不是火车票、机票、快递、"
-                            + "账单，或包含取件码/取餐码。"
-                            + "只输出一个 JSON 对象，不要"
-                            + "解释。\n格式：{\"kind\":"
-                            + "\"train/flight/courier/bill"
-                            + "/code/none\",\"code\":\"码"
-                            + "或空\",\"label\":\"取件码"
-                            + "/取餐码或空\"}\n"
+                    String prompt =
+                            manualPromptSkeleton(false)
                             + AiPrompts.get(
                                     NotificationService.this,
                                     AiPrompts.KEY_MANUAL,
                                     AiPrompts.MANUAL_DEFAULT)
+                            + fetchPickSearchRef(text)
                             + "\n文字：\n"
                             + clip;
-                    String out = aiChatOnce(base, key, model,
-                            prompt);
-                    if (out != null) {
-                        int a = out.indexOf('{');
-                        int b = out.lastIndexOf('}');
-                        if (a >= 0 && b > a) {
-                            org.json.JSONObject jo =
-                                    new org.json.JSONObject(
-                                            out.substring(
-                                                    a, b + 1));
-                            String k = jo.optString(
-                                    "kind", "none");
-                            if ("train".equals(k)
-                                    || "flight".equals(k)
-                                    || "courier".equals(k)
-                                    || "bill".equals(k)) {
-                                InfoParse.Card c2 =
-                                        InfoParse.tryParseAs(
-                                                k, "screen", "",
-                                                text,
-                                                System
-                                                        .currentTimeMillis());
-                                if (c2 != null) {
-                                    kind = k;
-                                    card = c2;
-                                }
-                            } else if ("code".equals(k)) {
-                                String code = jo.optString(
-                                        "code", "").trim();
-                                String label = jo.optString(
-                                        "label", "取件码")
-                                        .trim();
-                                if (!code.isEmpty()
-                                        && code.length() <= 12
-                                        && text.contains(code)
-                                        && code.matches(
-                                                ".*\\d.*")) {
-                                    kind = "code";
-                                    codeArr = new String[]{
-                                            code,
-                                            label.isEmpty()
-                                                    ? "取件码"
-                                                    : label,
-                                            ""};
-                                }
-                            }
+                    // v806: 文字链路由（wei 09:10/
+                    // 09:11 定版）——第一腿借道免
+                    // 费：不看全局通道开关，借道活
+                    // 着先走它（AicyChat 对照实
+                    // 测：免费模型读文字 3.4s 全
+                    // 对，没必要先花钱）；fast 随
+                    // manualTextFast（借道 fast 读
+                    // aiFastOverride，本腿显式置位
+                    // 开/关）。借道回 none、解析失
+                    // 败、被本地门拦下、或超时/不
+                    // 活 → 第二腿回摘要路线
+                    // （aiChatOnce 常规口径：按全
+                    // 局通道、BYOK 用摘要模型
+                    // aiModel；思考口径随摘要侧现
+                    // 状，manualTextFast 不往这条
+                    // 腿塞 enable_thinking）。两腿
+                    // 回包都走 parseManualAiReply
+                    // 同一套解析/验真/组卡。
+                    // v807 更正：借道腿跟随全局通
+                    // 道（下方 useBorrow 门），通
+                    // 道=byok 时整腿不启用，上文
+                    // 「不看全局通道开关」作废。
+                    boolean textFast =
+                            NotificationService.this
+                                    .getSharedPreferences(
+                                            "flymebobo_features",
+                                            0)
+                                    .getBoolean(
+                                            "manualTextFast",
+                                            true);
+                    long aiT0 = System
+                            .currentTimeMillis();
+                    // v807: 借道第一腿跟随全局
+                    // 通道，只在通道=aicy 时启
+                    // 用；通道=byok 整腿跳过、
+                    // 直走下面的摘要路线。
+                    boolean useBorrow =
+                            NotificationService.this
+                                    .aiUseAicy();
+                    String bOut = null;
+                    if (useBorrow) {
+                        aiFastOverride.set(
+                                Boolean.valueOf(textFast));
+                        try {
+                            // v809: 直问不带 ping 门
+                            // （识屏场景 ping 必被短命
+                            // 进程抢答毒掉，深查实证）。
+                            bOut = aicyAskDirect(
+                                    "你是通知整理助手，只输出 JSON。",
+                                    prompt);
+                        } finally {
+                            aiFastOverride.remove();
                         }
                     }
+                    ManualAiOutcome bOc = bOut == null
+                            ? null
+                            : parseManualAiReply(bOut,
+                                    text, false);
+                    if (bOc != null
+                            && !"none".equals(bOc.kind)) {
+                        kind = bOc.kind;
+                        card = bOc.card;
+                        codeArr = bOc.codeArr;
+                        aiKind = bOc.aiKind;
+                        aiFields = bOc.aiFields;
+                        aiCores = bOc.aiCores;
+                        aiFv = bOc.aiFv;
+                        out = bOut;
+                        aiVia = "borrow";
+                        aiFast = textFast;
+                        usedModel = "aicy-borrow";
+                    } else {
+                        if (!useBorrow) {
+                            // v807: 通道=byok，借道
+                            // 腿未启用，直走摘要路线。
+                            aiMiss = "channel-byok";
+                        } else if (bOut == null) {
+                            aiMiss = "borrow-null";
+                        } else if (bOc.aiFail) {
+                            aiMiss = "borrow-parse";
+                        } else if ("none".equals(
+                                bOc.aiKind)) {
+                            aiMiss = "borrow-none";
+                        } else {
+                            aiMiss = "borrow-rejected";
+                        }
+                        FileLog.i((useBorrow
+                                ? "Pick text borrow miss"
+                                : "Pick text borrow skipped")
+                                + " -> summary route ("
+                                + aiMiss + ")");
+                        if (hasKey) {
+                            out = aiChatOnce(base, key,
+                                    model, prompt);
+                            ManualAiOutcome sOc =
+                                    parseManualAiReply(
+                                            out, text,
+                                            false);
+                            kind = sOc.kind;
+                            card = sOc.card;
+                            codeArr = sOc.codeArr;
+                            aiKind = sOc.aiKind;
+                            aiFields = sOc.aiFields;
+                            aiCores = sOc.aiCores;
+                            aiFv = sOc.aiFv;
+                        }
+                        // 没 Key 又借道没成：维持
+                        // 旧口径，结果保持 none 空
+                        // 值回去。
+                    }
+                    aiMs = System.currentTimeMillis()
+                            - aiT0;
                 } catch (Throwable t) {
                     FileLog.i("Manual recognize ai err " + t);
                 }
-                sendManualResult(kind, text, card, codeArr);
+                // v790: AI 回包记账——kind 是本地核对
+                // 后的最终种类，aiKind 是 AI 自己报的
+                // 种类：aiKind=none 是 AI 没认出，
+                // aiKind 有种类而 kind=none 是回来被
+                // 本地核对拦了。kind=none 时带回包前
+                // 120 字（压平空白），不打整段。
+                String rawFlat = "";
+                if ("none".equals(kind) && out != null) {
+                    String flat = out.replaceAll(
+                            "\\s+", " ").trim();
+                    rawFlat = flat.length() > 120
+                            ? flat.substring(0, 120)
+                            : flat;
+                }
+                String rawHead = rawFlat.isEmpty()
+                        ? "" : " raw=" + rawFlat;
+                FileLog.i("Pick ai reply kind=" + kind
+                        + " aiKind=" + aiKind
+                        + " fields=" + aiFields
+                        + " cores=" + aiCores
+                        + " model=" + usedModel
+                        + " ms=" + aiMs
+                        + " fast=" + aiFast
+                        + " via=" + aiVia
+                        + " fv=" + aiFv + rawHead);
+                sendManualResult(kind, text, card,
+                        codeArr, aiKind, aiFields,
+                        aiCores, usedModel, rawFlat,
+                        aiFv, aiMs, aiFast, aiVia,
+                        aiMiss);
             }
         }, "manual-ai").start();
     }
 
     private void sendManualResult(String kind, String text,
             InfoParse.Card card, String[] codeArr) {
+        sendManualResult(kind, text, card, codeArr,
+                "none", 0, 0, "", "", "", -1L,
+                false, "", "");
+    }
+
+    /** v805: 带 AI 记账 extras 的全量版——aiKind/
+     * fields/cores/model/raw/fv（字段验真去
+     * 留），SystemUI 侧落 Pick text reply 对
+     * 账行（NS 本地行不进导出）。 */
+    private void sendManualResult(String kind, String text,
+            InfoParse.Card card, String[] codeArr,
+            String aiKind, int aiFields,
+            int aiCores, String aiModel,
+            String aiRaw, String aiFv,
+            long aiMs, boolean aiFast,
+            String aiVia, String aiMiss) {
         try {
             Intent it = new Intent(ACTION_MANUAL_RESULT);
             it.putExtra("kind", kind);
             it.putExtra("text", text == null ? "" : text);
+            it.putExtra("aiKind", aiKind);
+            it.putExtra("aiFields", aiFields);
+            it.putExtra("aiCores", aiCores);
+            it.putExtra("aiModel", aiModel);
+            it.putExtra("aiRaw", aiRaw);
+            it.putExtra("aiMs", aiMs);
+            it.putExtra("aiFast", aiFast);
+            it.putExtra("aiFv", aiFv);
+            // v806: 出结果路线（borrow/summary）
+            // 与借道回退原因，SystemUI 对账行用。
+            it.putExtra("aiVia", aiVia);
+            it.putExtra("aiMiss", aiMiss);
             if (card != null) {
                 it.putExtra("cTitle", card.title);
                 it.putExtra("cSub", card.sub);
@@ -4410,6 +5659,981 @@ public class NotificationService extends NotificationListenerService {
             sendBroadcast(it);
         } catch (Throwable t) {
             FileLog.i("Manual result send fail " + t);
+        }
+    }
+
+    /** v733: 验证码特征（与 SystemUI 投递口同一
+     * 口径）：短文本（≤300 字）+ 验证码语义词 +
+     * 4–8 位数字码。命中整段不外送——wei 的老红
+     * 线，SystemUI 已拦一道，这里再拦一道。 */
+    private static boolean looksLikeOcrVcode(
+            String body) {
+        if (body == null || body.length() > 300) {
+            return false;
+        }
+        if (!body.contains("验证码")
+                && !body.contains("校验码")
+                && !body.contains("动态码")
+                && !body.contains("验证代码")) {
+            return false;
+        }
+        return java.util.regex.Pattern
+                .compile("\\d{4,8}")
+                .matcher(body).find();
+    }
+
+    /** v733: 识屏 OCR 专线——SystemUI 把 OCR 全
+     * 文托过来，不经手动识别入口、不做本地规则
+     * 前置解析，整段直喂 AI：通道同现有 AI 通道
+     * （aiChatOnce：借道优先、自带 Key 回退），
+     * 提示词 = 结构化骨架 + AiPrompts 的手动识
+     * 别词（KEY_MANUAL）。v794 起结构化输出除
+     * {kind, code, label, reply} 外带各 kind 的
+     * 摘录字段：由 InfoParse.assembleAiCard 逐
+     * 字段验真组卡（本地认出以本地为准、AI 补
+     * 全纠正；纯 AI 组卡过可信度门 + 票类四核
+     * 心 ≥4），码必须能在原文里找到才算数；没
+     * 认出时 reply 带 AI 的一句话回复，
+     * SystemUI 出悬浮卡。结果经
+     * ACTION_OCR_AI_RESULT 回 SystemUI。 */
+    private void handleOcrAiRecognize(Intent intent) {
+        final String text = intent.getStringExtra("text");
+        // v790: review=本地已落卡后的 AI 复核，结
+        // 果透传回 SystemUI 静默补字段（判断逻辑
+        // 与普通识别完全一致，只多这个标记）。
+        final boolean review =
+                intent.getBooleanExtra("review", false);
+        if (text == null || text.trim().isEmpty()) {
+            sendOcrAiResult("none", text, "", null,
+                    null, false, false, review);
+            return;
+        }
+        if (looksLikeOcrVcode(text)) {
+            FileLog.i("OCR ai blocked vcode-like len="
+                    + text.length());
+            sendOcrAiResult("vcode", text, "", null,
+                    null, false, false, review);
+            return;
+        }
+        SharedPreferences features =
+                getSharedPreferences("flymebobo_features", 0);
+        // v805: NS 侧再判一道文字入口开关（防
+        // 入口残留；复核路径同属文字链，一并门）。
+        if (!features.getBoolean(
+                "manualRecognize", true)) {
+            FileLog.i("OCR ai recognize skipped"
+                    + " (text entry off)");
+            sendOcrAiResult("none", text, "", null,
+                    null, false, false, review);
+            return;
+        }
+        if (!features.getBoolean("aiEnabled", false)) {
+            sendOcrAiResult("none", text, "", null,
+                    null, true, false, review);
+            return;
+        }
+        SharedPreferences aiPrefs =
+                getSharedPreferences("flymebobo_ai", 0);
+        final String key = AiKey.decrypt(
+                aiPrefs.getString("aiKey", ""));
+        // v806: 文字链借道优先（wei 09:10/09:11
+        // 定）——入口不再按全局通道/Key 先拦：
+        // 先走借道腿，借道没成才回摘要路线；没
+        // Key 又借道没成，才按旧 noKey 口径回
+        // aiOff（在识别线程内收口）。验证码前置
+        // 门在本方法入口、两腿之前，不变。
+        final boolean hasKey = key != null
+                && !key.isEmpty();
+        final String base = aiPrefs.getString("aiBase",
+                "https://api.deepseek.com");
+        // v806: 回退腿 = 摘要路线，模型只读摘要
+        // 模型 aiModel；aiManualModel 自此只服
+        // 务图片链，文字链不再读它。
+        final String model = aiPrefs.getString(
+                "aiModel", "deepseek-chat");
+        final String clip = text.length() > 1500
+                ? text.substring(0, 1500) : text;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String kind = "none";
+                String reply = "";
+                InfoParse.Card card = null;
+                String[] codeArr = null;
+                boolean aiFail = false;
+                String out = null;
+                String aiKind = "none";
+                int aiFields = 0;
+                int aiCores = 0;
+                long aiMs = -1;
+                boolean aiFast = false;
+                String aiFv = "";
+                // v806: 最终出结果的路线、借道回
+                // 退原因、实际模型与 noKey 收口标
+                // 记（对账用，随回执透传 SystemUI）。
+                String aiVia = "summary";
+                String aiMiss = "";
+                String usedModel = model;
+                boolean forceAiOff = false;
+                try {
+                    String prompt =
+                            manualPromptSkeleton(true)
+                            + AiPrompts.get(
+                                    NotificationService.this,
+                                    AiPrompts.KEY_MANUAL,
+                                    AiPrompts.MANUAL_DEFAULT)
+                            + fetchPickSearchRef(text)
+                            + "\n文字：\n"
+                            + clip;
+                    // v806: 文字链路由（wei 09:10/
+                    // 09:11 定版，同 handleManual
+                    // Recognize 口径）：第一腿借道
+                    // 免费（不看全局通道开关，fast
+                    // 随 manualTextFast）；借道回
+                    // none、解析失败、被本地门拦
+                    // 下、或超时/不活 → 第二腿回
+                    // 摘要路线（aiChatOnce 常规口
+                    // 径 + 摘要模型 aiModel，思考
+                    // 口径随摘要侧现状）。复核腿
+                    // （review）共用同一路由。两腿
+                    // 回包都走 parseManualAiReply
+                    // 同一套解析/验真/组卡。
+                    // v807 更正：借道腿跟随全局通
+                    // 道（下方 useBorrow 门），通
+                    // 道=byok 时整腿不启用，上文
+                    // 「不看全局通道开关」作废。
+                    boolean textFast =
+                            NotificationService.this
+                                    .getSharedPreferences(
+                                            "flymebobo_features",
+                                            0)
+                                    .getBoolean(
+                                            "manualTextFast",
+                                            true);
+                    long aiT0 = System
+                            .currentTimeMillis();
+                    // v807: 借道第一腿跟随全局
+                    // 通道，只在通道=aicy 时启
+                    // 用；通道=byok 整腿跳过、
+                    // 直走下面的摘要路线。
+                    boolean useBorrow =
+                            NotificationService.this
+                                    .aiUseAicy();
+                    String bOut = null;
+                    if (useBorrow) {
+                        aiFastOverride.set(
+                                Boolean.valueOf(textFast));
+                        try {
+                            // v809: 直问不带 ping 门
+                            // （识屏场景 ping 必被短命
+                            // 进程抢答毒掉，深查实证）。
+                            bOut = aicyAskDirect(
+                                    "你是通知整理助手，只输出 JSON。",
+                                    prompt);
+                        } finally {
+                            aiFastOverride.remove();
+                        }
+                    }
+                    ManualAiOutcome bOc = bOut == null
+                            ? null
+                            : parseManualAiReply(bOut,
+                                    text, true);
+                    if (bOc != null
+                            && (!"none".equals(bOc.kind)
+                                    || !bOc.reply
+                                            .isEmpty())) {
+                        kind = bOc.kind;
+                        reply = bOc.reply;
+                        card = bOc.card;
+                        codeArr = bOc.codeArr;
+                        aiKind = bOc.aiKind;
+                        aiFields = bOc.aiFields;
+                        aiCores = bOc.aiCores;
+                        aiFv = bOc.aiFv;
+                        out = bOut;
+                        aiVia = "borrow";
+                        aiFast = textFast;
+                        usedModel = "aicy-borrow";
+                    } else {
+                        if (!useBorrow) {
+                            // v807: 通道=byok，借道
+                            // 腿未启用，直走摘要路线。
+                            aiMiss = "channel-byok";
+                        } else if (bOut == null) {
+                            aiMiss = "borrow-null";
+                        } else if (bOc.aiFail) {
+                            aiMiss = "borrow-parse";
+                        } else if ("none".equals(
+                                bOc.aiKind)) {
+                            aiMiss = "borrow-none";
+                        } else {
+                            aiMiss = "borrow-rejected";
+                        }
+                        FileLog.i((useBorrow
+                                ? "Pick text borrow miss"
+                                : "Pick text borrow skipped")
+                                + " -> summary route ("
+                                + aiMiss + ")");
+                        if (hasKey) {
+                            out = aiChatOnce(base, key,
+                                    model, prompt);
+                            ManualAiOutcome sOc =
+                                    parseManualAiReply(
+                                            out, text,
+                                            true);
+                            kind = sOc.kind;
+                            reply = sOc.reply;
+                            card = sOc.card;
+                            codeArr = sOc.codeArr;
+                            aiFail = sOc.aiFail;
+                            aiKind = sOc.aiKind;
+                            aiFields = sOc.aiFields;
+                            aiCores = sOc.aiCores;
+                            aiFv = sOc.aiFv;
+                        } else {
+                            // 没 Key 又借道没成：维
+                            // 持旧 noKey 口径，尾部
+                            // 以 aiOff=true 回结果。
+                            forceAiOff = true;
+                        }
+                    }
+                    aiMs = System.currentTimeMillis()
+                            - aiT0;
+                } catch (Throwable t) {
+                    FileLog.i("OCR ai recognize err " + t);
+                    if ("none".equals(kind)
+                            && reply.isEmpty()) {
+                        aiFail = true;
+                    }
+                }
+                FileLog.i("OCR ai recognize kind=" + kind
+                        + " len=" + text.length());
+                // v790: AI 回包记账（同手动管线口
+                // 径）——aiKind 是 AI 自己报的种类，
+                // 与 kind 对照可分清「AI 没认出」还
+                // 是「回来被本地核对拦了」；kind=
+                // none 时带回包前 120 字。
+                String rawFlat = "";
+                if ("none".equals(kind) && out != null) {
+                    String flat = out.replaceAll(
+                            "\\s+", " ").trim();
+                    rawFlat = flat.length() > 120
+                            ? flat.substring(0, 120)
+                            : flat;
+                }
+                String rawHead = rawFlat.isEmpty()
+                        ? "" : " raw=" + rawFlat;
+                FileLog.i("Pick ai reply kind=" + kind
+                        + " aiKind=" + aiKind
+                        + " fields=" + aiFields
+                        + " cores=" + aiCores
+                        + " model=" + usedModel
+                        + " ms=" + aiMs
+                        + " fast=" + aiFast
+                        + " via=" + aiVia
+                        + " fv=" + aiFv + rawHead);
+                sendOcrAiResult(kind, text, reply, card,
+                        codeArr, forceAiOff, aiFail,
+                        review, aiKind, aiFields,
+                        aiCores, usedModel, rawFlat,
+                        aiFv, aiMs, aiFast, aiVia,
+                        aiMiss);
+            }
+        }, "ocr-ai").start();
+    }
+
+    private void sendOcrAiResult(String kind, String text,
+            String reply, InfoParse.Card card,
+            String[] codeArr, boolean aiOff,
+            boolean aiFail, boolean review) {
+        sendOcrAiResult(kind, text, reply, card,
+                codeArr, aiOff, aiFail, review,
+                "none", 0, 0, "", "", "", -1L,
+                false, "", "");
+    }
+
+    /** v805: 带 AI 记账 extras 的全量版（同
+     * sendManualResult 口径）。 */
+    private void sendOcrAiResult(String kind, String text,
+            String reply, InfoParse.Card card,
+            String[] codeArr, boolean aiOff,
+            boolean aiFail, boolean review,
+            String aiKind, int aiFields,
+            int aiCores, String aiModel,
+            String aiRaw, String aiFv,
+            long aiMs, boolean aiFast,
+            String aiVia, String aiMiss) {
+        try {
+            Intent it = new Intent(ACTION_OCR_AI_RESULT);
+            it.putExtra("kind", kind);
+            it.putExtra("text", text == null ? "" : text);
+            it.putExtra("reply", reply == null ? "" : reply);
+            it.putExtra("aiKind", aiKind);
+            it.putExtra("aiFields", aiFields);
+            it.putExtra("aiCores", aiCores);
+            it.putExtra("aiModel", aiModel);
+            it.putExtra("aiRaw", aiRaw);
+            it.putExtra("aiMs", aiMs);
+            it.putExtra("aiFast", aiFast);
+            it.putExtra("aiFv", aiFv);
+            // v806: 出结果路线与借道回退原因（同
+            // sendManualResult 口径）。
+            it.putExtra("aiVia", aiVia);
+            it.putExtra("aiMiss", aiMiss);
+            it.putExtra("aiOff", aiOff);
+            it.putExtra("aiFail", aiFail);
+            it.putExtra("review", review);
+            if (card != null) {
+                it.putExtra("cTitle", card.title);
+                it.putExtra("cSub", card.sub);
+                it.putExtra("cExtra", card.extra);
+                it.putExtra("cCopy", card.copyText);
+                it.putExtra("cEvent", card.eventTime);
+                it.putExtra("cFp", card.fp);
+                it.putExtra("cId", card.id);
+            }
+            if (codeArr != null) {
+                it.putExtra("code", codeArr[0]);
+                it.putExtra("codeLabel", codeArr[1]);
+                it.putExtra("cabinet",
+                        codeArr.length > 2 ? codeArr[2] : "");
+            }
+            sendBroadcast(it);
+        } catch (Throwable t) {
+            FileLog.i("OCR ai result send fail " + t);
+        }
+    }
+
+    /** v802: 图片识别骨架——与 manualPrompt
+     * Skeleton 同一份 JSON 规格与字段集，只把
+     * 取材口径从「原文」换成「图片」（图片链没
+     * 有原文，字段只摘图里有的、看不清填空）。 */
+    private static String imagePromptSkeleton() {
+        return manualPromptSkeleton(true)
+                .replace("下面是一段文字（来自屏幕识"
+                                + "别），判断它是不是",
+                        "下面是一张图片（来自识屏圈"
+                                + "选），判断它是不是")
+                .replace("把卡面字段从原文里摘出来填",
+                        "把卡面字段从图片里摘出来填")
+                .replace("所有字段只摘原文里有的，原"
+                                + "样摘录，不许改写、不许"
+                                + "推算，没有就填空字符"
+                                + "串。",
+                        "所有字段只摘图片里有的，原"
+                                + "样摘录，不许改写、不许"
+                                + "推算，看不清就填空字符"
+                                + "串。");
+    }
+
+    /** v802: 图片识别——Aicy 识屏只出图（v804
+     * 起裁图压成 JPEG 字节随广播 byte[]
+     * extra 直达，不再落盘传路径——落盘文
+     * 件归 Aicy 应用身份所有，NS 直读被分
+     * 区存储拒，v803 真机 err 实锤
+     * EACCES），识别走用户自
+     * 己的识图大模型：直连 BYOK 图文请求（借道
+     * 是纯文本协议、会吞图，不参与本链），模型
+     * 优先 aiManualModel、空回退 aiModel（v795
+     * 口径）。门控：AI 总开关（flymebobo_
+     * features.aiEnabled）；入口开关 v805 起
+     * 拆分——图片链看 manualRecognizeImage
+     * （hook 换键侧已门、本方法内再判一道），
+     * 文字链看 manualRecognize。图片没有原
+     * 文：AI 字段不逐字验真，过
+     * 字段格式合理性门 + 票类四核心 ≥4 才组卡
+     * （InfoParse.assembleAiImageCard）；验证
+     * 码类（AI 报 code 且 label 是验证码）只回
+     * SystemUI 展示、不落卡。没 Key 直接回
+     * noKey 让 SystemUI 给明确提示，不静默。 */
+    private void handlePickImage(Intent intent) {
+        final byte[] imgBytes =
+                intent.getByteArrayExtra("img");
+        FileLog.i("Pick image recv bytes="
+                + (imgBytes == null ? -1
+                        : imgBytes.length));
+        // v803: 收到图先回一程 recv，让
+        // SystemUI 落一行 Pick image recv
+        // ok——广播到底有没有到 NS，下次
+        // 导出日志一眼可判（NS 本地日志不
+        // 进导出）。
+        sendPickImageRecv();
+        // 先给 SystemUI 一个「开始」信号亮识别
+        // 中药丸（本链的点按发生在 Aicy 进程，
+        // SystemUI 看不到点按，只能靠这条回执）。
+        sendPickImageStart();
+        if (imgBytes == null
+                || imgBytes.length == 0) {
+            sendPickImageResult("none", "", null,
+                    null, false, true, false,
+                    "no bytes", -1L, false);
+            return;
+        }
+        SharedPreferences features =
+                getSharedPreferences(
+                        "flymebobo_features", 0);
+        if (!features.getBoolean("aiEnabled",
+                false)) {
+            sendPickImageResult("none", "", null,
+                    null, true, false, false, "",
+                    -1L, false);
+            return;
+        }
+        // v805: NS 侧再判一道图片入口开关（防
+        // 入口残留，门控主落点在识图键 hook 与
+        // SystemUI 结果门）。
+        if (!features.getBoolean(
+                "manualRecognizeImage", true)) {
+            FileLog.i("Pick image skipped"
+                    + " (image entry off)");
+            sendPickImageResult("none", "", null,
+                    null, false, false, false,
+                    "entry off", -1L, false);
+            return;
+        }
+        SharedPreferences aiPrefs =
+                getSharedPreferences("flymebobo_ai", 0);
+        final String key = AiKey.decrypt(
+                aiPrefs.getString("aiKey", ""));
+        if (key == null || key.isEmpty()) {
+            // 图片链直连 BYOK：借道（系统 AI 通
+            // 道）是纯文本、带不了图，没 Key 就没
+            // 有能识图的通道——明确回 noKey 让
+            // SystemUI 提示去设置，不降级借道。
+            FileLog.i("Pick image no key (byok only)");
+            sendPickImageResult("none", "", null,
+                    null, false, false, true, "",
+                    -1L, false);
+            return;
+        }
+        final String base = aiPrefs.getString(
+                "aiBase", "https://api.deepseek.com");
+        final String manualModelPref =
+                aiPrefs.getString("aiManualModel", "");
+        final String model = manualModelPref != null
+                && !manualModelPref.trim().isEmpty()
+                ? manualModelPref.trim()
+                : aiPrefs.getString("aiModel",
+                        "deepseek-chat");
+        // v805: 图片链快速思考开关（默认开）：
+        // 开 → 识图请求关思考；关 → 不干预。
+        final boolean imageFast = features
+                .getBoolean("manualImageFast", true);
+        // v804: 图字节随广播直达，直接 base64
+        // 组 data URI（v803 前的读文件分支已
+        // 删——分区存储下 NS 读 Aicy 落盘的
+        // 文件必 EACCES，v803 真机实锤）。
+        FileLog.i("Pick image load kb="
+                + (imgBytes.length / 1024));
+        final String fDataUri =
+                "data:image/jpeg;base64,"
+                + android.util.Base64.encodeToString(
+                        imgBytes,
+                        android.util.Base64.NO_WRAP);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String kind = "none";
+                String reply = "";
+                InfoParse.Card card = null;
+                String[] codeArr = null;
+                boolean aiFail = false;
+                String errDetail = "";
+                String out = null;
+                String aiKind = "none";
+                int aiFields = 0;
+                int aiCores = 0;
+                long aiMs = -1;
+                try {
+                    String prompt =
+                            imagePromptSkeleton()
+                            + AiPrompts.get(
+                                    NotificationService.this,
+                                    AiPrompts.KEY_MANUAL,
+                                    AiPrompts.MANUAL_DEFAULT)
+                            + "\n图片已附在下方。\n";
+                    // v805: 图片链关思考按开关
+                    // manualImageFast（默认开）；
+                    // send 行带本次 fast 取值，
+                    // 回包 ms 一并对账。
+                    FileLog.i("Pick image send model="
+                            + model
+                            + " fast=" + imageFast);
+                    long aiT0 = System
+                            .currentTimeMillis();
+                    out = aiChatOnceVision(base, key,
+                            model, prompt, fDataUri,
+                            imageFast);
+                    aiMs = System.currentTimeMillis()
+                            - aiT0;
+                    if (out == null) {
+                        aiFail = true;
+                        errDetail = pickImageCallErr
+                                != null
+                                ? pickImageCallErr
+                                : "call: null";
+                    } else {
+                        int a = out.indexOf('{');
+                        int b = out.lastIndexOf('}');
+                        if (a >= 0 && b > a) {
+                            org.json.JSONObject jo =
+                                    new org.json.JSONObject(
+                                            out.substring(
+                                                    a, b + 1));
+                            String k = jo.optString(
+                                    "kind", "none");
+                            aiKind = k;
+                            reply = jo.optString(
+                                    "reply", "");
+                            if ("train".equals(k)
+                                    || "flight".equals(k)
+                                    || "courier".equals(k)
+                                    || "movie".equals(k)
+                                    || "show".equals(k)
+                                    || "bus".equals(k)
+                                    || "ticket".equals(k)
+                                    || "bill".equals(k)) {
+                                InfoParse.AiCardResult
+                                        ar = InfoParse
+                                                .assembleAiImageCard(
+                                                        k,
+                                                        "image",
+                                                        System.currentTimeMillis(),
+                                                        pickAiFields(
+                                                                jo));
+                                aiFields = ar.fields;
+                                aiCores = ar.cores;
+                                if (ar.card != null) {
+                                    kind = k;
+                                    card = ar.card;
+                                }
+                            } else if ("code".equals(k)) {
+                                String code = jo.optString(
+                                        "code", "").trim();
+                                String label = jo.optString(
+                                        "label", "取件码")
+                                        .trim();
+                                if (label.isEmpty()) {
+                                    label = "取件码";
+                                }
+                                aiFields =
+                                        (!code.isEmpty()
+                                                ? 1 : 0)
+                                        + 1;
+                                aiCores = aiFields;
+                                if (!code.isEmpty()
+                                        && code.length()
+                                                <= 12
+                                        && code.matches(
+                                                ".*\\d.*")) {
+                                    if (label.contains(
+                                                    "验证码")
+                                            || label.contains(
+                                                    "校验码")
+                                            || label.contains(
+                                                    "动态码")) {
+                                        // 预览第⑤条：
+                                        // 验证码类只
+                                        // 展示不落卡。
+                                        kind = "vcode";
+                                    } else {
+                                        kind = "code";
+                                    }
+                                    codeArr = new String[]{
+                                            code, label,
+                                            ""};
+                                }
+                            }
+                        } else if (!out.trim().isEmpty()) {
+                            reply = out.trim();
+                        }
+                    }
+                } catch (Throwable t) {
+                    FileLog.i("Pick image ai err " + t);
+                    errDetail = "ai: " + t;
+                    if ("none".equals(kind)
+                            && reply.isEmpty()) {
+                        aiFail = true;
+                    }
+                }
+                String rawHead = "";
+                if ("none".equals(kind) && out != null) {
+                    String flat = out.replaceAll(
+                            "\\s+", " ").trim();
+                    rawHead = " raw=" + (flat.length() > 120
+                            ? flat.substring(0, 120)
+                            : flat);
+                }
+                FileLog.i("Pick image reply kind="
+                        + kind + " aiKind=" + aiKind
+                        + " fields=" + aiFields
+                        + " cores=" + aiCores
+                        + " model=" + model
+                        + " ms=" + aiMs
+                        + " fast=" + imageFast
+                        + rawHead);
+                sendPickImageResult(kind, reply, card,
+                        codeArr, false, aiFail, false,
+                        errDetail, aiMs, imageFast);
+            }
+        }, "pick-image-ai").start();
+    }
+
+    /** v803: 「已收到图」回执——SystemUI
+     * 收到只落一行 Pick image recv ok，不
+     * 动药丸（识别中药丸仍由 stage=start
+     * 亮）。 */
+    private void sendPickImageRecv() {
+        try {
+            Intent it = new Intent(
+                    ACTION_PICK_IMAGE_RESULT);
+            it.putExtra("stage", "recv");
+            sendBroadcast(it);
+        } catch (Throwable t) {
+            FileLog.i("Pick image recv send fail "
+                    + t);
+        }
+    }
+
+    /** v802: 「识别中」回执——SystemUI 收到亮
+     * 识别中药丸（stage=start，无结果内容）。 */
+    private void sendPickImageStart() {
+        try {
+            Intent it = new Intent(
+                    ACTION_PICK_IMAGE_RESULT);
+            it.putExtra("stage", "start");
+            sendBroadcast(it);
+        } catch (Throwable t) {
+            FileLog.i("Pick image start send fail "
+                    + t);
+        }
+    }
+
+    private void sendPickImageResult(String kind,
+            String reply, InfoParse.Card card,
+            String[] codeArr, boolean aiOff,
+            boolean aiFail, boolean noKey,
+            String err, long aiMs,
+            boolean aiFast) {
+        try {
+            Intent it = new Intent(
+                    ACTION_PICK_IMAGE_RESULT);
+            it.putExtra("stage", "result");
+            it.putExtra("kind", kind);
+            it.putExtra("reply", reply == null
+                    ? "" : reply);
+            it.putExtra("aiOff", aiOff);
+            it.putExtra("aiFail", aiFail);
+            it.putExtra("noKey", noKey);
+            // v803: 失败原因原文（读图/HTTP/
+            // 调用异常），SystemUI 落日志对账。
+            it.putExtra("err", err == null
+                    ? "" : err);
+            // v805: 本次识图调用耗时（关思考
+            // 前后对照用），SystemUI 对账行带。
+            it.putExtra("aiMs", aiMs);
+            it.putExtra("aiFast", aiFast);
+            if (card != null) {
+                it.putExtra("cTitle", card.title);
+                it.putExtra("cSub", card.sub);
+                it.putExtra("cExtra", card.extra);
+                it.putExtra("cCopy", card.copyText);
+                it.putExtra("cEvent", card.eventTime);
+                it.putExtra("cFp", card.fp);
+                it.putExtra("cId", card.id);
+            }
+            if (codeArr != null) {
+                it.putExtra("code", codeArr[0]);
+                it.putExtra("codeLabel", codeArr[1]);
+                it.putExtra("cabinet",
+                        codeArr.length > 2
+                                ? codeArr[2] : "");
+            }
+            sendBroadcast(it);
+        } catch (Throwable t) {
+            FileLog.i("Pick image result send fail "
+                    + t);
+        }
+    }
+
+    /** v803: 识图调用最近一次失败原因
+     * （HTTP status + body 头约 200 字 /
+     * 调用异常原文），aiChatOnceVision 失
+     * 败时写、handlePickImage 读后经回执
+     * 带回 SystemUI 落日志。 */
+    private volatile String pickImageCallErr;
+
+    /** v802: 图文一次调用（OpenAI 兼容）：user
+     * 消息 content 用数组 [{type:text},
+     * {type:image_url, image_url:{url:
+     * data:image/jpeg;base64,…}}]，system/端点/
+     * 鉴权/回包解析与 aiChatOnce 的 BYOK 段同
+     * 款；不走借道优先分支（借道纯文本会吞
+     * 图），直连 BYOK。识图回包慢，读取超时放
+     * 宽到 60s（只放这一处）。失败返回 null。 */
+    private String aiChatOnceVision(String apiBase,
+            String apiKey, String model,
+            String userText, String imageDataUri,
+            boolean noThink) {
+        pickImageCallErr = null;
+        try {
+            org.json.JSONObject req =
+                    new org.json.JSONObject();
+            req.put("model", model);
+            org.json.JSONArray msgs =
+                    new org.json.JSONArray();
+            org.json.JSONObject sys =
+                    new org.json.JSONObject();
+            sys.put("role", "system");
+            sys.put("content",
+                    "你是通知整理助手，只输出 JSON。");
+            msgs.put(sys);
+            org.json.JSONObject usr =
+                    new org.json.JSONObject();
+            usr.put("role", "user");
+            org.json.JSONArray content =
+                    new org.json.JSONArray();
+            org.json.JSONObject textPart =
+                    new org.json.JSONObject();
+            textPart.put("type", "text");
+            textPart.put("text", userText);
+            content.put(textPart);
+            org.json.JSONObject imgPart =
+                    new org.json.JSONObject();
+            imgPart.put("type", "image_url");
+            org.json.JSONObject imgUrl =
+                    new org.json.JSONObject();
+            imgUrl.put("url", imageDataUri);
+            imgPart.put("image_url", imgUrl);
+            content.put(imgPart);
+            usr.put("content", content);
+            msgs.put(usr);
+            req.put("messages", msgs);
+            req.put("temperature", 0.1);
+            // v805: 图片链关思考按开关（调用方
+            // 传 manualImageFast，默认开）：开 →
+            // 请求体带 enable_thinking=
+            // false，接口因该参数回 4xx 时下方
+            // 循环摘参数重试一次；关 → 不带参
+            // 数、不干预思考（口径同 aiChatOnce
+            // 手动段）。
+            if (noThink) {
+                req.put("enable_thinking", false);
+                FileLog.i("manual fast off-thinking"
+                        + " (image) model=" + model);
+            }
+            for (int attempt = 0; ; attempt++) {
+            java.net.HttpURLConnection conn =
+                    (java.net.HttpURLConnection)
+                            new java.net.URL(apiBase
+                                    + "/chat/completions")
+                                    .openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(60000);
+            conn.setRequestProperty("Content-Type",
+                    "application/json");
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + apiKey);
+            conn.setDoOutput(true);
+            java.io.OutputStream os =
+                    conn.getOutputStream();
+            os.write(req.toString().getBytes(
+                    java.nio.charset.StandardCharsets
+                            .UTF_8));
+            os.close();
+            int code = conn.getResponseCode();
+            java.io.BufferedReader br =
+                    new java.io.BufferedReader(
+                            new java.io.InputStreamReader(
+                                    code >= 200 && code < 300
+                                            ? conn.getInputStream()
+                                            : conn.getErrorStream(),
+                                    java.nio.charset
+                                            .StandardCharsets
+                                            .UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+            br.close();
+            if (code >= 400 && code < 500
+                    && noThink && attempt == 0) {
+                FileLog.i("Pick image manual fast"
+                        + " retry (enable_thinking"
+                        + " rejected http " + code
+                        + ")");
+                req.remove("enable_thinking");
+                continue;
+            }
+            if (code < 200 || code >= 300) {
+                FileLog.i("Pick image http " + code
+                        + " model=" + model);
+                String bodyFlat = sb.toString()
+                        .replaceAll("\\s+", " ")
+                        .trim();
+                pickImageCallErr = "http " + code
+                        + " " + (bodyFlat.length()
+                                > 200
+                                ? bodyFlat.substring(
+                                        0, 200)
+                                : bodyFlat);
+                return null;
+            }
+            org.json.JSONObject resp =
+                    new org.json.JSONObject(sb.toString());
+            return resp.getJSONArray("choices")
+                    .getJSONObject(0)
+                    .getJSONObject("message")
+                    .getString("content");
+            }
+        } catch (Throwable t) {
+            FileLog.i("Pick image call fail: "
+                    + t.getMessage());
+            pickImageCallErr = "call: " + t;
+            return null;
+        }
+    }
+
+    /** v733: 识屏落卡反馈——SystemUI 落卡成功后
+     * 广播过来，这边新发一条模块自己的普通通
+     * 知告知（一句式文案由落卡方按卡种给）。每
+     * 次都新发一条：通知 ID 取当前时间、不复用
+     * 固定 ID，用户滑掉即完事。 */
+    private void handleOcrCardNotice(Intent intent) {
+        String text = intent.getStringExtra("text");
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager)
+                            getSystemService(
+                                    Context.NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return;
+            }
+            if (!nm.areNotificationsEnabled()) {
+                // v798: 没通知权限时 notify() 静默丢
+                // 弃、不抛异常——targetSdk 34 而本
+                // App 此前从未申请 POST_NOTIFICATIONS，
+                // 这是落卡通知（及全部自发通知）无声
+                // 消失的主嫌疑；授权申请在
+                // MainActivity.onCreate 已补。
+                FileLog.i("OCR card notice blocked"
+                        + " (app notifications off)");
+                return;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                // v806: 落卡通知要弹横幅（wei
+                // 09:14 实报 + 日志 169 实锤：通
+                // 知发出且到达、躺在通知栏里就是
+                // 不弹——旧渠道 IMPORTANCE_
+                // DEFAULT 不够）。安卓渠道一经创
+                // 建重要性即锁死，删后用同 id 重
+                // 建还会还原旧设置，只能换新 id：
+                // ocr_card_notice2 + IMPORTANCE
+                // _HIGH；旧渠道顺手删掉（设置里
+                // 不留双份「识别结果」）。Bubble
+                // Window 的自家通知认亲名单已同
+                // 步新 id（v800 断环口径不变）。
+                nm.deleteNotificationChannel(
+                        "ocr_card_notice");
+                android.app.NotificationChannel ch =
+                        new android.app.NotificationChannel(
+                                "ocr_card_notice2", "识别结果",
+                                android.app.NotificationManager
+                                        .IMPORTANCE_HIGH);
+                nm.createNotificationChannel(ch);
+            }
+            Intent open = new Intent();
+            open.setClassName(this,
+                    "com.chenan.flymebobo.MainActivity");
+            open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int id = (int) (System.currentTimeMillis()
+                    % Integer.MAX_VALUE);
+            if (id == 0) {
+                id = 1;
+            }
+            PendingIntent pi = PendingIntent.getActivity(
+                    this, id, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                            | PendingIntent.FLAG_IMMUTABLE);
+            Notification n = new Notification.Builder(
+                    this, "ocr_card_notice2")
+                    .setSmallIcon(
+                            android.R.drawable.ic_dialog_info)
+                    .setContentTitle("识屏识别")
+                    .setContentText(text)
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build();
+            nm.notify(id, n);
+            FileLog.i("OCR card notice id=" + id
+                    + " text=" + text);
+        } catch (Throwable t) {
+            FileLog.i("OCR card notice fail " + t);
+        }
+    }
+
+    /** v738: 今日一句的新句通知——口径与摘要一
+     * 致的「外加一条」：每次落定的新句由 SystemUI
+     * 回托（优先级判定在它那边），这边新发一条模
+     * 块自己的通知：独立新 ID 不复用、正文就是那
+     * 句、点开进 App（今日卡在面板里）。低打扰渠
+     * 道（IMPORTANCE_LOW，不响铃不震动）。 */
+    private void handleTodayLineNotice(Intent intent) {
+        String text = intent.getStringExtra("text");
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager)
+                            getSystemService(
+                                    Context.NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                android.app.NotificationChannel ch =
+                        new android.app.NotificationChannel(
+                                "today_line_notice", "今日心语",
+                                android.app.NotificationManager
+                                        .IMPORTANCE_LOW);
+                nm.createNotificationChannel(ch);
+            }
+            Intent open = new Intent();
+            open.setClassName(this,
+                    "com.chenan.flymebobo.MainActivity");
+            open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int id = (int) (System.currentTimeMillis()
+                    % Integer.MAX_VALUE);
+            if (id == 0) {
+                id = 1;
+            }
+            PendingIntent pi = PendingIntent.getActivity(
+                    this, id, open,
+                    PendingIntent.FLAG_UPDATE_CURRENT
+                            | PendingIntent.FLAG_IMMUTABLE);
+            Notification n = new Notification.Builder(
+                    this, "today_line_notice")
+                    .setSmallIcon(
+                            android.R.drawable.ic_dialog_info)
+                    .setContentTitle("今日心语")
+                    .setContentText(text)
+                    .setStyle(new Notification.BigTextStyle()
+                            .bigText(text))
+                    .setContentIntent(pi)
+                    .setAutoCancel(true)
+                    .build();
+            nm.notify(id, n);
+            FileLog.i("Today line notice id=" + id);
+        } catch (Throwable t) {
+            FileLog.i("Today line notice fail " + t);
         }
     }
 
@@ -4463,6 +6687,20 @@ public class NotificationService extends NotificationListenerService {
             msgs.put(usr);
             req.put("messages", msgs);
             req.put("temperature", 0.1);
+            // v805: 关思考标记（aiNoThinking）：
+            // 请求体带 enable_thinking=false；
+            // 接口若因该参数回 4xx，下方循环摘
+            // 掉参数重试一次。v806 起文字链不再
+            // 置位（走借道/摘要路线），本段对其
+            // 他链行为不变。
+            boolean noThink = Boolean.TRUE.equals(
+                    aiNoThinking.get());
+            if (noThink) {
+                req.put("enable_thinking", false);
+                FileLog.i("manual fast off-thinking"
+                        + " model=" + model);
+            }
+            for (int attempt = 0; ; attempt++) {
             java.net.HttpURLConnection conn =
                     (java.net.HttpURLConnection)
                             new java.net.URL(apiBase
@@ -4498,6 +6736,14 @@ public class NotificationService extends NotificationListenerService {
                 sb.append(line);
             }
             br.close();
+            if (code >= 400 && code < 500
+                    && noThink && attempt == 0) {
+                FileLog.i("manual fast retry"
+                        + " (enable_thinking rejected"
+                        + " http " + code + ")");
+                req.remove("enable_thinking");
+                continue;
+            }
             if (code < 200 || code >= 300) {
                 FileLog.i("Light ai http " + code
                         + " model=" + model);
@@ -4509,6 +6755,7 @@ public class NotificationService extends NotificationListenerService {
                     .getJSONObject(0)
                     .getJSONObject("message")
                     .getString("content");
+            }
         } catch (Throwable t) {
             FileLog.i("Light ai call fail: "
                     + t.getMessage());
@@ -4561,7 +6808,7 @@ public class NotificationService extends NotificationListenerService {
                     if (arrayList.isEmpty()) {
                         return;
                     }
-                    sb.append("每条输出 {\"i\":序号,\"kind\":\"train/flight/courier/bill/none\",\"title\":\"...\",\"sub\":\"...\",\"event\":\"yyyy-MM-dd HH:mm 或空字符串\",\"copy\":\"快递单号或空字符串\"}。" + AiPrompts.get(NotificationService.this, AiPrompts.KEY_INFO, AiPrompts.INFO_DEFAULT));
+                    sb.append("每条输出 {\"i\":序号,\"kind\":\"train/flight/courier/bill/movie/show/bus/ticket/none\",\"title\":\"...\",\"sub\":\"...\",\"event\":\"yyyy-MM-dd HH:mm 或空字符串\",\"copy\":\"快递单号或空字符串\"}。" + AiPrompts.get(NotificationService.this, AiPrompts.KEY_INFO, AiPrompts.INFO_DEFAULT));
                     JSONObject jSONObject = new JSONObject();
                     jSONObject.put("model", string2);
                     JSONArray jSONArray = new JSONArray();
@@ -5450,6 +7697,19 @@ public class NotificationService extends NotificationListenerService {
                 }
                 intent3.putExtra("lyrics", str3);
                 intent3.putExtra("postTime", statusBarNotification.getPostTime());
+                // v800: 渠道 ID 随广播带过去——SystemUI 侧靠
+                // 它认模块自家 AI 类通知（心语/落卡/行程提
+                // 醒），防自产自销进轻气泡收纳栈（见
+                // BubbleWindow.isOwnAiNotice）。
+                try {
+                    Notification chNotif = statusBarNotification
+                            .getNotification();
+                    if (chNotif != null) {
+                        intent3.putExtra("channelId",
+                                chNotif.getChannelId());
+                    }
+                } catch (Throwable ignored) {
+                }
                 intent3.putExtra("isMusic", z6);
                 intent3.putExtra("isDownload", z10);
                 if (z10) {

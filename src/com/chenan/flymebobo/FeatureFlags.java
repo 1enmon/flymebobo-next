@@ -25,6 +25,13 @@ public class FeatureFlags {
     public static volatile boolean dl = true;
     public static volatile boolean code = true;
     public static volatile boolean manualRecognize = true;
+    // v805: 手动识别拆分——图片入口独立开关 +
+    // 文字/图片各自快速思考开关（wei 定：四开关
+    // 默认全开；文字入口沿用 manualRecognize 老
+    // pref，老用户已存值直接继承）。
+    public static volatile boolean manualRecognizeImage = true;
+    public static volatile boolean manualTextFast = true;
+    public static volatile boolean manualImageFast = true;
     public static volatile boolean live = true;
     public static volatile boolean card = true;
     public static volatile boolean scroll = true;
@@ -167,11 +174,17 @@ public class FeatureFlags {
     // 起流转颜色。布尔键 "lightDotGlow"，文件镜像同
     // lightMode 口径。
     public static volatile boolean lightDotGlow = true;
-    // v673: 细贴边呼吸灯（wei 定：形态只留现有小签与
-    // 细贴边中段两种）——开了小签换成 4dp 宽、56dp
-    // 长的贴边细条，光晕同步调淡。默认关。布尔键
+    // v673: 细贴边呼吸灯——开了小签换成 4dp 宽、56dp
+    // 长的贴边细条，光晕同步调淡。布尔键
     // "lightSlimDot"，文件镜像同 lightDotGlow 口径。
-    public static volatile boolean lightSlimDot = false;
+    // v784: wei 拍板去掉小签形态（「小签没有细的好
+    // 看」+ 小签触摸扩区吃视频亮度手势）——呼吸灯只
+    // 留细贴边一种。此字段自 v784 起恒为 true：字段
+    // 与全部下游读点保留不动（小签分支自然走不到、
+    // 回滚只需改回这一处），设置里的形态开关已删，
+    // 加载/切换路径也一律强制 true，旧 prefs 残值
+    // 不再生效。
+    public static volatile boolean lightSlimDot = true;
     // v596: 呼吸灯常亮开关（wei 点名）——v597 定正语
     // 义：常亮 = 一直显示（栈空也不隐藏），不是不呼
     // 吸；呼吸与发光都照旧。默认关（栈空隐藏，现行口
@@ -189,7 +202,17 @@ public class FeatureFlags {
     public static volatile boolean keepOriginal = false;
     // v655: 今日卡（面板顶部常驻）与边缘滑动呼出。
     public static volatile boolean lightTodayCard = true;
+    // v786: 「边缘滑动呼出」开关下线（wei 定：今日
+    // 卡常驻面板，没通知时也有理由开面板，呼出能力
+    // 不该被开关挡着）——呼出带改常开。此字段自
+    // v786 起恒为 true：字段保留、加载/切换路径一
+    // 律强制 true，旧 prefs 残值（false）不再生效；
+    // 唯一读点是 BubbleWindow.showLightSwipeZone，
+    // 其守卫已摘除，此处是防备份恢复翻回的兜底。
     public static volatile boolean lightSummonSwipe = true;
+    // v772: 「中段分页卡片」开关下线（wei：「不做分离
+    // 式了，就保留这一种」）——分页是唯一布局，原开
+    // 关的键不再读取，旧 prefs 值忽略。
 
     // v600: 轻气泡 AI 助手（wei 定：收纳摘要 + 语义打
     // 标进轻气泡，DeepSeek 预设、自带 Key）——总开关
@@ -198,12 +221,30 @@ public class FeatureFlags {
     // 不进本类（SystemUI 不碰 Key）。
     public static volatile boolean aiEnabled = false;
     public static volatile boolean aiSummary = true;
+    // v738: 今日一句独立开关（wei 定：与摘要分开
+    // 关）——默认开；关掉不生成、不显示、不刷新、
+    // 不弹通知，摘要本体照常。键 "aiTodayLine"。
+    public static volatile boolean aiTodayLine = true;
+    // v798: v770 今日心语刷新间隔固定档的整条死
+    // 链已摘除（原字段/原解析点/镜像键/广播对齐
+    // 全部撤下）——v787 起刷新纯随机，排期在
+    // MorningReceiver.scheduleTodayLine，只剩
+    // 随机 1–200 分钟一条路。
     // v701: 摘要显示三档（wei 定：有些人不喜欢一直
     // 显示）——always 一直闪到打开面板（原行为）/
     // few 闪三轮自己收 / never 边缘不出现、只进面
     // 板。字符串键走镜像文件 + FEATURE_TOGGLE 的
     // show extra 通道（同 lightDotPos 口径）。
     public static volatile String aiSummaryShow = "always";
+
+    // v788: 摘要/心语边缘闪「跟随场景模式」（wei
+    // 定，默认开）——开：游戏、视频等场景里摘要闪
+    // 与心语闪（v787 起心语并入摘要通道，同一颗开
+    // 关管）不在边缘闪；关：照常闪（v787 及以前行
+    // 为）。门只加在 BubbleWindow 的摘要闪入口，
+    // 生成/落卡/今日卡显示不受影响。键
+    // "aiFlashSceneFollow"，布尔走镜像文件通道。
+    public static volatile boolean aiFlashSceneFollow = true;
 
     // v706: 细贴边呼吸灯长度（dp，wei 点名自定义长
     // 短）——细条本体、光带画布（+8）、窗口高（+24）
@@ -518,6 +559,12 @@ public class FeatureFlags {
             code = enabled;
         } else if ("manualRecognize".equals(key)) {
             manualRecognize = enabled;
+        } else if ("manualRecognizeImage".equals(key)) {
+            manualRecognizeImage = enabled;
+        } else if ("manualTextFast".equals(key)) {
+            manualTextFast = enabled;
+        } else if ("manualImageFast".equals(key)) {
+            manualImageFast = enabled;
         } else if ("live".equals(key)) {
             live = enabled;
         } else if ("card".equals(key)) {
@@ -594,9 +641,10 @@ public class FeatureFlags {
             FileLog.i("Light dotGlow -> "
                     + (enabled ? "on" : "off"));
         } else if ("lightSlimDot".equals(key)) {
-            lightSlimDot = enabled;
-            FileLog.i("Light slimDot -> "
-                    + (enabled ? "on" : "off"));
+            // v784: 小签形态已下线，此键恒真——就算旧
+            // 备份/旧广播把 false 送进来也不许翻回去。
+            lightSlimDot = true;
+            FileLog.i("Light slimDot -> on (v784 forced)");
         } else if ("lightDotSteady".equals(key)) {
             lightDotSteady = enabled;
             FileLog.i("Light dotSteady -> "
@@ -618,9 +666,10 @@ public class FeatureFlags {
             FileLog.i("Light todayCard -> "
                     + (enabled ? "on" : "off"));
         } else if ("lightSummonSwipe".equals(key)) {
-            lightSummonSwipe = enabled;
-            FileLog.i("Light summonSwipe -> "
-                    + (enabled ? "on" : "off"));
+            // v786: 呼出带已改常开，此键恒真——就算旧
+            // 备份/旧广播把 false 送进来也不许翻回去。
+            lightSummonSwipe = true;
+            FileLog.i("Light summonSwipe -> on (v786 forced)");
         } else if ("aiEnabled".equals(key)) {
             aiEnabled = enabled;
             FileLog.i("Light ai -> "
@@ -628,6 +677,14 @@ public class FeatureFlags {
         } else if ("aiSummary".equals(key)) {
             aiSummary = enabled;
             FileLog.i("Light aiSummary -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("aiTodayLine".equals(key)) {
+            aiTodayLine = enabled;
+            FileLog.i("Light aiTodayLine -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("aiFlashSceneFollow".equals(key)) {
+            aiFlashSceneFollow = enabled;
+            FileLog.i("Light aiFlashSceneFollow -> "
                     + (enabled ? "on" : "off"));
         } else if ("aiTags".equals(key)) {
             aiTags = enabled;
@@ -664,6 +721,12 @@ public class FeatureFlags {
             code = fileOrPrefsBool("code", prefs, true);
             manualRecognize = fileOrPrefsBool(
                     "manualRecognize", prefs, true);
+            manualRecognizeImage = fileOrPrefsBool(
+                    "manualRecognizeImage", prefs, true);
+            manualTextFast = fileOrPrefsBool(
+                    "manualTextFast", prefs, true);
+            manualImageFast = fileOrPrefsBool(
+                    "manualImageFast", prefs, true);
             live = fileOrPrefsBool("live", prefs, true);
             card = fileOrPrefsBool("card", prefs, true);
             scroll = fileOrPrefsBool("scroll", prefs, true);
@@ -723,8 +786,9 @@ public class FeatureFlags {
                     "lightMusicCard", prefs, true);
             lightDotGlow = fileOrPrefsBool(
                     "lightDotGlow", prefs, true);
-            lightSlimDot = fileOrPrefsBool(
-                    "lightSlimDot", prefs, false);
+            // v784: 小签已下线、细贴边是唯一形态，
+            // 不读存量值（旧用户 false 残值直接越过）。
+            lightSlimDot = true;
             lightDotSteady = fileOrPrefsBool(
                     "lightDotSteady", prefs, false);
             msgRemind = fileOrPrefsBool(
@@ -735,12 +799,17 @@ public class FeatureFlags {
                     "keepOriginal", prefs, false);
             lightTodayCard = fileOrPrefsBool(
                     "lightTodayCard", prefs, true);
-            lightSummonSwipe = fileOrPrefsBool(
-                    "lightSummonSwipe", prefs, true);
+            // v786: 呼出带常开，不读存量值（旧用户
+            // false 残值直接越过）。
+            lightSummonSwipe = true;
             aiEnabled = fileOrPrefsBool(
                     "aiEnabled", prefs, false);
             aiSummary = fileOrPrefsBool(
                     "aiSummary", prefs, true);
+            aiTodayLine = fileOrPrefsBool(
+                    "aiTodayLine", prefs, true);
+            aiFlashSceneFollow = fileOrPrefsBool(
+                    "aiFlashSceneFollow", prefs, true);
             lightSlimLen = parseLightSlimLen(
                     fileOrPrefsString("lightSlimLen",
                             prefs, "72"));

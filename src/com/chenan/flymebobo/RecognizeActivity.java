@@ -8,19 +8,41 @@ import android.widget.Toast;
 
 /**
  * v647: 手动识别的外部入口（全程不进 App 界面）：
- * - 选中文字菜单（PROCESS_TEXT）「flymebobo 识别」
+ * - 选中文字菜单（PROCESS_TEXT）「识别」
  * - 系统分享（ACTION_SEND text/plain）
  * - 桌面快捷方式「输入文字识别」（悬浮输入小窗）
  *
- * 本 Activity 是透明中转：文字类把文字经广播送
+ * 本 Activity 是透明中转：分享文字经广播送
  * SystemUI（BubbleWindow.onScreenOcrText）识别并
  * 弹悬浮卡；输入类广播让 SystemUI 弹悬浮输入窗。
  * 自己立刻 finish，不留任何界面。
+ *
+ * v755: 选择栏的 PROCESS_TEXT 改走「收」的口径
+ * （wei 定：系统已经识别好了）——广播
+ * ACTION_PICK_TEXT 给 SystemUI 先本地解析落卡
+ * 进面板 + 发通知，没认出才托 AI 兜底；分享入
+ * 口仍走原手动管线。
+ *
+ * v777: 识屏/选字线收口（wei 定「以前的所有
+ * 修改都去掉，只改解释」）——v776 的
+ * activity-alias「煤气泡识屏」条目已删、本类
+ * 的别名分流已撤；PROCESS_TEXT 注册已从
+ * manifest 摘除（选字菜单不再有本 App 条
+ * 目）；控制中心磁贴已撤（ACTION_SCREEN 中
+ * 转分支自此无发送方，保留无害）。本类现存
+ * 入口只剩：系统分享（ACTION_SEND）、桌面快
+ * 捷方式「输入文字识别」（ACTION_INPUT）。
  */
 public class RecognizeActivity extends Activity {
 
     public static final String ACTION_INPUT =
             "com.chenan.flymebobo.RECOGNIZE_INPUT";
+
+    /** v728: 控制中心磁贴的中转动作——磁贴经
+     * startActivityAndCollapse 拉起本 Activity
+     * （面板随之收起），本类只转发识屏广播。 */
+    public static final String ACTION_SCREEN =
+            "com.chenan.flymebobo.RECOGNIZE_SCREEN";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -45,6 +67,14 @@ public class RecognizeActivity extends Activity {
                                 .ACTION_MANUAL_SHOW_INPUT));
                 return;
             }
+            if (ACTION_SCREEN.equals(action)) {
+                Intent it = new Intent(
+                        ScreenOcrRelay
+                                .ACTION_TILE_RECOGNIZE);
+                it.putExtra("src", "tile");
+                sendBroadcast(it);
+                return;
+            }
             CharSequence cs = null;
             if (in != null) {
                 cs = in.getCharSequenceExtra(
@@ -64,8 +94,11 @@ public class RecognizeActivity extends Activity {
             if (text.length() > 4000) {
                 text = text.substring(0, 4000);
             }
-            Intent it = new Intent(
-                    NotificationService.ACTION_MANUAL_TEXT);
+            boolean fromPick = Intent.ACTION_PROCESS_TEXT
+                    .equals(action);
+            Intent it = new Intent(fromPick
+                    ? NotificationService.ACTION_PICK_TEXT
+                    : NotificationService.ACTION_MANUAL_TEXT);
             it.putExtra("text", text);
             sendBroadcast(it);
         } catch (Throwable ignored) {

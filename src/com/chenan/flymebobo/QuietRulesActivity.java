@@ -246,7 +246,7 @@ public class QuietRulesActivity extends Activity {
         htlp.leftMargin = dp(10);
         hTexts.setLayoutParams(htlp);
         TextView hName = new TextView(this);
-        hName.setText("安静规则");
+        hName.setText("静默规则");
         hName.setTextSize(20);
         hName.setTextColor(Color.WHITE);
         hName.setTypeface(hName.getTypeface(),

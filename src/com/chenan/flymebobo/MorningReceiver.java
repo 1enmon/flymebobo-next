@@ -51,6 +51,22 @@ public class MorningReceiver extends BroadcastReceiver {
             "com.chenan.flymebobo.BUTLER_NUDGE";
     public static final String ACTION_MORNING_PREP =
             "com.chenan.flymebobo.MORNING_PREP";
+    // v735: 今日卡——实时天气（SystemUI 托 NS 代拉）
+    // 与「今日一句」（后台随机自刷新：闹钟到点 →
+    // ASK 敲 SystemUI 组上下文 → PREP 托 NS 生成 →
+    // TODAY_LINE 回 SystemUI 落盘展示）。
+    public static final String ACTION_TODAY_WEATHER_REQ =
+            "com.chenan.flymebobo.TODAY_WEATHER_REQ";
+    public static final String ACTION_TODAY_WEATHER =
+            "com.chenan.flymebobo.TODAY_WEATHER";
+    public static final String ACTION_TODAY_LINE_TICK =
+            "com.chenan.flymebobo.TODAY_LINE_TICK";
+    public static final String ACTION_TODAY_LINE_ASK =
+            "com.chenan.flymebobo.TODAY_LINE_ASK";
+    public static final String ACTION_TODAY_LINE_PREP =
+            "com.chenan.flymebobo.TODAY_LINE_PREP";
+    public static final String ACTION_TODAY_LINE =
+            "com.chenan.flymebobo.TODAY_LINE";
     public static final String PREFS = "flymebobo_morning";
     private static final String CHANNEL = "morning_report";
     private static final int REQ = 7717;
@@ -140,6 +156,7 @@ public class MorningReceiver extends BroadcastReceiver {
                 intent.getAction())) {
             reschedule(ctx);
             scheduleNudge(ctx);
+            scheduleTodayLine(ctx);
             // v715: 开机自愈——不等用户打开 App，广播一到就先
             // 把设置镜像按当前 prefs 真值重写、lightMode 重广播
             // 一次（用户反馈“重启后轻气泡变经典、开关还显示
@@ -167,11 +184,33 @@ public class MorningReceiver extends BroadcastReceiver {
             }, "butler-check").start();
             return;
         }
+        if (ACTION_TODAY_LINE_TICK.equals(
+                intent.getAction())) {
+            // v735: 今日一句随机自刷新到点——先把链
+            // 续上（下一次间隔重新随机抽），再敲
+            // SystemUI 组今日上下文（它会托 NS 生成）。
+            scheduleTodayLine(ctx);
+            try {
+                android.content.SharedPreferences f =
+                        ctx.getSharedPreferences(
+                                "flymebobo_features",
+                                Context.MODE_PRIVATE);
+                if (f.getBoolean("lightMode", false)
+                        && f.getBoolean("lightTodayCard",
+                                true)) {
+                    ctx.sendBroadcast(new Intent(
+                            ACTION_TODAY_LINE_ASK));
+                }
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
         if (!ACTION_FIRE.equals(intent.getAction())) {
             return;
         }
         reschedule(ctx);
         scheduleNudge(ctx);
+        scheduleTodayLine(ctx);
         final Context app = ctx.getApplicationContext();
         new Thread(new Runnable() {
             @Override
@@ -179,6 +218,73 @@ public class MorningReceiver extends BroadcastReceiver {
                 fire(app);
             }
         }, "morning-report").start();
+    }
+
+    /** v735: 今日一句自刷新排期（wei 定版「随机刷
+     * 新说话」）——每次排下一次的间隔随机抽 1–200
+     * 分钟；落在深夜（00:00–06:00）的推到早上
+     * 06:00 后 0–30 分钟内，深夜不刷新。不用精确
+     * 闹钟的场合也给精确（与巡检同款，省得被系统
+     * 拖太久）；开机/早报/每次到点都会续链，自恢复。 */
+    public static void scheduleTodayLine(Context ctx) {
+        try {
+            java.util.Random rnd = new java.util.Random();
+            long now = System.currentTimeMillis();
+            // v798: 排期只剩随机这一条——v770 固定
+            // 档死链（间隔读取方法/解析点/镜像键/
+            // 广播对齐）整表摘除；随机区间 1–200
+            // 分钟（wei 05:13 定），深夜顺延不变。
+            long next = now
+                    + (1L + rnd.nextInt(200)) * 60000L;
+            java.util.Calendar c =
+                    java.util.Calendar.getInstance();
+            c.setTimeInMillis(next);
+            if (c.get(java.util.Calendar.HOUR_OF_DAY)
+                    < 6) {
+                c.set(java.util.Calendar.HOUR_OF_DAY, 6);
+                c.set(java.util.Calendar.MINUTE,
+                        rnd.nextInt(31));
+                c.set(java.util.Calendar.SECOND, 0);
+                c.set(java.util.Calendar.MILLISECOND, 0);
+                if (c.getTimeInMillis() <= now) {
+                    c.add(java.util.Calendar.DAY_OF_YEAR,
+                            1);
+                }
+                next = c.getTimeInMillis();
+            }
+            android.app.AlarmManager am =
+                    (android.app.AlarmManager)
+                            ctx.getSystemService(
+                                    Context.ALARM_SERVICE);
+            if (am == null) {
+                return;
+            }
+            Intent i = new Intent(ctx,
+                    MorningReceiver.class);
+            i.setAction(ACTION_TODAY_LINE_TICK);
+            android.app.PendingIntent pi =
+                    android.app.PendingIntent.getBroadcast(
+                            ctx, 7719, i,
+                            android.app.PendingIntent
+                                    .FLAG_UPDATE_CURRENT
+                                    | android.app.PendingIntent
+                                            .FLAG_IMMUTABLE);
+            try {
+                am.setExactAndAllowWhileIdle(
+                        android.app.AlarmManager
+                                .RTC_WAKEUP,
+                        next, pi);
+            } catch (Throwable t) {
+                am.setAndAllowWhileIdle(
+                        android.app.AlarmManager
+                                .RTC_WAKEUP,
+                        next, pi);
+            }
+            FileLog.i("TodayLine next in "
+                    + ((next - now) / 60000L)
+                    + " min mode=random");
+        } catch (Throwable ignored) {
+        }
     }
 
     /** v640: 傍晚巡检闹钟（18:30，每天）——只负责
@@ -361,10 +467,24 @@ public class MorningReceiver extends BroadcastReceiver {
             report.putExtra("digestHead", dg.head);
             report.putExtra("digestText", dg.text);
             report.putExtra("digestChips", dg.chips);
+            report.putExtra("digestStats", dg.total
+                    + "\u0001" + dg.handled + "\u0001"
+                    + (dg.dateText == null ? ""
+                            : dg.dateText));
         }
         if (wk != null) {
             report.putExtra("weeklyHead", wk.head);
             report.putExtra("weeklyText", wk.text);
+            report.putExtra("weeklyStats", wk.total
+                    + "\u0001"
+                    + (wk.busiest == null ? ""
+                            : wk.busiest)
+                    + "\u0001"
+                    + (wk.topApps == null ? ""
+                            : wk.topApps)
+                    + "\u0001"
+                    + (wk.range == null ? ""
+                            : wk.range));
         }
         boolean aiMaster = features.getBoolean(
                 "aiEnabled", false);
@@ -427,11 +547,25 @@ public class MorningReceiver extends BroadcastReceiver {
             prep.putExtra("digestHead", dg.head);
             prep.putExtra("digestText", dg.text);
             prep.putExtra("digestChips", dg.chips);
+            prep.putExtra("digestStats", dg.total
+                    + "\u0001" + dg.handled + "\u0001"
+                    + (dg.dateText == null ? ""
+                            : dg.dateText));
         }
         if (wk != null) {
             prep.putExtra("weeklyHead", wk.head);
             prep.putExtra("weeklyText", wk.text);
             prep.putExtra("weeklyBlob", wk.aiBlob);
+            prep.putExtra("weeklyStats", wk.total
+                    + "\u0001"
+                    + (wk.busiest == null ? ""
+                            : wk.busiest)
+                    + "\u0001"
+                    + (wk.topApps == null ? ""
+                            : wk.topApps)
+                    + "\u0001"
+                    + (wk.range == null ? ""
+                            : wk.range));
         }
         prep.putExtra("wantWeekly", wantWeekly);
         if (dgAll != null) {
@@ -480,6 +614,33 @@ public class MorningReceiver extends BroadcastReceiver {
         String text;
         String chips;
         String aiBlob;
+        // v753: 分页回顾页的统计段（随报告下发）：
+        // total=昨日收纳（流水行数）；handled=昨日
+        // 已处理（today_handled.txt 日期验真，取不
+        // 到 -1）；dateText=昨日日期（带星期）。
+        int total = -1;
+        int handled = -1;
+        String dateText;
+    }
+
+    /** v753: 昨日已处理——today_handled.txt 只存
+     * 一天，日期对上昨天才是昨天的数；对不上（今
+     * 早已处置过、文件已翻到今天）返回 -1 不冒充。 */
+    private static int yesterdayHandled(String yday) {
+        try {
+            String s = SettingsStore.readTextRobust(
+                    SettingsStore.DIR_PUBLIC
+                            + "/today_handled.txt");
+            if (s == null) {
+                return -1;
+            }
+            String[] p = s.trim().split("\u0001", -1);
+            if (p.length >= 2 && yday.equals(p[0])) {
+                return Integer.parseInt(p[1].trim());
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1;
     }
 
     /** v634: 读昨天的按日流水做统计回顾：总数、应用
@@ -619,6 +780,13 @@ public class MorningReceiver extends BroadcastReceiver {
             }
             Digest dg = new Digest();
             dg.head = "昨日回顾 · 共 " + total + " 条";
+            dg.total = total;
+            dg.handled = yesterdayHandled(yday);
+            dg.dateText = new SimpleDateFormat(
+                    "M月d日 E", Locale.CHINA)
+                    .format(new java.util.Date(
+                            System.currentTimeMillis()
+                                    - 86400000L));
             dg.text = tx.toString();
             StringBuilder cb = new StringBuilder();
             for (int i = 0; i < chips.size(); i++) {
@@ -666,7 +834,19 @@ public class MorningReceiver extends BroadcastReceiver {
         }
     }
 
-    /** 拉天气：{状况, 最低, 最高, 降雨概率, AQI, 代码}。 */
+    /** v735: 今日卡实时天气入口——NS 代拉时用，
+     * 城市与经纬度缓存口径与早报完全一致。 */
+    public static String[] fetchWeatherNow(Context ctx) {
+        try {
+            return new MorningReceiver().fetchWeather(
+                    ctx, cityOf(ctx));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 拉天气：{状况, 最低, 最高, 降雨概率, AQI, 代码,
+     * 当前温度(v735 加)}。 */
     private String[] fetchWeather(Context ctx, String city) {
         try {
             SharedPreferences p = prefs(ctx);
@@ -703,6 +883,7 @@ public class MorningReceiver extends BroadcastReceiver {
                             + "&daily=temperature_2m_max,"
                             + "temperature_2m_min,weather_code,"
                             + "precipitation_probability_max"
+                            + "&current=temperature_2m"
                             + "&timezone=auto&forecast_days=1"));
             JSONObject daily = f.getJSONObject("daily");
             int code = daily.getJSONArray("weather_code")
@@ -729,12 +910,25 @@ public class MorningReceiver extends BroadcastReceiver {
                         .optInt("us_aqi", -1);
             } catch (Throwable ignored) {
             }
+            // v735: 当前温度（今日卡大字用）；拿不到
+            // 退最高温，别让整份天气陪葬。
+            double cur = tmax;
+            try {
+                org.json.JSONObject curObj =
+                        f.optJSONObject("current");
+                if (curObj != null) {
+                    cur = curObj.optDouble(
+                            "temperature_2m", tmax);
+                }
+            } catch (Throwable ignored) {
+            }
             return new String[]{condText(code),
                     String.valueOf(Math.round(tmin)),
                     String.valueOf(Math.round(tmax)),
                     String.valueOf(pp),
                     String.valueOf(aqi),
-                    String.valueOf(code)};
+                    String.valueOf(code),
+                    String.valueOf(Math.round(cur))};
         } catch (Throwable t) {
             return null;
         }
@@ -787,6 +981,14 @@ public class MorningReceiver extends BroadcastReceiver {
         String head;
         String text;
         String aiBlob;
+        // v753: 分页周总结页的统计段：total=上周收
+        // 纳总数；busiest=最忙星期（按日流水行数最
+        // 大的一天）；topApps=高频应用前二；range=
+        // 周期起止。取不到留空，页面不排那段。
+        int total = -1;
+        String busiest;
+        String topApps;
+        String range;
     }
 
     private static Weekly buildWeekly(Context ctx) {
@@ -806,6 +1008,9 @@ public class MorningReceiver extends BroadcastReceiver {
             // 吞、周回顾静默消失），并统计读到的天数打日志。
             int daysRead = 0;
             boolean anyFail = false;
+            // v753: 按日计数，找最忙的一天。
+            int bestDayTotal = 0;
+            int bestDayBack = -1;
             for (int back = 7; back >= 1; back--) {
                 String ds = df.format(new java.util.Date(
                         now - back * dayMs));
@@ -823,6 +1028,7 @@ public class MorningReceiver extends BroadcastReceiver {
                     continue;
                 }
                 daysRead++;
+                int dayTotal = 0;
                 BufferedReader br = new BufferedReader(
                         new java.io.StringReader(
                                 dayContent));
@@ -834,6 +1040,7 @@ public class MorningReceiver extends BroadcastReceiver {
                         continue;
                     }
                     total++;
+                    dayTotal++;
                     if ("1".equals(parts[5])) {
                         codeCount++;
                         continue;
@@ -856,6 +1063,10 @@ public class MorningReceiver extends BroadcastReceiver {
                     }
                 }
                 br.close();
+                if (dayTotal > bestDayTotal) {
+                    bestDayTotal = dayTotal;
+                    bestDayBack = back;
+                }
             }
             if (total == 0) {
                 if (daysRead == 0) {
@@ -915,6 +1126,35 @@ public class MorningReceiver extends BroadcastReceiver {
                         .append(" 次。");
             }
             w.text = t.toString();
+            // v753: 统计段（现有流水口径现算）：总数、
+            // 最忙星期、高频前二、周期起止。
+            w.total = total;
+            if (bestDayBack > 0) {
+                java.util.Calendar bc =
+                        java.util.Calendar.getInstance();
+                bc.setTimeInMillis(now
+                        - bestDayBack * dayMs);
+                String[] dayNames = {"周日", "周一",
+                        "周二", "周三", "周四", "周五",
+                        "周六"};
+                w.busiest = dayNames[bc.get(
+                        java.util.Calendar.DAY_OF_WEEK)
+                        - 1];
+            }
+            if (!top.isEmpty()) {
+                StringBuilder ta = new StringBuilder();
+                for (int i = 0; i < 2 && i < top.size();
+                        i++) {
+                    if (i > 0) {
+                        ta.append(" / ");
+                    }
+                    ta.append(top.get(i).getKey());
+                }
+                w.topApps = ta.toString();
+            }
+            w.range = md.format(new java.util.Date(
+                    now - 7 * dayMs)) + " – " + md.format(
+                    new java.util.Date(now - dayMs));
             w.aiBlob = blob.toString();
             FileLog.i("Morning weekly ok days=" + daysRead);
             return w;

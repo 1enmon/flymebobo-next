@@ -280,6 +280,17 @@ public class AicyBorrow {
                         return;
                     }
                     scheduleCatalogExport("ask");
+                    // v809: 没截获到 LLM 客户端的实例
+                    // （如识屏 picker 短命进程）对 ASK
+                    // 闭嘴——不回 no-client 抢答，免得
+                    // 毒掉等待方（第一个回包定案时，
+                    // 干活实例的真回包还没到）。干活
+                    // 的实例自然会回；全员都没客户
+                    // 端时等待方超时回退，口径不变。
+                    if (clients.isEmpty()) {
+                        log("ask ignored (no client here)");
+                        return;
+                    }
                     final String system =
                             intent.getStringExtra("system");
                     final String user = intent.getStringExtra("user");

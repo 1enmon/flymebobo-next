@@ -867,6 +867,12 @@ public final class NotifCollectionHook {
         // 注释）——上面的 text 链条只有 text 为空时才用
         // bigText，识别类功能会漏读全文。
         data.bigText = getText(extras, "android.bigText");
+        // v800: 渠道 ID 随行（自家 AI 通知认亲用，见
+        // BubbleWindow.isOwnAiNotice）。
+        try {
+            data.channelId = n.getChannelId();
+        } catch (Throwable ignored) {
+        }
         data.isLive = isLive;
         try {
             data.contentIntent = n.contentIntent;

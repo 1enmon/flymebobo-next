@@ -103,6 +103,10 @@ public class XposedEntry extends XposedModule {
             // 自动发一条测试请求验证借道链路（见 AicyBorrow）。
             log(4, TAG, "flymebobo 2.0 loaded in Aicy");
             aicyClassLoader = param.getDefaultClassLoader();
+            // v734: 黑匣子尽量早装——包一层未捕获
+            // 异常记录器，抓 Aicy 主线程崩溃堆栈
+            // （识屏栏塞钮渲染期崩栈在此落盘）。
+            AicyCrashGuard.installEarly();
             hookAppOnCreateAicy();
         } else if ("com.meizu.flyme.launcher".equals(pkg)) {
             // v693: 概览（最近任务）探针——Flyme 系统界
@@ -159,10 +163,37 @@ public class XposedEntry extends XposedModule {
             return;
         }
         aicyInitialized = true;
+        // v734: 黑匣子绑 app + 回放上次崩溃记录。
+        AicyCrashGuard.replayStash(app);
         try {
             new AicyBorrow(this, app, aicyClassLoader).install();
         } catch (Throwable t) {
             log(6, TAG, "AicyBorrow install failed", t);
+        }
+        // v728: 识屏取字探针（方案 A 直调
+        // PlatformOcrEngine + 方案 B 广播中继）。
+        try {
+            new OcrDirectProbe(app, aicyClassLoader).install();
+        } catch (Throwable t) {
+            log(6, TAG, "OcrDirectProbe install failed", t);
+        }
+        // v733: 识屏现成结果缓存——在 capture 结
+        // 果广播的共用送达点常驻截获栏已识别好的
+        // 全文，供「识别」钮缓存优先取字。
+        try {
+            new OcrTextCache(app).install();
+        } catch (Throwable t) {
+            log(6, TAG, "OcrTextCache install failed", t);
+        }
+        // v777: 识屏线收口——识屏栏塞钮已撤，本
+        // 类只剩会话标记（u 钩子）与识屏选字菜
+        // 单「解释」→「识别」替换（src=explain
+        // 走同一条取字链）。
+        try {
+            new AiBarButtonHook(this, app, aicyClassLoader)
+                    .install();
+        } catch (Throwable t) {
+            log(6, TAG, "AiBarButtonHook install failed", t);
         }
     }
 
@@ -628,10 +659,19 @@ public class XposedEntry extends XposedModule {
         filter.addAction(
                 NotificationService.ACTION_MANUAL_TEXT);
         filter.addAction(
+                NotificationService.ACTION_PICK_TEXT);
+        filter.addAction(
                 NotificationService.ACTION_MANUAL_SHOW_INPUT);
         filter.addAction(ScreenOcrRelay.ACTION_OCR_TEXT);
         filter.addAction(
-                RecognizeTileService.ACTION_TILE_RECOGNIZE);
+                NotificationService.ACTION_OCR_AI_RESULT);
+        // v802: 图片识别回执（开始亮识别中药丸 /
+        // 结果落卡出卡）。
+        filter.addAction(
+                NotificationService
+                        .ACTION_PICK_IMAGE_RESULT);
+        filter.addAction(
+                ScreenOcrRelay.ACTION_TILE_RECOGNIZE);
         // v645: 识屏 OCR 广播探针（验证包）——Aicy 的
         // AIBar 截屏 OCR 后广播全文，先验证收不收得到。
         filter.addAction(
@@ -639,6 +679,14 @@ public class XposedEntry extends XposedModule {
                         + ".ACTION_SEND_CAPTURE_CURRENT_SCREEN");
         filter.addAction(MorningReceiver.ACTION_REPORT);
         filter.addAction(MorningReceiver.ACTION_NUDGE);
+        // v735: 今日卡实时天气 + 今日一句（随机刷新
+        // 到点 ASK / 生成结果回送）。
+        filter.addAction(
+                MorningReceiver.ACTION_TODAY_WEATHER);
+        filter.addAction(
+                MorningReceiver.ACTION_TODAY_LINE);
+        filter.addAction(
+                MorningReceiver.ACTION_TODAY_LINE_ASK);
         filter.addAction(NotificationService.ACTION_LIGHT_OPEN);
         filter.addAction(NotificationService.ACTION_LIGHT_RECALL_OPEN);
         filter.addAction(NotificationService.ACTION_APP_RULES);
@@ -751,6 +799,18 @@ public class XposedEntry extends XposedModule {
                     }
                     return;
                 }
+                // v755: 选择栏「识别」的选中文字——
+                // 本地先收卡、没认出才 AI 兜底。
+                if (NotificationService.ACTION_PICK_TEXT
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw =
+                            BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onPickedText(
+                                intent.getStringExtra("text"));
+                    }
+                    return;
+                }
                 if (NotificationService.ACTION_MANUAL_SHOW_INPUT
                         .equals(intent.getAction())) {
                     BubbleWindow bw =
@@ -765,18 +825,52 @@ public class XposedEntry extends XposedModule {
                     BubbleWindow bw =
                             BubbleWindow.getInstance();
                     if (bw != null) {
-                        bw.onScreenOcrText(
+                        // v733: OCR 全文投递——探针日
+                        // 志保留，全文直喂 AI 识别（NS
+                        // 的 OCR 专线），不再停在报字
+                        // 数（原 onScreenOcrText 手动
+                        // 管线只留给 ACTION_MANUAL_TEXT
+                        // 文字入口）。
+                        bw.onScreenOcrDeliver(
                                 intent.getStringExtra("app"),
-                                intent.getStringExtra("text"));
+                                intent.getStringExtra("text"),
+                                intent.getStringExtra("src"));
                     }
                     return;
                 }
-                if (RecognizeTileService.ACTION_TILE_RECOGNIZE
+                // v733: 识屏 OCR 专线的 AI 结果——认出
+                // 票/码自动落卡进面板，没认出出悬浮卡。
+                if (NotificationService.ACTION_OCR_AI_RESULT
                         .equals(intent.getAction())) {
                     BubbleWindow bw =
                             BubbleWindow.getInstance();
                     if (bw != null) {
-                        bw.startScreenRecognize();
+                        bw.onScreenOcrAiResult(intent);
+                    }
+                    return;
+                }
+                // v802: 图片识别回执——开始信号亮识
+                // 别中药丸，结果落卡/出结果卡。
+                if (NotificationService
+                        .ACTION_PICK_IMAGE_RESULT
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw =
+                            BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onPickImageResult(intent);
+                    }
+                    return;
+                }
+                if (ScreenOcrRelay.ACTION_TILE_RECOGNIZE
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw =
+                            BubbleWindow.getInstance();
+                    if (bw != null) {
+                        String src = intent.getStringExtra(
+                                "src");
+                        bw.startScreenRecognize(
+                                src == null || src.isEmpty()
+                                        ? "tile" : src);
                     }
                     return;
                 }
@@ -1594,7 +1688,11 @@ public class XposedEntry extends XposedModule {
                                 intent.getStringExtra(
                                         "weeklyHead"),
                                 intent.getStringExtra(
-                                        "weeklyText"));
+                                        "weeklyText"),
+                                intent.getStringExtra(
+                                        "digestStats"),
+                                intent.getStringExtra(
+                                        "weeklyStats"));
                     }
                     return;
                 }
@@ -1606,6 +1704,44 @@ public class XposedEntry extends XposedModule {
                     if (bw != null) {
                         bw.onButlerNudge(
                                 intent.getStringExtra("text"));
+                    }
+                    return;
+                }
+                // v735: 今日卡实时天气（NS 代拉回送）。
+                if (MorningReceiver.ACTION_TODAY_WEATHER
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onTodayWeather(
+                                intent.getStringExtra("city"),
+                                intent.getStringExtra("cond"),
+                                intent.getStringExtra("tmin"),
+                                intent.getStringExtra("tmax"),
+                                intent.getStringExtra("aqi"),
+                                intent.getStringExtra("cur"));
+                    }
+                    return;
+                }
+                // v735: 今日一句生成结果回送。
+                if (MorningReceiver.ACTION_TODAY_LINE
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onTodayLine(
+                                intent.getBooleanExtra("ok",
+                                        false),
+                                intent.getStringExtra("text"),
+                                intent.getBooleanExtra(
+                                        "fromSummary", false));
+                    }
+                    return;
+                }
+                // v735: 今日一句随机刷新到点——组上下文。
+                if (MorningReceiver.ACTION_TODAY_LINE_ASK
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onTodayLineAsk();
                     }
                     return;
                 }
@@ -1916,6 +2052,13 @@ public class XposedEntry extends XposedModule {
                 try {
                     data.bigText = intent.getStringExtra(
                             "bigText");
+                } catch (Throwable ignored) {
+                }
+                // v800: NS 路带来的渠道 ID（自家 AI 通知认
+                // 亲用，见 BubbleWindow.isOwnAiNotice）。
+                try {
+                    data.channelId = intent.getStringExtra(
+                            "channelId");
                 } catch (Throwable ignored) {
                 }
                 // v239: download percent for the capsule bar.

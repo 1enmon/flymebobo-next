@@ -1,0 +1,398 @@
+#!/bin/bash
+# v794: 手动识别 AI 协议升级（wei 06:17/
+# 06:18/06:20/06:21 定）——AI 不只判种类，
+# 要按种类把卡面字段原样摘回：① NS 两条手
+# 动链（handleOcrAiRecognize/handleManual
+# Recognize）共用新骨架 manualPrompt
+# Skeleton：平铺 JSON 除 kind/code/label/
+# reply 外带 title/from/to/date/time/seat/
+# gate/order/amount/venue/hall/tail/ttype/
+# status/source，骨架按 kind 列清各自字段
+# 集（train 车次+双站+日期+发车+座位连车厢
+# +检票口+订单号；flight 航班号+双机场+日
+# 期+起飞+座位+登机口；courier 公司+单号+
+# 状态+驿站+关联取件码；bill 银行+金额+日
+# 期+卡尾号；movie 片名+影院+影厅+开场+座
+# 位+取票码；show 演出名+场馆+开演+座位/
+# 区域+取票码；bus 班次+双站+发车+座位+
+# 检票口+码；ticket 名称+场馆/地点+使用日
+# 期+票种+入园码；code 码+label+出处），
+# 明写只摘原文有的、原样摘录不许改写推
+# 算。② InfoParse.assembleAiCard 逐字段
+# 验真（去空白后必须在原文里找到，与 v791
+# 复核纠正同口径）后组卡：本地 tryParseAs
+# 认出以本地为准、AI 字段补空缺/纠残缺
+# （座位词元纠正、检票口/订单号/场馆/影
+# 厅/票种/卡尾号补段、金额对齐、事件时间
+# 优先 AI date/time）；本地没认出纯 AI 组
+# 卡先过 aiCardPlausible 可信度门，票类
+# （train/flight/movie/show/bus/ticket）
+# 与 courier 再过四核心 ≥4（v774 同套计
+# 数，courier 按单号/公司/状态/地点自己
+# 的字段集），bill 只过可信度门；不足不
+# 落卡按没认出走 reply。③ code 类不套四
+# 核心（码在原文+label 即可，出处有就带
+# 上），日志 Pick ai reply 行加 fields=
+# <验真通过摘录数> cores=<验真后核心
+# 数>（码类按码/label/出处计数）。红线不
+# 变：验证码不外送、通知入口 v605 核对不
+# 动、AiPrompts.KEY_MANUAL 种类词不动。
+# harness 41/41 全过（v793 的 23 条 +
+# v794 新 18 条：合并组卡/假座位被弃/纯
+# AI 组卡/四核心门拦卡/courier 落卡与假
+# 单号拦卡）。累积 v564-v793。未 commit/
+# push。
+# v793: 只修一件（wei 06:16 真机指出）：无座
+# 票的座位丢车厢——G3474 贵阳北-息烽原文座位
+# 是「05车无座」，落卡后票面只剩「无座」。原
+# 因：座位提取靠「车+数字」形态，「车」后直
+# 接跟「无座」时数字形态不成立，无座被
+# seatClass 另一路认走、车厢丢了。修法：
+# InfoParse tryTrain 数字座位落空时补一条
+# 「X车(厢)无座」提取，座位=「05车无座」；
+# sub 拼装防重复（座位已含无座时 seatClass
+# 的裸「无座」不再拼第二次）；无车厢的裸
+# 「无座」仍走 seatClass 保持现状。v792 全
+# 形态回归不回退（14车021、07车14号下铺、
+# 08车08C、05车09A号、03车05号、07车厢14
+# 号下铺）。harness 23/23 全过（v792 的 19
+# 条 + G3474 新样例 3 条 + 裸无座回归 1 条）。
+# 累积 v564-v792。未 commit/push。
+# v792: 只修一件（wei 06:13 真机实证）：火车票
+# 裸座位被 v791 防乱认门槛误挡——K4693 常州-
+# 秀山的座位原文是「14车021」（车厢+三位数字，
+# 无「号」、无字母、无铺位），v791 座位正则要
+# 求字母/号/铺位至少居一，整段座位被丢、面板
+# 票面没有座位行。修法：InfoParse tryTrain 座
+# 位提取放开裸数字形态——「车(厢)」前缀本身
+# 就是强锚点，带「车」锚点的座位允许纯数字，
+# 组装原样输出不补「号」（14车021）；无「车」
+# 锚点的裸数字仍不认。v791 形态全回归：07车
+# 14号下铺、08车08C、05车09A号→05车09A、
+# 03车05号、07车厢14号下铺。harness 19/19
+# 全过（v791 的 16 条 + K4693 新样例 3 条）。
+# 累积 v564-v791。未 commit/push。
+# v791: 四件事（wei 定）。① 摘要药丸框放大：
+# setLightPillLyricMode(true) 的 setMaxLines
+# (3) 改 Integer.MAX_VALUE，去行数上限、框随
+# 文字自动长高整段装完（wei 05:57 截图实证三
+# 行仍被切）；宽度与单行模式不动，歌词同模式
+# 共用、行短无影响。② 识别结果卡按预览
+# shi-bie-jie-guo-qia-zhong-xin-she-ji-yu-lan
+# 落地（wei 05:57 点「可以」）：卡面底色/圆角/
+# 不透明度跟随面板外观（manualResultBg 与面
+# 板同款取值：黑 rgb(20,24,38)/白底 + alpha=
+# 面板不透明度 + 圆角=面板圆角 + 白款黑描边
+# dp(2)），宽=面板宽；卡头 = 呼吸灯色圆角方
+# 图标（白色放大镜）+「识别结果」+ 来源 chip
+# （本地识别/本地 + AI 核对=绿、AI 概括=蓝、
+# 未识别=红）+ 右端 HH:mm；主按钮跟随呼吸灯
+# 色、票类文案「收进行程」，「完成」面板式轻
+# 底，圆角 16、按压 0.97。内容四形态：文本整
+# 段折行（行距 1.25 不截断）、票类平排（
+# buildManualInfoContent：title 大字行 + sub/
+# extra 元行 + 倒计时行呼吸灯色 + 单号行，不
+# 再套面板白底内卡）、码类沿用面板码卡
+# buildLightCodeCard（大号码字）、没认出走
+# 未识别 chip + 一句结果话。调用点与数据来源
+# 不变（onScreenOcrText/onPickedText 本地=
+# LOCAL；onScreenOcrAiResult/onManualResult
+# 的 AI 卡=BOTH；none 有 AI 回复=AI_TEXT、无
+# 回复=NONE）；出场/45 秒自收/收进落点/复核
+# 静默等行为不回退。③ 火车票座位提取统一口
+# 径（wei 05:59/06:00/06:01 三张真票定）：
+# 座位串 = 车厢 + 号 + 铺位（上/中/下铺）/座
+# 位字母（A–F，可带「号」字、输出不带），席
+# 别词（一等座/商务座/硬卧…）不进座位串；
+# 字母/号/铺位至少居一才认。票面座位行与指
+# 纹都用补全后的座位串（同一 seat 变量）。
+# harness 16 条全过（V171 07车14号下铺 落卡
+# 且 sub/fp 含完整座位、G8646 08车08C、09A
+# 号/硬座/车厢写法/商务座回归、负例双拦）。
+# ④ AI 复核升级「核查纠正」（wei 06:00 定）：
+# v790 只补空字段，补不到「非空但被截断」的
+# 字段——handlePickAiReview 在补空后加纠正
+# 阶段：种类一致时，title/sub/extra/copyText
+# 逐字段过 InfoParse.reviewCorrectField（AI
+# 值完整出现在原文 + 本地值是其子串/前缀才
+# 采，词元级纠正先剥席别词尾），替换记 Pick
+# ai review correct kind=X field=<字段名>
+# （只记字段名）；种类冲突仍不翻卡、AI 值不
+# 在原文一律不采。eventTime 是派生长整型、
+# 其文本载体 sub 已纳入纠正，本身仍只补空。
+# 累积 v564-v790。未 commit/push。
+# v790: 只修一个已定位 bug（wei 真机测 v789
+# 识屏识别 + 日志 BubbleNotify_116 + 截图
+# 三证）：飞猪火车票车次 V171（上海松江-
+# 秀山）认不出——InfoParse 车次字母表不含
+# V，本地提不出车次 → 硬门（车次+时间）不
+# 过；AI 就算认出，aiCardPlausible 原文核对
+# 用同一套字母表也会拦下，两道门同一个盲
+# 点。字母类最终按 wei 05:48 更正泛化（白
+# 名单作废、认格式不认字母）：车次 = 单个
+# 大写字母 + 1–4 位数字，全工程五处字母类
+# 统一改 [A-Z]——tryTrain 带「次」提取
+# ([A-Z]\d{1,4})\s*次、「车次」标签提取、
+# v790 裸车次兜底提取，aiCardPlausible 带
+# 「次」核对 [A-Z]\d{1,4}\s*次 与 v790 放宽
+# 核对。grep GDCZ 全工程清零；tryTrain 的
+# 标题拼装与同票指纹都用提取出的 trainNo
+# 变量、无写死字母，已查无其他小地方。防
+# 乱认靠硬门（时间等核心字段）与不带「次」
+# 时的铁路语境门，不靠字母表。本地样例验
+# 过：V171（带/不带「次」）、Y936、G1234
+# 及假设新字母 W888/Q666 均落卡且核对放
+# 行，无语境负例双拦。
+# 追加三件（wei 05:43 定）：① AI 检测加联
+# 网搜索（实验）：手动识别两条 AI 兜底
+# （handleManualRecognize 与 handleOcrAi
+# Recognize，Pick/分享/explain 共用口径）
+# 在送 AI 前先拿原文（压平空白、截前 60
+# 字）走 bingSearchTitles 搜 Bing zh-CN，
+# 前 3 条标题+摘要拼成「联网搜索参考」段，
+# 插在手动识别提示词（KEY_MANUAL）之后、
+# 原文之前，与原文分段标明只供判断参考；
+# fail-open、短超时、只在本来就要送 AI 时
+# 同行拉；锚点 Pick ai search n=N / fail。
+# ② AI 回包记账：两条兜底收到回复统一记
+# Pick ai reply kind=<最终种类> aiKind=
+# <AI 自报种类>，kind=none 时带回包前 120
+# 字（压平），分清 AI 没认出还是被本地核
+# 对拦了。③ 火车票核对放宽「次」字：
+# aiCardPlausible train 分支在带「次」直过
+# 之外，车次号（[A-Z] 格式）裸现原文 + 铁路
+# 语境词（火车票/火车/高铁/动车/列车/出
+# 发）也算过；tryTrain 同步补裸车次兜底提
+# 取（同语境门）。本地验过：无「次」票面
+# 落卡、核对放行、无语境负例双拦。
+# 追加第四件（wei 05:46，日志 117 定位）：
+# Pick 成功路径补屏幕可见反馈——本地落卡
+# 成功此前只有一条静默通知（轻气泡下毫无
+# 动静，看着像没触发；D1835 落卡/并卡实测
+# 中招）。onPickedText 的信息卡与码两个落
+# 卡成功分支在 sendOcrCardNotice 之外再
+# showManualPill 同文案（「识别到X，已添
+# 加到面板」），并卡与新落卡同等对待；通
+# 知保留，其他路径反馈不动。
+# 追加第五件（wei 05:49 定「本地和 AI 共同
+# 判断」）：Pick 管线（onPickedText）本地认
+# 出落卡后，再把原文经既有 ACTION_OCR_AI
+# _RECOGNIZE 通道加 review 标记送 AI 复核
+# （带联网搜索参考，NS 判断逻辑不变、结果
+# 透传 review 标记）。结果在 onScreenOcr
+# AiResult 按 review 标记静默分流到
+# handlePickAiReview：种类一致 → 只补已落
+# 卡的空字段（eventTime/sub/extra/copy
+# Text），落盘+面板刷新，事件时间变化按并
+# 卡 evChanged 规矩重排提醒，记 Pick ai
+# review supplement kind=X；冲突 → 不翻
+# 卡，记 conflict local=A ai=B keep
+# local；none/码 → 不动，记 none (keep
+# local)。不弹第二次反馈、不发第二次通
+# 知；验证码类不送复核；本地没认出维持现
+# 状（AI 判断+核对）；通知入口 v605 共同
+# 判断不动。
+# 追加第六件（wei 05:52 定）：摘要药丸放宽
+# 到三行——setLightPillLyricMode(true) 里
+# lightPillLabel.setMaxLines(2→3)（Bubble
+# Window 17241 行），歌词/摘要/心语共用此
+# 模式一处受益；宽度与单行模式（false 分
+# 支 setMaxLines(1)）不动。
+# 累积 v564-v789。未 commit/push。
+# v789: 只改一件事（wei 05:31/05:32/05:33 三连
+# 纠正）：识屏菜单「解释」换成的「识别」不再
+# 把点击当整屏识别开关——用户长按时已经选中
+# 了一段文字，要认的是选中文字本身，且这条
+# 链不需要 OCR。侦察原 explain 处理方式
+# （Aicy 13.0.82 jadx+dex 双证）：菜单回调
+# （K0.a / h）的 onActionItemClicked 只把
+# itemId 转发给控件菜单监听 wd.b.q(I)；AiBar
+# 侧分发实现 com.meizu.ai.picker.t.q(I) 的
+# explain 分支调控件公开 getter
+# getSelectedText() 取选中文字（两控件该
+# getter 都只拼当前选中的行/段）、另调
+# getAllText() 取全文作上下文，再 F3.l(选中,
+# 全文, 回调) 交 Aicy 自己的 AI 出解释。
+# 本版复用同一个取字点：AiBarButtonHook 点
+# 击截获时从回调持有的控件本体（K0.a 字段
+# b = TextSlideSelectorView / h 字段 a =
+# TextLongPressSelectorView）反射调
+# getSelectedText()，下游换成手动识别管
+# 线：广播 NotificationService
+# .ACTION_PICK_TEXT → SystemUI
+# onPickedText（本地先行落卡、没认出送
+# AI、ManualCard 反馈、验证码不外送）。
+# 与 OCR 零关系：explain 点击不再调
+# startScreenRecognize、不再广播
+# TILE_RECOGNIZE、不读 OcrTextCache——
+# 旧等字链（onRecognizeTap/sendSession
+# Text/tapBusy）与会话标记钩子整段删除；
+# 取不到选中文字记 Explain recognize no
+# selection 并借空 PICK_TEXT 弹「没拿到
+# 文字」，绝不回退整屏。取到记 Explain
+# recognize selected len=<n>。改名/图标/
+# 基线对齐等 v777-v788 一切不回退。
+# 累积 v564-v788。未 commit/push。
+# v788: 三件事（wei 定）。① 新开关「跟随场景
+# 模式」（AI 卡，摘要/心语行下方，键
+# aiFlashSceneFollow，默认开）：开 = 游戏/视频
+# 等场景里 AI 摘要与今日心语不在边缘闪，关 =
+# 照常闪。门加在 BubbleWindow.maybeFlashLight
+# Summary 单点（喂入源只有摘要与心语两个——主
+# 动提醒走 nudge 通道、早报走 morning 通道，不
+# 受门）；进场时正闪着的药丸由 pauseLight
+# SummaryFlashForScene 收下（留文本），出场续
+# 闪；日志锚点 Summary flash skipped (scene
+# follow)。② 今日心语默认提示词换新稿（wei
+# 改定方向：想到什么就说什么，不挑最要紧、不
+# 结构化；素材含联网新鲜事），只换
+# AiPrompts.TODAY_DEFAULT 常量，自定义过的不
+# 动。③ 心语素材放宽 + 两道门：生成前用 Bing
+# （zh-CN，AicyChat v0.2 同款 App 侧搜索）搜
+# 三方向（今日新闻热点带日期/最近新歌/新上映
+# 电影·热播剧），每方向前 3 条、按类别标注、
+# 标题去重、共 8 条封顶拼成「最近的新鲜事」
+# 段；fail-open（全空记 TodayLine news fail、
+# 有数记 TodayLine news n=N），4s 短超时，只
+# 跟心语生成同行；两个通道都搜（wei 05:23 拍
+# 板，不分系统 AI/自带 Key）；心语这次 AI 调用强制 fast=false
+# （aiFastOverride 改正为 FALSE，记 TodayLine
+# fast forced off），不受 aiSummaryFast 影响。
+# 累积 v564-v787。未 commit/push。
+# v787: 三件事（wei 定）。① 改名：「今日一
+# 句」改叫「今日心语」（Kai 定名）——只改用
+# 户可见文字 4 处字面量（MainActivity 开关
+# 标题+行图标字「句→语」/ PromptSettings
+# 条目名 / NotificationService 新句通知渠道
+# 名+标题），内部键 aiTodayLine/KEY_TODAY、
+# 注释、日志不动。② 今日心语的闪 = 摘要闪
+# 本身（wei 纠正口径：和摘要一模一样、只是
+# 刷新机制不一样）：BubbleWindow.maybeFlash
+# TodayLine 摘掉 v738 的 120 秒让行，新心语
+# 文本（与旧文不同才触发）直接喂进摘要闪同
+# 一通道（lightAiFlashText + maybeFlashLight
+# Summary）——呈现/循环到开面板/三档/占位让
+# 行全同摘要，单通道后到覆盖、不做双队列；
+# 喂入处日志锚点 TodayLine flash via summary
+# channel。③ 刷新纯随机（wei 定）：删
+# MainActivity 的 v770 间隔 chips 整行（三
+# 个方法+字段一并删，搜索索引无指向条目）；
+# FeatureFlags.parseAiTodayLineRefresh 单点
+# 恒回 0（全工程唯一解析点，存量固定档残值
+# 越过）；MorningReceiver 随机区间 25–100
+# 改 1–200 分钟（日志 mode=random 照旧打实
+# 际分钟数）；深夜 0–6 顺延、新摘要跟刷、
+# aiTodayLine 开关本体不动。累积 v564-v786。
+# 未 commit/push。
+# v786: 两件事（wei 定）。① 去「边缘滑动
+# 呼出」开关、呼出带改常开：今日卡常驻面
+# 板，没通知时也有理由开面板，呼出能力不
+# 该被开关挡着——MainActivity 开关行删除
+# （搜索索引无指向此行的条目，无需清）；
+# BubbleWindow.showLightSwipeZone 摘掉
+# lightSummonSwipe 守卫（其余守卫含 v783
+# 场景让位全保留）；FeatureFlags 该键三处
+# 恒真（字段/加载/广播切换），防旧 prefs
+# false 残值与备份恢复翻回。② 纯文案：功
+# 能名「安静规则」改叫「静默规则」——只改
+# 用户可见文字共 12 处（主页分区标题/卡标
+# 题/QuietRulesActivity 页标题/搜索索引 8
+# 条路径+临时静默关键词/搜索框 hint 示例
+# 词），内部 quiet 键名、类名、代码注释、
+# 日志一律不动。累积 v564-v785。
+# 未 commit/push。
+# v785: 纯文案变更（wei 04:58 对着设置页截图定）：
+# 全 App 用户可见文案里的「小签」全部改成
+# 「呼吸灯」——只动 MainActivity 字符串字面量
+# 共 11 处（模式卡简介/轻气泡卡内各行副标题/
+# 位置标签/早报行/设置搜索索引）；其中轻气泡
+# 卡副标题按 wei 04:59 追加定版整句替换为
+# 「简洁收纳 · 横划呼吸灯或点药丸打开面板」
+# （非字面换词）。代码注释/变量名/日志里的
+# 「小签」84 处一律不动。功能与 v784 完全
+# 一致（去小签恒真 + 上下位置滑杆原样保留）。
+# 累积 v564-v784。未 commit/push。
+# v784: wei 拍板去掉小签形态，呼吸灯只留
+# 细贴边一种（「小签没有细的好看」+ 小签
+# 触摸扩区吃视频亮度手势 TC_MENG 反馈）。
+# 单点收口：FeatureFlags.lightSlimDot 恒
+# 为 true（字段默认/加载/广播切换三处强制，
+# 下游 BubbleWindow 全部读点零改动，小签
+# 分支自然走不到，回滚只改这一处）；设置
+# 里「细贴边呼吸灯」形态开关整行删除，细
+# 条长度滑杆常显、标签改「细条长度」。旧
+# 用户位置/颜色/常亮 prefs 照旧生效。
+# 追加（wei 04:55）：细边加「上下位置」滑
+# 杆（紧挨长度滑杆）——与长按拖动同源：
+# 写同一个 prefs 键 lightDotY（签顶占屏高
+# 比例 %.3f），档位按拖动同款算法同步，走
+# FEATURE_TOGGLE pos/yfrac 通道 SystemUI
+# 即时 refreshLightDot；量程 6%–94% 千分
+# 刻度，拖动中节流广播实时跟随、松手落盘。
+# 横屏不吃此值（v749 钉左上不变）。
+# v783 的小签场景隐藏分支因 !lightSlimDot
+# 永假自然失效（细边在视频里照旧，符合
+# wei「细边不管」），呼出带场景撤除保留。
+# 保留不动：v782 识屏三件 + v783 呼出带
+# 让位 + 药丸/角标/拖动/常亮/横屏钉位。
+# 累积 v564-v783。未 commit/push。
+set -e
+export JDK=$HOME/workspace/tools/android-build/jdk
+export BT=$HOME/workspace/tools/android-build/sdk/build-tools/34.0.0
+export PATH=$JDK/bin:$BT:$PATH
+SRC=$HOME/workspace/flymebobo-next/src
+APKTOOL_DIR=$HOME/workspace/flymebobo-next/build/apktool
+OUT=$HOME/workspace/flymebobo-2.5.2-v794-test.apk
+
+# 1. Compile (javac must use -source 17 -target 17; JDK 21 default is
+# class version 65 which d8 cannot eat).
+rm -rf /tmp/bb794-classes /tmp/bb794-dex && mkdir -p /tmp/bb794-classes /tmp/bb794-dex
+$JDK/bin/javac -nowarn -encoding UTF-8 -source 17 -target 17 \
+  -cp "$HOME/workspace/tools/android-build/sdk/platforms/android-34/android.jar:$HOME/workspace/tools/android-build/libxposed-api.jar" \
+  -d /tmp/bb794-classes $SRC/com/chenan/flymebobo/*.java
+
+# 2. Dex (must use r8 8.5.35 D8; build-tools r34's own d8 8.2.2 NPEs on
+# anonymous classes in field initializers).
+cd /tmp/bb794-classes && $JDK/bin/jar --create --file /tmp/bb794-classes.jar .
+$JDK/bin/java -cp $HOME/workspace/tools/android-build/r8.jar com.android.tools.r8.D8 --min-api 26 \
+  --lib $HOME/workspace/tools/android-build/sdk/platforms/android-34/android.jar \
+  --output /tmp/bb794-dex /tmp/bb794-classes.jar
+
+# 2b. Temp apktool copy: bump versionName to 2.4.5 (versionCode stays
+# 538) in the COPY only; the repo apktool.yml keeps 2.4.4.
+rm -rf /tmp/bb794-apktool && cp -r $APKTOOL_DIR /tmp/bb794-apktool
+sed -i -e 's/versionName: 2.4.4/versionName: 2.5.2/' -e 's/versionCode: 538/versionCode: 794/' /tmp/bb794-apktool/apktool.yml
+grep -E "versionCode|versionName" /tmp/bb794-apktool/apktool.yml
+APKTOOL_DIR=/tmp/bb794-apktool
+
+# 3. Resources (apktool must use --use-aapt2, else it falls back to the
+# system aapt1 and dies with "First type is not attr!").
+$JDK/bin/java -jar $HOME/workspace/tools/apktool.jar b --use-aapt2 $APKTOOL_DIR -o /tmp/bb794-base.apk
+
+# 4. Assemble: replace dex + add META-INF/xposed from project files.
+# (zipfile append mode never replaces a same-name entry, so the whole
+# zip must be rebuilt — otherwise the APK ends up with two classes.dex.)
+python3 - <<'EOF'
+import zipfile, os
+zb = zipfile.ZipFile("/tmp/bb794-base.apk")
+zo = zipfile.ZipFile("/tmp/bb794-unsigned.apk", "w", zipfile.ZIP_DEFLATED)
+for item in zb.infolist():
+    if item.filename != "classes.dex":
+        zo.writestr(item, zb.read(item.filename))
+zo.write("/tmp/bb794-dex/classes.dex", "classes.dex")
+xposed_dir = os.path.expanduser("~/workspace/flymebobo-next/build/apktool/original/META-INF/xposed")
+for name in ["module.prop", "scope.list", "java_init.list"]:
+    zo.write(os.path.join(xposed_dir, name), "META-INF/xposed/" + name)
+zo.close()
+EOF
+
+# 5. Align + sign (debug keystore, password android) + verify.
+$BT/zipalign -f 4 /tmp/bb794-unsigned.apk /tmp/bb794-aligned.apk
+$BT/apksigner sign --ks $HOME/workspace/tools/android-build/debug.keystore \
+  --ks-pass pass:android --key-pass pass:android \
+  --out /tmp/bb794-signed.apk /tmp/bb794-aligned.apk
+$BT/apksigner verify --verbose /tmp/bb794-signed.apk
+cp /tmp/bb794-signed.apk "$OUT"
+echo "DONE: $OUT"
+$BT/aapt2 dump badging "$OUT" | grep -E "package:|application-label"
+

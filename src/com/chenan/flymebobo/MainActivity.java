@@ -572,6 +572,13 @@ public class MainActivity extends Activity {
     private LinearLayout keywordChipsBox;
     private LinearLayout keywordAddRow;
     private EditText keywordAddInput;
+    // v805: AI 卡手动识别四行引用——搜索定位 +
+    // 快速行随入口开关置灰联动
+    // （refreshManualLinkage）。
+    private View manualTextRow;
+    private View manualTextFastRow;
+    private View manualImageRow;
+    private View manualImageFastRow;
     // v543: 「回看保留时长」行与右侧值——回看胶囊开关
     // （recallCapsule）关时置灰联动（refreshRecallLinkage）。
     private View recallTtlRow;
@@ -667,6 +674,28 @@ public class MainActivity extends Activity {
                                 .ACTION_TEMP_SILENCE_FLUSHED));
             } catch (Throwable ignored) {
             }
+        }
+        // v798: 通知权限（Android 13+ 运行时）——本
+        // App 的自发通知（识屏落卡告知/票类提醒/早
+        // 报/更新提示）全靠它；targetSdk 34 而此前
+        // 从未申请过，没授权时系统静默丢弃通知、
+        // notify() 也不报错（识屏落卡通知发不出来
+        // 的主嫌疑）。只在未授权时申请，已授权不扰。
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(
+                            android.Manifest.permission
+                                    .POST_NOTIFICATIONS)
+                            != android.content.pm
+                                    .PackageManager
+                                            .PERMISSION_GRANTED) {
+                requestPermissions(
+                        new String[]{android.Manifest
+                                .permission
+                                .POST_NOTIFICATIONS},
+                        7981);
+            }
+        } catch (Throwable ignored) {
         }
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         // v527: 状态栏沉浸（wei 追加）——状态栏透明、内容延伸到
@@ -831,7 +860,7 @@ public class MainActivity extends Activity {
 
         // ---- v527: 设置搜索（常驻头部下方） ----
         searchBox = new EditText(this);
-        searchBox.setHint("搜索设置，如：打码、游戏、安静");
+        searchBox.setHint("搜索设置，如：打码、游戏、静默");
         searchBox.setSingleLine(true);
         searchBox.setTextSize(14);
         searchBox.setTextColor(Color.rgb(17, 24, 39));
@@ -915,7 +944,7 @@ public class MainActivity extends Activity {
             list.addView(buildGroupLabel("呈现与打开", false));
             list.addView(buildOpenWayCard());
         }
-        list.addView(buildGroupLabel("安静规则", false));
+        list.addView(buildGroupLabel("静默规则", false));
         list.addView(buildQuietRulesCard());
         // v564: 轻气泡专属卡（小签位置等）跟在通用卡后面；
         // 外观（扇子/胶囊长相）是经典专属，轻气泡下隐藏。
@@ -1814,7 +1843,7 @@ public class MainActivity extends Activity {
         tlp.leftMargin = dp(10);
         texts.setLayoutParams(tlp);
         TextView title = new TextView(this);
-        title.setText("安静规则");
+        title.setText("静默规则");
         title.setTextSize(15);
         title.setTextColor(lightUi ? L_INK : Color.WHITE);
         title.setTypeface(title.getTypeface(),
@@ -2598,7 +2627,7 @@ public class MainActivity extends Activity {
                 android.graphics.Typeface.BOLD);
         lTexts.addView(lt);
         TextView ld = new TextView(this);
-        ld.setText("通知不弹窗，静默收进边缘小签\n"
+        ld.setText("通知不弹窗，静默收进边缘呼吸灯\n"
                 + "音乐进收纳卡，永远置顶\n"
                 + "音乐播放时，呼吸灯变色流转");
         ld.setTextSize(12);
@@ -2644,6 +2673,10 @@ public class MainActivity extends Activity {
         status.setText("正在检测超级 Aicy…");
         final String pingId = "ui-" + System.currentTimeMillis();
         final boolean[] answered = new boolean[1];
+        // v809: Aicy 每个进程各回一份 PONG，短命空进
+        // 程的 ok=false 会抢答——窗口内收集，任一
+        // ok=true 才算活；ok=false 只记下继续等。
+        final boolean[] gotFalse = new boolean[1];
         if (aicyPongReceiver != null) {
             try {
                 unregisterReceiver(aicyPongReceiver);
@@ -2660,10 +2693,12 @@ public class MainActivity extends Activity {
                         intent.getStringExtra("id"))) {
                     return;
                 }
+                if (!intent.getBooleanExtra("ok", false)) {
+                    gotFalse[0] = true;
+                    return;
+                }
                 answered[0] = true;
-                boolean ok = intent.getBooleanExtra("ok", false);
-                status.setText(ok ? "● 超级 Aicy 已连接"
-                        : "○ Aicy 还没准备好（打开一次 Aicy 再试）");
+                status.setText("● 超级 Aicy 已连接");
                 try {
                     unregisterReceiver(this);
                 } catch (Throwable ignored) {
@@ -2707,7 +2742,14 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         if (!answered[0]) {
-                            status.setText("○ 暂时连不上 Aicy——请先打开一次超级 Aicy 再回来；分析时会自动回退自带 Key 通道（填过的话）");
+                            // v809: 有实例回了 ok=false
+                            // = Aicy 在、只是还没截获到
+                            // 客户端，与完全没回音分开
+                            // 说（此行仅展示、不作任何
+                            // 功能的门）。
+                            status.setText(gotFalse[0]
+                                    ? "○ Aicy 还没准备好（打开一次 Aicy 再试）"
+                                    : "○ 暂时连不上 Aicy——请先打开一次超级 Aicy 再回来；分析时会自动回退自带 Key 通道（填过的话）");
                             if (aicyPongReceiver == receiver) {
                                 try {
                                     unregisterReceiver(receiver);
@@ -2721,12 +2763,17 @@ public class MainActivity extends Activity {
     }
 
     /** v727: 系统 AI 连通测试（wei 定，与自带 Key 侧
-     * 「测试连接」对称）：先 PING 借道（3.5 秒，与状态
-     * 检测同口径），PONG ok 后经现有 ACTION_AICY_ASK
+     * 「测试连接」对称）：经现有 ACTION_AICY_ASK
      * 协议发一条最小真实请求（user=ping、快速模式），
-     * 等 ACTION_AICY_REPLY；ask 阶段上限 30 秒，不无限
-     * 等。结果 Toast 明示 + FileLog 一行；不落盘、不
-     * 改设置，等待期间按钮置灰防连点。 */
+     * 等 ACTION_AICY_REPLY，上限 30 秒。结果 Toast
+     * 明示 + FileLog 一行；不落盘、不改设置，等待
+     * 期间按钮置灰防连点。
+     * v809: 不再先 PING 定生死——PONG 会被没客户
+     * 端的短命进程 ok=false 抢答毒掉（深查实证），
+     * 直接发真 ASK 探活，问本身就是探活；REPLY
+     * 收到 err=no-client 同样不定案，在 30 秒窗
+     * 口内继续等同 id 的真回包。状态行 ping 仅
+     * 展示、不作门（见 pingAiAicyStatus）。 */
     private void testAicyConnection(final TextView btn) {
         if (aicyTestRunning) {
             return;
@@ -2737,13 +2784,14 @@ public class MainActivity extends Activity {
         btn.setText("测试中…");
         android.widget.Toast.makeText(this, "正在测试连接…",
                 android.widget.Toast.LENGTH_SHORT).show();
-        final String pingId = "uitest-ping-"
-                + System.currentTimeMillis();
         final String askId = "uitest-ask-"
                 + System.currentTimeMillis();
-        // 0 等 PONG，1 等 REPLY，2 已收尾
+        // 0 等 REPLY，2 已收尾
         final int[] phase = new int[1];
-        final long[] askT0 = new long[1];
+        final long askT0 = System.currentTimeMillis();
+        // v809: 窗口内见过 no-client 抢答（超时文案
+        // 据此区分「没客户端」与「纯超时」）。
+        final boolean[] sawNoClient = new boolean[1];
         final android.os.Handler handler = new android.os.Handler(
                 android.os.Looper.getMainLooper());
         final android.content.BroadcastReceiver receiver =
@@ -2757,62 +2805,24 @@ public class MainActivity extends Activity {
                 final android.content.BroadcastReceiver me =
                         this;
                 String action = intent.getAction();
-                if (AicyBorrow.ACTION_AICY_PONG.equals(action)) {
-                    if (phase[0] != 0 || !pingId.equals(
-                            intent.getStringExtra("id"))) {
-                        return;
-                    }
-                    if (!intent.getBooleanExtra("ok", false)) {
-                        finishAicyTest(btn, btnText, phase,
-                                me,
-                                "连接失败：Aicy 还没准备好"
-                                        + "（打开一次超级 Aicy 再试）",
-                                "Aicy test fail pong-not-ready");
-                        return;
-                    }
-                    phase[0] = 1;
-                    askT0[0] = System.currentTimeMillis();
-                    try {
-                        android.content.Intent it =
-                                new android.content.Intent(
-                                        AicyBorrow
-                                                .ACTION_AICY_ASK);
-                        it.putExtra("id", askId);
-                        it.putExtra("system",
-                                "你是一个有帮助的 AI 助手。");
-                        it.putExtra("user", "ping");
-                        it.putExtra("fast", true);
-                        sendBroadcast(it);
-                    } catch (Throwable t) {
-                        finishAicyTest(btn, btnText, phase,
-                                me,
-                                "连接失败：" + t.getClass()
-                                        .getSimpleName() + "："
-                                        + t.getMessage(),
-                                "Aicy test fail send-ask " + t);
-                        return;
-                    }
-                    handler.postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (phase[0] == 1) {
-                                finishAicyTest(btn, btnText,
-                                        phase, me,
-                                        "连接失败：模型请求超时",
-                                        "Aicy test fail ask-timeout");
-                            }
-                        }
-                    }, 30000);
-                } else if (AicyBorrow.ACTION_AICY_REPLY
+                if (AicyBorrow.ACTION_AICY_REPLY
                         .equals(action)) {
-                    if (phase[0] != 1 || !askId.equals(
+                    if (phase[0] != 0 || !askId.equals(
                             intent.getStringExtra("id"))) {
                         return;
                     }
                     String text = intent.getStringExtra("text");
                     String err = intent.getStringExtra("err");
+                    if (text == null
+                            && "no-client".equals(err)) {
+                        // v809: 空实例抢答不定案，
+                        // 继续等真回包（借道侧 v809
+                        // 起已闭嘴，此为兜底）。
+                        sawNoClient[0] = true;
+                        return;
+                    }
                     long ms = System.currentTimeMillis()
-                            - askT0[0];
+                            - askT0;
                     if (text != null) {
                         String snip = text
                                 .replaceAll("\\s+", " ").trim();
@@ -2842,8 +2852,7 @@ public class MainActivity extends Activity {
         aicyTestReceiver = receiver;
         android.content.IntentFilter testFilter =
                 new android.content.IntentFilter(
-                        AicyBorrow.ACTION_AICY_PONG);
-        testFilter.addAction(AicyBorrow.ACTION_AICY_REPLY);
+                        AicyBorrow.ACTION_AICY_REPLY);
         try {
             java.lang.reflect.Method m =
                     android.content.Context.class.getMethod(
@@ -2859,25 +2868,43 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
             }
         }
+        // v809: 直接发真 ASK 探活（user=ping、快速
+        // 模式），不再先过 PING。
         try {
             android.content.Intent it =
                     new android.content.Intent(
-                            AicyBorrow.ACTION_AICY_PING);
-            it.putExtra("id", pingId);
+                            AicyBorrow.ACTION_AICY_ASK);
+            it.putExtra("id", askId);
+            it.putExtra("system", "你是一个有帮助的 AI 助手。");
+            it.putExtra("user", "ping");
+            it.putExtra("fast", true);
             sendBroadcast(it);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            finishAicyTest(btn, btnText, phase, receiver,
+                    "连接失败：" + t.getClass().getSimpleName()
+                            + "：" + t.getMessage(),
+                    "Aicy test fail send-ask " + t);
+            return;
         }
         handler.postDelayed(new Runnable() {
             @Override
             public void run() {
                 if (phase[0] == 0) {
                     finishAicyTest(btn, btnText, phase, receiver,
-                            "连接失败：借道未响应（确认超级 Aicy "
-                                    + "在跑、模块作用域勾了它）",
-                            "Aicy test fail no-pong");
+                            sawNoClient[0]
+                                    ? "连接失败：no-client"
+                                            + "（Aicy 还没截获到模型"
+                                            + "客户端，打开一次超级"
+                                            + " Aicy 再试）"
+                                    : "连接失败：模型请求超时"
+                                            + "（确认超级 Aicy 在跑、"
+                                            + "模块作用域勾了它）",
+                            sawNoClient[0]
+                                    ? "Aicy test fail only-no-client"
+                                    : "Aicy test fail ask-timeout");
                 }
             }
-        }, 3500);
+        }, 30000);
     }
 
     /** v727: 系统 AI 连通测试收尾——注销接收器、恢复
@@ -3164,11 +3191,39 @@ public class MainActivity extends Activity {
         body.addView(aiShowBox);
         refreshAiShowChips();
         View aiSumRow = buildSubSwitch(new Feature(
-                "aiSummary", "收纳摘要",
+                "aiSummary", "AI 摘要",
                 "面板顶部一句话总结收纳里的通知",
                 "", Color.rgb(37, 99, 235), "摘", true, null));
         lightAiSubViews.put("aiSummary", aiSumRow);
         body.addView(aiSumRow);
+        // v738: 今日一句独立开关（wei 定：放 AI 摘
+        // 要卡里、紧挨摘要开关；与摘要分开关——关
+        // 掉不生成、不显示、不刷新、不弹通知，摘要
+        // 本体照常；展示三档与形象仍跟摘要共用）。
+        View aiTodayRow = buildSubSwitch(new Feature(
+                "aiTodayLine", "今日心语",
+                "今日卡上的一句话，跟摘要一起生成、随机刷新说话",
+                "", Color.rgb(37, 99, 235), "语", true,
+                null));
+        lightAiSubViews.put("aiTodayLine", aiTodayRow);
+        body.addView(aiTodayRow);
+        // v788: 摘要/心语闪「跟随场景模式」（wei 定，
+        // 默认开）——一颗开关同管摘要闪与心语闪（心
+        // 语闪 v787 已并入摘要通道）：开 = 场景里不
+        // 在边缘闪，关 = 照常闪。键 aiFlashSceneFollow，
+        // 门在 BubbleWindow 的摘要闪入口。
+        View aiSceneFollowRow = buildSubSwitch(new Feature(
+                "aiFlashSceneFollow", "跟随场景模式",
+                "开启后，游戏、视频等场景里 AI 摘要和今日心语不在边缘闪；关闭则照常闪",
+                "", Color.rgb(37, 99, 235), "景", true,
+                null));
+        lightAiSubViews.put("aiFlashSceneFollow",
+                aiSceneFollowRow);
+        body.addView(aiSceneFollowRow);
+        // v787: v770 的刷新间隔 chips 整行已删（wei
+        // 定：今日心语刷新纯粹随机）。v798: 间隔读
+        // 取的整条死链（字段/解析/镜像键/广播对齐）
+        // 一并摘除，排期只剩随机 1–200 分钟。
         // v637: 快速模式归摘要/打标（wei 纠正：快速开
         // 关是给这两个的，早报/回顾不需要）。
         // v721: wei 定——摘要/打标快速模式默认开。
@@ -3508,6 +3563,24 @@ public class MainActivity extends Activity {
         aiModelFastIn.setSingleLine(true);
         body.addView(aiModelFastIn);
         byokViews.add(aiModelFastIn);
+        // v795: 手动识别单独一个模型（wei 定）：能
+        // 选能识图的视觉/多模态模型；留空 = 跟随摘
+        // 要模型。只管自带 Key 通道。
+        // v806: 文字链改走借道优先 + 摘要路线回退
+        // （wei 09:10/09:11 定），不再读这个字
+        // 段——它自此只服务图片识别（识图），文
+        // 案改图片专用口径（字段名 aiManualModel
+        // 是内部键，不动）。
+        final EditText aiManualModelIn = new EditText(this);
+        aiManualModelIn.setHint("图片识别模型（能识图，可留空）");
+        aiManualModelIn.setText(aiPrefs.getString(
+                "aiManualModel", ""));
+        aiManualModelIn.setTextSize(13);
+        aiManualModelIn.setTextColor(L_INK);
+        aiManualModelIn.setHintTextColor(L_SUB);
+        aiManualModelIn.setSingleLine(true);
+        body.addView(aiManualModelIn);
+        byokViews.add(aiManualModelIn);
         // v614: 模型自动识别（wei 提）——拿地址+Key 拉
         // /models 列表点选，免手打模型名。
         // v623: 三个按钮改全宽竖排（wei 两次截图报「选摘要/
@@ -3532,6 +3605,71 @@ public class MainActivity extends Activity {
         aiPickLp2.setMargins(0, dp(10), 0, 0);
         body.addView(aiPickFast, aiPickLp2);
         byokViews.add(aiPickFast);
+        // v795: 选手动识别模型（与上面两个选模型同款
+        // 交互：拉 /models 列表点选、也可手填）。
+        // v806: 此模型只服务图片识别，按钮文案同步。
+        TextView aiPickManual = buildWhitePillButton(
+                "选图片识别模型", L_ACCENT);
+        LinearLayout.LayoutParams aiPickLp3 =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        aiPickLp3.setMargins(0, dp(10), 0, 0);
+        body.addView(aiPickManual, aiPickLp3);
+        byokViews.add(aiPickManual);
+        // v805: 手动识别四行（wei 定：从轻气泡卡搬
+        // 进 AI 卡——它本来就是 AI 功能；再拆成文
+        // 字/图片两个入口、各带一个快速思考开关，
+        // 四开关默认全开）。文字入口沿用老 pref
+        // manualRecognize（老用户已存值直接继
+        // 承），管识屏「识别」/分享/长按图标三入
+        // 口；图片入口新 pref manualRecognize
+        // Image，只管识图键。快速行从属各自入口
+        // 行：入口关 → 快速行置灰（refreshManual
+        // Linkage）。四行不进 byokViews（借道通
+        // 道下也要能拨）。
+        TextView manualLabel = new TextView(this);
+        manualLabel.setText("手动识别");
+        manualLabel.setTextSize(13);
+        manualLabel.setTextColor(L_INK);
+        manualLabel.setTypeface(manualLabel.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams mllp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        mllp.topMargin = dp(14);
+        manualLabel.setLayoutParams(mllp);
+        body.addView(manualLabel);
+        manualTextRow = buildSubSwitch(new Feature(
+                "manualRecognize", "文字识别",
+                "识屏选字菜单里点「识别」认文字；分享 / 长按图标快捷方式也能送进来认",
+                "", Color.rgb(37, 99, 235), "文", true,
+                null));
+        lightAiSubViews.put("manualRecognize",
+                manualTextRow);
+        body.addView(manualTextRow);
+        manualTextFastRow = buildSubSwitch(new Feature(
+                "manualTextFast", "文字识别快速思考",
+                "开着关掉思考过程，文字识别出得更快",
+                "", Color.rgb(37, 99, 235), "速", true,
+                null));
+        body.addView(manualTextFastRow);
+        manualImageRow = buildSubSwitch(new Feature(
+                "manualRecognizeImage", "图片识别",
+                "识屏圈选图片后，点菜单里的识图键认图中的票和码",
+                "", Color.rgb(37, 99, 235), "图", true,
+                null));
+        lightAiSubViews.put("manualRecognizeImage",
+                manualImageRow);
+        body.addView(manualImageRow);
+        manualImageFastRow = buildSubSwitch(new Feature(
+                "manualImageFast", "图片识别快速思考",
+                "开着关掉思考过程，图片识别出得更快",
+                "", Color.rgb(37, 99, 235), "速", true,
+                null));
+        body.addView(manualImageFastRow);
+        refreshManualLinkage();
         // v726: API 连通测试（wei 加）——拿当前填的地址+
         // Key+摘要模型发一条最小 chat 请求验连通；不管通
         // 道选哪个，测的永远是 BYOK 这套，不落盘不改设置。
@@ -3558,7 +3696,7 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 fetchAiModels(aiBaseIn.getText().toString(),
-                        aiKeyIn.getText().toString(), false,
+                        aiKeyIn.getText().toString(), 0,
                         aiModelIn);
             }
         });
@@ -3567,8 +3705,17 @@ public class MainActivity extends Activity {
             @Override
             public void onClick(View v) {
                 fetchAiModels(aiBaseIn.getText().toString(),
-                        aiKeyIn.getText().toString(), true,
+                        aiKeyIn.getText().toString(), 1,
                         aiModelFastIn);
+            }
+        });
+        aiPickManual.setOnClickListener(
+                new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                fetchAiModels(aiBaseIn.getText().toString(),
+                        aiKeyIn.getText().toString(), 2,
+                        aiManualModelIn);
             }
         });
         TextView aiSave = buildWhitePillButton("保存 AI 设置",
@@ -3586,6 +3733,9 @@ public class MainActivity extends Activity {
                                 .toString().trim())
                         .putString("aiModelFast",
                                 aiModelFastIn.getText()
+                                        .toString().trim())
+                        .putString("aiManualModel",
+                                aiManualModelIn.getText()
                                         .toString().trim())
                         .apply();
                 android.widget.Toast.makeText(
@@ -3886,8 +4036,10 @@ public class MainActivity extends Activity {
      * 的模型自动识别），回主线程弹自绘列表点选填入目
      * 标框；适合的模型标推荐并排前面。失败只 Toast，
      * 不影响手填。 */
+    // v795: 选模型按用途分三种（kind：0 摘要 / 1 打
+    // 标 / 2 手动识别），拉列表与点选交互三者同款。
     private void fetchAiModels(String base, final String key,
-            final boolean forFast, final EditText target) {
+            final int forFast, final EditText target) {
         final String b = base == null ? "" : base.trim()
                 .replaceAll("/+$", "");
         if (b.isEmpty() || key == null
@@ -3981,9 +4133,22 @@ public class MainActivity extends Activity {
      * 九不离十，最终以点选为准）：打标挑小而快，摘
      * 要挑大而稳。 */
     private boolean aiModelRecommended(String id,
-            boolean forFast) {
+            int forFast) {
         String s = id.toLowerCase(java.util.Locale.ROOT);
-        if (forFast) {
+        if (forFast == 2) {
+            // v795: 手动识别挑能识图的（视觉/多模态）。
+            return s.contains("vl") || s.contains("vision")
+                    || s.contains("omni")
+                    || s.contains("qvq")
+                    || s.contains("internvl")
+                    || s.contains("llava")
+                    || s.contains("pixtral")
+                    || s.contains("glm-4v")
+                    || s.contains("gpt-4o")
+                    || s.contains("gemini")
+                    || s.contains("claude");
+        }
+        if (forFast == 1) {
             return s.contains("8b") || s.contains("7b")
                     || s.contains("9b")
                     || s.contains("flash")
@@ -3998,7 +4163,7 @@ public class MainActivity extends Activity {
 
     private void showAiModelPicker(
             java.util.List<String> ids,
-            final boolean forFast, final EditText target) {
+            final int forFast, final EditText target) {
         java.util.List<String> sorted =
                 new java.util.ArrayList<>(ids);
         java.util.Collections.sort(sorted,
@@ -4025,7 +4190,9 @@ public class MainActivity extends Activity {
         bg.setCornerRadius(dp(16));
         box.setBackground(bg);
         TextView title = new TextView(this);
-        title.setText(forFast ? "选打标模型（小而快）"
+        title.setText(forFast == 2
+                ? "选图片识别模型（能识图）"
+                : forFast == 1 ? "选打标模型（小而快）"
                 : "选摘要模型（大而稳）");
         title.setTextSize(15);
         title.setTextColor(L_INK);
@@ -4085,7 +4252,7 @@ public class MainActivity extends Activity {
         // v595: wei 定——这张卡和安静规则一样是点击展开
         // 的：卡头带箭头、正文默认收起，点头展开/收起。
         LinearLayout head = buildColorCardHead(LIGHT_CARD_COLOR,
-                "轻", "轻气泡", "简洁收纳 · 点边缘小签打开面板");
+                "轻", "轻气泡", "简洁收纳 · 横划呼吸灯或点药丸打开面板");
         card.addView(head);
         final TextView chev = buildExpandChevron();
         head.addView(chev);
@@ -4109,7 +4276,7 @@ public class MainActivity extends Activity {
         });
 
         TextView posLabel = new TextView(this);
-        posLabel.setText("小签位置（也可以直接拖小签）");
+        posLabel.setText("呼吸灯位置（也可以直接拖呼吸灯）");
         posLabel.setTextSize(13);
         posLabel.setTextColor(L_INK);
         posLabel.setTypeface(posLabel.getTypeface(),
@@ -4139,22 +4306,24 @@ public class MainActivity extends Activity {
         // 默认开）——小签呼吸时边缘泛起同色光晕。
         body.addView(buildSubSwitch(new Feature(
                 "lightDotGlow", "呼吸灯边缘发光",
-                "小签呼吸时，屏幕边缘跟着泛起一圈光晕",
+                "呼吸灯呼吸时，屏幕边缘跟着泛起一圈光晕",
                 "", Color.rgb(59, 130, 246), "光", true,
                 null)));
 
-        // v673: 细贴边呼吸灯（wei 定：形态只留现有小
-        // 签与细贴边中段两种）——开了换 4dp 贴边细条。
-        body.addView(buildSubSwitch(new Feature(
-                "lightSlimDot", "细贴边呼吸灯",
-                "呼吸灯换成贴边的细条，光晕也更淡",
-                "", Color.rgb(59, 130, 246), "细", false,
-                null)));
+        // v784: 形态开关整行删除——wei 拍板去掉小签，
+        // 呼吸灯只剩细贴边一种（FeatureFlags
+        // .lightSlimDot 恒真），不再给用户选。
 
         // v706: 细条长度自定义（wei 点名）——滑杆
         // 36–160dp，默认 72；光带与窗口绑同一个数一
         // 起动，光效质感不变。
         body.addView(buildLightSlimLenRow());
+
+        // v784: 细条上下位置滑杆（wei 04:55 追加）
+        // ——去掉小签后细边是唯一形态，位置除了长按
+        // 拖动也要能在设置里调；写的就是拖动落盘的
+        // 同一个 lightDotY，与拖动同源不脑裂。
+        body.addView(buildLightDotPosRow());
 
         // v595: 呼吸灯颜色（wei 点名）——六色点选，点完
         // 立即生效；呼吸照旧（wei 定：不是常亮），放歌
@@ -4194,7 +4363,7 @@ public class MainActivity extends Activity {
         // 常亮 = 一直显示，栈空了也不隐藏，呼吸照旧。
         body.addView(buildSubSwitch(new Feature(
                 "lightDotSteady", "呼吸灯常亮",
-                "小签一直显示，收纳空了也不隐藏（照常呼吸）",
+                "呼吸灯一直显示，收纳空了也不隐藏（照常呼吸）",
                 "", Color.rgb(59, 130, 246), "亮", false,
                 null)));
 
@@ -4204,11 +4373,13 @@ public class MainActivity extends Activity {
                 "面板顶部常驻：时间、日期、天气和最近行程倒计时",
                 "", Color.rgb(59, 130, 246), "今", true,
                 null)));
-        body.addView(buildSubSwitch(new Feature(
-                "lightSummonSwipe", "边缘滑动呼出",
-                "没有通知时，从小签那侧边缘向内滑，也能呼出面板",
-                "", Color.rgb(59, 130, 246), "呼", true,
-                null)));
+        // v772: 「中段分页卡片」开关下线——分页是唯一
+        // 布局（wei：「不做分离式了，就保留这一种」）。
+        // v786: 「边缘滑动呼出」开关下线（wei 定）——
+        // 今日卡在面板里常驻，没通知时也有理由开面
+        // 板，呼出能力不该被开关挡着：开关行删除，呼
+        // 出带改常开（FeatureFlags.lightSummonSwipe
+        // 恒真），功能本体在 BubbleWindow 不动。
 
         // v631: 消息提醒（wei 定版）——消息类应用到达
         // 时形象药丸报「X 给你发消息了」，取代到达闪；
@@ -4265,7 +4436,7 @@ public class MainActivity extends Activity {
         morningTitle.setTextColor(L_INK);
         morningTexts.addView(morningTitle);
         TextView morningSub = new TextView(this);
-        morningSub.setText("天气 + 一句建议，进面板早报卡，小签闪一下");
+        morningSub.setText("天气 + 一句建议，进面板早报卡，呼吸灯闪一下");
         morningSub.setTextSize(12);
         morningSub.setTextColor(L_SUB);
         morningTexts.addView(morningSub);
@@ -4593,9 +4764,6 @@ public class MainActivity extends Activity {
                 "不透明度", 3, 30, 100, "%"));
         body.addView(buildLightStyleSliderRow(
                 "整体比例", 4, 80, 120, "%"));
-
-
-
         // v601: 信息卡片（wei 定：内置进模块、只在面
         // 板显示）——收纳到的通知本地识别火车票/机票/
         // 快递/账单，在面板成票面卡。总开关默认开（本
@@ -4628,14 +4796,11 @@ public class MainActivity extends Activity {
                 null));
         lightInfoSubViews.put("infoRemind", infoRemindRow);
         body.addView(infoRemindRow);
-        View manualRecRow = buildSubSwitch(new Feature(
-                "manualRecognize", "手动识别入口",
-                "控制中心磁贴点一下识别当前屏；选中文字 / 分享 / 快捷方式也能送进来认",
-                "", Color.rgb(8, 145, 178), "识", true,
-                null));
-        lightInfoSubViews.put("manualRecognize",
-                manualRecRow);
-        body.addView(manualRecRow);
+        // v805: 「手动识别入口」行已搬去 AI 卡并
+        // 拆成文字/图片两个入口开关 + 各自快速思
+        // 考开关（wei 定：它本来就是 AI 功能）；
+        // pref manualRecognize 沿用、语义改称
+        // 「文字识别」，此处不再建行。
         TextView leadLabel = new TextView(this);
         leadLabel.setText("提醒提前量");
         leadLabel.setTextSize(12.5f);
@@ -4870,6 +5035,27 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** v805: 手动识别快速行联动——快速行从属各
+     * 自入口行：入口关（或 AI 总开关关）时置灰
+     * 禁拨（总开关置灰子开关的既有惯例）。 */
+    private void refreshManualLinkage() {
+        boolean aiMaster = isOn("aiEnabled");
+        if (manualTextFastRow != null) {
+            boolean on = aiMaster
+                    && isOn("manualRecognize");
+            manualTextFastRow.setAlpha(
+                    on || lightUi ? 1f : 0.45f);
+            setViewTreeEnabled(manualTextFastRow, on);
+        }
+        if (manualImageFastRow != null) {
+            boolean on = aiMaster
+                    && isOn("manualRecognizeImage");
+            manualImageFastRow.setAlpha(
+                    on || lightUi ? 1f : 0.45f);
+            setViewTreeEnabled(manualImageFastRow, on);
+        }
+    }
+
     private void setViewTreeEnabled(View v, boolean enabled) {
         v.setEnabled(enabled);
         if (v instanceof ViewGroup) {
@@ -4970,6 +5156,10 @@ public class MainActivity extends Activity {
     // buildTierRow / buildTierFastRow / setTreeEnabled
     // 等）已随节一并删除。
 
+    // v787: v770 的刷新间隔三件（buildTodayRefreshChip
+    // / refreshTodayRefreshChips / setTodayLineRefresh）
+    // 已随 chips 整行删除——刷新纯随机，无档可设。
+
     /** v701: 摘要显示档落盘：prefs + 备份 + 广播给
      * SystemUI 即时换档（字符串键走 FEATURE_TOGGLE 的
      * show extra 通道，同 setLightDotPos 口径）。 */
@@ -5023,7 +5213,7 @@ public class MainActivity extends Activity {
         labelRow.setOrientation(LinearLayout.HORIZONTAL);
         labelRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView label = new TextView(this);
-        label.setText("细条长度（细贴边时）");
+        label.setText("细条长度");
         label.setTextSize(14);
         label.setTextColor(L_INK);
         label.setTypeface(label.getTypeface(),
@@ -5080,6 +5270,180 @@ public class MainActivity extends Activity {
                             SeekBar sb) {
                         setLightSlimLen(sb.getProgress()
                                 + min);
+                    }
+                });
+        return box;
+    }
+
+    /** v784: 当前生效的细条顶边比例——只读 prefs
+     * 算（不依赖 FeatureFlags 静态加载时机），口径
+     * 与 FeatureFlags.lightDotYFrac 一致：lightDotY
+     * 存量优先（1%–97% 有效），空/越界回档位。 */
+    private float curLightDotYFrac() {
+        String y = prefs.getString("lightDotY", "");
+        if (y != null && !y.isEmpty()) {
+            try {
+                float f = Float.parseFloat(y.trim());
+                if (f >= 0.01f && f <= 0.97f) {
+                    return f;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        String pos = prefs.getString("lightDotPos", "L1");
+        int band = 1;
+        if (pos != null && pos.length() >= 2) {
+            band = pos.charAt(1) - '0';
+            if (band < 0 || band > 2) {
+                band = 1;
+            }
+        }
+        return FeatureFlags.posYFrac(band);
+    }
+
+    /** v784: 细条上下位置落盘/推送——与长按拖动
+     * 完全同源：同一个 prefs 键 lightDotY（签顶占
+     * 屏高比例文本 %.3f），档位 lightDotPos 按拖动
+     * 落盘同款算法（中心比例定最近一档）同步给设
+     * 置页 chips 显示；走 FEATURE_TOGGLE 的
+     * pos/yfrac 通道，SystemUI 当场 refreshLightDot
+     * 生效。persist=false 时只广播不落盘（滑杆拖动
+     * 中的实时跟随），松手 persist=true 落盘。
+     * 横屏不吃此值（v749 钉左上），只管竖屏。 */
+    private void applyLightDotYFrac(float frac,
+            boolean persist) {
+        if (frac < 0.06f) {
+            frac = 0.06f;
+        }
+        if (frac > 0.94f) {
+            frac = 0.94f;
+        }
+        String yStr = String.format(java.util.Locale.US,
+                "%.3f", frac);
+        String cur = prefs.getString("lightDotPos", "L1");
+        boolean right = cur != null && cur.startsWith("R");
+        int h = getResources().getDisplayMetrics()
+                .heightPixels;
+        float centerFrac = h > 0
+                ? frac + dp(19) / (float) h : frac;
+        int band = centerFrac < 0.31f ? 0
+                : (centerFrac < 0.59f ? 1 : 2);
+        String pos = (right ? "R" : "L") + band;
+        if (persist) {
+            prefs.edit().putString("lightDotPos", pos)
+                    .putString("lightDotY", yStr).commit();
+            SettingsStore.saveAll(MainActivity.this);
+        }
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "lightDotPos");
+        i.putExtra("enabled", true);
+        i.putExtra("pos", pos);
+        i.putExtra("yfrac", yStr);
+        sendBroadcast(i);
+        if (persist) {
+            refreshLightPosChips();
+        }
+    }
+
+    /** v784: 细条上下位置滑杆行——样式照细条长度
+     * 行（浅色轨行）。量程 = 签顶占屏高 6%–94%
+     * （上下各留边，千分刻度保跟随平滑）；拖动中
+     * 节流广播让细条实时跟随，松手落盘。 */
+    private View buildLightDotPosRow() {
+        final int min = 60;
+        final int max = 940;
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(rounded(L_TRACK, dp(10)));
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams blp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(8);
+        box.setLayoutParams(blp);
+        LinearLayout labelRow = new LinearLayout(this);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText("上下位置");
+        label.setTextSize(14);
+        label.setTextColor(L_INK);
+        label.setTypeface(label.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        labelRow.addView(label);
+        final TextView val = new TextView(this);
+        val.setTextSize(13);
+        val.setTextColor(L_ACCENT);
+        val.setTypeface(val.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        final float cur = curLightDotYFrac();
+        val.setText(Math.round(cur * 100) + "%");
+        labelRow.addView(val);
+        box.addView(labelRow);
+        final SeekBar seek = new SeekBar(this);
+        seek.setMax(max - min);
+        int prog = Math.round(cur * 1000) - min;
+        if (prog < 0) {
+            prog = 0;
+        }
+        if (prog > max - min) {
+            prog = max - min;
+        }
+        seek.setProgress(prog);
+        try {
+            android.content.res.ColorStateList accent =
+                    android.content.res.ColorStateList.valueOf(
+                            L_ACCENT);
+            seek.setProgressTintList(accent);
+            seek.setThumbTintList(accent);
+            seek.setProgressBackgroundTintList(
+                    android.content.res.ColorStateList.valueOf(
+                            L_LINE));
+        } catch (Throwable ignored) {
+        }
+        LinearLayout.LayoutParams slp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        seek.setLayoutParams(slp);
+        box.addView(seek);
+        final float[] lastSent = new float[]{cur};
+        seek.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb,
+                            int progress, boolean fromUser) {
+                        float frac = (progress + min)
+                                / 1000f;
+                        val.setText(Math.round(frac * 100)
+                                + "%");
+                        // 拖动中实时跟随：变化够量才发
+                        // 广播（只推不落盘），免得广播
+                        // 风暴把 SystemUI 刷爆。
+                        if (fromUser && Math.abs(frac
+                                - lastSent[0]) >= 0.003f) {
+                            lastSent[0] = frac;
+                            applyLightDotYFrac(frac, false);
+                        }
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(
+                            SeekBar sb) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(
+                            SeekBar sb) {
+                        float frac = (sb.getProgress()
+                                + min) / 1000f;
+                        lastSent[0] = frac;
+                        applyLightDotYFrac(frac, true);
                     }
                 });
         return box;
@@ -7311,14 +7675,14 @@ public class MainActivity extends Activity {
                 "设计 模式 轻气泡 氢气泡 简洁 切换 经典 主题",
                 modeCardView, null);
         addSearch("轻气泡", "设计模式 › 轻气泡",
-                "轻气泡 氢气泡 简洁模式 收纳 小签 不弹窗 音乐置顶",
+                "轻气泡 氢气泡 简洁模式 收纳 呼吸灯 不弹窗 音乐置顶",
                 modeCardView, null);
         if (lightCardView != null) {
-            addSearch("小签位置", "轻气泡 › 小签位置",
-                    "小签 位置 左边 右边 靠上 中间 靠下 拖动",
+            addSearch("呼吸灯位置", "轻气泡 › 呼吸灯位置",
+                    "呼吸灯 位置 左边 右边 靠上 中间 靠下 拖动",
                     lightCardView, "light");
             addSearch("呼吸灯颜色", "轻气泡 › 呼吸灯颜色",
-                    "呼吸灯 颜色 小签颜色 发光 边缘发光 光晕 常亮",
+                    "呼吸灯 颜色 呼吸灯颜色 发光 边缘发光 光晕 常亮",
                     lightCardView, "light");
         }
         // v603: AI 助手独立成卡后的搜索条目。
@@ -7332,6 +7696,23 @@ public class MainActivity extends Activity {
             addSearch("语义打标", "AI 助手 › 语义打标",
                     "ai 打标 标签 诈骗 促销 重要",
                     aiCardView, "ai");
+            // v805: 手动识别搬进 AI 卡并拆文字/图片
+            // 两入口 + 各自快速思考——四行都登记，
+            // 搜「手动识别」也能命中。
+            addSearch("文字识别", "AI 助手 › 文字识别",
+                    "文字识别 手动识别 识屏 选字 分享 识别 入口",
+                    manualTextRow, "ai");
+            addSearch("文字识别快速思考",
+                    "AI 助手 › 文字识别快速思考",
+                    "快速 思考 快速思考 关思考 文字识别 手动识别",
+                    manualTextFastRow, "ai");
+            addSearch("图片识别", "AI 助手 › 图片识别",
+                    "图片识别 识图 圈选 截图 识屏 手动识别 入口",
+                    manualImageRow, "ai");
+            addSearch("图片识别快速思考",
+                    "AI 助手 › 图片识别快速思考",
+                    "快速 思考 快速思考 关思考 图片识别 识图 手动识别",
+                    manualImageFastRow, "ai");
         }
         // 胶囊类型
         addSearch("通知气泡", "胶囊类型", "通知 气泡 胶囊 贴边 总开关",
@@ -7438,31 +7819,31 @@ public class MainActivity extends Activity {
                 "销毁 撤销 通知栏 一起没",
                 subRowViews.get("autoDestroy"), "openway");
         // 安静规则（v528：收回主页展开卡，点结果展开卡定位）
-        addSearch("临时静默", "安静规则 › 临时静默",
-                "安静 静默 勿扰 开会 午睡 午休 一段时间",
+        addSearch("临时静默", "静默规则 › 临时静默",
+                "静默 勿扰 开会 午睡 午休 一段时间",
                 quietSilenceAnchor, "quiet");
-        addSearch("应用规则", "安静规则 › 应用名单",
+        addSearch("应用规则", "静默规则 › 应用名单",
                 "应用 规则 不弹 收纳 贴边 单个 每个应用 名单",
                 quietAppsAnchor, "quiet");
         // v558: 「全部应用」全局默认行（贴边是老叫法，
         // 留作同义词还能搜到）。
-        addSearch("全部应用", "安静规则 › 应用名单",
+        addSearch("全部应用", "静默规则 › 应用名单",
                 "全部 所有 应用 默认 全局 一键 弹出 收纳 贴边 永不弹",
                 quietAppsAnchor, "quiet");
-        addSearch("场景例外", "安静规则 › 应用名单",
+        addSearch("场景例外", "静默规则 › 应用名单",
                 "游戏 视频 全屏 突破 横屏 场景 例外 排队",
                 quietAppsAnchor, "quiet");
-        addSearch("场景模式", "安静规则 › 场景模式",
+        addSearch("场景模式", "静默规则 › 场景模式",
                 "游戏 视频 全屏 场景 模式 排队 总开关",
                 quietSceneModeAnchor, "quiet");
         // v555: 安静规则三件套（应用名单下方的突破与过滤区）。
-        addSearch("连发突破", "安静规则 › 连发突破",
+        addSearch("连发突破", "静默规则 › 连发突破",
                 "连发 突破 急事 连发三条 刷屏 排队",
                 quietBurstAnchor, "quiet");
-        addSearch("@我突破", "安静规则 › @我突破",
+        addSearch("@我突破", "静默规则 › @我突破",
                 "@ 艾特 被@ 群聊 突破 提醒 排队",
                 quietMentionAnchor, "quiet");
-        addSearch("关键词过滤", "安静规则 › 关键词过滤",
+        addSearch("关键词过滤", "静默规则 › 关键词过滤",
                 "关键词 过滤 促销 秒杀 领券 广告 屏蔽词 词表",
                 quietKeywordAnchor, "quiet");
         // 外观
@@ -8312,6 +8693,9 @@ public class MainActivity extends Activity {
                 // 加密储存（AiKey 走系统密钥库，真加密）。
                 if ("aiEnabled".equals(f.key)) {
                     refreshAiLinkage();
+                    // v805: 手动识别快速行的置灰还
+                    // 叠一层 AI 总开关，一并刷新。
+                    refreshManualLinkage();
                     // v612: 开启前的 Toast 已被风险告知
                     // 书弹窗取代（每次开启必弹、强制阅
                     // 读 10 秒），这里不再重复提示。
@@ -8332,6 +8716,13 @@ public class MainActivity extends Activity {
                 // 行跟着置灰/恢复（联动）。
                 if ("infoCards".equals(f.key)) {
                     refreshInfoLinkage();
+                }
+                // v805: 手动识别入口开关——拨它时对
+                // 应快速行跟着置灰/恢复（联动）。
+                if ("manualRecognize".equals(f.key)
+                        || "manualRecognizeImage"
+                                .equals(f.key)) {
+                    refreshManualLinkage();
                 }
                 // v540: 「验证码与隐私」是自动复制的总开关——
                 // 拨它时同步刷新自动复制行的置灰/可点状态。

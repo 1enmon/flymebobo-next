@@ -18,6 +18,7 @@ public final class AiPrompts {
     public static final String KEY_DIGEST = "aiDigestPrompt";
     public static final String KEY_WEEKLY = "aiWeeklyPrompt";
     public static final String KEY_NUDGE = "aiNudgePrompt";
+    public static final String KEY_TODAY = "aiTodayPrompt";
     public static final String KEY_TODO = "aiTodoPrompt";
     public static final String KEY_MEMORY = "aiMemoryPrompt";
     public static final String KEY_INFO = "aiInfoPrompt";
@@ -50,7 +51,8 @@ public final class AiPrompts {
             + "姐的语气写一段晨间早报：先报天气和今天"
             + "出门要留意的，再顺带叮嘱一句贴心的安排；"
             + "只用上面给的数据、不许编造其他数字，不"
-            + "要用报表说法，2-3 句。";
+            + "要用报表说法，2-3 句。只输出正文，不要"
+            + " JSON、不要代码块。";
 
     public static final String DIGEST_DEFAULT =
             "把昨天的事当作你转告我的话认真分析过后，"
@@ -74,7 +76,26 @@ public final class AiPrompts {
             + "呼，以亲切的知心大姐姐的语气轻声说出来"
             + "（30 字以内，带上具体信息和时间）。如"
             + "果都没有值得提醒的，只输出空字符串。只"
-            + "输出这句话或空。";
+            + "输出这句话或空，不要 JSON、不要代码块。";
+
+    // v735: 今日卡「今日心语」——摘要为主料揉今日
+    // 上下文（天气/行程/待取/收纳概况/时段）。
+    // v788: wei 改定方向——心语是「想到什么就说
+    // 什么」，不挑最要紧、不结构化；素材同步放宽
+    // 到联网搜来的新鲜事（新闻/新歌/影视，见
+    // NotificationService.fetchTodayFreshNews）。
+    public static final String TODAY_DEFAULT =
+            "看看今天的天气、安排和这些通知，也瞅瞅最"
+            + "近的新鲜事——新闻、新歌、新剧、新片都"
+            + "行，像忽然想到什么似的，用亲切的称呼，"
+            + "以一个喜欢和你聊天的知心邻家大姐姐的语"
+            + "气随口对我说一句话：想"
+            + "到什么就说什么，可以是提醒、叮咛、感慨，"
+            + "也可以是关心我吃没吃饭、喝没喝水这类小"
+            + "事，或者就是一句闲话，不用挑最重要的，"
+            + "不用面面俱到。不许编造没给你的事，40字以"
+            + "内，只输出这一句，不要JSON、不要代码块、"
+            + "不要引号。";
 
     public static final String TODO_DEFAULT =
             "把昨天的流水当作你转告我的话认真分析过"
@@ -95,21 +116,34 @@ public final class AiPrompts {
     public static final String INFO_DEFAULT =
             "kind 定义：train=火车票/高铁票，flight="
             + "机票/航班，courier=快递物流，bill=信用"
-            + "卡账单，都不是填 none。title 格式：火车"
+            + "卡账单，movie=电影票，show=演出票，"
+            + "bus=汽车票，ticket=景点/展览/赛事门"
+            + "票，都不是填 none。"
+            + "title 格式：火车"
             + "票「车次 次 · 出发站 → 到达站」；机票"
             + "「航班号 · 出发 → 到达」；快递「公司 · "
-            + "单号 xxx」；账单「信用卡账单 ¥金额」。"
+            + "单号 xxx」；账单「信用卡账单 ¥金额」；"
+            + "电影票「《片名》」；演出票「《演出"
+            + "名》」；汽车票「班次 · 出发站 → 到达"
+            + "站」；门票「门票名称」。"
             + "sub 放日期时间、座位、检票口等要点"
-            + "（40 字内）。event 是发车/起飞/账单到"
-            + "期时间，没有填空字符串。带核对标记的："
+            + "（40 字内；电影票放开场时间、影院、影"
+            + "厅、座位；演出票放开演时间、场馆、座"
+            + "位；汽车票放发车时间、座位；门票放入"
+            + "园日期时间、地点、份数）。event 是发车/起飞/账单到"
+            + "期/电影开场/演出开演/汽车发车/门票入"
+            + "园时间，没有填空字符串。带核对标记的："
             + "本地识别正确就保持 kind 并补全字段；明"
             + "显不对就改成正确 kind 或 none。";
 
     public static final String MANUAL_DEFAULT =
             "kind 定义：train=火车票/高铁票订单，"
             + "flight=机票/航班订单，courier=快递物流，"
-            + "bill=信用卡账单，code=含取件码或取餐码"
-            + "（且不属于上面四类），都不是填 none。"
+            + "bill=信用卡账单，movie=电影票订单，"
+            + "show=演出票订单，bus=汽车票订单，"
+            + "ticket=景点/展览/赛事门票订单，"
+            + "code=含取件码或取餐码"
+            + "（且不属于上面八类），都不是填 none。"
             + "验证码、校验码、动态码不算 code，填 none。";
 
     public static final String LYRIC_DEFAULT =
