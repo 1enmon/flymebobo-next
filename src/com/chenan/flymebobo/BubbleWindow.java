@@ -7247,15 +7247,16 @@ public class BubbleWindow {
         lightDotRoot.setPadding(right ? innerExt : 0,
                 touchExt, right ? 0 : innerExt, touchExt);
         if (land) {
-            // v749: 横屏锚点（wei 定「固定显示在左上角，
-            // 再往上一段，不贴紧」）：离左 10dp 悬浮不
-            // 贴边（面板卡离边 14dp 的量级、灯本体小略
-            // 收）；签顶离顶 56dp——比竖屏上档 0.16 换
+            // v749: 横屏锚点：固定显示在左上角、不可拖；
+            // 签顶离顶 56dp——比竖屏上档 0.16 换
             // 到横屏高（约合 73dp）再往上提一段，又留
             // 足间距不顶到角。横屏挖孔在长边中段（离
             // 顶约半屏高处），56dp 处与之不相干。y 仍
             // 按「签顶 = y + 触摸扩区」对齐（v596）。
-            lightDotParams.x = dp(10);
+            // v812: 横向改贴边 x=0（与竖屏一致）——
+            // v749 的离左 10dp 是实现自作主张，wei 没
+            // 定过，他明确要贴边。
+            lightDotParams.x = 0;
             lightDotParams.y = dp(56) - touchExt;
         } else {
             lightDotParams.x = 0;
