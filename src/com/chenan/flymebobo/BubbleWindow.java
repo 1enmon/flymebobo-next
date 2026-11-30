@@ -1664,6 +1664,50 @@ public class BubbleWindow {
                     lightPulseEndRunnable.run();
                 }
             };
+    // v811: 药丸窗口高布局后自检——label 的 Layout
+    // 全高大于其视图高 = 文字正被窗框竖切（量算口
+    // 径再准也可能被字体缩放/头像占位/宽度漂移吃
+    // 掉半行），当场把窗口长高差额并记账。由
+    // applyLightDotPos 在药丸可见时 post（布局落
+    // 定后才跑，读到的都是实际值）。
+    private final Runnable lightPillHCheckRunnable =
+            new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (lightDotRoot == null
+                                || lightDotParams == null
+                                || !lightDotAdded
+                                || lightPill == null
+                                || lightPill.getVisibility()
+                                        != View.VISIBLE
+                                || lightPillLabel == null) {
+                            return;
+                        }
+                        android.text.Layout lay =
+                                lightPillLabel.getLayout();
+                        if (lay == null) {
+                            return;
+                        }
+                        int need = lay.getHeight();
+                        int have = lightPillLabel
+                                .getHeight();
+                        if (have > 0 && need > have) {
+                            int grow = need - have;
+                            lightDotParams.height += grow;
+                            wm.updateViewLayout(
+                                    lightDotRoot,
+                                    lightDotParams);
+                            FileLog.i("Light pill h grow +"
+                                    + grow + " lines="
+                                    + lay.getLineCount()
+                                    + " win="
+                                    + lightDotParams.height);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            };
     private View lightSwipeZone;
     private boolean lightSwipeZoneAdded;
     private WindowManager.LayoutParams lightSwipeParams;
@@ -2057,6 +2101,23 @@ public class BubbleWindow {
     private final java.util.ArrayList<InfoDeletedRec>
             lightInfoDeleted = new java.util.ArrayList<>();
     private boolean lightInfoDeletedLoaded;
+    // v810: 已删信息卡的时光机快照（落盘 /sdcard/
+    // flymebobo/info_timemachine.txt）——用户亲手
+    // 删卡（删除键/删除签，不含「检票」）时除记已
+    // 删名单外，再把卡的完整快照存一份进时光机当
+    // 后悔药：时光机期间指纹照旧在已删名单里拦复
+    // 活；点按快照行 = 恢复（卡落回面板、指纹摘
+    // 名单）；左滑 = 真删（快照清掉、指纹留名单
+    // 永久拦）。新→旧序（最新删的排最前）。
+    private static class InfoTmRec {
+        InfoParse.Card card;
+        String srcKey;
+        long deletedAt;
+    }
+
+    private final java.util.ArrayList<InfoTmRec>
+            lightInfoTm = new java.util.ArrayList<>();
+    private boolean lightInfoTmLoaded;
     // v605: 信息卡 AI 兜底+核对（wei 定：开了 AI 就
     // 启用，本地+AI 同时核对）——待核对队列（防抖批
     // 发）、已核对签名（key@postTime，防重复烧钱）。
@@ -3612,6 +3673,7 @@ public class BubbleWindow {
             refreshRecallHandle();
             if (lightPanelAdded) {
                 if (recallStack.isEmpty()
+                        && lightInfoTm.isEmpty()
                         && lightPanelRecallMode) {
                     lightPanelRecallMode = false;
                 }
@@ -3745,6 +3807,8 @@ public class BubbleWindow {
         }
         // v601: 信息卡懒加载（重启后恢复一次）。
         loadLightInfoCards();
+        // v810: 已删卡时光机快照同点位懒加载。
+        ensureInfoTmLoaded();
         // v599: 先清扫僵尸下载卡，下面的显隐判断用清
         // 扫后的表（卡退休了小签该藏就藏）；面板正开
         // 着时顺手把行重建了。
@@ -5507,6 +5571,337 @@ public class BubbleWindow {
         }
     }
 
+    private static final String INFO_TM_PATH =
+            "/sdcard/flymebobo/info_timemachine.txt";
+
+    /** v810: 时光机快照懒加载（与信息卡落盘同格
+     * 式：每行一条、制表符分隔、字段 URL 编码；
+     * 字段序与 info_cards.txt 的 I 行对齐，尾部
+     * 追加 deletedAt 与 source 两字段）。存量已
+     * 删名单里没有快照的旧条目不生成时光机条
+     * 目、保持拉黑，口径不变。 */
+    private void ensureInfoTmLoaded() {
+        if (lightInfoTmLoaded) {
+            return;
+        }
+        lightInfoTmLoaded = true;
+        try {
+            java.io.File f = new java.io.File(
+                    INFO_TM_PATH);
+            if (!f.exists()) {
+                return;
+            }
+            java.io.BufferedReader br =
+                    new java.io.BufferedReader(
+                            new java.io.InputStreamReader(
+                                    new java.io.FileInputStream(f),
+                                    "UTF-8"));
+            String line;
+            while ((line = br.readLine()) != null) {
+                String[] p = line.split("\t", -1);
+                if (p.length < 10 || !"T".equals(p[0])) {
+                    continue;
+                }
+                InfoParse.Card ic = new InfoParse.Card();
+                ic.id = mirrorUnfield(p[1]);
+                ic.kind = mirrorUnfield(p[2]);
+                ic.title = mirrorUnfield(p[3]);
+                ic.sub = mirrorUnfield(p[4]);
+                ic.extra = mirrorUnfield(p[5]);
+                String cp = mirrorUnfield(p[6]);
+                ic.copyText = cp.isEmpty() ? null : cp;
+                try {
+                    ic.eventTime = Long.parseLong(p[7]);
+                    ic.createdAt = Long.parseLong(p[9]);
+                } catch (Throwable ignored) {
+                }
+                ic.ai = p.length > 10 && "1".equals(p[10]);
+                if (p.length > 11) {
+                    String fpv = mirrorUnfield(p[11]);
+                    ic.fp = fpv.isEmpty() ? null : fpv;
+                }
+                if (p.length > 16) {
+                    String cv = mirrorUnfield(p[12]);
+                    ic.code = cv.isEmpty() ? null : cv;
+                    String cl = mirrorUnfield(p[13]);
+                    ic.codeLabel = cl.isEmpty()
+                            ? null : cl;
+                    String cb = mirrorUnfield(p[14]);
+                    ic.cabinet = cb.isEmpty()
+                            ? null : cb;
+                    String ck = mirrorUnfield(p[15]);
+                    ic.codeSrcKey = ck.isEmpty()
+                            ? null : ck;
+                    try {
+                        ic.codeTime = Long.parseLong(p[16]);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                InfoTmRec r = new InfoTmRec();
+                r.card = ic;
+                String sk = mirrorUnfield(p[8]);
+                r.srcKey = sk.isEmpty() ? null : sk;
+                if (p.length > 17) {
+                    try {
+                        r.deletedAt = Long.parseLong(p[17]);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (p.length > 18) {
+                    String sv = mirrorUnfield(p[18]);
+                    ic.source = sv.isEmpty() ? null : sv;
+                }
+                if (ic.id != null && !ic.id.isEmpty()) {
+                    lightInfoTm.add(r);
+                }
+            }
+            br.close();
+            pruneInfoTm();
+            FileLog.i("Light info tm loaded n="
+                    + lightInfoTm.size());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v810: 快照清理——与已删名单同口径：事件
+     * 时间已过 24 小时清；无事件时间的记满 7 天
+     * 清；总量上限 200 条、超了删最旧（列表尾
+     * 部）。快照清掉后指纹仍按已删名单自己的口
+     * 径存续，两边过期节奏一致。 */
+    private void pruneInfoTm() {
+        long now = System.currentTimeMillis();
+        java.util.Iterator<InfoTmRec> it =
+                lightInfoTm.iterator();
+        while (it.hasNext()) {
+            InfoTmRec r = it.next();
+            long ev = r.card != null
+                    ? r.card.eventTime : 0;
+            if (ev > 0 && now > ev + 86400000L) {
+                it.remove();
+            } else if (ev <= 0 && r.deletedAt > 0
+                    && now - r.deletedAt > 7L * 86400000L) {
+                it.remove();
+            }
+        }
+        while (lightInfoTm.size() > 200) {
+            lightInfoTm.remove(lightInfoTm.size() - 1);
+        }
+    }
+
+    private void saveInfoTm() {
+        pruneInfoTm();
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (InfoTmRec r : lightInfoTm) {
+                InfoParse.Card ic = r.card;
+                if (ic == null) {
+                    continue;
+                }
+                sb.append("T\t")
+                        .append(mirrorField(ic.id)).append('\t')
+                        .append(mirrorField(ic.kind)).append('\t')
+                        .append(mirrorField(ic.title)).append('\t')
+                        .append(mirrorField(ic.sub)).append('\t')
+                        .append(mirrorField(ic.extra)).append('\t')
+                        .append(mirrorField(ic.copyText))
+                        .append('\t')
+                        .append(ic.eventTime).append('\t')
+                        .append(mirrorField(r.srcKey))
+                        .append('\t')
+                        .append(ic.createdAt).append('\t')
+                        .append(ic.ai ? "1" : "").append('\t')
+                        .append(mirrorField(ic.fp))
+                        .append('\t')
+                        .append(mirrorField(ic.code))
+                        .append('\t')
+                        .append(mirrorField(ic.codeLabel))
+                        .append('\t')
+                        .append(mirrorField(ic.cabinet))
+                        .append('\t')
+                        .append(mirrorField(ic.codeSrcKey))
+                        .append('\t')
+                        .append(ic.codeTime).append('\t')
+                        .append(r.deletedAt).append('\t')
+                        .append(mirrorField(ic.source))
+                        .append('\n');
+            }
+            java.io.File f = new java.io.File(
+                    INFO_TM_PATH);
+            if (f.getParentFile() != null) {
+                f.getParentFile().mkdirs();
+            }
+            java.io.FileOutputStream fos =
+                    new java.io.FileOutputStream(f);
+            fos.write(sb.toString().getBytes("UTF-8"));
+            fos.close();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v810: 整卡深拷贝（删卡流程后面会改活卡的
+     * 并入码字段，快照必须在记名当口冻住）。 */
+    private static InfoParse.Card copyInfoCard(
+            InfoParse.Card ic) {
+        InfoParse.Card c = new InfoParse.Card();
+        c.id = ic.id;
+        c.kind = ic.kind;
+        c.title = ic.title;
+        c.sub = ic.sub;
+        c.extra = ic.extra;
+        c.source = ic.source;
+        c.copyText = ic.copyText;
+        c.ai = ic.ai;
+        c.fp = ic.fp;
+        c.eventTime = ic.eventTime;
+        c.cores = ic.cores;
+        c.createdAt = ic.createdAt;
+        c.code = ic.code;
+        c.codeLabel = ic.codeLabel;
+        c.cabinet = ic.cabinet;
+        c.codeSrcKey = ic.codeSrcKey;
+        c.codeTime = ic.codeTime;
+        return c;
+    }
+
+    /** v810: 删卡记时光机快照——必须在映射拆掉
+     * 之前调（与 noteInfoCardDeleted 同点位）：
+     * 源 key 按信息卡落盘同口径取（优先信息源、
+     * 非并入的码源）。同身份重复记名只留最新一
+     * 条、排到最前。 */
+    private void noteInfoCardTimeMachine(
+            InfoParse.Card ic) {
+        if (ic == null || ic.id == null) {
+            return;
+        }
+        ensureInfoTmLoaded();
+        InfoTmRec r = new InfoTmRec();
+        r.card = copyInfoCard(ic);
+        for (java.util.Map.Entry<String, String> e
+                : lightInfoKeyToId.entrySet()) {
+            if (e.getValue() != null
+                    && e.getValue().equals(ic.id)) {
+                r.srcKey = e.getKey();
+                if (!e.getKey().equals(ic.codeSrcKey)) {
+                    break;
+                }
+            }
+        }
+        r.deletedAt = System.currentTimeMillis();
+        java.util.Iterator<InfoTmRec> it =
+                lightInfoTm.iterator();
+        while (it.hasNext()) {
+            InfoTmRec o = it.next();
+            if ((ic.fp != null && o.card != null
+                    && ic.fp.equals(o.card.fp))
+                    || (o.card != null
+                            && ic.id.equals(o.card.id))) {
+                it.remove();
+            }
+        }
+        lightInfoTm.add(0, r);
+        saveInfoTm();
+        FileLog.i("Light info tm noted kind=" + ic.kind
+                + " fp=" + ic.fp);
+    }
+
+    /** v810: 恢复时把该卡的已删记录整条摘掉（指
+     * 纹或 id 命中即摘）——卡要回来，名单里这条
+     * 的指纹/id/源 key 拦截一并解除。 */
+    private void removeInfoDeletedForCard(
+            InfoParse.Card ic) {
+        if (ic == null) {
+            return;
+        }
+        ensureInfoDeletedLoaded();
+        boolean changed = false;
+        java.util.Iterator<InfoDeletedRec> it =
+                lightInfoDeleted.iterator();
+        while (it.hasNext()) {
+            InfoDeletedRec r = it.next();
+            if ((ic.fp != null && ic.fp.equals(r.fp))
+                    || (ic.id != null
+                            && ic.id.equals(r.id))) {
+                it.remove();
+                changed = true;
+            }
+        }
+        if (changed) {
+            saveInfoDeleted();
+        }
+    }
+
+    /** v810: 时光机点按快照行 = 恢复——快照出
+     * 时光机、指纹摘已删名单、卡按落卡同口径落
+     * 回面板分页（源 key 映射补回）；事件时间还
+     * 在未来且票类提醒开着，重挂提醒。恢复后回
+     * 收纳视图，让用户直接看见卡落回分页。 */
+    private void restoreInfoTmCard(InfoTmRec rec) {
+        if (rec == null || rec.card == null) {
+            return;
+        }
+        ensureInfoTmLoaded();
+        if (!lightInfoTm.remove(rec)) {
+            return;
+        }
+        saveInfoTm();
+        InfoParse.Card ic = rec.card;
+        removeInfoDeletedForCard(ic);
+        String prevId = null;
+        if (rec.srcKey != null && !rec.srcKey.isEmpty()) {
+            prevId = lightInfoKeyToId.put(rec.srcKey,
+                    ic.id);
+        }
+        if (ic.codeSrcKey != null
+                && !ic.codeSrcKey.isEmpty()) {
+            String prev2 = lightInfoKeyToId.put(
+                    ic.codeSrcKey, ic.id);
+            if (prevId == null) {
+                prevId = prev2;
+            }
+        }
+        if (prevId != null && !prevId.equals(ic.id)
+                && !lightInfoKeyToId.containsValue(prevId)) {
+            lightInfoCards.remove(prevId);
+        }
+        lightInfoCards.put(ic.id, ic);
+        saveLightInfoCards();
+        if (ic.eventTime > System.currentTimeMillis()
+                && FeatureFlags.infoRemind) {
+            sendInfoRemind(true, ic);
+        }
+        FileLog.i("Light info card restored fp="
+                + ic.fp);
+        refreshLightDot();
+        if (lightPanelAdded) {
+            lightPanelRecallMode = false;
+            rebuildLightPanelRows();
+        }
+    }
+
+    /** v810: 时光机左滑快照行 = 真删——快照清
+     * 掉，指纹留在已删名单里继续永久拦（名单一
+     * 字不动）。 */
+    private void purgeInfoTmCard(InfoTmRec rec) {
+        if (rec == null || rec.card == null) {
+            return;
+        }
+        ensureInfoTmLoaded();
+        if (!lightInfoTm.remove(rec)) {
+            return;
+        }
+        saveInfoTm();
+        FileLog.i("Light info card purged fp="
+                + rec.card.fp);
+        if (lightPanelAdded) {
+            if (recallStack.isEmpty()
+                    && lightInfoTm.isEmpty()
+                    && lightPanelRecallMode) {
+                lightPanelRecallMode = false;
+            }
+            rebuildLightPanelRows();
+        }
+    }
+
     private static String mirrorUnfield(String s) {
         if (s == null || s.isEmpty()) {
             return "";
@@ -6933,19 +7328,77 @@ public class BubbleWindow {
                 && lightPill.getVisibility()
                         == View.VISIBLE) {
             try {
+                int scrW = app.getResources()
+                        .getDisplayMetrics().widthPixels;
                 int wSpec = View.MeasureSpec
-                        .makeMeasureSpec(
-                                app.getResources()
-                                        .getDisplayMetrics()
-                                        .widthPixels,
+                        .makeMeasureSpec(scrW,
                                 View.MeasureSpec.AT_MOST);
                 int hSpec = View.MeasureSpec
                         .makeMeasureSpec(0,
                                 View.MeasureSpec
                                         .UNSPECIFIED);
                 lightPillCol.measure(wSpec, hSpec);
-                pillNeedH = lightPillCol
-                        .getMeasuredHeight() + dp(24);
+                int colH = lightPillCol
+                        .getMeasuredHeight();
+                // v811: 列测之外再按 label 本人定宽实
+                // 测一遍、两测取大——v795 的列测在长
+                // 摘要（3 行）时低估约半行，窗口随之
+                // 矮半行、第三行字被窗框竖切（wei
+                // 10:04 截图实证：3 行摘要只露 2.5
+                // 行）。label 定宽 = 它最终真拿到的
+                // 宽：屏宽减签与列边距（14）、药丸内
+                // 边距（18）、label 左距（5）、头像
+                // 在场再减图标宽（18），并 min 过它
+                // 自己的 maxWidth；高 UNSPECIFIED
+                // 全量折行。短文本测出来就是一行高，
+                // 窗口仍由 dotBaseH 托底，不撑大。
+                int labelH = 0;
+                int lines = 0;
+                if (lightPillLabel != null) {
+                    boolean iconOn = lightPillIcon != null
+                            && lightPillIcon.getVisibility()
+                                    == View.VISIBLE;
+                    int inner = scrW - dp(14) - dp(18)
+                            - dp(5) - (iconOn ? dp(18) : 0);
+                    int lw = Math.min(
+                            lightPillLabel.getMaxWidth(),
+                            inner);
+                    if (lw > 0) {
+                        lightPillLabel.measure(
+                                View.MeasureSpec
+                                        .makeMeasureSpec(lw,
+                                                View.MeasureSpec
+                                                        .EXACTLY),
+                                hSpec);
+                        labelH = lightPillLabel
+                                .getMeasuredHeight();
+                        if (lightPillLabel.getLayout()
+                                != null) {
+                            lines = lightPillLabel
+                                    .getLayout()
+                                    .getLineCount();
+                        }
+                    }
+                    int pillH = Math.max(labelH,
+                            iconOn ? dp(18) : 0) + dp(10);
+                    int subH = 0;
+                    if (lightSubPill != null
+                            && lightSubPill.getVisibility()
+                                    == View.VISIBLE) {
+                        subH = lightSubPill
+                                .getMeasuredHeight()
+                                + dp(6);
+                    }
+                    pillNeedH = Math.max(colH,
+                            pillH + subH) + dp(24);
+                } else {
+                    pillNeedH = colH + dp(24);
+                }
+                FileLog.i("Light pill measure col=" + colH
+                        + " label=" + labelH
+                        + " lines=" + lines
+                        + " need=" + pillNeedH
+                        + " base=" + dotBaseH);
             } catch (Throwable ignored) {
             }
         }
@@ -7040,6 +7493,15 @@ public class BubbleWindow {
                 wm.updateViewLayout(lightDotRoot, lightDotParams);
             } catch (Throwable ignored) {
             }
+        }
+        // v811: 药丸在场时排一次布局后自检（见
+        // lightPillHCheckRunnable）——量算给的窗口
+        // 高若仍矮于文字实际全高，布局落定后补长。
+        if (lightDotAdded && lightPill != null
+                && lightPill.getVisibility() == View.VISIBLE) {
+            lightDotRoot.removeCallbacks(
+                    lightPillHCheckRunnable);
+            lightDotRoot.post(lightPillHCheckRunnable);
         }
         // v591: 光晕跟着小签走（拖动/换边/换档位）。
         if (lightGlowAdded) {
@@ -8026,6 +8488,8 @@ public class BubbleWindow {
                 // v769: 与 onInfoCardDelete 同口径，
                 // 先记已删名单再移除。
                 noteInfoCardDeleted(ic);
+                // v810: 删除键路径同样存时光机快照。
+                noteInfoCardTimeMachine(ic);
                 NotifData src = findLightInfoSource(ic);
                 // v738: 并入的码跟随卡走——删卡时码条
                 // 目一并离开收纳栈、进时光机。
@@ -8322,6 +8786,9 @@ public class BubbleWindow {
         if (lightPanelBox == null || !lightPanelAdded) {
             return;
         }
+        // v810: 时光机快照计数在收纳/回看两视图都
+        // 要用，重建前先确保懒加载已过。
+        ensureInfoTmLoaded();
         // v570: 整表重建会丢弃内嵌菜单视图，引用先清掉。
         lightInlineMenu = null;
         lightInlineForKey = null;
@@ -8348,11 +8815,17 @@ public class BubbleWindow {
         lightMusicLyricView = null;
         lightPanelBox.removeAllViews();
         if (lightPanelRecallMode) {
-            if (recallStack.isEmpty()) {
+            ensureInfoTmLoaded();
+            // v810: 时光机里除了通知条目还有已删信
+            // 息卡快照——两边都空才退出回看模式。
+            if (recallStack.isEmpty()
+                    && lightInfoTm.isEmpty()) {
                 lightPanelRecallMode = false;
             } else {
                 buildLightPanelHeader("时光机 "
-                        + recallStack.size() + " 条", "‹ 收纳",
+                        + (recallStack.size()
+                                + lightInfoTm.size())
+                        + " 条", "‹ 收纳",
                         new View.OnClickListener() {
                             @Override
                             public void onClick(View v) {
@@ -8366,6 +8839,11 @@ public class BubbleWindow {
                         android.widget.LinearLayout.VERTICAL);
                 for (NotifData d : recallStack) {
                     rows.addView(buildLightRow(d, true));
+                }
+                // v810: 已删信息卡快照行跟在通知条
+                // 目后面（点按恢复、左滑真删）。
+                for (InfoTmRec rec : lightInfoTm) {
+                    rows.addView(buildLightInfoTmRow(rec));
                 }
                 android.widget.ScrollView scroll =
                         new android.widget.ScrollView(app);
@@ -8500,11 +8978,13 @@ public class BubbleWindow {
         capLightScrollHeight(scroll, rows);
         // 底部：时光机入口（回看在轻气泡里叫时光机）。
         // v741: 横排 strip 已含时光机段时不再重复建。
-        if (!countsStripBuilt && !recallStack.isEmpty()) {
+        if (!countsStripBuilt
+                && (!recallStack.isEmpty()
+                        || !lightInfoTm.isEmpty())) {
             android.widget.TextView entry =
                     new android.widget.TextView(app);
-            entry.setText("时光机 " + recallStack.size()
-                    + " 条  ›");
+            entry.setText("时光机 " + (recallStack.size()
+                    + lightInfoTm.size()) + " 条  ›");
             entry.setTextSize(12);
             entry.setTextColor(lpLinkC());
             entry.setPadding(dp(6), dp(8), dp(6), dp(2));
@@ -8580,9 +9060,13 @@ public class BubbleWindow {
         strip.addView(stripSpacer,
                 new android.widget.LinearLayout.LayoutParams(
                         0, 1, 1f));
-        boolean hasRecall = !recallStack.isEmpty();
+        // v810: 时光机计数含已删卡快照（快照在时
+        // 通知栈空也可点进时光机恢复）。
+        boolean hasRecall = !recallStack.isEmpty()
+                || !lightInfoTm.isEmpty();
         strip.addView(lightStripSeg("时光机 "
-                + recallStack.size() + " 条 ›",
+                + (recallStack.size() + lightInfoTm.size())
+                + " 条 ›",
                 hasRecall ? lpLinkC() : lpFaintC(),
                 hasRecall ? new View.OnClickListener() {
                     @Override
@@ -9403,6 +9887,219 @@ public class BubbleWindow {
             }
         });
         return row;
+    }
+
+    /** v810: 时光机里的已删信息卡行——样式跟随
+     * 时光机通知行（buildLightRow）：左图标、中
+     * 标题+小字、右时间。图标优先来源应用图标，
+     * 没有就用种类色圆角方块 + 种类名首字。小字
+     * 恒为「已删除的卡片 · 点按恢复」。手势同回
+     * 看行：点按 = 恢复（restoreInfoTmCard）、
+     * 左滑过线 = 真删（purgeInfoTmCard）；无长
+     * 按菜单。场景只读时只展示、不挂手势。 */
+    private View buildLightInfoTmRow(
+            final InfoTmRec rec) {
+        final InfoParse.Card ic = rec.card;
+        final android.widget.LinearLayout row =
+                new android.widget.LinearLayout(app);
+        row.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(6), dp(7), dp(6), dp(7));
+        row.setClickable(true);
+        android.graphics.drawable.Drawable dr =
+                ic.source != null
+                        ? lightAppIcon(ic.source, null)
+                        : null;
+        if (dr != null) {
+            android.widget.ImageView icon =
+                    new android.widget.ImageView(app);
+            icon.setImageDrawable(dr);
+            icon.setLayoutParams(
+                    new android.widget.LinearLayout
+                            .LayoutParams(dp(28), dp(28)));
+            row.addView(icon);
+        } else {
+            android.widget.TextView glyph =
+                    new android.widget.TextView(app);
+            String kn = infoKindName(ic.kind);
+            glyph.setText(kn.substring(0, 1));
+            glyph.setTextSize(13);
+            glyph.setTextColor(Color.WHITE);
+            glyph.setTypeface(
+                    android.graphics.Typeface.DEFAULT_BOLD);
+            glyph.setGravity(Gravity.CENTER);
+            GradientDrawable gb = new GradientDrawable();
+            gb.setColor(infoKindAccent(ic.kind));
+            gb.setCornerRadius(dp(7));
+            glyph.setBackground(gb);
+            glyph.setLayoutParams(
+                    new android.widget.LinearLayout
+                            .LayoutParams(dp(28), dp(28)));
+            row.addView(glyph);
+        }
+        android.widget.LinearLayout mid =
+                new android.widget.LinearLayout(app);
+        mid.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.widget.LinearLayout.LayoutParams midLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        0, android.widget.LinearLayout
+                                .LayoutParams.WRAP_CONTENT, 1f);
+        midLp.leftMargin = dp(8);
+        mid.setLayoutParams(midLp);
+        android.widget.TextView title =
+                new android.widget.TextView(app);
+        title.setText(ic.title != null && !ic.title.isEmpty()
+                ? ic.title : infoKindName(ic.kind));
+        title.setTextSize(13);
+        title.setTextColor(lpTitleC());
+        title.setSingleLine(true);
+        applyLightScroll(title);
+        mid.addView(title, new android.widget.LinearLayout
+                .LayoutParams(
+                        android.widget.LinearLayout
+                                .LayoutParams.MATCH_PARENT,
+                        android.widget.LinearLayout
+                                .LayoutParams.WRAP_CONTENT));
+        android.widget.TextView hint =
+                new android.widget.TextView(app);
+        hint.setText("已删除的卡片 · 点按恢复");
+        hint.setTextSize(11.5f);
+        hint.setTextColor(lpTextC());
+        hint.setSingleLine(true);
+        mid.addView(hint, new android.widget.LinearLayout
+                .LayoutParams(
+                        android.widget.LinearLayout
+                                .LayoutParams.MATCH_PARENT,
+                        android.widget.LinearLayout
+                                .LayoutParams.WRAP_CONTENT));
+        row.addView(mid);
+        android.widget.TextView ago =
+                new android.widget.TextView(app);
+        ago.setText(lightClockText(rec.deletedAt));
+        ago.setTextSize(11);
+        ago.setTextColor(lpAgoC());
+        android.widget.LinearLayout.LayoutParams alp =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams
+                                .WRAP_CONTENT,
+                        android.widget.LinearLayout.LayoutParams
+                                .WRAP_CONTENT);
+        alp.leftMargin = dp(6);
+        alp.gravity = Gravity.RIGHT;
+        ago.setLayoutParams(alp);
+        row.addView(ago);
+        if (lightPanelReadOnly) {
+            return row;
+        }
+        final int[] state = new int[]{0}; // 0 none 1 horz 2 vert 3 vert-manual
+        final float[] down = new float[2];
+        final float[] last = new float[1];
+        row.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v,
+                    android.view.MotionEvent e) {
+                switch (e.getAction()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        down[0] = e.getRawX();
+                        down[1] = e.getRawY();
+                        last[0] = e.getRawY();
+                        state[0] = 0;
+                        return false;
+                    case android.view.MotionEvent.ACTION_MOVE: {
+                        float dx = e.getRawX() - down[0];
+                        float dy = e.getRawY() - down[1];
+                        if (state[0] == 0) {
+                            if (dx < -dp(10)
+                                    && Math.abs(dx) > Math.abs(dy)) {
+                                state[0] = 1;
+                                v.getParent()
+                                        .requestDisallowInterceptTouchEvent(
+                                                true);
+                            } else if (Math.abs(dy) > dp(10)
+                                    && Math.abs(dy) >= Math.abs(dx)) {
+                                state[0] = 2;
+                            }
+                        }
+                        if (state[0] == 1) {
+                            v.setTranslationX(Math.min(0, dx));
+                        } else if (state[0] == 2
+                                && Math.abs(dy) > dp(28)) {
+                            state[0] = 3;
+                        } else if (state[0] == 3) {
+                            android.widget.ScrollView sv =
+                                    findLightScrollAncestor(v);
+                            if (sv != null) {
+                                sv.scrollBy(0,
+                                        Math.round(last[0]
+                                                - e.getRawY()));
+                            }
+                        }
+                        last[0] = e.getRawY();
+                        return state[0] == 1 || state[0] == 3;
+                    }
+                    case android.view.MotionEvent.ACTION_UP: {
+                        float dx = e.getRawX() - down[0];
+                        if (state[0] == 1) {
+                            if (dx < -dp(56)) {
+                                purgeInfoTmCard(rec);
+                            } else {
+                                v.animate().translationX(0)
+                                        .setDuration(150).start();
+                            }
+                            state[0] = 0;
+                            return true;
+                        }
+                        if (state[0] == 0) {
+                            restoreInfoTmCard(rec);
+                            return true;
+                        }
+                        state[0] = 0;
+                        return true;
+                    }
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        state[0] = 0;
+                        if (v.getTranslationX() != 0) {
+                            v.animate().translationX(0)
+                                    .setDuration(120).start();
+                        }
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+        return row;
+    }
+
+    /** v810: 时光机卡片行的种类色（与卡面
+     * buildLightInfoCard 的 accent 同族）。 */
+    private static int infoKindAccent(String kind) {
+        if ("train".equals(kind)) {
+            return Color.rgb(29, 78, 216);
+        }
+        if ("flight".equals(kind)) {
+            return Color.rgb(37, 99, 235);
+        }
+        if ("courier".equals(kind)) {
+            return Color.rgb(22, 163, 74);
+        }
+        if ("bill".equals(kind)) {
+            return Color.rgb(194, 65, 12);
+        }
+        if ("movie".equals(kind)) {
+            return Color.rgb(190, 24, 93);
+        }
+        if ("show".equals(kind)) {
+            return Color.rgb(124, 58, 237);
+        }
+        if ("bus".equals(kind)) {
+            return Color.rgb(8, 145, 178);
+        }
+        if ("ticket".equals(kind)) {
+            return Color.rgb(202, 138, 4);
+        }
+        return Color.rgb(100, 116, 139);
     }
 
     private android.widget.ScrollView findLightScrollAncestor(
@@ -12529,9 +13226,24 @@ public class BubbleWindow {
      * 码联动、无源时本地摘卡撤提醒。 */
     private void onInfoCardDelete(
             final InfoParse.Card ic) {
+        onInfoCardDelete(ic, false);
+    }
+
+    /** v810: viaCheck 区分两条共用删卡链的路——
+     * 「检票」是消费动作（卡用掉了），维持 v769
+     * 现状只记已删名单、不进时光机；删除键/删除
+     * 签是「删掉」动作，记名单之外再存时光机快
+     * 照当后悔药。 */
+    private void onInfoCardDelete(
+            final InfoParse.Card ic, boolean viaCheck) {
         // v769: 先记已删名单（映射还没拆，源 key
         // 收得全），再走下面的移除口径。
         noteInfoCardDeleted(ic);
+        // v810: 快照必须在移除流程动手改卡（并入
+        // 码联动会清码字段）之前存，深拷贝整卡。
+        if (!viaCheck) {
+            noteInfoCardTimeMachine(ic);
+        }
         NotifData src = findLightInfoSource(ic);
         NotifData codeEntry = null;
         if (ic.codeSrcKey != null) {
@@ -12769,7 +13481,8 @@ public class BubbleWindow {
             public void run() {
                 if (deleted.compareAndSet(false, true)) {
                     try {
-                        onInfoCardDelete(ic);
+                        // v810: 检票是消费、不进时光机。
+                        onInfoCardDelete(ic, true);
                     } catch (Throwable t) {
                         // 面板已重建等场景下删卡
                         // 失败不能把 SystemUI 带崩。
