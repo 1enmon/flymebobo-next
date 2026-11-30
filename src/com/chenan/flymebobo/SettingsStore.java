@@ -1,7 +1,6 @@
 package com.chenan.flymebobo;
 
 import android.content.Context;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -43,8 +42,8 @@ import java.util.concurrent.TimeUnit;
  * App 里已有 su）：先写缓存里的临时文件，再 su 拷过去并 chmod
  * 644，SystemUI 和文件管理器都能读。
  *
- * 文件格式：一行一个 `f.<key>=<true|false>`（功能开关）或
- * `a.<key>=<int>`（外观值）。解析时跳过坏行，不炸。
+ * 文件格式：一行一个 `f.<key>=<true|false>`（功能开关）等。
+ * 解析时跳过坏行，不炸。
  */
 public class SettingsStore {
     /** v464 的旧位置（SELinux-blocked，大概率写不进去，仍顺手写一份）。 */
@@ -71,8 +70,6 @@ public class SettingsStore {
 
     /** 功能开关在文件里的前缀。 */
     public static final String PREFIX_FEATURE = "f.";
-    /** 外观值在文件里的前缀。 */
-    public static final String PREFIX_APPEARANCE = "a.";
     /** v504 (2.4.2): 按应用气泡规则在文件里的前缀
      * （r.<包名>=never|edge，见 AppRules）。 */
     public static final String PREFIX_RULE = "r.";
@@ -206,18 +203,27 @@ public class SettingsStore {
                 if ("musicLed_taps".equals(e.getKey())) {
                     continue;
                 }
+                // v827: keepOriginal 不在循环里泛写——循环
+                // 后有显式保底行（理由见彼处注释）。
+                if ("keepOriginal".equals(e.getKey())) {
+                    continue;
+                }
                 sb.append(PREFIX_FEATURE).append(e.getKey()).append('=')
                         .append(e.getValue().toString()).append('\n');
             }
-            SharedPreferences aPrefs = appCtx.getSharedPreferences(
-                    Appearance.PREFS, Context.MODE_PRIVATE);
-            for (Map.Entry<String, ?> e : aPrefs.getAll().entrySet()) {
-                if (e.getKey() == null || e.getValue() == null) {
-                    continue;
-                }
-                sb.append(PREFIX_APPEARANCE).append(e.getKey()).append('=')
-                        .append(e.getValue().toString()).append('\n');
-            }
+            // v827: keepOriginal 显式保底——镜像文件里必须
+            // 恒有 f.keepOriginal 一行：文件侧读者
+            // （FeatureFlags.load 的 fileOrPrefsBool）靠它
+            // 跟 App 的开关保持一致；泛写只在 prefs 里有
+            // 这个键时才带得出来，键缺失时文件侧会读空
+            // 回退到各自进程的 prefs（SystemUI 读不到 App
+            // 的 prefs，等于恒关）。值以 prefs 落盘为准，
+            // prefs 也没有就写默认 false（开关默认关）。
+            sb.append(PREFIX_FEATURE).append("keepOriginal")
+                    .append('=')
+                    .append(fPrefs.getBoolean(
+                            "keepOriginal", false))
+                    .append('\n');
             // v504 (2.4.2): 按应用规则一并备份（r.<包名>=never|edge）。
             SharedPreferences rPrefs = appCtx.getSharedPreferences(
                     AppRules.PREFS, Context.MODE_PRIVATE);
@@ -289,7 +295,41 @@ public class SettingsStore {
         }
     }
 
+    /** v840: 改 temp+rename 原子落盘（全盘审计高
+     * -10）——此前直接截断写：写一半进程被杀 = 半
+     * 截镜像，读者会读到「一半新一半旧」的设置。
+     * 先写同目录临时文件（名字带线程 id，多方并发
+     * 写不互踩），写完 rename 覆盖目标，rename 是
+     * 原子操作，读者只会看到完整的旧版或新版。
+     * rename 失败（个别文件系统）才回退直接写。 */
     private static boolean writeFile(File file, String content) {
+        File tmp = null;
+        try {
+            File parent = file.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            tmp = new File(parent, file.getName()
+                    + ".tmp-" + Thread.currentThread().getId());
+            if (!writeFileDirect(tmp, content)) {
+                return false;
+            }
+            if (tmp.renameTo(file)) {
+                return file.exists() && file.length() > 0;
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (tmp != null && tmp.exists()) {
+                try {
+                    tmp.delete();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return writeFileDirect(file, content);
+    }
+
+    private static boolean writeFileDirect(File file, String content) {
         FileWriter w = null;
         try {
             w = new FileWriter(file, false);
@@ -328,12 +368,33 @@ public class SettingsStore {
             }
             String destPath = dest.getAbsolutePath();
             String tmpPath = tmp.getAbsolutePath();
+            // v840: su 路同样原子化 + 等待超时（高-10/
+            // 高-12）——先 cp 到目标旁的 .tmp、改好权
+            // 限再 mv 覆盖，读者不会读到半截镜像；
+            // waitFor 此前无超时，su 授权弹窗没人理
+            // 时调用线程（常在主线程）无限等，现对齐
+            // readTextRobust 的 10 秒口径，超时杀进程
+            // 按失败处理。
             String cmd = "mkdir -p /sdcard/flymebobo && cp "
                     + tmpPath + " " + destPath
-                    + " && chmod 644 " + destPath;
+                    + ".tmp && chmod 644 " + destPath
+                    + ".tmp && mv " + destPath + ".tmp "
+                    + destPath;
             Process p = Runtime.getRuntime().exec(
                     new String[]{"su", "-c", cmd});
-            int rc = p.waitFor();
+            boolean done = p.waitFor(10, TimeUnit.SECONDS);
+            if (!done) {
+                try {
+                    p.destroy();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    tmp.delete();
+                } catch (Throwable ignored) {
+                }
+                return false;
+            }
+            int rc = p.exitValue();
             try {
                 tmp.delete();
             } catch (Throwable ignored) {
@@ -483,31 +544,17 @@ public class SettingsStore {
 
     /** v715: 开机自愈（App 进程调用：MainActivity.onCreate 和
      * MorningReceiver 的 BOOT_COMPLETED 各一处）。用户反馈
-     * “重启手机后轻气泡会变成经典模式，但 App 里开关还显示
-     * 轻气泡开”——SystemUI 在开机时先于镜像文件就绪就把设置
-     * 载完了，读到默认值/旧快照，之后也没人再推它。这里用
-     * 当前 prefs 真值重写一份镜像，并把 lightMode 按拨开关的
-     * 同一条 FEATURE_TOGGLE 通道再广播一次，SystemUI 随即
-     * 收敛到开关状态，不用等用户手动重拨。 */
+     * “重启手机后设置没跟上”——SystemUI 在开机时先于镜像文件
+     * 就绪就把设置载完了，读到默认值/旧快照，之后也没人再推
+     * 它。这里用当前 prefs 真值重写一份镜像即可。（轻气泡是
+     * 唯一模式、FeatureFlags 恒真，不再需要旧的模式重广播。） */
     public static void bootHeal(Context ctx) {
         if (ctx == null) {
             return;
         }
         try {
             saveAll(ctx);
-            boolean light = false;
-            try {
-                light = ctx.getSharedPreferences(
-                        "flymebobo_features", Context.MODE_PRIVATE)
-                        .getBoolean("lightMode", false);
-            } catch (Throwable ignored) {
-            }
-            Intent t = new Intent(
-                    "com.chenan.flymebobo.FEATURE_TOGGLE");
-            t.putExtra("key", "lightMode");
-            t.putExtra("enabled", light);
-            ctx.sendBroadcast(t);
-            FileLog.i("SettingsStore bootHeal lightMode=" + light);
+            FileLog.i("SettingsStore bootHeal saved");
         } catch (Throwable ignored) {
             // 自愈失败不影响主流程。
         }
@@ -566,8 +613,6 @@ public class SettingsStore {
             }
             SharedPreferences.Editor fEd = appCtx.getSharedPreferences(
                     "flymebobo_features", Context.MODE_PRIVATE).edit();
-            SharedPreferences.Editor aEd = appCtx.getSharedPreferences(
-                    Appearance.PREFS, Context.MODE_PRIVATE).edit();
             SharedPreferences.Editor rEd = appCtx.getSharedPreferences(
                     AppRules.PREFS, Context.MODE_PRIVATE).edit();
             SharedPreferences.Editor xEd = appCtx.getSharedPreferences(
@@ -579,7 +624,6 @@ public class SettingsStore {
             SharedPreferences.Editor sEd = appCtx.getSharedPreferences(
                     SoundRules.PREFS, Context.MODE_PRIVATE).edit();
             boolean fChanged = false;
-            boolean aChanged = false;
             boolean rChanged = false;
             boolean xChanged = false;
             boolean gChanged = false;
@@ -597,21 +641,14 @@ public class SettingsStore {
                     if ("musicLed_taps".equals(key)) {
                         continue;
                     }
-                    // v535: 提示音的三个键是字符串（当前音效 id、
-                    // 自定义文件名/公开路径），必须按字符串恢复
-                    // ——混进布尔恢复的话，下次 getString 直接
-                    // ClassCastException（v482 同款坑）。
                     // v543: recallTtlMin（回看保留时长，分钟数）
-                    // 也是字符串存的，同理按字符串恢复。
-                    // v555: filterWords（关键词过滤词表，换行分隔）
-                    // 同样是字符串，同理按字符串恢复。
-                    if ("bubbleSoundId".equals(key)
-                            || "bubbleCustomName".equals(key)
-                            || "bubbleCustomPath".equals(key)
-                            || "recallTtlMin".equals(key)
-                            || "filterWords".equals(key)
+                    // 是字符串存的，必须按字符串恢复——混进布尔
+                    // 恢复的话，下次 getString 直接
+                    // ClassCastException（v482 同款坑）。
+                    if ("recallTtlMin".equals(key)
                             || "lightDotPos".equals(key)
                             || "lightDotY".equals(key)
+                            || "lightDotYLand".equals(key)
                             || "aiSummaryShow".equals(key)
                             || "lightSlimLen".equals(key)
                             || "lightDotColor".equals(key)
@@ -622,14 +659,6 @@ public class SettingsStore {
                     }
                     fEd.putBoolean(key, "true".equalsIgnoreCase(v));
                     fChanged = true;
-                } else if (k.startsWith(PREFIX_APPEARANCE)) {
-                    String key = k.substring(PREFIX_APPEARANCE.length());
-                    try {
-                        aEd.putInt(key, Integer.parseInt(v));
-                        aChanged = true;
-                    } catch (NumberFormatException ignored) {
-                        // 坏行跳过。
-                    }
                 } else if (k.startsWith(PREFIX_RULE)) {
                     // v504 (2.4.2): 按应用规则是字符串，必须按
                     // 字符串恢复，不能混进 f.* 的布尔恢复里
@@ -707,9 +736,6 @@ public class SettingsStore {
             if (fChanged) {
                 fEd.commit();
             }
-            if (aChanged) {
-                aEd.commit();
-            }
             if (rChanged) {
                 rEd.commit();
             }
@@ -725,7 +751,7 @@ public class SettingsStore {
             if (sChanged) {
                 sEd.commit();
             }
-            return fChanged || aChanged || rChanged || xChanged
+            return fChanged || rChanged || xChanged
                     || gChanged || tChanged || sChanged;
         } catch (Throwable ignored) {
             // 恢复失败不影响主流程。
@@ -747,24 +773,9 @@ public class SettingsStore {
         }
     }
 
-    /** 从文件里取一个外观值（SystemUI 的 load() 用）。
-     * 文件里没有或解析失败返回 null（调用方再读 prefs）。 */
-    public static Integer fileAppearance(String key) {
-        try {
-            String v = readAll().get(PREFIX_APPEARANCE + key);
-            if (v == null) {
-                return null;
-            }
-            return Integer.parseInt(v);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
     /** v545: 从文件里取一个功能字符串的原始值（SystemUI 的
-     * load() 用）——回看时长、音效 id、自定义音效路径/名这类
-     * 字符串开关跟布尔开关同路：文件里没有返回 null（调用方
-     * 再读 prefs）。 */
+     * load() 用）——回看时长这类字符串开关跟布尔开关同路：
+     * 文件里没有返回 null（调用方再读 prefs）。 */
     public static String fileFeatureString(String key) {
         try {
             return readAll().get(PREFIX_FEATURE + key);

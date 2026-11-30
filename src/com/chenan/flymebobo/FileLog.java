@@ -48,12 +48,24 @@ public class FileLog {
     // versionCode，日志发过来一眼就知道是哪个版本，不用再问。
     // 读一次缓存起来，别每行都查 PackageManager。
     private static String cachedVersion = null;
+    // v840: 失败重试节流（见 versionTag）。
+    private static long versionRetryAt = 0L;
 
     private static String versionTag() {
         if (cachedVersion != null) {
             return cachedVersion;
         }
-        String v = "v?";
+        // v840: 只缓存成功值（全盘审计高-11 修复规
+        // 格）——此前失败初值 "v?" 被无条件回写缓存，
+        // 进程早期首次查 PackageManager 失败一次，
+        // 余生每行日志都顶着 v? 不再重试（长驻进程
+        // 永远不自愈）。现失败不落缓存、5 秒节流后
+        // 下次 write 再试，直到查到真实版本号。
+        long now = System.currentTimeMillis();
+        if (now < versionRetryAt) {
+            return "v?";
+        }
+        String v = null;
         try {
             android.content.Context ctx = null;
             // SystemUI 进程里没有现成的 app context，用反射拿
@@ -69,12 +81,18 @@ public class FileLog {
             if (ctx != null) {
                 android.content.pm.PackageInfo pi = ctx.getPackageManager()
                         .getPackageInfo("com.chenan.flymebobo", 0);
-                v = "v" + pi.versionCode;
+                if (pi != null) {
+                    v = "v" + pi.versionCode;
+                }
             }
         } catch (Throwable ignored) {
         }
-        cachedVersion = v;
-        return v;
+        if (v != null) {
+            cachedVersion = v;
+            return v;
+        }
+        versionRetryAt = now + 5000L;
+        return "v?";
     }
 
     // Mirrors the message to logcat (as before) and appends it to the file.
@@ -131,7 +149,10 @@ public class FileLog {
         if (cachedProcessName != null) {
             return cachedProcessName;
         }
-        String name = "?";
+        // v840: 同 versionTag 口径（高-11 附带项）——
+        // 失败初值 "?" 此前同样被缓存终身，现只缓存
+        // 成功读到的进程名，失败下次再试。
+        String name = null;
         try {
             FileInputStream in = new FileInputStream("/proc/self/cmdline");
             byte[] buf = new byte[256];
@@ -149,7 +170,10 @@ public class FileLog {
             }
         } catch (Throwable ignored) {
         }
-        cachedProcessName = name;
-        return name;
+        if (name != null) {
+            cachedProcessName = name;
+            return name;
+        }
+        return "?";
     }
 }

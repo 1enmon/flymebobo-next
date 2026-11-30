@@ -122,12 +122,17 @@ public class NotifData {
      * 在 NotifCollectionHook 里同样解析。null = 原通知无声
      * 或没解析到，不播。 */
     public String soundUri;
-    /** v723: 原通知确实被 NS 撤除（回放防叠播门）——NS 在
-     * 决策点用与撤除完全相同的条件算出并随广播带过来；
-     * keepOriginal 开着 / 轻气泡「放行」/ 未接管时为 false，
-     * 原通知还在、系统自己会响，OrigSound 不回放。hook
-     * 路径在 NotifCollectionHook 里按 FeatureFlags 同口径
-     * 算。 */
+    /** v723: 这条通知的原通知是否被模块撤除——true 时系
+     * 统提示音跟着消失，到达点由 OrigSound 补播（见
+     * soundUri）。
+     * v841: 公式统一到 KeepDecision（全仓唯一一份）。
+     * NS 路径在裁决点算出并随广播恒带过来（权威值）；
+     * hook 路径在 NotifCollectionHook 里用同一公式 +
+     * 现读镜像输入算，两路构造上一致。
+     * keepOriginal 开着 / 轻气泡「放行」/ 音乐 / 下载 /
+     * 未接管时为 false——原通知还在，系统自己会响，不
+     * 补播。（v827 曾让保留时也补播，v830 真机双响后回
+     * 退，见 NotifCollectionHook 侧注。） */
     public boolean origCancelled;
     /** v800: 通知渠道 ID（Notification.getChannelId）——
      * 两条投递路径都填（NotifCollectionHook 直读、NS 广播

@@ -23,10 +23,11 @@ import android.service.notification.NotificationListenerService.RankingMap;
  * notification.sound 常年为空，Ranking 这条是主力。
  *
  * 回放门（replay）：
- * - 防叠播：只在原通知确实被撤除时播（data.origCancelled
- *   ——NS 决策点与撤除用同一个值算，keepOriginal 开着 /
- *   轻气泡「放行」档 / 没被接管时原通知还在、系统自己会
- *   响，绝不回放）；
+ * - 补播门：原通知被模块撤除时才播（data.origCancelled
+ *   ——两条投递路径同口径算）。「保留原通知」开着 / 轻
+ *   气泡「放行」档 / 音乐 / 下载 / 没被接管时不播，那些
+ *   原通知还在、系统自己会响（v827 曾在保留时也播，
+ *   v830 真机双响后回退）；
  * - 原通知本身无声（soundUri 为空）不无中生有；
  * - 礼貌门沿用原 BubbleSound 口径：系统静音/振动不响、
  *   勿扰压制不响、1 秒节流（一波连弹只响第一声）；
@@ -77,8 +78,8 @@ public class OrigSound {
             return;
         }
         if (!data.origCancelled) {
-            // 原通知还在（保留原通知 / 放行 / 未接管）：
-            // 系统自己会响，回放必叠声。
+            // 原通知没被撤除（放行 / 保留原通知 / 音乐 /
+            // 下载 / 未接管）：系统自己会响，不回放。
             return;
         }
         String s = data.soundUri;

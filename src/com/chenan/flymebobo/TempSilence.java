@@ -96,7 +96,9 @@ public final class TempSilence {
     public static final String EXTRA_FLUSHED = "ts_flushed";
 
     public static final int[] DURATIONS = {30, 60, 120};
-    public static final int DEFAULT_MINUTES = 60;
+    // v845: 默认时长改 30 分钟（wei 令：以他导出的配置
+    // 为新装默认，导出 tempsilence.minutes=30）。
+    public static final int DEFAULT_MINUTES = 30;
 
     private TempSilence() {
     }

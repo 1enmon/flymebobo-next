@@ -70,12 +70,12 @@ import java.util.Map;
  *
  * A clean settings page, not a copy of the notification overlay:
  * full screen, white background, scrollable. Top shows the module
- * status (LSPosed + notification access) and a green "煤气泡2.0"
+ * status (LSPosed + notification access) and a green "轻气泡"
  * header capsule. Below are the five feature bubbles — wide enough
  * that titles and subtitles never truncate — each with its own
  * colour, icon, and an on/off switch. Tapping a bubble expands it
  * in place (smooth height animation) to reveal the full description.
- * The Liu Jian Mao Cao "煤气泡2.0" image sits at the bottom as a
+ * The Liu Jian Mao Cao "轻气泡" image sits at the bottom as a
  * brand footer, with the log path and GitHub link under it.
  *
  * Switches are stored in SharedPreferences ("flymebobo_features").
@@ -121,31 +121,26 @@ public class MainActivity extends Activity {
     }
 
     private static final Feature[] FEATURES = new Feature[]{
-            new Feature("notif", "通知气泡", "普通通知的胶囊总开关",
-                    "通知变成左贴边胶囊，点一下展开成卡片看全文。\n钉住的胶囊一直留着；没钉住的可以右滑消散、左滑收纳。\n永不自动展开。",
-                    Color.rgb(59, 130, 246), "泡"),
-            // v539: 回看胶囊——嵌进「通知气泡」卡片里。默认关
-            // （wei 定：主动开关，用户自己开启才有这功能）。
-            // 开着时手动左滑消散的普通气泡收进屏幕左边缘的
-            // 回看栈（最多最近 5 条、停留时长可调，v543），点边缘把手
-            // 逐个原样重弹；自动消散、点开、被新气泡顶掉的不
-            // 收，音乐/下载/实况/导航/来电不收。重弹照样过
-            // 场景/静默的门（排队），不绕过；重弹的再划掉不
-            // 再入栈。实现在 BubbleWindow（回看栈 + 把手窗）。
-            new Feature("recallCapsule", "时光机胶囊", "划掉的气泡留个边缘入口，可重新弹出",
-                    "默认关，自己开启才生效。\n开着时，手动划掉（左滑消散）的普通气泡会收进屏幕左边缘的时光机胶囊：最多留最近 5 条，停留时长没人点就自动清掉（默认 3 分钟，可在下面「时光机保留时长」里改）。\n点边缘把手，划掉的气泡逐个原样重新弹出；重弹的气泡再划掉不会再收。\n自动消散、点开、被新气泡顶掉的不收；音乐、下载、实况、导航、来电不收。",
-                    Color.rgb(59, 130, 246), "回", false, "notif"),
+            // v832: 板块重排（方案一）——总开关升为「常用」
+            // 板块的平铺行（buildCommonCard 用 buildSubSwitch
+            // 直建），不再占顶层卡；parent 记 "common" 只为
+            // 不占顶层行、也不被任何顶层卡按 parent 自动收
+            // 编（同 v530 sceneMode 记 "quiet" 的口径）。
+            // 行标题按预览定版改「轻气泡」。
+            new Feature("notif", "轻气泡", "关掉后通知恢复系统原生样子",
+                    "开着：普通通知静默收进轻气泡面板，呼吸灯提示，点开面板看全文。\n关掉：通知按系统原样显示。",
+                    Color.rgb(59, 130, 246), "泡", true, "common"),
             // v654: 保留原通知——通用开关（wei 定：两边
-            // 通用、移到外面），挂在「通知气泡」卡里，两
-            // 种模式都够得着。默认关。开着时气泡照常弹、
+            // 通用、移到外面），挂在「通知气泡」卡里
+            // 默认关。开着时气泡照常弹、
             // 收纳照常进面板，但原通知不再被撤，通知栏
             // 里也留一份，两边都能点开；轻气泡下音乐/
-            // 下载的原通知也照留（经典那边音乐/下载本来
+            // 下载的原通知也照留（音乐/下载本来
             // 就不藏）。实现：NS 末尾撤原通知时跳过 +
             // NotifCollectionHook 轻气泡吞音乐/下载时跳过。
             new Feature("keepOriginal", "保留原通知",
-                    "气泡照弹、收纳照收，原通知在通知栏也留一份",
-                    "默认关：通知被气泡/收纳接管后，原通知从通知栏撤掉，只剩我们这边。\n开着：两边都有——气泡照常弹、面板照常收，原通知也在通知栏留一份，两边都能点开。\n轻气泡下音乐、下载的原通知也照此留（经典模式音乐/下载本来就不藏）。",
+                    "收纳的同时，原通知也留在通知栏",
+                    "默认关：通知被气泡/收纳接管后，原通知从通知栏撤掉，只剩我们这边。\n开着：两边都有——气泡照常弹、面板照常收，原通知也在通知栏留一份，两边都能点开。\n轻气泡下音乐、下载的原通知也照此留（音乐、下载的原通知本来就不藏）。",
                     Color.rgb(59, 130, 246), "留", false, "notif"),
             // v546: 长按菜单——长按普通胶囊约 0.4 秒出菜单，
             // 核心是快捷回复（通知自带 RemoteInput 才有）；
@@ -153,42 +148,16 @@ public class MainActivity extends Activity {
             // v549 注：v546 当时只加了字段/联动/搜索索引，漏了
             // 这三条 Feature 条目，设置里根本没这两行（dex 里
             // 只有搜索字符串）——v549 一并补上，行才真的出来。
-            new Feature("longPressMenu", "长按菜单", "长按胶囊出菜单，能直接回复",
-                    "开着（默认）：长按普通胶囊约 0.4 秒弹出菜单。\n通知自带回复动作的（短信、Telegram 等）能直接在菜单里回复；微信/QQ 不支持的，第一项换成「打开应用回复」，不放死按钮。\n固定有：稍后提醒（10 分钟后重弹）、放入时光机（时光机开着才有）、这个应用不再弹。\n关掉后长按无反应。",
+            new Feature("longPressMenu", "长按菜单", "长按通知出菜单，能直接回复",
+                    "开着（默认）：长按面板里的通知约 0.4 秒弹出菜单。\n通知自带回复动作的（短信、Telegram 等）能直接在菜单里回复；微信/QQ 不支持的，第一项换成「打开应用回复」，不放死按钮。\n固定有：稍后提醒（10 分钟后重新提醒）、放入时光机（时光机开着才有）、这个应用不再弹。\n关掉后长按无反应。",
                     Color.rgb(59, 130, 246), "按", true, "notif"),
-            // v557: 胶囊长相三行从外观卡迁入「通知气泡」卡
-            // （wei 指示：这几个岂不是可以放到气泡通知里面）。
-            // 键名、默认值、行为逻辑全不动，只换 parent 归属；
-            // 在通知气泡卡里排在「胶囊长相」分区
-            // 下，行下说明在通用建卡循环里随行挂上，联动改挂
-            // 通知气泡总开关（refreshNotifSubLinkage）。
-            // v465: 胶囊自动取色——开着（默认）：胶囊底色取 App 图标
-            // 的主色（半透明 80%），每个 App 的胶囊颜色都不一样；
-            // 关着：全部用默认白色 + 黑色描边，不跟图标走。
-            // 来电胶囊不受管（本来就是绿/红）。拨动立即生效，不用重启。
-            // v467: 用户 2026-11-23 “反了”“默认开启”——默认开。
-            new Feature("autoTint", "胶囊自动取色", "底色跟 App 图标主色走",
-                    "开着（默认）：胶囊底色取 App 图标的主色，\n每个 App 的胶囊颜色都不一样。\n关掉后全部用默认白色底+黑描边。\n来电胶囊不受影响。拨动立即生效，不用重启。",
-                    Color.rgb(16, 185, 129), "色", true, "notif"),
-            new Feature("scroll", "胶囊滚动", "内容太长时滚动显示",
-                    "胶囊里的标题和正文太长时会左右滚动显示完整内容。\n关掉后超长内容以 … 截断。",
-                    Color.rgb(217, 70, 239), "滚", true, "notif"),
-            // v459: 扇子自动变淡——扇子出现后 5 秒没点，自动变半透明
-            // （省得挡着屏幕）；点一下扇子恢复不透明并照常展开。
-            // 默认开。关掉后扇子一直不透明。
-            new Feature("fanAutoDim", "扇子自动变淡", "扇子闲置 5 秒变半透明",
-                    "扇子出现后 5 秒没人点，自动变半透明，不挡屏幕。\n点一下扇子恢复并展开。关掉后一直不透明。",
-                    Color.rgb(99, 102, 241), "淡", true, "notif"),
-            new Feature("music", "音乐胶囊", "音乐通知变播放器样式",
-                    "歌名、歌手、实时歌词、专辑圆盘和进度条都在胶囊和播放器卡片上。\n同个 App 只保留一个音乐胶囊。\n钉住后胶囊上显示一行加大滚动歌词。",
-                    Color.rgb(236, 72, 153), "乐"),
-            new Feature("dl", "下载与安装", "下载进度实时胶囊",
-                    "胶囊底部有细进度条，第二行显示已下/总量、速度和剩余时间。\n下载完成显示“下载完成”，3 秒后自动消散。",
+            new Feature("dl", "下载与安装", "下载进度实时显示",
+                    "下载进度在收纳面板的下载卡里实时显示：已下/总量、速度和剩余时间。\n下载完成显示“下载完成”。",
                     Color.rgb(245, 158, 11), "下"),
             // v527: 验证取件码卡改名「验证码与隐私」（wei 定）：
             // 码本身（自动复制/取件钉住）+ 敏感打码同卡分区。
             new Feature("code", "验证码与隐私", "验证码、取件码和隐私打码",
-                    "识别出验证码自动复制到剪贴板，取件码自动钉住不消散。\n胶囊只显示大字码、不带标题；智能柜的柜号一起显示，中英文都认。",
+                    "识别出验证码自动复制到剪贴板，取件码收进面板并置顶。\n只显示大字码、不带标题；智能柜的柜号一起显示，中英文都认。",
                     Color.rgb(34, 197, 94), "码"),
             // v540: 自动复制验证码开关（wei 要求）——v244 起
             // 验证码一直是无条件自动复制，这次给个开关。默认
@@ -197,7 +166,7 @@ public class MainActivity extends Activity {
             // 「验证码与隐私」总开关（code）关时此行置灰
             // （refreshCodeLinkage）。
             new Feature("autoCopyCode", "自动复制验证码", "验证码一到就复制到剪贴板",
-                    "开着（默认）：识别出验证码，胶囊弹出的同时把码复制到剪贴板，切过去直接粘贴。\n关掉：验证码只显示、不复制，剪贴板保持原样。\n取件码本来就不自动复制，不受这个开关管。",
+                    "开着（默认）：识别出验证码的同时把码复制到剪贴板，切过去直接粘贴。\n关掉：验证码只显示、不复制，剪贴板保持原样。\n取件码本来就不自动复制，不受这个开关管。",
                     Color.rgb(34, 197, 94), "复", true, "code"),
             // v524: 敏感打码——嵌进“验证取件码”卡片里。总开关 +
             // 锁屏、录屏/投屏两个分开关（用户 2026-11-26 “1得加
@@ -219,8 +188,8 @@ public class MainActivity extends Activity {
             // 只显示应用名 +「内容已隐藏」；验证码/取件码不受
             // 它管，音乐/下载/实况/导航/来电也不受影响。
             new Feature("maskApps", "普通应用也打码", "普通通知也只显示应用名和「内容已隐藏」",
-                    "开着时，锁屏/录屏/投屏状态下普通应用的通知也隐藏内容，只显示应用名 +「内容已隐藏」。\n默认关；关着只打码验证码/取件码。\n音乐、下载、实况、导航、来电不受影响。",
-                    Color.rgb(244, 63, 94), "普", false, "code"),
+                    "开着时，锁屏/录屏/投屏状态下普通应用的通知也隐藏内容，只显示应用名 +「内容已隐藏」。\n默认开（v845 按 wei 导出配置）；关着只打码验证码/取件码。\n音乐、下载、实况、导航、来电不受影响。",
+                    Color.rgb(244, 63, 94), "普", true, "code"),
             // v530: 场景模式总开关（wei 定）——场景识别一直常开，
             // 这次给它一个总开关，默认开不改变现有行为。排在
             // 安静规则卡里、应用名单上方（buildQuietRulesCard
@@ -228,92 +197,33 @@ public class MainActivity extends Activity {
             // 任何顶层卡按 parent 自动收编。备份走功能开关的
             // f. 前缀（f.sceneMode），SettingsStore 通用落盘。
             new Feature("sceneMode", "场景模式", "游戏、视频全屏时，通知先排队",
-                    "开着（默认）：进游戏、看视频全屏时，普通通知先排队，\n退出场景再补弹；名单里设了「突破」的应用照常弹。\n关掉：全屏里通知也照常弹，场景例外同时失效。",
+                    "开着（默认）：进游戏、看视频全屏时，普通通知先排队，\n退出场景再统一收进面板；名单里设了「突破」的应用立即收纳。\n关掉：全屏里通知也照常收纳，场景例外同时失效。",
                     Color.rgb(99, 102, 241), "景", true, "quiet"),
-            // v555: 安静规则三件套（wei 定：整合进安静规则卡、
-            // 应用名单下方，不另开卡片）——连发突破 / @我突破 /
-            // 关键词过滤。parent 同 sceneMode 记 "quiet"，手工
+            // v555: 安静规则两件套（wei 定：整合进安静规则卡、
+            // 应用名单下方，不另开卡片）——连发突破 / @我突破。
+            // parent 同 sceneMode 记 "quiet"，手工
             // 挂进 buildQuietRulesCard；颜色同卡的 QUIET_INDIGO。
             new Feature("burstBreak", "连发突破", "同一人连发 3 条，第 3 条突破排队",
-                    "开着（默认）：同一个人（同一会话）5 分钟内连发消息，\n到第 3 条时如果正赶上场景/静默排队，就直接弹出来，\n前面排队的也一并补弹。连发多半是真有急事。\n关掉：连发也照常排队。",
+                    "开着（默认）：同一个人（同一会话）5 分钟内连发消息，\n到第 3 条时如果正赶上场景/静默排队，就立即收纳并闪一下，\n前面排队的也一并收进面板。连发多半是真有急事。\n关掉：连发也照常排队。",
                     Color.rgb(99, 102, 241), "连", true, "quiet"),
             new Feature("mentionBreak", "@我突破", "群聊里被 @ 时突破排队",
-                    "开着（默认）：群聊消息里带「@我」「有人@我」这类字样，\n赶上场景/静默排队时直接弹出来；普通群消息照旧排队。\n关掉：被 @ 也照常排队。",
+                    "开着（默认）：群聊消息里带「@我」「有人@我」这类字样，\n赶上场景/静默排队时立即收纳并闪一下；普通群消息照旧排队。\n关掉：被 @ 也照常排队。",
                     Color.rgb(99, 102, 241), "@", true, "quiet"),
-            new Feature("keywordFilter", "关键词过滤", "命中关键词的通知不弹、自动收纳",
-                    "开着时：普通通知的标题或正文命中下面词表里的词，\n就不弹胶囊，直接自动收纳（扇子里还能看）。\n词表可增删；默认关。\n音乐、下载、实况、导航、来电、验证码、取件码不归它管。",
-                    Color.rgb(99, 102, 241), "词", false, "quiet"),
-            new Feature("live", "来电", "接听 · 挂断 · 扬声器",
-                    "来电有专属胶囊：接听、挂断、\n扬声器切换都在上面。\n来电永不自动消散。",
-                    Color.rgb(139, 92, 246), "电"),
-            // v376: 来电放右边——嵌进“来电”卡片里。关着：来电胶囊
-            // 和其它胶囊一样在左贴边；开着：来电胶囊单独放右手边、
-            // 屏幕中间偏下一点，滑动方向镜像（往右滑钉住/收纳，
-            // 往左滑挂断）。
-            new Feature("callRight", "来电放右边", "来电胶囊放右手边 · 屏幕中间偏下",
-                    "关着：来电胶囊和其它胶囊一样，\n在左贴边胶囊堆里。\n开着：来电胶囊单独放右手边，\n屏幕中间偏下一点。\n右边时滑动方向镜像：往右滑钉住/收纳，\n往左滑挂断。",
-                    Color.rgb(139, 92, 246), "右", false, "live"),
-            // v443: 模拟来电——嵌进“来电”卡片里。测试用的假来电：
-            // 打开后弹一颗假来电胶囊，不用真打电话，就能看着调
-            // 来电高度、测位置到没到位；关掉就收起来。真来电优先，
-            // 不会顶掉真来电；假胶囊上的接听/挂断只收起预览，
-            // 不碰真电话。
-            new Feature("simCall", "模拟来电", "弹一颗假来电胶囊 · 调位置用",
-                    "测试用的假来电：打开后弹一颗假来电胶囊，\n不用真打电话，就能看它落在哪个高度、\n调来电高度滑条时它跟着动。\n关掉就收起来。真来电优先，不会顶掉真来电。",
-                    Color.rgb(139, 92, 246), "仿", false, "live"),
-            // v527: card/bigCard 不再是顶层卡——「打开方式」卡里的
-            // 呈现形式三模式（胶囊模式/展开卡片/大卡片模式）就是
-            // 这两个标志位的组合，parent 记 "openway" 只为不占顶层行，
-            // 标志位和默认值都不变。
-            new Feature("card", "展开卡片", "先出胶囊，点一下展开看全文",
-                    "呈现形式三模式之一：先出胶囊，点一下展开成卡片看全文。",
-                    Color.rgb(20, 184, 166), "卡", true, "openway"),
-            new Feature("bigCard", "大卡片模式", "通知一来就是大卡片",
-                    "呈现形式三模式之一：通知一来就是大卡片依次排列。\n音乐出播放器卡片，来电仍是胶囊。",
-                    Color.rgb(99, 102, 241), "大", false, "openway"),
-            // v557: 扇子自动变淡 / 胶囊自动取色 / 胶囊滚动三行
-            // 已迁进「通知气泡」卡（wei 指示）——定义挪到
-            // 通知气泡卡那一组、parent 改 "notif"，此处不再留。
-            // v527: miniwindow 迁进「打开方式」卡，变成「点卡片打开
-            // App」的单选（小窗/全屏），parent "openway"，标志位不变。
+            // v527: miniwindow 是「点卡片打开 App」的单选
+            // （小窗/全屏），轻气泡卡里用示意图卡呈现，
+            // parent "openway" 只为不占顶层行，标志位不变。
             new Feature("miniwindow", "点卡片打开 App", "点展开的卡片时，用哪种方式打开",
                     "点展开的卡片打开对应 App：小窗不离开当前界面，全屏直接跳过去。",
                     Color.rgb(14, 165, 233), "窗", true, "openway"),
-            // v527: 自动消散迁进「打开方式」卡（wei 定），parent
-            // "openway"，标志位不变。
-            new Feature("blankDissipate", "自动消散", "点空白处，清掉所有胶囊",
-                    "点一下屏幕空白处，所有没钉住的胶囊逐条消散。\n关掉后只能右滑逐个消散、或左滑收纳。",
-                    Color.rgb(249, 115, 22), "散", true, "openway"),
-            // v457: 自动销毁——嵌进“自动消散”卡片里。默认关。开着：
-            // 点空白处胶囊消散时，系统通知也一起撤销（从通知栏
-            // 消失）；关着：只消散胶囊，通知还留在通知栏里。
-            // 音乐通知不撤销——撤销会停掉音乐（v276 同款）。
-            new Feature("autoDestroy", "自动销毁", "消散时连系统通知一起撤销",
-                    "开着时消散的通知同时从通知栏消失；\n关着（默认）通知还留在通知栏。\n音乐通知不撤销，撤销会停掉音乐。",
-                    Color.rgb(249, 115, 22), "销", false, "openway"),
-            // v336: 音乐卡片开关嵌进“音乐胶囊”卡片里，不再单独占一行。
-            // v345: QQ 免费听开关已去掉，永远打开。
-            // v346: 介绍留着、胶囊留着、不设开关——QQ 免费听只展示、不设开关。
-            new Feature("musicCard", "音乐卡片", "点音乐胶囊展开播放器卡片",
-                    "点一下音乐胶囊，展开成播放器卡片：\n专辑圆盘、歌词、进度条和播放控制。\n关掉后点音乐胶囊直接打开音乐 App，\n不再展开播放器卡片。",
-                    Color.rgb(219, 39, 119), "音", true, "music"),
-            // v532: 视频App开关——嵌进“音乐胶囊”卡片里。视频
+            // v532: 视频App开关——轻气泡卡的音乐卡片一节里。视频
             // App 的播放器通知带着和音乐一样的信号（媒体会话），
             // 一直也会被收成音乐胶囊；这个开关管收不收。默认开
             // （与现状一致）。关掉后视频 App 播放按普通通知走，
             // 正经音乐 App 不受影响。
-            new Feature("musicVideo", "视频App", "B站等视频App播放时，也收成音乐胶囊",
-                    "开着（默认）：B站、抖音、腾讯视频这些\n视频 App 播放时，播放器通知也收成音乐胶囊。\n关掉后：视频 App 的播放不再进音乐胶囊，\n按普通通知走；正经音乐 App 不受影响。",
-                    Color.rgb(219, 39, 119), "视", true, "music"),
-            // v459: 模拟音乐——嵌进“音乐胶囊”卡片里，和“模拟来电”
-            // 一个路子。测试用的假音乐：打开后弹一颗假音乐胶囊
-            // （晴天 - 周杰伦），不用真放音乐，就能看着调音乐胶囊/
-            // 卡片大小；点它展开播放器卡片看卡片大小。关掉就收起来。
-            // 假卡片上的播放控制是摆设，不碰真音乐。
-            new Feature("simMusic", "模拟音乐", "弹一颗假音乐胶囊 · 调大小用",
-                    "测试用的假音乐：打开后弹一颗假音乐胶囊\n（晴天 - 周杰伦），不用真放音乐，\n就能看着调音乐胶囊和卡片大小；\n点它展开播放器卡片看卡片大小。\n关掉就收起来。卡片上的播放控制是摆设，\n不碰真音乐。",
-                    Color.rgb(219, 39, 119), "仿", false, "music"),
-            // v478: 反方向的钟——嵌进“音乐胶囊”卡片里。音乐跑马灯：
+            new Feature("musicVideo", "视频App", "B站等视频App播放时，也进音乐卡片",
+                    "开着：B站、抖音、腾讯视频这些\n视频 App 播放时，播放器通知也收进音乐卡片。\n关掉后（默认，v845 按 wei 导出配置）：视频 App 的播放不再进音乐卡片，\n按普通通知走；正经音乐 App 不受影响。",
+                    Color.rgb(219, 39, 119), "视", false, "music"),
+            // v478: 反方向的钟——轻气泡卡的音乐卡片一节里。音乐跑马灯：
             // 开着时放音乐，屏幕边缘一圈 LED 灯珠亮起来，像 00 年代
             // 金立/中天/天语老按键机机身上的跑马灯：灯珠密密嵌满一圈，
             // 追逐、齐闪、交替、随机闪几个花样轮着来；音乐停了就灭。
@@ -322,9 +232,6 @@ public class MainActivity extends Activity {
             new Feature("musicLed", "反方向的钟", null,
                     "开着时放音乐，屏幕边缘一圈 LED 灯珠亮起来，\n像 00 年代老按键机机身上的跑马灯：\n灯珠密密嵌满一圈，追逐、齐闪、交替、\n随机闪几个花样轮着来。\n音乐停了灯就灭。默认关。",
                     Color.rgb(219, 39, 119), "钟", false, "music"),
-            new Feature("qqFree", "QQ音乐flyme版免费听", "常开，无需设置",
-                    "打开 QQ 音乐 Flyme 版，自动查剩余免费时长，\n低于 2 小时自动领奖励补到 4 小时。\n两次领取间隔不少于 4 小时。\n领满会弹提示；本来就 ≥2 小时也会提示。\n不支持主动领取，免费听一直开着。",
-                    Color.rgb(190, 18, 60), "免", true, "music", true),
             // v633: 网络歌词兜底的开关已按 wei 定隐藏
             // （功能恒开：NS 侧现读 prefs、缺省 true；
             // onCreate 里会清掉历史上关过的值）。
@@ -367,10 +274,28 @@ public class MainActivity extends Activity {
     private final Map<String, View> searchTargets = new HashMap<>();
     // topCardViews：顶层功能卡视图（与 TOP_FEATURES 同序，功能引导用）。
     private final List<View> topCardViews = new ArrayList<>();
-    private View appearanceBody;
-    private TextView appearanceChev;
-    private View openWayBody;
-    private TextView openWayChev;
+    // v832: 「常用」板块里的总开关行（搜索定位用）。
+    private View notifRowView;
+    // v833: 预览定稿版式——外观卡头右侧的摘要标
+    // （当前颜色 · 面板行数，随颜色/外观滑杆刷新）。
+    private TextView lightHeadSummary;
+    // v833: AI 卡头右侧的通道标（随通道切换刷新）。
+    private TextView aiHeadChannel;
+    // v833: 静默规则卡里「应用规则」行的名单展开区与
+    // 展开状态、旋转箭头、「已设 N 个」计数标。
+    // v835 定稿：「场景模式」只是一颗开关行（排在应用
+    // 规则之下，无展开）；场景相关内容全收进应用规则
+    // 的展开区（顶部全部应用·场景里默认段 + 名单）。
+    private LinearLayout quietAppsBlock;
+    private final boolean[] quietAppsOpen = new boolean[]{false};
+    private TextView quietRulesChev;
+    private TextView quietRulesNavCount;
+    // v833: 提醒卡「早报时间与城市」导航行的右侧值
+    // 与行内展开的编辑区。
+    private TextView morningNavValue;
+    private LinearLayout morningEditor;
+    private TextView morningNavChev;
+    private boolean morningEditorOpen;
     private EditText searchBox;
     private LinearLayout searchResults;
 
@@ -379,16 +304,21 @@ public class MainActivity extends Activity {
     private TextView quietChev;
     private View quietSilenceAnchor;
     private View quietAppsAnchor;
-    private TextView quietStatusTitle;
-    private TextView quietStatusSub;
-    private TextView quietCountdown;
-    private TextView quietActionBtn;
-    private LinearLayout quietChipsBox;
+    // v836: 临时静默改菜单栏——栏右状态值（未开启 /
+    // 剩 X 分钟）+ 中心旋转箭头，点开在卡内展开按
+    // 钮行（关闭 + 时长四档）与勿扰联动行；原大状
+    // 态字、30sp 倒计时、状态副文案、整宽动作按
+    // 钮、时长药丸/滑杆全撤。
+    private TextView quietSilenceStateVal;
+    private TextView quietSilenceChev;
+    private LinearLayout quietSilenceBlock;
+    private LinearLayout quietSilenceBtnBox;
+    private String quietSilenceBtnKey = "";
+    private final boolean[] quietSilenceOpen = new boolean[]{false};
+
     private LinearLayout quietDndHint;
     private QuietSwitchRow quietLinkRow;
-    private QuietSwitchRow quietCallRow;
     private int quietSelectedMinutes = TempSilence.DEFAULT_MINUTES;
-    private String quietChipsKey = "";
     private final Handler quietTicker = new Handler(Looper.getMainLooper());
 
     /** v533: set by the quiet card's cancel tap just before
@@ -457,14 +387,16 @@ public class MainActivity extends Activity {
      * 翻面时，所有行的中间档文字/选中态要跟着刷新。 */
     private final Map<String, SegControl> quietRuleSegs = new HashMap<>();
     private SegControl lastQuietSeg;
+    /** v836: 「全部应用」平时档的两处控件——卡首大药丸
+     * 与名单展开区首段的「平时」分段，写的是同一个
+     * KEY_DEFAULT 设定，refreshQuietRuleSegs 里互刷。 */
+    private TierPills quietDefaultPills;
+    private SegControl quietDefaultRuleSeg;
     private EditText quietAppSearch;
     private LinearLayout quietListBox;
     private TextView quietCountText;
     private boolean quietAppsLoaded;
     private boolean quietAppsLoading;
-    // v528: 自动销毁联动（依附自动消散）用的行/开关引用。
-    private View destroyRowView;
-    private View destroySwitchView;
     // v528: 敏感打码联动（总开关 mask 依附关系）用的子行/子开关引用。
     private final Map<String, View> maskChildRows = new HashMap<>();
     private final Map<String, View> maskChildSwitches = new HashMap<>();
@@ -476,28 +408,17 @@ public class MainActivity extends Activity {
     // 随通知气泡总开关联动置灰（refreshNotifSubLinkage）。
     private View longPressMenuRow;
     private View longPressMenuSwitch;
-    // v557: 胶囊长相三行（从外观卡迁入通知气泡卡）的行、
-    // 开关与行下说明——随通知气泡总开关联动置灰
-    // （refreshNotifSubLinkage）。
-    private View autoTintRow;
-    private View autoTintSwitch;
-    private View autoTintDesc;
-    private View scrollRow;
-    private View scrollSwitch;
-    private View scrollDesc;
-    private View fanAutoDimRow;
-    private View fanAutoDimSwitch;
-    private View fanAutoDimDesc;
-    // v564: 轻气泡设计模式的 App 侧状态——onCreate 从 prefs
-    // 读一次（注意不能走 isOn：defaultFor 对未知键返回 true，
-    // lightMode 默认必须是关）。主页按它换装。
-    private boolean lightUi;
-    private View modeCardView;
     private View lightCardView;
     // v595: 轻气泡卡改点击展开（wei 定：和安静规则一样）；
     // body/箭头留引用给搜索跳转展开（expandCard "light"）。
     private View lightBody;
     private TextView lightChev;
+    // v838: 「面板卡片」卡（信息卡片/今日卡/音乐卡片
+    // 自呼吸灯卡分出、单独一栏）——卡/body/箭头引用
+    // 给搜索跳转展开（expandCard "panel"）。
+    private View panelCardView;
+    private View panelBody;
+    private TextView panelChev;
     // v603: AI 助手独立成卡（wei 定）——卡/body/箭头
     // 引用给搜索跳转展开（expandCard "ai"）。
     private View aiCardView;
@@ -515,18 +436,20 @@ public class MainActivity extends Activity {
     private final java.util.Map<String, TextView> lightPosChips =
             new java.util.HashMap<>();
     // v595: 呼吸灯颜色色点（id → chip），同 lightPosChips。
+    // v819: 颜色行尾的「自定义」色点（底色跟当前生效色）。
+    private TextView lightCustomChip;
     private final java.util.Map<String, TextView> lightColorChips =
             new java.util.HashMap<>();
     // v567: 面板外观五项的当前值 [宽dp,可见行数,圆角dp,
     // 不透明%,比例%]，buildLightCard 从 prefs 载入，滑条
     // 改这里、松手打包落盘（saveLightPanelStyle）。
-    private final int[] lightStyleVals = {292, 5, 18, 94, 100};
-    private boolean modeSwitchAnimRunning;
-    // v572: 轻气泡三栏外壳（收纳 / 时光机 / 设置）与镜像
-    // 列表的活引用；打开方式示意图卡两张（[0]=小窗 [1]=全局）。
+    // v845: 初值同步新默认（不透明 79、比例 80，wei
+    // 导出配置）。
+    private final int[] lightStyleVals = {292, 5, 18, 79, 80};
+    // 打开方式示意图卡两张（[0]=小窗 [1]=全局）。
     private LinearLayout[] lightOpenTiles;
-    // v578: 轻气泡「音乐卡片」一节里办过来的三个子设置
-    // 行（musicVideo/musicLed/qqFree），供搜索定位与总
+    // v578: 轻气泡「音乐卡片」一节里的两个子设置
+    // 行（musicVideo/musicLed），供搜索定位与总
     // 开关联动置灰。
     private final java.util.HashMap<String, View>
             lightMusicSubViews = new java.util.HashMap<>();
@@ -540,38 +463,19 @@ public class MainActivity extends Activity {
             lightInfoSubViews = new java.util.HashMap<>();
     private final java.util.HashMap<Integer, TextView>
             infoLeadChips = new java.util.HashMap<>();
-    private View[] lightTabPages;
-    private TextView[] lightTabBtns;
-    private LinearLayout lightHomeList;
-    private LinearLayout lightRecallList;
-    private TextView lightHomeMeta;
-    private TextView lightRecallMeta;
-    private android.content.BroadcastReceiver lightMirrorReceiver;
-    private int lightTabIndex;
-    // v572: 切换动画的入场衔接——recreate 后新页先盖一层
-    // 新底色再淡出，落点不断层。
-    private static boolean pendingModeAnimIn;
     /** v715: 开机自愈每个 App 进程只跑一次（onCreate 可重入，
      * 不能每次建页面都重写镜像+重广播）。 */
     private static boolean sBootHealDone;
-    // v555: 安静规则三件套（连发突破 / @我突破 / 关键词过滤）
-    // 的行与开关——随通知气泡总开关联动置灰
+    // v555: 安静规则两件套（连发突破 / @我突破）的行与
+    // 开关——随通知气泡总开关联动置灰
     // （refreshQuietGateLinkage，同 refreshNotifSubLinkage
-    // 的路子）。关键词词表面板挂在关键词过滤行下面，开关
-    // 关时收起（refreshKeywordPanel）。
+    // 的路子）。
     private View burstBreakRow;
     private View burstBreakSwitch;
     private View mentionBreakRow;
     private View mentionBreakSwitch;
-    private View keywordFilterRow;
-    private View keywordFilterSwitch;
     private View quietBurstAnchor;
     private View quietMentionAnchor;
-    private View quietKeywordAnchor;
-    private LinearLayout keywordPanel;
-    private LinearLayout keywordChipsBox;
-    private LinearLayout keywordAddRow;
-    private EditText keywordAddInput;
     // v805: AI 卡手动识别四行引用——搜索定位 +
     // 快速行随入口开关置灰联动
     // （refreshManualLinkage）。
@@ -579,8 +483,8 @@ public class MainActivity extends Activity {
     private View manualTextFastRow;
     private View manualImageRow;
     private View manualImageFastRow;
-    // v543: 「回看保留时长」行与右侧值——回看胶囊开关
-    // （recallCapsule）关时置灰联动（refreshRecallLinkage）。
+    // v543: 「时光机保留时长」行与右侧值——随通知气泡
+    // 总开关联动置灰（refreshRecallLinkage）。
     private View recallTtlRow;
     private TextView recallTtlValue;
     // v544: 时长行尾的统一「›」箭头、卡内展开选择区（药丸
@@ -593,6 +497,10 @@ public class MainActivity extends Activity {
     private final Map<Integer, TextView> recallTtlChips =
             new HashMap<>();
     private boolean recallTtlExpanded;
+    // v843: 配置导入导出（数据与关于）。
+    private static final int REQ_EXPORT_CONFIG = 8431;
+    private static final int REQ_IMPORT_CONFIG = 8432;
+    private String pendingExportJson;
     // v628: 摘要形象（默认无，用户自设）。
     private static final int REQ_PICK_PERSONA = 5352;
     private static final String PERSONA_INTERNAL =
@@ -605,7 +513,7 @@ public class MainActivity extends Activity {
         final String path;
         final String keywords;
         final View target;        // 主页内目标（与 activity 二选一）
-        final String expandKey;   // 跳转前要展开的卡（feature key / "appearance" / "openway" / null）
+        final String expandKey;   // 跳转前要展开的卡（feature key / "quiet" / "light" / "ai" / null）
         final Class<?> activity;  // 子页面目标
         final String highlight;   // 子页面 highlight 参数
 
@@ -633,16 +541,6 @@ public class MainActivity extends Activity {
     }
 
     private final List<SearchEntry> searchIndex = new ArrayList<>();
-
-    // v442: 来电高度滑条（在「来电」卡片展开区、「来电放右边」下面）。
-    // 跟开关联动：只有 callRight 开着才能滑，关着就置灰禁用。
-    private SeekBar callHeightSeek;
-    private View callHeightBox;
-
-    // v456: 外观滑条登记表（extraKey → SeekBar），实时预览按 key
-    // 读各滑条的当前值（拖动中 prefs 还没落盘，不能读 prefs）。
-    private final java.util.HashMap<String, SeekBar> apSeeks =
-            new java.util.HashMap<>();
 
     @Override
     protected void onDestroy() {
@@ -707,8 +605,6 @@ public class MainActivity extends Activity {
         if (prefs.contains("lyricNet")) {
             prefs.edit().remove("lyricNet").apply();
         }
-        // v564: 当前设计模式（默认关 = 经典）。
-        lightUi = prefs.getBoolean("lightMode", false);
         // v464: 先从本地备份文件把设置恢复进 prefs（卸载重装后
         // prefs 被清了，文件还在）——必须在下面“缺省开关写默认
         // 值”之前，不然恢复的值会被默认值盖掉。
@@ -752,10 +648,10 @@ public class MainActivity extends Activity {
             }
         }
         // v715: 开机自愈（每个 App 进程只跑一次）：用户反馈
-        // “重启后轻气泡变经典、但开关还显示轻气泡开”——
+        // “重启后设置与开关显示对不上”——
         // SystemUI 开机时可能先于镜像文件就绪就载完了设置。
         // restore 没改动时上面也不会发重载广播，所以这里无条件
-        // 用当前 prefs 真值重写镜像 + 重广播一次 lightMode，
+        // 用当前 prefs 真值重写镜像 + 重广播一次设置，
         // 让 SystemUI 收敛到开关状态。
         if (!sBootHealDone) {
             sBootHealDone = true;
@@ -764,16 +660,13 @@ public class MainActivity extends Activity {
 
         ScrollView scroll = new ScrollView(this);
         scrollView = scroll;
-        // v564: 轻气泡模式下主页底色换浅蓝灰，与经典白底区分
-        // （切换动画的漫开色与这块底色一致，衔接不断层）。
-        scroll.setBackgroundColor(lightUi
-                ? Color.rgb(237, 242, 248) : Color.WHITE);
+        // 主页底色用浅蓝灰。
+        scroll.setBackgroundColor(Color.rgb(237, 242, 248));
         scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(lightUi
-                ? Color.rgb(237, 242, 248) : Color.WHITE);
+        root.setBackgroundColor(Color.rgb(237, 242, 248));
         // v527: 顶部多留状态栏高度（沉浸后内容从状态栏下方开始）。
         root.setPadding(dp(16), dp(16) + statusBarHeight(),
                 dp(16), dp(24));
@@ -814,63 +707,102 @@ public class MainActivity extends Activity {
         statusRow.addView(restartBtn);
         searchTargets.put("restart", restartBtn);
 
-        // ---- Header capsule ----
+        // ---- Header ----
+        // v833: 按预览定稿换成平铺标题行——大字
+        // 「轻气泡」+ 灰字「设置」+ 右侧运行状态标；
+        // 原绿色胶囊横幅下线（只是呈现，接线无涉：
+        // 状态行/搜索/权限按钮都在别处）。
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setBackground(rounded(Color.rgb(34, 197, 94), dp(999)));
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = dp(16);
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = dp(18);
         header.setLayoutParams(hlp);
-        header.setPadding(dp(10), dp(12), dp(20), dp(12));
-
-        TextView hIcon = new TextView(this);
-        hIcon.setText("泡");
-        hIcon.setTextSize(16);
-        hIcon.setTextColor(Color.rgb(34, 197, 94));
-        hIcon.setGravity(Gravity.CENTER);
-        hIcon.setBackground(rounded(Color.WHITE, dp(10)));
-        LinearLayout.LayoutParams hilp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        hIcon.setLayoutParams(hilp);
-        header.addView(hIcon);
-
-        LinearLayout hTexts = new LinearLayout(this);
-        hTexts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams htlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        htlp.leftMargin = dp(10);
-        hTexts.setLayoutParams(htlp);
 
         TextView hName = new TextView(this);
-        hName.setText("煤气泡 " + appVersionName());
-        hName.setTextSize(20);
-        hName.setTextColor(Color.WHITE);
-        hName.setTypeface(hName.getTypeface(), android.graphics.Typeface.BOLD);
-        hTexts.addView(hName);
+        hName.setText("轻气泡");
+        hName.setTextSize(26);
+        hName.setTextColor(L_INK);
+        hName.setTypeface(hName.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        header.addView(hName);
 
-        TextView hSub = new TextView(this);
-        // v527: 与卡名对齐（卡叫「通知气泡」，不再写「通知胶囊」）。
-        hSub.setText("通知气泡 · 音乐 · 下载 · 取件码 · 来电");
-        hSub.setTextSize(11);
-        hSub.setTextColor(Color.argb(230, 255, 255, 255));
-        hTexts.addView(hSub);
-        header.addView(hTexts);
+        TextView hSet = new TextView(this);
+        hSet.setText("设置");
+        hSet.setTextSize(15);
+        hSet.setTextColor(L_SUB);
+        LinearLayout.LayoutParams hslp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        hslp.leftMargin = dp(8);
+        hSet.setLayoutParams(hslp);
+        header.addView(hSet);
+
+        View hSpacer = new View(this);
+        hSpacer.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(hSpacer);
+
+        boolean running = isNotifEnabled();
+        TextView hState = new TextView(this);
+        hState.setText(running ? "运行中" : "未开启");
+        hState.setTextSize(12);
+        // v834: 运行中标按预览截图取色（青字 #0D9F8A /
+        // 浅青底 #E6F5F2）；未开启的琥珀口径不变。
+        hState.setTextColor(running
+                ? PILL_TEAL
+                : Color.rgb(202, 138, 4));
+        hState.setBackground(rounded(running
+                ? PILL_TEAL_BG
+                : Color.rgb(254, 249, 195), dp(999)));
+        hState.setPadding(dp(10), dp(5), dp(10), dp(5));
+        header.addView(hState);
         root.addView(header);
 
         // ---- v527: 设置搜索（常驻头部下方） ----
         searchBox = new EditText(this);
-        searchBox.setHint("搜索设置，如：打码、游戏、静默");
+        searchBox.setHint("搜索设置，如：呼吸灯、早报、备份");
         searchBox.setSingleLine(true);
         searchBox.setTextSize(14);
         searchBox.setTextColor(Color.rgb(17, 24, 39));
         searchBox.setHintTextColor(Color.rgb(156, 163, 175));
         GradientDrawable searchBg = new GradientDrawable();
         searchBg.setColor(Color.WHITE);
-        searchBg.setCornerRadius(dp(999));
+        // v834: 按预览截图量算——圆角约 13dp 的圆角矩形
+        // （非全药丸），描边口径不变。
+        searchBg.setCornerRadius(dp(13));
         searchBg.setStroke(dp(1), Color.rgb(216, 221, 227));
         searchBox.setBackground(searchBg);
         searchBox.setPadding(dp(16), dp(11), dp(16), dp(11));
+        // v834: 预览截图里搜索框左侧的放大镜——运行时画
+        // 一张位图当 compound drawable（不加资源文件），
+        // 颜色同提示字灰；搜索接线一字不动。
+        int iconPx = dp(18);
+        android.graphics.Bitmap iconBmp =
+                android.graphics.Bitmap.createBitmap(iconPx,
+                        iconPx, android.graphics.Bitmap.Config
+                                .ARGB_8888);
+        android.graphics.Canvas iconCanvas =
+                new android.graphics.Canvas(iconBmp);
+        android.graphics.Paint iconPaint =
+                new android.graphics.Paint(
+                        android.graphics.Paint.ANTI_ALIAS_FLAG);
+        iconPaint.setStyle(android.graphics.Paint.Style.STROKE);
+        iconPaint.setStrokeWidth(dp(2));
+        iconPaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        iconPaint.setColor(Color.rgb(156, 163, 175));
+        float icx = dp(8), icy = dp(8), icr = dp(6);
+        iconCanvas.drawCircle(icx, icy, icr, iconPaint);
+        float ih = icr * 0.72f;
+        iconCanvas.drawLine(icx + ih, icy + ih, dp(17), dp(17),
+                iconPaint);
+        searchBox.setCompoundDrawablesWithIntrinsicBounds(
+                new android.graphics.drawable.BitmapDrawable(
+                        getResources(), iconBmp),
+                null, null, null);
+        searchBox.setCompoundDrawablePadding(dp(8));
         LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -903,72 +835,48 @@ public class MainActivity extends Activity {
             }
         });
 
-        // ---- v527: 分组后的功能区 ----
-        // 胶囊类型（5 张顶层功能卡）/ 呈现与打开（打开方式卡）/
-        // 安静规则（合并页入口）/ 外观（外观设置卡）。
+        // ---- v833: 按预览定稿的版式落地（wei 对照预
+        // 览判 v832「不一样」——v832 只换了分组、没换
+        // 版式语言）。板块：常用（置顶直达、不折叠，
+        // 三行平铺；v835 按 wei 定：下载与安装、验证
+        // 码与隐私并入同一张卡，作三行之后的卡内可展
+        // 开行）/ 静默规则（一张平铺卡、常展开）
+        // / 外观（呼吸灯与面板折叠卡）/ 面板卡片
+        // （v838 自外观分出：信息卡片/今日卡/音乐卡
+        // 片，折叠卡）/ 提醒（一张平铺卡）/ AI（AI
+        // 管家折叠卡）/ 数据与关于
+        // （一张平铺导航卡）。行一律无图标砖：标题 +
+        // 一行副文案 + 右侧控件，卡内发丝线分隔。键、
+        // 默认值、联动、落盘仍一条没动。
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         list.setLayoutParams(llp);
         root.addView(list);
-        // v564: 设计模式卡置顶——经典 / 轻气泡两套设计的
-        // 总入口，两种模式下都常驻。
-        list.addView(buildGroupLabel("设计模式", true));
-        modeCardView = buildModeCard();
-        list.addView(modeCardView);
-        list.addView(buildGroupLabel("胶囊类型", false));
-        for (int i = 0; i < TOP_FEATURES.length; i++) {
-            // v573: 轻气泡对来电不做要求（wei 定）——来电
-            // 卡在轻气泡下整张移除，经典模式照常。
-            if (lightUi && "live".equals(TOP_FEATURES[i].key)) {
-                continue;
-            }
-            // v579: 轻气泡不用经典「音乐胶囊」卡（wei
-            // 定）——这边叫「音乐卡片」，设置在轻气泡卡
-            // 里。（v578 这处跳过曾被同文件并行编辑冲掉，
-            // 本版补上并核对了循环本体。）
-            if (lightUi && "music".equals(TOP_FEATURES[i].key)) {
-                continue;
-            }
-            View c = buildFeatureCard(TOP_FEATURES[i]);
-            topCardViews.add(c);
-            list.addView(c);
-        }
-        // v564: 呈现形式是经典专属，轻气泡下不出现（轻气泡
-        // 不弹窗，没有呈现形式）。v571: 打开方式（小窗/全屏）
-        // 是通用元素（wei 定）。v572: 轻气泡下打开方式改用
-        // 单独设计的示意图卡（在轻气泡卡里），经典这张卡
-        // 轻气泡下不再出现。
-        if (!lightUi) {
-            list.addView(buildGroupLabel("呈现与打开", false));
-            list.addView(buildOpenWayCard());
-        }
+        list.addView(buildGroupLabel("常用", true, "置顶直达 · 不折叠"));
+        // v835: 下载与安装 / 验证码与隐私已并入「常用」
+        // 卡内（buildCommonCard 里拼装并登记 topCardViews），
+        // 不再有卡外独立卡。
+        list.addView(buildCommonCard());
         list.addView(buildGroupLabel("静默规则", false));
         list.addView(buildQuietRulesCard());
-        // v564: 轻气泡专属卡（小签位置等）跟在通用卡后面；
-        // 外观（扇子/胶囊长相）是经典专属，轻气泡下隐藏。
-        if (lightUi) {
-            list.addView(buildGroupLabel("轻气泡", false));
-            lightCardView = buildLightCard();
-            list.addView(lightCardView);
-            // v603: AI 助手独立成卡（wei 定），紧跟轻
-            // 气泡卡，同在「轻气泡」组里。
-            aiCardView = buildAiCard();
-            list.addView(aiCardView);
-        } else {
-            list.addView(buildGroupLabel("外观", false));
-            list.addView(buildAppearanceCard());
-            TextView apHint = new TextView(this);
-            apHint.setText("胶囊跟着扇子一起走，从扇子那里弹出来；改完立即生效，不用重启。点一下卡片可以展开说明。");
-            apHint.setTextSize(11);
-            apHint.setTextColor(Color.rgb(153, 153, 153));
-            LinearLayout.LayoutParams apHlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            apHlp.topMargin = dp(6);
-            apHint.setLayoutParams(apHlp);
-            list.addView(apHint);
-        }
+        list.addView(buildGroupLabel("外观", false));
+        lightCardView = buildLightCard();
+        list.addView(lightCardView);
+        // v838: 「面板卡片」单独一栏（wei 令）——信息
+        // 卡片/今日卡/音乐卡片自呼吸灯卡搬出成卡，紧
+        // 随外观之后、提醒之前。
+        list.addView(buildGroupLabel("面板卡片", false));
+        panelCardView = buildPanelCard();
+        list.addView(panelCardView);
+        list.addView(buildGroupLabel("提醒", false));
+        list.addView(buildRemindCard());
+        list.addView(buildGroupLabel("AI", false));
+        aiCardView = buildAiCard();
+        list.addView(aiCardView);
+        list.addView(buildGroupLabel("数据与关于", false));
+        list.addView(buildDataCard());
 
         // ---- Footer links ----
         TextView log = new TextView(this);
@@ -1072,26 +980,9 @@ public class MainActivity extends Activity {
         });
         linkRow.addView(coffeeLink);
 
-        TextView sep3 = new TextView(this);
-        sep3.setText("  ·  ");
-        sep3.setTextSize(12);
-        sep3.setTextColor(Color.rgb(153, 153, 153));
-        linkRow.addView(sep3);
-
-        // v430: manual update check (user 2026-11-23 "提示一下有更新
-        // 就行" — prompt only, never a silent install).
-        TextView checkLink = new TextView(this);
-        checkLink.setText("检查更新");
-        checkLink.setTextSize(12);
-        checkLink.setTextColor(Color.rgb(14, 165, 233));
-        checkLink.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                checkForUpdate(true);
-            }
-        });
-        linkRow.addView(checkLink);
-        searchTargets.put("update", checkLink);
+        // v832: 「检查更新」随板块重排搬进「数据与关于」
+        // 板块做成行（buildDataCard，searchTargets 的
+        // "update" 登记随之搬到那边），页脚链接行不再放。
 
         TextView gh = new TextView(this);
         gh.setText("GPL-3.0-only · 部分实现参考了 Flyme灵动岛");
@@ -1103,6 +994,22 @@ public class MainActivity extends Activity {
         ghlp.topMargin = dp(4);
         gh.setLayoutParams(ghlp);
         root.addView(gh);
+
+        // v833: 预览定稿的页脚签名行（纯文案）。
+        TextView tagline = new TextView(this);
+        tagline.setText("轻气泡 · 只做通知收纳这一件事\n"
+                + "来电、实况、音乐原样走系统，不拦不接管");
+        tagline.setTextSize(11);
+        tagline.setTextColor(Color.rgb(153, 153, 153));
+        tagline.setGravity(Gravity.CENTER_HORIZONTAL);
+        tagline.setLineSpacing(0, 1.5f);
+        LinearLayout.LayoutParams tglp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tglp.topMargin = dp(12);
+        tagline.setLayoutParams(tglp);
+        root.addView(tagline);
 
         // Notification permission button.
         TextView perm = new TextView(this);
@@ -1146,8 +1053,8 @@ public class MainActivity extends Activity {
 
         // v572: 轻气泡下曾换三栏外壳（收纳 / 时光机 /
         // 设置）。v594: wei 定——App 里去掉收纳与时光机
-        // 两页，只要设置页（三栏外壳与镜像页代码留树里
-        // 停用，面板里的收纳/时光机不受影响）。
+        // 两页，只要设置页（三栏外壳与镜像页代码已随
+        // 经典模式一并删除，面板里的收纳/时光机不受影响）。
         setContentView(scroll);
 
         // v647: 桌面快捷方式「输入文字识别」——点开
@@ -1192,30 +1099,6 @@ public class MainActivity extends Activity {
                 sm.setDynamicShortcuts(dyn);
             }
         } catch (Throwable ignored) {
-        }
-        // v572: 切换动画的入场衔接——新页先盖一层新底色，
-        // 380ms 淡出，落点与动画的漫换色不断层。
-        if (pendingModeAnimIn) {
-            pendingModeAnimIn = false;
-            try {
-                final ViewGroup contentRoot = (ViewGroup)
-                        findViewById(android.R.id.content);
-                final View veil = new View(this);
-                veil.setBackgroundColor(lightUi ? LIGHT_BG
-                        : Color.WHITE);
-                veil.setLayoutParams(new ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT));
-                contentRoot.addView(veil);
-                veil.animate().alpha(0f).setDuration(380)
-                        .withEndAction(new Runnable() {
-                            @Override
-                            public void run() {
-                                contentRoot.removeView(veil);
-                            }
-                        }).start();
-            } catch (Throwable ignored) {
-            }
         }
         // v527: 全部视图建完后建搜索索引（索引引用真实视图）。
         buildSearchIndex();
@@ -1403,7 +1286,17 @@ public class MainActivity extends Activity {
         }
         // Scroll the card near the top, then place the highlight
         // once the scroll has settled.
-        int targetY = Math.max(0, card.getTop() - dp(120));
+        // v835: 顶层功能段已并入「常用」卡（视图嵌套变
+        // 深一层），滚动目标改按父链累加（同 scrollToView
+        // 口径），不再只取相对直接父的 getTop()。
+        int topY = 0;
+        View walk = card;
+        while (walk != null && walk != scrollView) {
+            topY += walk.getTop();
+            Object wp = walk.getParent();
+            walk = wp instanceof View ? (View) wp : null;
+        }
+        int targetY = Math.max(0, topY - dp(120));
         if (scrollView != null) {
             scrollView.smoothScrollTo(0, targetY);
         }
@@ -1480,14 +1373,6 @@ public class MainActivity extends Activity {
         super.onPause();
         stopQuietTicker();
         SettingsStore.saveAll(this);
-        // v572: 镜像广播接收器只在前台挂着。
-        if (lightMirrorReceiver != null) {
-            try {
-                unregisterReceiver(lightMirrorReceiver);
-            } catch (Throwable ignored) {
-            }
-            lightMirrorReceiver = null;
-        }
     }
 
     // v528: 回到主页时把卡内临时静默状态对一遍（可能在外面
@@ -1537,20 +1422,59 @@ public class MainActivity extends Activity {
 
     /** v527: 分组标题（灰色小字）。 */
     private View buildGroupLabel(String text, boolean first) {
+        return buildGroupLabel(text, first, null);
+    }
+
+    /** v833: 分组标题可带一枚小标（预览「常用」旁的
+     * 「置顶直达 · 不折叠」青色药丸）。 */
+    private View buildGroupLabel(String text, boolean first,
+            String tag) {
         TextView t = new TextView(this);
         t.setText(text);
         t.setTextSize(13);
         t.setTextColor(Color.rgb(138, 143, 152));
         t.setTypeface(t.getTypeface(),
                 android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(first ? 16 : 20);
-        lp.leftMargin = dp(4);
-        lp.bottomMargin = dp(2);
-        t.setLayoutParams(lp);
-        return t;
+        if (tag == null) {
+            LinearLayout.LayoutParams lp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(first ? 16 : 20);
+            lp.leftMargin = dp(4);
+            lp.bottomMargin = dp(2);
+            t.setLayoutParams(lp);
+            return t;
+        }
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(first ? 16 : 20);
+        rlp.leftMargin = dp(4);
+        rlp.bottomMargin = dp(2);
+        row.setLayoutParams(rlp);
+        row.addView(t);
+        TextView pill = new TextView(this);
+        pill.setText(tag);
+        pill.setTextSize(11);
+        // v834: 小标按预览截图取色（青字 #0D9F8A / 浅青
+        // 底 #E6F5F2，与页眉运行中标同批）。
+        pill.setTextColor(PILL_TEAL);
+        pill.setBackground(rounded(
+                PILL_TEAL_BG, dp(999)));
+        pill.setPadding(dp(8), dp(3), dp(8), dp(3));
+        LinearLayout.LayoutParams plp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.leftMargin = dp(8);
+        pill.setLayoutParams(plp);
+        row.addView(pill);
+        return row;
     }
 
     private Feature featureFor(String key) {
@@ -1574,8 +1498,10 @@ public class MainActivity extends Activity {
         sendBroadcast(i);
     }
 
-    /** v527: 分段单选控件（预览同款：半透明白底胶囊，选中项白底
-     * 深字加粗）。accent = 选中项文字色。 */
+    /** v527: 分段单选控件（共用轨道 + 白丸选中）。
+     * v834 注：上一稿曾把本体改成独立药丸渲染，按 wei
+     * 「先做这些，其他不做」已回滚为 v833 原样——只有
+     * 静默规则「全部应用」一行用 TierPills 大药丸。 */
     private final class SegControl {
         final LinearLayout box;
         final TextView[] items;
@@ -1588,16 +1514,8 @@ public class MainActivity extends Activity {
             this.sel = selected;
             box = new LinearLayout(MainActivity.this);
             box.setOrientation(LinearLayout.HORIZONTAL);
-            // v584: 轻气泡下轨道换深一号的灰——原 L_TRACK
-            // 与子行/应用行的底色同色，轨道糊在行里看不
-            // 见，只剩选中白药丸浮着（wei：「按钮背后的
-            // 背景」）。用 L_LINE 同值的灰作轨道，白药丸
-            // 和未选文字都立得住；落在白卡上（如面板颜色
-            // 段）也看得清。
-            box.setBackground(lightUi
-                    ? rounded(Color.rgb(226, 232, 240), dp(999))
-                    : rounded(Color.argb(60, 255, 255, 255),
-                            dp(999)));
+            box.setBackground(rounded(
+                    Color.rgb(226, 232, 240), dp(999)));
             box.setPadding(dp(3), dp(3), dp(3), dp(3));
             items = new TextView[labels.length];
             for (int i = 0; i < labels.length; i++) {
@@ -1607,8 +1525,11 @@ public class MainActivity extends Activity {
                 tv.setTextSize(13);
                 tv.setGravity(Gravity.CENTER);
                 tv.setPadding(0, dp(7), 0, dp(7));
-                tv.setLayoutParams(new LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                tv.setLayoutParams(
+                        new LinearLayout.LayoutParams(0,
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT,
+                                1f));
                 tv.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -1637,8 +1558,78 @@ public class MainActivity extends Activity {
                             android.graphics.Typeface.BOLD);
                 } else {
                     items[i].setBackground(null);
-                    items[i].setTextColor(lightUi ? L_SUB
-                            : Color.WHITE);
+                    items[i].setTextColor(L_SUB);
+                    items[i].setTypeface(items[i].getTypeface(),
+                            android.graphics.Typeface.NORMAL);
+                }
+            }
+        }
+    }
+
+    /** v834: 「全部应用」档位专用大药丸（wei 对着预览截图
+     * 定的样子，截图实测取色/量算：未选 = 浅灰 #EEEEEE
+     * 底深字、选中 = 青绿 #0D9F8A 实底白字加粗；药丸按
+     * 文字定宽（左右内边距 15dp）、高 40dp、间隔 8dp、
+     * 左对齐成行——与截图里三颗药丸不等宽、不铺满一
+     * 致）。只此一行用，不动共用的 SegControl（面板颜
+     * 色段、逐应用分段仍是老样子）；接口与 SegControl
+     * 同形（box/items/sel/listener/paint），接线一字
+     * 未动。 */
+    private final class TierPills {
+        final LinearLayout box;
+        final TextView[] items;
+        int sel;
+        SegListener listener;
+
+        TierPills(String[] labels, int selected) {
+            this.sel = selected;
+            box = new LinearLayout(MainActivity.this);
+            box.setOrientation(LinearLayout.HORIZONTAL);
+            items = new TextView[labels.length];
+            for (int i = 0; i < labels.length; i++) {
+                final int idx = i;
+                TextView tv = new TextView(MainActivity.this);
+                tv.setText(labels[i]);
+                tv.setTextSize(15);
+                tv.setGravity(Gravity.CENTER);
+                tv.setPadding(dp(15), 0, dp(15), 0);
+                LinearLayout.LayoutParams lp =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.WRAP_CONTENT,
+                                dp(40));
+                if (i > 0) {
+                    lp.leftMargin = dp(8);
+                }
+                tv.setLayoutParams(lp);
+                tv.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (sel != idx) {
+                            sel = idx;
+                            paint();
+                            if (listener != null) {
+                                listener.onSelect(idx);
+                            }
+                        }
+                    }
+                });
+                items[i] = tv;
+                box.addView(tv);
+            }
+            paint();
+        }
+
+        void paint() {
+            for (int i = 0; i < items.length; i++) {
+                if (i == sel) {
+                    items[i].setBackground(rounded(
+                            PILL_TEAL, dp(999)));
+                    items[i].setTextColor(Color.WHITE);
+                    items[i].setTypeface(items[i].getTypeface(),
+                            android.graphics.Typeface.BOLD);
+                } else {
+                    items[i].setBackground(rounded(PILL_GREY, dp(999)));
+                    items[i].setTextColor(L_INK);
                     items[i].setTypeface(items[i].getTypeface(),
                             android.graphics.Typeface.NORMAL);
                 }
@@ -1662,15 +1653,27 @@ public class MainActivity extends Activity {
         TextView chev = new TextView(this);
         chev.setText("›");
         chev.setTextSize(24);
-        chev.setTextColor(lightUi ? Color.rgb(148, 163, 184)
-                : Color.WHITE);
-        chev.setRotation(90f);
+        chev.setTextColor(Color.rgb(148, 163, 184));
+        // v835: wei 指正——箭头要绕自身中心转，不是绕
+        // 边转。病根：WRAP_CONTENT 的 TextView 布局盒
+        // 是字体整行行盒（升部+降部+行距），「›」的墨
+        // 迹偏在行盒上半、横向也不居中；旋转默认绕布
+        // 局盒中心，墨迹便绕盒心公转，90°↔-90° 翻转
+        // 时横向甩动，看着像绕着边转。改法：固定正方
+        // 形盒 + 字形居中（gravity CENTER + 去字体内
+        // 边距）+ 显式把 pivot 钉在盒心（盒边长一半），
+        // 箭头原地翻转。所有可展开卡头共用此构建器，
+        // 一处修、处处齐。
+        chev.setGravity(Gravity.CENTER);
+        chev.setIncludeFontPadding(false);
         LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
+                dp(28), dp(28));
         chlp.leftMargin = dp(8);
         chlp.rightMargin = dp(10);
         chev.setLayoutParams(chlp);
+        chev.setPivotX(dp(14));
+        chev.setPivotY(dp(14));
+        chev.setRotation(90f);
         return chev;
     }
 
@@ -1688,6 +1691,7 @@ public class MainActivity extends Activity {
         final LinearLayout row;
         final FrameLayout track;
         final View dot;
+        final TextView subView;
         boolean on;
         final Runnable onFlip;
 
@@ -1698,32 +1702,25 @@ public class MainActivity extends Activity {
             row = new LinearLayout(MainActivity.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            // v581: 轻气泡下换浅灰底（与子行同款）——原先
-            // 半透明白底 + 白字是经典色卡的写法，搬到白
-            // 卡上整行只剩开关可见（wei 截图：联动与突破
-            // 两行只剩两个开关浮着）。开关轨道在 paint()
-            // 里早已分支，漏的是底色和文字。
-            row.setBackground(lightUi ? rounded(L_TRACK, dp(10))
-                    : rounded(Color.argb(60, 255, 255, 255),
-                            dp(16)));
-            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            // v833: 平铺行——去灰底盒（卡身 16 内边距供
+            // 齐），字号与全页平铺行对齐（15/12）。
+            row.setPadding(0, dp(11), 0, dp(11));
             LinearLayout texts = new LinearLayout(MainActivity.this);
             texts.setOrientation(LinearLayout.VERTICAL);
             texts.setLayoutParams(new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             TextView t = new TextView(MainActivity.this);
             t.setText(title);
-            t.setTextSize(14);
-            t.setTextColor(lightUi ? L_INK : Color.WHITE);
+            t.setTextSize(15);
+            t.setTextColor(L_INK);
             t.setTypeface(t.getTypeface(),
                     android.graphics.Typeface.BOLD);
             texts.addView(t);
-            TextView s = new TextView(MainActivity.this);
-            s.setText(sub);
-            s.setTextSize(11.5f);
-            s.setTextColor(lightUi ? L_SUB
-                    : Color.argb(230, 255, 255, 255));
-            texts.addView(s);
+            subView = new TextView(MainActivity.this);
+            subView.setText(sub);
+            subView.setTextSize(12);
+            subView.setTextColor(L_SUB);
+            texts.addView(subView);
             row.addView(texts);
 
             track = new FrameLayout(MainActivity.this);
@@ -1753,11 +1750,11 @@ public class MainActivity extends Activity {
         }
 
         private void paint() {
+            // v835: 本行只在静默规则卡里用（勿扰联动），
+            // 开态随卡统一换青绿（原主题蓝 L_ACCENT）。
             track.setBackground(rounded(on
-                    ? (lightUi ? L_ACCENT
-                            : Color.rgb(22, 163, 74))
-                    : (lightUi ? Color.rgb(203, 213, 225)
-                            : Color.argb(120, 255, 255, 255)),
+                    ? (PILL_TEAL)
+                    : (Color.rgb(203, 213, 225)),
                     dp(999)));
             FrameLayout.LayoutParams p =
                     (FrameLayout.LayoutParams) dot.getLayoutParams();
@@ -1799,195 +1796,189 @@ public class MainActivity extends Activity {
      * 三档/勿扰联动/来电突破，全部走 TempSilence 的静态逻辑与
      * prefs，语义一行不改）；下半 = 应用名单——默认只展示已设
      * 过非默认规则的应用 + 微信/QQ 常驻，卡内搜索可搜全部已
-     * 安装应用，点中/设了就留在名单里。卡底有判定顺序说明。
+     * 安装应用，点中/设了就留在名单里。（卡底原有判定顺序
+     * 说明已于 v836 按 wei 令删除。）
      * 原 QuietRulesActivity 已从 Manifest 和入口撤下。
      */
     private View buildQuietRulesCard() {
-        final int color = QUIET_INDIGO;
+        // v835: 卡内强调色统一青绿（原 QUIET_INDIGO）。
+        final int color = PILL_TEAL;
         quietRules.putAll(AppRules.readAll(this));
         quietScene.putAll(SceneExceptions.readAll(this));
         TempSilence.State st = TempSilence.readState(this);
         quietSelectedMinutes = st.minutes;
 
-        final LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        // v572: 轻气泡下统一白卡细线。
-        card.setBackground(lightUi ? lightCardBg()
-                : rounded(color, dp(22)));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = dp(10);
-        card.setLayoutParams(clp);
-
-        // ---- 卡头 ----
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(12), dp(12), dp(12), dp(12));
-        TextView icon = new TextView(this);
-        icon.setText("静");
-        icon.setTextSize(15);
-        icon.setTextColor(lightUi ? L_ACCENT : color);
-        icon.setGravity(Gravity.CENTER);
-        icon.setBackground(lightUi
-                ? rounded(L_ACCENT_BG, dp(8))
-                : rounded(Color.WHITE, dp(10)));
-        icon.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(36), dp(36)));
-        head.addView(icon);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
-        texts.setLayoutParams(tlp);
-        TextView title = new TextView(this);
-        title.setText("静默规则");
-        title.setTextSize(15);
-        title.setTextColor(lightUi ? L_INK : Color.WHITE);
-        title.setTypeface(title.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        texts.addView(title);
-        TextView sub = new TextView(this);
-        sub.setText("临时静默和应用名单，都在这张卡里");
-        sub.setTextSize(12);
-        sub.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
-        texts.addView(sub);
-        head.addView(texts);
-        final TextView chev = buildExpandChevron();
-        head.addView(chev);
-        card.addView(head);
-
+        // v833: 按预览定稿——静默规则是一张常展开的平铺
+        // 卡（板块标题已在卡外）：首行「全部应用」档位、
+        // 「应用规则」导航行（点开名单展开区：顶部全部
+        // 应用场景档、逐应用的平时档与场景档都在行里）、
+        // 场景模式开关行（v835 定稿：纯开关、无展开），
+        // 其余存量行（临时静默/勿扰联动/突破）
+        // 平铺在同一张卡里继续。quietBody 即卡身（恒
+        // 可见），quietChev 恒空（setChevronExpanded 判
+        // 空安全）。
+        final LinearLayout card = flatCard();
         final LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setVisibility(View.GONE);
-        body.setPadding(0, 0, 0, dp(12));
+        body.setPadding(dp(16), dp(6), dp(16), dp(12));
         card.addView(body);
         quietBody = body;
-        quietChev = chev;
-        final boolean[] expanded = new boolean[]{false};
-        body.setTag(expanded);
-        head.setOnClickListener(new View.OnClickListener() {
+        quietChev = null;
+        body.setTag(new boolean[]{true});
+
+        // ---- 全部应用（全局默认档） ----
+        TextView defLabel = new TextView(this);
+        defLabel.setText("全部应用 · 没单独设过的都跟这一档");
+        defLabel.setTextSize(13);
+        defLabel.setTextColor(L_SUB);
+        LinearLayout.LayoutParams defLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        defLp.topMargin = dp(8);
+        defLp.bottomMargin = dp(8);
+        defLabel.setLayoutParams(defLp);
+        body.addView(defLabel);
+        int defMode = quietDefaultRuleMode();
+        int defSel = 0;
+        for (int i = 0; i < QUIET_RULE_MODES.length; i++) {
+            if (QUIET_RULE_MODES[i] == defMode) {
+                defSel = i;
+            }
+        }
+        // v834: 换预览同款大药丸（TierPills 专用构建，
+        // 不走共用 SegControl）；接线不变。
+        TierPills defSeg = new TierPills(
+                QUIET_RULE_LABELS_DEFAULT, defSel);
+        defSeg.listener = new SegListener() {
+            @Override
+            public void onSelect(int idx) {
+                setQuietRuleMode(AppRules.KEY_DEFAULT,
+                        QUIET_RULE_MODES[idx]);
+            }
+        };
+        LinearLayout.LayoutParams defSegLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        defSegLp.bottomMargin = dp(8);
+        defSeg.box.setLayoutParams(defSegLp);
+        body.addView(defSeg.box);
+        // v836: 登记卡首大药丸——展开区「平时」分段改档
+        // 时经 refreshQuietRuleSegs 同步刷到这里。
+        quietDefaultPills = defSeg;
+        // v834: 按预览截图——药丸行与「应用规则」之间不
+        // 隔发丝线（截图里两段直接相邻），发丝线只在
+        // 「应用规则」与场景模式开关行之间。
+
+        // ---- 应用规则 导航行（点开名单展开区） ----
+        LinearLayout rulesNav = flatNavRow("应用规则",
+                "给单个应用单独定弹出 / 收纳 / 永不弹");
+        quietRulesNavCount = new TextView(this);
+        quietRulesNavCount.setTextSize(13);
+        quietRulesNavCount.setTextColor(L_SUB);
+        rulesNav.addView(quietRulesNavCount);
+        TextView rulesChev = buildExpandChevron();
+        LinearLayout.LayoutParams rcLp =
+                (LinearLayout.LayoutParams)
+                        rulesChev.getLayoutParams();
+        rcLp.rightMargin = 0;
+        rulesChev.setLayoutParams(rcLp);
+        quietRulesChev = rulesChev;
+        rulesNav.addView(rulesChev);
+        quietAppsAnchor = rulesNav;
+        rulesNav.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                expanded[0] = !expanded[0];
-                body.setVisibility(expanded[0]
-                        ? View.VISIBLE : View.GONE);
-                setChevronExpanded(chev, expanded[0]);
-                if (expanded[0]) {
-                    refreshQuietSilence();
-                    ensureQuietAppsLoaded();
-                    startQuietTicker();
-                } else {
-                    stopQuietTicker();
-                }
+                setQuietAppsExpanded(!quietAppsOpen[0]);
             }
         });
+        body.addView(rulesNav);
+
+        // ---- 名单展开区（默认收起，「应用规则」开） ----
+        // v835 定稿：展开区顶部就是「全部应用」的场景
+        // 档（场景里 排队/突破 默认段），其下续加说明、
+        // 搜索与逐应用名单（每行平时 + 场景里两排）——
+        // 续加在下方「应用名单区」段。场景相关的一切都
+        // 收进这一个展开区，不在别处重复。
+        quietAppsBlock = new LinearLayout(this);
+        quietAppsBlock.setOrientation(LinearLayout.VERTICAL);
+        quietAppsBlock.setVisibility(View.GONE);
+        body.addView(quietAppsBlock);
+        // 「全部应用」的场景档（原默认行下半段，登记联动不变）。
+        quietAppsBlock.addView(buildQuietDefaultSceneRow());
+        refreshQuietRulesNavCount();
+
+        body.addView(hairline());
+        // ---- 场景模式：只是一颗开关行 ----
+        // v835 定稿（wei：「场景模式只是开关」）：原
+        // 「场景例外」导航行撤销；场景模式总开关行自
+        // 名单上方（v530 位置）迁来，直接排在「应用规
+        // 则」之下——无箭头、无展开。开关本体、副文案
+        // （Feature 定义）、落盘与置灰联动
+        // （refreshSceneLinkage）一字未动，只迁位置。
+        Feature sceneFeature = featureFor("sceneMode");
+        if (sceneFeature != null) {
+            View smRow = buildSubSwitch(sceneFeature);
+            subRowViews.put(sceneFeature.key, smRow);
+            quietSceneModeAnchor = smRow;
+            body.addView(smRow);
+        }
+        // v836: wei 令——场景模式行下方的整段说明
+        // （「关掉后，游戏、视频全屏里通知也照常弹…」）
+        // 删除，开关行只留标题 + 一行副文案。
 
         // ================= 临时静默区 =================
-        View silenceLabel = buildZoneLabel("临时静默");
-        quietSilenceAnchor = silenceLabel;
-        body.addView(silenceLabel);
-        body.addView(cardDesc("开启后普通通知先排队、不弹胶囊，"
-                + "结束时按顺序补弹；音乐、下载、实况不停。"
-                + "跟系统勿扰双向联动：开静默时同步打开勿扰，"
-                + "勿扰被打开时气泡也自动排队；静默期间手动关掉"
-                + "勿扰，算提前取消。"));
-
-        quietStatusTitle = new TextView(this);
-        quietStatusTitle.setTextColor(lightUi ? L_INK
-                : Color.WHITE);
-        quietStatusTitle.setTextSize(15);
-        quietStatusTitle.setTypeface(quietStatusTitle.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams stLp = quietRowLp();
-        stLp.topMargin = dp(12);
-        quietStatusTitle.setLayoutParams(stLp);
-        body.addView(quietStatusTitle);
-        quietCountdown = new TextView(this);
-        quietCountdown.setTextColor(lightUi ? L_INK
-                : Color.WHITE);
-        quietCountdown.setTextSize(30);
-        quietCountdown.setTypeface(quietCountdown.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        quietCountdown.setLayoutParams(quietRowLp());
-        body.addView(quietCountdown);
-        quietStatusSub = new TextView(this);
-        quietStatusSub.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
-        quietStatusSub.setTextSize(12);
-        quietStatusSub.setLineSpacing(0, 1.5f);
-        quietStatusSub.setLayoutParams(quietRowLp());
-        body.addView(quietStatusSub);
-        quietActionBtn = new TextView(this);
-        quietActionBtn.setGravity(Gravity.CENTER);
-        quietActionBtn.setTextSize(14);
-        quietActionBtn.setTextColor(color);
-        quietActionBtn.setTypeface(quietActionBtn.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        // v587: 轻气泡下白药丸在白卡上没底——换浅蓝底
-        // （wei 截图：「这个开启按钮背景」），字色仍是
-        // 卡的靛蓝，经典模式不变。
-        quietActionBtn.setBackground(lightUi
-                ? rounded(L_ACCENT_BG, dp(12))
-                : rounded(Color.WHITE, dp(12)));
-        quietActionBtn.setPadding(0, dp(11), 0, dp(11));
-        LinearLayout.LayoutParams abLp = quietRowLp();
-        abLp.topMargin = dp(12);
-        quietActionBtn.setLayoutParams(abLp);
-        quietActionBtn.setOnClickListener(new View.OnClickListener() {
+        // v834: wei 定——临时静默紧贴场景模式开关行之
+        // 下（次序：全部应用 → 应用规则 → 场景模式 →
+        // 临时静默 → 联动与突破），以发丝线分隔。
+        // v836: wei 定改菜单栏——与本卡其他菜单行同款
+        // 的整宽栏：左标题「临时静默」，右 = 状态值
+        // （未开启 / 剩 X 分钟）+ 中心旋转箭头（共用
+        // buildExpandChevron）。点栏在卡内展开（与
+        // 「应用规则」同款：visibility + 箭头翻转，
+        // 默认收起）：展开区 = 时长按钮行（[关闭]
+        // [30 分钟][1 小时][2 小时][4 小时]，点时长
+        // 开启/重启、点关闭提前取消，选完收起）+ 发
+        // 丝线 + 勿扰联动开关行与授权提示（自联动与
+        // 突破区迁入，见下）。长说明段、原大状态字/
+        // 30sp 倒计时/状态副文案、整宽按钮全撤。
+        body.addView(hairline());
+        LinearLayout silenceBar = flatNavRow("临时静默", "");
+        quietSilenceStateVal = new TextView(this);
+        quietSilenceStateVal.setTextSize(13);
+        quietSilenceStateVal.setTextColor(L_SUB);
+        quietSilenceStateVal.setText("未开启");
+        silenceBar.addView(quietSilenceStateVal);
+        quietSilenceChev = buildExpandChevron();
+        LinearLayout.LayoutParams scLp =
+                (LinearLayout.LayoutParams)
+                        quietSilenceChev.getLayoutParams();
+        scLp.rightMargin = 0;
+        quietSilenceChev.setLayoutParams(scLp);
+        silenceBar.addView(quietSilenceChev);
+        silenceBar.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                TempSilence.State s = TempSilence.readState(
-                        MainActivity.this);
-                if (s.active()) {
-                    // v533: arm the exit receipt BEFORE end()
-                    // — SystemUI flushes on the state broadcast
-                    // and sends the real flushed count back;
-                    // the receiver plays the exit animation
-                    // with it (fallback: 1.5 s, count 0).
-                    silenceExitAnimPending = true;
-                    silenceExitAnimPendingAt =
-                            System.currentTimeMillis();
-                    quietTicker.removeCallbacks(
-                            silenceExitAnimFallback);
-                    quietTicker.postDelayed(
-                            silenceExitAnimFallback, 1500);
-                    TempSilence.end(MainActivity.this, "cancel");
-                } else {
-                    silenceExitAnimPending = false;
-                    quietTicker.removeCallbacks(
-                            silenceExitAnimFallback);
-                    TempSilence.start(MainActivity.this,
-                            quietSelectedMinutes);
-                    TempSilence.State now = TempSilence.readState(
-                            MainActivity.this);
-                    if (now.active()) {
-                        // 开启成功才播全屏动画（定稿版）。
-                        showSilenceStartAnim(now.until);
-                    }
-                    if (s.linkDnd && !policyGranted()) {
-                        Toast.makeText(MainActivity.this,
-                                "已静默；勿扰没同步开（还没授权，"
-                                        + "见下方提示）",
-                                Toast.LENGTH_LONG).show();
-                    }
-                }
-                refreshQuietSilence();
+                setQuietSilenceExpanded(!quietSilenceOpen[0]);
             }
         });
-        body.addView(quietActionBtn);
+        quietSilenceAnchor = silenceBar;
+        body.addView(silenceBar);
+        quietSilenceBlock = new LinearLayout(this);
+        quietSilenceBlock.setOrientation(LinearLayout.VERTICAL);
+        quietSilenceBlock.setVisibility(View.GONE);
+        body.addView(quietSilenceBlock);
+        quietSilenceBtnBox = new LinearLayout(this);
+        quietSilenceBtnBox.setOrientation(LinearLayout.HORIZONTAL);
+        quietSilenceBtnBox.setLayoutParams(quietRowLp());
+        quietSilenceBlock.addView(quietSilenceBtnBox);
+        buildQuietSilenceButtons();
+        quietSilenceBlock.addView(hairline());
 
-        body.addView(buildZoneLabel("静默时长"));
-        quietChipsBox = new LinearLayout(this);
-        quietChipsBox.setOrientation(LinearLayout.HORIZONTAL);
-        quietChipsBox.setLayoutParams(quietRowLp());
-        body.addView(quietChipsBox);
-        buildQuietChips();
 
-        body.addView(buildZoneLabel("联动与突破"));
+        // v836: 「联动与突破」分区标题随联动行迁走一
+        // 并撤销（其行已全数迁出，见下）。
         quietLinkRow = new QuietSwitchRow("与系统勿扰联动",
                 "开静默 → 勿扰同步开；勿扰被打开 → 气泡自动排队",
                 st.linkDnd, new Runnable() {
@@ -1998,20 +1989,11 @@ public class MainActivity extends Activity {
                     }
                 });
         quietLinkRow.row.setLayoutParams(quietRowLp());
-        body.addView(quietLinkRow.row);
-        quietCallRow = new QuietSwitchRow("静默时来电突破",
-                "开着：来电照常弹；关了：来电也排队，真全静默",
-                st.callBreak, new Runnable() {
-                    @Override
-                    public void run() {
-                        persistQuietSettings();
-                    }
-                });
-        LinearLayout.LayoutParams callLp = quietRowLp();
-        callLp.topMargin = dp(8);
-        quietCallRow.row.setLayoutParams(callLp);
-        body.addView(quietCallRow.row);
-
+        // v836: wei 定——勿扰联动行迁进「临时静默」展
+        // 开区（按钮行之下、发丝线已在展开区骨架里备
+        // 好）；副文案、接线与置灰联动一字未动，只换
+        // 住处。
+        quietSilenceBlock.addView(quietLinkRow.row);
         // 勿扰授权提示
         quietDndHint = new LinearLayout(this);
         quietDndHint.setOrientation(LinearLayout.VERTICAL);
@@ -2055,27 +2037,17 @@ public class MainActivity extends Activity {
             }
         });
         quietDndHint.addView(grantBtn);
-        body.addView(quietDndHint);
-
-        // ================= 场景模式总开关 =================
-        // v530（wei 定）：排在应用名单上方。关掉后全屏游戏/
-        // 视频里通知照常弹；名单里「场景里」一列同时置灰
-        // 失效（refreshSceneLinkage 联动）。
-        Feature sceneFeature = featureFor("sceneMode");
-        if (sceneFeature != null) {
-            View smRow = buildSubSwitch(sceneFeature);
-            subRowViews.put(sceneFeature.key, smRow);
-            quietSceneModeAnchor = smRow;
-            body.addView(smRow);
-        }
-        body.addView(cardDesc("关掉后，游戏、视频全屏里通知也照常弹，"
-                + "下面名单里的「场景里」设置同时失效。"));
+        // v836: 授权提示随联动开关一起住进展开区（它
+        // 只为这颗开关服务），位置在开关行正下方。
+        quietSilenceBlock.addView(quietDndHint);
 
         // ================= 应用名单区 =================
-        View appsLabel = buildZoneLabel("应用名单");
-        quietAppsAnchor = appsLabel;
-        body.addView(appsLabel);
-        body.addView(cardDesc("默认只列设过的应用和微信、QQ；"
+        // （场景模式总开关行已按 v835 定稿迁到「应用规
+        // 则」行正下方，见卡首导航区；此处不再重复建。）
+        // v833: 名单内容改加进导航行下方的展开区
+        // （quietAppsBlock），不再是卡内独立分区；搜索
+        // 定位锚点已改挂「应用规则」导航行。
+        quietAppsBlock.addView(cardDesc("默认只列设过的应用和微信、QQ；"
                 + "要设别的，用下面搜索找出来点开就能设。"
                 + "「场景里」指游戏、视频全屏时：突破＝照常弹，"
                 + "排队＝先收着、退出场景再补弹。"
@@ -2092,11 +2064,9 @@ public class MainActivity extends Activity {
         GradientDrawable sb = new GradientDrawable();
         // v582: 轻气泡白卡上白药丸没边没底、只剩提示字
         // （wei 指着截图说「这个搜索框」）——轻气泡下换
-        // 浅灰底 + 细线描边，经典色卡上保持白药丸。
-        sb.setColor(lightUi ? L_TRACK : Color.WHITE);
-        if (lightUi) {
-            sb.setStroke(dp(1), L_LINE);
-        }
+        // 浅灰底 + 细线描边。
+        sb.setColor(L_TRACK);
+        sb.setStroke(dp(1), L_LINE);
         sb.setCornerRadius(dp(999));
         quietAppSearch.setBackground(sb);
         quietAppSearch.setPadding(dp(14), dp(9), dp(14), dp(9));
@@ -2120,65 +2090,46 @@ public class MainActivity extends Activity {
             public void afterTextChanged(Editable s) {
             }
         });
-        body.addView(quietAppSearch);
+        quietAppsBlock.addView(quietAppSearch);
 
         quietListBox = new LinearLayout(this);
         quietListBox.setOrientation(LinearLayout.VERTICAL);
-        body.addView(quietListBox);
-        // v558: 名单最上方先放「全部应用」行（全局默认）——
-        // 它不是真应用，不进 quietRowViews，搜索过滤不会动
-        // 它，常驻首位；真应用行稍后异步追加在它下面。
-        quietListBox.addView(buildQuietDefaultRow());
+        quietAppsBlock.addView(quietListBox);
+        // v833: 「全部应用」行已按预览拆开——平时档在卡
+        // 首、场景档在展开区首行，名单里只剩真应用行。
 
         quietCountText = new TextView(this);
         quietCountText.setTextSize(12);
-        quietCountText.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
+        quietCountText.setTextColor(L_SUB);
         LinearLayout.LayoutParams ctLp = quietRowLp();
         ctLp.topMargin = dp(10);
         quietCountText.setLayoutParams(ctLp);
-        body.addView(quietCountText);
+        quietAppsBlock.addView(quietCountText);
 
-        // ================= 突破与过滤区（v555） =================
-        // wei 定：连发突破 / @我突破 / 关键词过滤整合进这张
-        // 卡、排在应用名单下方，不另开卡片。行构建全走
-        // buildSubSwitch（与场景模式行同款：同底色/图标盘/
-        // 开关/字号），关键词药丸复用回看时长的 chips 画法
-        // （buildRecallTtlChip / paintRecallTtlChip），添加
-        // 输入行复用回看时长的自定义输入行形态。
-        body.addView(buildZoneLabel("突破与过滤"));
+        // ================= 突破两行（v555） =================
+        // v836: wei 定——连发突破 / @我突破迁进「应用规
+        // 则」展开区底部（名单与计数行之下），副文案、
+        // 接线与置灰联动（refreshQuietGateLinkage）一
+        // 字未动，只换住处。原「突破」分区随之撤销：
+        // 分区标题与卡底「判定顺序」整段说明按 wei 令
+        // 删除，本卡到临时静默展开区为止。行构建仍走
+        // buildSubSwitch（与场景模式行同款）。
         Feature burstFeature = featureFor("burstBreak");
         if (burstFeature != null) {
             View bRow = buildSubSwitch(burstFeature);
             subRowViews.put(burstFeature.key, bRow);
             quietBurstAnchor = bRow;
-            body.addView(bRow);
+            quietAppsBlock.addView(bRow);
         }
+        quietAppsBlock.addView(hairline());
         Feature mentionFeature = featureFor("mentionBreak");
         if (mentionFeature != null) {
             View mRow = buildSubSwitch(mentionFeature);
             subRowViews.put(mentionFeature.key, mRow);
             quietMentionAnchor = mRow;
-            body.addView(mRow);
+            quietAppsBlock.addView(mRow);
         }
-        Feature keywordFeature = featureFor("keywordFilter");
-        if (keywordFeature != null) {
-            View kRow = buildSubSwitch(keywordFeature);
-            subRowViews.put(keywordFeature.key, kRow);
-            quietKeywordAnchor = kRow;
-            body.addView(kRow);
-        }
-        keywordPanel = buildKeywordPanel();
-        body.addView(keywordPanel);
-        refreshKeywordPanel();
         refreshQuietGateLinkage();
-
-        body.addView(cardDesc("判定顺序：先看应用名单"
-                + "（永不弹一票否决）→ 再看关键词过滤（命中"
-                + "不弹、自动收纳）→ 再看场景（不在突破名单"
-                + "就排队）→ 最后临时静默（静默中一律排队、"
-                + "到点补弹）；排队时连发满 3 条、或被 @，"
-                + "可突破直弹。"));
 
         refreshQuietSilence();
         return card;
@@ -2186,234 +2137,9 @@ public class MainActivity extends Activity {
 
     // ================= v555 关键词词表面板 =================
 
-    /** v555: 读关键词词表。存字符串 prefs（与 recallTtlMin
-     * 同路，备份恢复按字符串回）；没存过回默认六词，读坏了
-     * 回默认并清掉坏键，不崩。 */
-    private java.util.List<String> filterWordsValue() {
-        try {
-            String v = prefs.getString("filterWords", null);
-            if (v != null) {
-                return FeatureFlags.parseFilterWords(v);
-            }
-        } catch (Throwable ignored) {
-            try {
-                prefs.edit().remove("filterWords").commit();
-            } catch (Throwable ignored2) {
-            }
-        }
-        return FeatureFlags.parseFilterWords(
-                FeatureFlags.DEFAULT_FILTER_WORDS);
-    }
 
-    /** v555: 写关键词词表：落盘（字符串）+ 备份 + 广播给
-     * SystemUI 立刻换词表 + 重绘药丸（同 setRecallTtlMin
-     * 的路子）。 */
-    private void setFilterWords(java.util.List<String> words) {
-        String joined = FeatureFlags.joinFilterWords(words);
-        prefs.edit().putString("filterWords", joined).commit();
-        SettingsStore.saveAll(this);
-        Intent i = new Intent(
-                "com.chenan.flymebobo.FEATURE_TOGGLE");
-        i.putExtra("key", "filterWords");
-        i.putExtra("words", joined);
-        sendBroadcast(i);
-        rebuildKeywordChips();
-    }
-
-    /** v555: 关键词词表面板——挂在关键词过滤行下面，形态
-     * 照回看时长选择区（buildRecallTtlPanel）：同底色/圆角/
-     * 内边距，药丸复用 buildRecallTtlChip + paintRecallTtlChip，
-     * 添加输入行复用回看时长的自定义输入行（输入框 + 确定
-     * 白药丸）。开关关时整块收起（refreshKeywordPanel）。 */
-    private LinearLayout buildKeywordPanel() {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(rounded(
-                Color.argb(60, 255, 255, 255), dp(16)));
-        panel.setPadding(dp(12), dp(12), dp(4), dp(4));
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        plp.topMargin = dp(8);
-        plp.leftMargin = dp(12);
-        plp.rightMargin = dp(12);
-        panel.setLayoutParams(plp);
-        panel.setVisibility(View.GONE);
-
-        keywordChipsBox = new LinearLayout(this);
-        keywordChipsBox.setOrientation(LinearLayout.VERTICAL);
-        panel.addView(keywordChipsBox);
-
-        // 添加输入行：默认收起，点「＋ 添加」药丸才滑出
-        // （同回看时长自定义行的做法）。
-        keywordAddRow = new LinearLayout(this);
-        keywordAddRow.setOrientation(LinearLayout.HORIZONTAL);
-        keywordAddRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams arlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        arlp.topMargin = dp(2);
-        arlp.bottomMargin = dp(8);
-        keywordAddRow.setLayoutParams(arlp);
-        keywordAddRow.setVisibility(View.GONE);
-        keywordAddInput = new EditText(this);
-        keywordAddInput.setSingleLine(true);
-        keywordAddInput.setTextSize(14);
-        keywordAddInput.setTextColor(lightUi ? L_INK
-                : Color.WHITE);
-        keywordAddInput.setHint("输入关键词");
-        keywordAddInput.setHintTextColor(lightUi
-                ? Color.rgb(156, 163, 175)
-                : Color.argb(160, 255, 255, 255));
-        keywordAddInput.setBackground(lightUi
-                ? rounded(L_TRACK, dp(10))
-                : rounded(Color.argb(60, 255, 255, 255),
-                        dp(10)));
-        keywordAddInput.setPadding(dp(10), dp(7), dp(10), dp(7));
-        keywordAddInput.setLayoutParams(
-                new LinearLayout.LayoutParams(dp(150),
-                        ViewGroup.LayoutParams.WRAP_CONTENT));
-        keywordAddRow.addView(keywordAddInput);
-        TextView ok = new TextView(this);
-        ok.setText("确定");
-        ok.setTextSize(13);
-        ok.setGravity(Gravity.CENTER);
-        ok.setTextColor(Color.rgb(59, 130, 246));
-        ok.setTypeface(ok.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        ok.setBackground(lightUi
-                ? rounded(L_ACCENT_BG, dp(999))
-                : rounded(Color.WHITE, dp(999)));
-        ok.setPadding(dp(16), dp(7), dp(16), dp(7));
-        LinearLayout.LayoutParams oklp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        oklp.leftMargin = dp(10);
-        ok.setLayoutParams(oklp);
-        ok.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                String raw = keywordAddInput.getText() == null
-                        ? "" : keywordAddInput.getText()
-                                .toString().trim();
-                if (raw.isEmpty()) {
-                    Toast.makeText(MainActivity.this,
-                            "先输入关键词",
-                            Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (raw.length() > 12) {
-                    Toast.makeText(MainActivity.this,
-                            "关键词太长了（最多 12 个字）",
-                            Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                java.util.List<String> words = filterWordsValue();
-                if (words.contains(raw)) {
-                    Toast.makeText(MainActivity.this,
-                            "这个词已经有了",
-                            Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                words.add(raw);
-                setFilterWords(words);
-                hideKeywordAddRow();
-            }
-        });
-        keywordAddRow.addView(ok);
-        panel.addView(keywordAddRow);
-
-        rebuildKeywordChips();
-        return panel;
-    }
-
-    /** v555: 按当前词表重排药丸：每颗「词 ×」点一下删掉，
-     * 最后一颗是「＋ 添加」。药丸按估算宽度自动换行排布
-     * （LinearLayout 不自动换行，手动分行；宽度估算 =
-     * 字宽 + 药丸左右内边距 + 右边距）。 */
-    private void rebuildKeywordChips() {
-        if (keywordChipsBox == null) {
-            return;
-        }
-        keywordChipsBox.removeAllViews();
-        java.util.List<String> words = filterWordsValue();
-        int avail = getResources().getDisplayMetrics().widthPixels
-                - dp(88);
-        LinearLayout row = null;
-        int rowWidth = 0;
-        java.util.ArrayList<String> labels =
-                new java.util.ArrayList<>(words);
-        labels.add("＋ 添加");
-        for (final String label : labels) {
-            final boolean isAdd = "＋ 添加".equals(label);
-            TextView chip = buildRecallTtlChip(
-                    isAdd ? label : label + "  ×");
-            paintRecallTtlChip(chip, false);
-            int w = (int) chip.getPaint().measureText(
-                    chip.getText().toString())
-                    + dp(28) + dp(8);
-            if (row == null || (rowWidth > 0
-                    && rowWidth + w > avail)) {
-                row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                keywordChipsBox.addView(row);
-                rowWidth = 0;
-            }
-            rowWidth += w;
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (isAdd) {
-                        showKeywordAddRow();
-                        return;
-                    }
-                    java.util.List<String> ws = filterWordsValue();
-                    ws.remove(label);
-                    setFilterWords(ws);
-                }
-            });
-            row.addView(chip);
-        }
-    }
-
-    /** v555: 点「＋ 添加」药丸：滑出输入行并聚焦（同回看
-     * 时长自定义行的做法）。 */
-    private void showKeywordAddRow() {
-        if (keywordAddRow == null) {
-            return;
-        }
-        keywordAddRow.setVisibility(View.VISIBLE);
-        if (keywordAddInput != null) {
-            keywordAddInput.setText("");
-            keywordAddInput.requestFocus();
-        }
-    }
-
-    private void hideKeywordAddRow() {
-        if (keywordAddRow != null) {
-            keywordAddRow.setVisibility(View.GONE);
-        }
-    }
-
-    /** v555: 词表面板的显隐联动：关键词过滤开（且通知气泡
-     * 总开关开）才展开；关了整块收起、输入行一并收。拨
-     * keywordFilter 开关和 notif 总开关时都刷。 */
-    private void refreshKeywordPanel() {
-        if (keywordPanel == null) {
-            return;
-        }
-        boolean show = isOn("notif") && isOn("keywordFilter");
-        keywordPanel.setVisibility(show
-                ? View.VISIBLE : View.GONE);
-        if (!show) {
-            hideKeywordAddRow();
-        } else {
-            rebuildKeywordChips();
-        }
-    }
-
-    /** v555: 安静规则三件套的置灰联动（wei 的规矩，同
-     * refreshNotifSubLinkage）：通知气泡总开关关 → 三行
+    /** v555: 安静规则两件套的置灰联动（wei 的规矩，同
+     * refreshNotifSubLinkage）：通知气泡总开关关 → 两行
      * 置灰、开关点不动；开 → 按各自开关状态恢复明暗。 */
     private void refreshQuietGateLinkage() {
         boolean master = isOn("notif");
@@ -2422,33 +2148,24 @@ public class MainActivity extends Activity {
         }
         if (burstBreakRow != null) {
             burstBreakRow.setAlpha(master
-                    ? (isOn("burstBreak") ? 1f : (lightUi ? 1f : 0.45f)) : (lightUi ? 1f : 0.45f));
+                    ? (isOn("burstBreak") ? 1f : 1f) : 1f);
         }
         if (mentionBreakSwitch != null) {
             mentionBreakSwitch.setEnabled(master);
         }
         if (mentionBreakRow != null) {
             mentionBreakRow.setAlpha(master
-                    ? (isOn("mentionBreak") ? 1f : (lightUi ? 1f : 0.45f)) : (lightUi ? 1f : 0.45f));
+                    ? (isOn("mentionBreak") ? 1f : 1f) : 1f);
         }
-        if (keywordFilterSwitch != null) {
-            keywordFilterSwitch.setEnabled(master);
-        }
-        if (keywordFilterRow != null) {
-            keywordFilterRow.setAlpha(master
-                    ? (isOn("keywordFilter") ? 1f : (lightUi ? 1f : 0.45f)) : (lightUi ? 1f : 0.45f));
-        }
-        refreshKeywordPanel();
     }
 
-    // ================= v564 轻气泡：设计模式 =================
+    // ================= 轻气泡设计语言 =================
 
-    private static final int MODE_CARD_COLOR = Color.rgb(2, 132, 199);
     private static final int LIGHT_CARD_COLOR = Color.rgb(59, 130, 246);
     private static final int LIGHT_BG = Color.rgb(237, 242, 248);
     // v572: 轻气泡设计语言（预览定稿）——浅底、白卡、1px
-    // 细线、深字、蓝只做点缀，圆角统一 12，不用经典气泡
-    // 式样。以下常量只在 lightUi 时用。
+    // 细线、深字、蓝只做点缀，圆角统一 12，不用色块气泡
+    // 式样。以下常量即这套设计语言的色板。
     private static final int L_INK = Color.rgb(15, 23, 42);
     private static final int L_BODY = Color.rgb(51, 65, 85);
     private static final int L_SUB = Color.rgb(100, 116, 139);
@@ -2456,6 +2173,24 @@ public class MainActivity extends Activity {
     private static final int L_ACCENT = Color.rgb(59, 130, 246);
     private static final int L_ACCENT_BG = Color.rgb(239, 246, 255);
     private static final int L_TRACK = Color.rgb(241, 245, 249);
+    // v834: 预览定稿青绿（wei 截图实测取色 #0D9F8A）——
+    // 只用于本轮对齐处：常用三开关的开态、静默规则
+    // 「全部应用」大药丸（TierPills）选中态、页眉状态
+    // 标与分组小标的青字；浅青底 #E6F5F2 同批取色。
+    // 其余 chips/分段维持 v833 原样，不跟随。
+    // v835: 圈定扩到常用/静默规则两卡的全部开关（见
+    // buildSwitch 处注）。v837: 再扩「呼吸灯与面板」
+    // 卡——卡内开关（buildSwitch 圈定）、面板颜色分
+    // 段 themeSeg 的 accent、本卡八条滑杆（面板五杆 +
+    // 细条长度/上下位置/横屏位置）的值标与进度/拇指
+    // 着色、呼吸灯色点选中描边（paintLightColorChip
+    // 与自定义点，原 L_INK 环）、卡头摘要标（建后覆
+    // 写）。本卡之外（提醒/AI/数据与关于）仍维持蓝，
+    // 等后续逐卡统一。
+    private static final int PILL_TEAL = Color.rgb(13, 159, 138);
+    private static final int PILL_TEAL_BG = Color.rgb(230, 245, 242);
+    // v834: 大药丸未选底（截图实测浅灰 #EEEEEE）。
+    private static final int PILL_GREY = Color.rgb(238, 238, 238);
 
     /** v572: 轻气泡白卡底（白 + 12 圆角 + 1px 细线描边）。 */
     private GradientDrawable lightCardBg() {
@@ -2476,11 +2211,9 @@ public class MainActivity extends Activity {
         TextView icon = new TextView(this);
         icon.setText(glyph);
         icon.setTextSize(15);
-        icon.setTextColor(lightUi ? L_ACCENT : color);
+        icon.setTextColor(L_ACCENT);
         icon.setGravity(Gravity.CENTER);
-        icon.setBackground(lightUi
-                ? rounded(L_ACCENT_BG, dp(8))
-                : rounded(Color.WHITE, dp(10)));
+        icon.setBackground(rounded(L_ACCENT_BG, dp(8)));
         icon.setLayoutParams(new LinearLayout.LayoutParams(
                 dp(36), dp(36)));
         head.addView(icon);
@@ -2493,15 +2226,14 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(title);
         t.setTextSize(15);
-        t.setTextColor(lightUi ? L_INK : Color.WHITE);
+        t.setTextColor(L_INK);
         t.setTypeface(t.getTypeface(),
                 android.graphics.Typeface.BOLD);
         texts.addView(t);
         TextView s = new TextView(this);
         s.setText(sub);
         s.setTextSize(12);
-        s.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
+        s.setTextColor(L_SUB);
         texts.addView(s);
         head.addView(texts);
         return head;
@@ -2510,9 +2242,8 @@ public class MainActivity extends Activity {
     private LinearLayout newColorCard(int color) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        // v572: 轻气泡下所有卡统一白卡细线（不用经典色块）。
-        card.setBackground(lightUi ? lightCardBg()
-                : rounded(color, dp(22)));
+        // v572: 轻气泡下所有卡统一白卡细线（不用色块）。
+        card.setBackground(lightCardBg());
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2528,133 +2259,21 @@ public class MainActivity extends Activity {
         b.setText(text);
         b.setTextSize(13);
         b.setGravity(Gravity.CENTER);
-        b.setTextColor(lightUi ? L_ACCENT : color);
+        // v839: 入参传 PILL_TEAL 时字/底一起换青绿（颜
+        // 色统一各卡逐个点名调用）；其余入参维持原蓝
+        // 口径一字不变（含清除钮的红入参——历史渲染即
+        // 蓝，本版不顺手改）。
+        boolean teal = color == PILL_TEAL;
+        b.setTextColor(teal ? PILL_TEAL : L_ACCENT);
         b.setTypeface(b.getTypeface(),
                 android.graphics.Typeface.BOLD);
-        b.setBackground(lightUi ? rounded(L_ACCENT_BG, dp(999))
-                : rounded(Color.WHITE, dp(999)));
+        b.setBackground(rounded(teal ? PILL_TEAL_BG
+                : L_ACCENT_BG, dp(999)));
         b.setPadding(dp(16), dp(7), dp(16), dp(7));
         return b;
     }
 
-    private TextView modeStateText(String text) {
-        TextView s = new TextView(this);
-        s.setText(text);
-        s.setTextSize(12.5f);
-        s.setTextColor(lightUi ? L_ACCENT
-                : Color.argb(235, 255, 255, 255));
-        s.setTypeface(s.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        if (lightUi) {
-            s.setBackground(rounded(L_ACCENT_BG, dp(999)));
-        }
-        s.setPadding(dp(10), dp(7), dp(10), dp(7));
-        return s;
-    }
 
-    /** 设计模式卡：经典 / 轻气泡两行，当前模式标「使用中」，
-     * 另一行给切换按钮。两种模式下都常驻主页顶部。 */
-    private View buildModeCard() {
-        LinearLayout card = newColorCard(MODE_CARD_COLOR);
-        card.addView(buildColorCardHead(MODE_CARD_COLOR, "模",
-                "设计模式", "整套通知的长相与行为，二选一"));
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(12), dp(2), dp(12), dp(12));
-        card.addView(body);
-
-        // ---- 经典行 ----
-        LinearLayout classicRow = new LinearLayout(this);
-        classicRow.setOrientation(LinearLayout.HORIZONTAL);
-        classicRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout cTexts = new LinearLayout(this);
-        cTexts.setOrientation(LinearLayout.VERTICAL);
-        cTexts.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView ct = new TextView(this);
-        ct.setText("经典");
-        ct.setTextSize(14);
-        ct.setTextColor(lightUi ? L_INK : Color.WHITE);
-        ct.setTypeface(ct.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        cTexts.addView(ct);
-        TextView cd = new TextView(this);
-        cd.setText("胶囊弹出 · 扇子收纳 · 一直以来的样子");
-        cd.setTextSize(12);
-        cd.setTextColor(lightUi ? L_SUB
-                : Color.argb(215, 255, 255, 255));
-        cTexts.addView(cd);
-        classicRow.addView(cTexts);
-        if (!lightUi) {
-            classicRow.addView(modeStateText("使用中"));
-        } else {
-            TextView back = buildWhitePillButton("切回经典",
-                    MODE_CARD_COLOR);
-            back.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    playModeSwitchAnimation(false);
-                }
-            });
-            classicRow.addView(back);
-        }
-        body.addView(classicRow);
-
-        // 分隔线
-        View div = new View(this);
-        div.setBackgroundColor(lightUi ? L_LINE
-                : Color.argb(50, 255, 255, 255));
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        dlp.topMargin = dp(10);
-        dlp.bottomMargin = dp(10);
-        div.setLayoutParams(dlp);
-        body.addView(div);
-
-        // ---- 轻气泡行 ----
-        LinearLayout lightRow = new LinearLayout(this);
-        lightRow.setOrientation(LinearLayout.HORIZONTAL);
-        lightRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout lTexts = new LinearLayout(this);
-        lTexts.setOrientation(LinearLayout.VERTICAL);
-        lTexts.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView lt = new TextView(this);
-        lt.setText("轻气泡");
-        lt.setTextSize(14);
-        lt.setTextColor(lightUi ? L_INK : Color.WHITE);
-        lt.setTypeface(lt.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        lTexts.addView(lt);
-        TextView ld = new TextView(this);
-        ld.setText("通知不弹窗，静默收进边缘呼吸灯\n"
-                + "音乐进收纳卡，永远置顶\n"
-                + "音乐播放时，呼吸灯变色流转");
-        ld.setTextSize(12);
-        ld.setTextColor(lightUi ? L_SUB
-                : Color.argb(215, 255, 255, 255));
-        ld.setLineSpacing(0, 1.25f);
-        lTexts.addView(ld);
-        lightRow.addView(lTexts);
-        if (lightUi) {
-            lightRow.addView(modeStateText("使用中"));
-        } else {
-            TextView go = buildWhitePillButton("开启轻气泡",
-                    MODE_CARD_COLOR);
-            go.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    playModeSwitchAnimation(true);
-                }
-            });
-            lightRow.addView(go);
-        }
-        body.addView(lightRow);
-        return card;
-    }
-
-    /** 轻气泡专属卡：小签位置（左右 × 上中下药丸）+ 说明 +
-     * 切回经典常驻入口。 */
     /** v603: AI 助手独立成卡（wei 定：「ai功能单独
      * 出来」）——不再寄居轻气泡卡，轻气泡组里单独一
      * 张可展开卡；标题去掉「自带 Key」字样（wei
@@ -2975,7 +2594,7 @@ public class MainActivity extends Activity {
         boolean aiRiskAicy = "aicy".equals(
                 getSharedPreferences("flymebobo_ai",
                         MODE_PRIVATE).getString(
-                        "aiChannel", "byok"));
+                        "aiChannel", "aicy"));
         String aiRiskBody = "一、数据会离开你的手机\n"
                 + "开启后，被收纳通知的标题和正文会发送到你填写的 AI 服务商（默认 DeepSeek）处理，用于生成摘要、标签和信息卡核对；开启早报 / 昨日回顾的 AI 写作后，昨天的通知流水（标题与正文）也会发送给它整理成回顾，范围与剔除规则同上；开启待办提取 / 主动提醒后，通知流水与记忆本内容也会发送给它摘待办、挑提醒。通知可能包含聊天内容、账单金额、行程信息等个人内容；发送后受服务商隐私政策约束，其留存与使用本模块无法控制。另外，通知的标题与正文会在本机留存一份按日流水（仅本机保存，7 天自动清除），用于昨日回顾的本地统计。\n\n"
                 + "二、这些内容永远不会发送\n"
@@ -3122,15 +2741,23 @@ public class MainActivity extends Activity {
     private View buildAiCard() {
         LinearLayout card = newColorCard(
                 Color.rgb(37, 99, 235));
-        LinearLayout head = buildColorCardHead(
-                Color.rgb(37, 99, 235), "AI", "AI 助手",
-                "收纳摘要 · 语义打标 · Key 本地加密储存");
+        // v833: 卡头按预览定稿——无图标砖，副文案换预
+        // 览句，右侧带通道标（随通道切换刷新，见
+        // refreshAiChannel）。
+        aiHeadChannel = new TextView(this);
+        TextView[] aiChevOut = new TextView[1];
+        LinearLayout head = flatCardHead("AI 管家",
+                "摘要、打标、早报回顾、记忆本，都归这一张卡",
+                aiHeadChannel, aiChevOut);
         card.addView(head);
-        final TextView chev = buildExpandChevron();
-        head.addView(chev);
+        // v839: 卡头通道标换青绿——flatCardHead 与外观
+        // 卡共用（内部仍涂主题蓝），只在本卡建完后覆写
+        // 本卡这一颗（同 v837 外观卡摘要标口径）。
+        aiHeadChannel.setTextColor(PILL_TEAL);
+        final TextView chev = aiChevOut[0];
         final LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(12), dp(2), dp(12), dp(12));
+        body.setPadding(dp(16), dp(2), dp(16), dp(12));
         body.setVisibility(View.GONE);
         card.addView(body);
         aiBody = body;
@@ -3196,30 +2823,21 @@ public class MainActivity extends Activity {
                 "", Color.rgb(37, 99, 235), "摘", true, null));
         lightAiSubViews.put("aiSummary", aiSumRow);
         body.addView(aiSumRow);
+        body.addView(hairline());
         // v738: 今日一句独立开关（wei 定：放 AI 摘
         // 要卡里、紧挨摘要开关；与摘要分开关——关
         // 掉不生成、不显示、不刷新、不弹通知，摘要
         // 本体照常；展示三档与形象仍跟摘要共用）。
-        View aiTodayRow = buildSubSwitch(new Feature(
-                "aiTodayLine", "今日心语",
-                "今日卡上的一句话，跟摘要一起生成、随机刷新说话",
-                "", Color.rgb(37, 99, 235), "语", true,
-                null));
-        lightAiSubViews.put("aiTodayLine", aiTodayRow);
-        body.addView(aiTodayRow);
         // v788: 摘要/心语闪「跟随场景模式」（wei 定，
         // 默认开）——一颗开关同管摘要闪与心语闪（心
         // 语闪 v787 已并入摘要通道）：开 = 场景里不
         // 在边缘闪，关 = 照常闪。键 aiFlashSceneFollow，
         // 门在 BubbleWindow 的摘要闪入口。
-        View aiSceneFollowRow = buildSubSwitch(new Feature(
-                "aiFlashSceneFollow", "跟随场景模式",
-                "开启后，游戏、视频等场景里 AI 摘要和今日心语不在边缘闪；关闭则照常闪",
-                "", Color.rgb(37, 99, 235), "景", true,
-                null));
-        lightAiSubViews.put("aiFlashSceneFollow",
-                aiSceneFollowRow);
-        body.addView(aiSceneFollowRow);
+        // v832: 今日心语 / 跟随场景模式两行曾随板块
+        // 重排搬去「提醒」卡；v839 又按 wei 令迁回本
+        // 卡——构建点在下方摘要快速模式之后（成对相
+        // 邻），登记 lightAiSubViews 与 refreshAi
+        // Linkage 置灰照旧。
         // v787: v770 的刷新间隔 chips 整行已删（wei
         // 定：今日心语刷新纯粹随机）。v798: 间隔读
         // 取的整条死链（字段/解析/镜像键/广播对齐）
@@ -3234,11 +2852,34 @@ public class MainActivity extends Activity {
                 null));
         lightAiSubViews.put("aiSummaryFast", aiSumFastRow);
         body.addView(aiSumFastRow);
+        body.addView(hairline());
+        // v839: 今日心语 / 跟随场景模式自「提醒」卡迁
+        // 回（wei 令：最后两个移动到 AI）——紧跟摘要
+        // 相关行之后、成对相邻；定义与登记同 v833 在
+        // 提醒卡时一字未动，置灰联动照旧；开关着色随
+        // 本版 AI 卡统一一并换青绿（buildSwitch 按键
+        // 名圈定）。
+        View aiTodayRow = buildSubSwitch(new Feature(
+                "aiTodayLine", "今日心语",
+                "没事时在边缘闪一句叮咛或新鲜事",
+                "", Color.rgb(37, 99, 235), "语", true,
+                null));
+        lightAiSubViews.put("aiTodayLine", aiTodayRow);
+        body.addView(aiTodayRow);
+        body.addView(hairline());
+        View aiSceneFollowRow = buildSubSwitch(new Feature(
+                "aiFlashSceneFollow", "跟随场景模式",
+                "场景中摘要和心语不闪，开着更安静",
+                "", Color.rgb(37, 99, 235), "景", true,
+                null));
+        lightAiSubViews.put("aiFlashSceneFollow",
+                aiSceneFollowRow);
+        body.addView(aiSceneFollowRow);
         // v662: 「提示词」入口（wei 预览定版）——点开
         // 提示词页，所有 AI 项目的提示词在一页里改；
         // v660 的内嵌摘要框收进该页，不再单放。
         TextView promptsBtn = buildWhitePillButton(
-                "提示词 ›", Color.rgb(37, 99, 235));
+                "提示词 ›", PILL_TEAL);
         LinearLayout.LayoutParams promptsBtnLp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -3262,6 +2903,7 @@ public class MainActivity extends Activity {
                 "", Color.rgb(37, 99, 235), "标", true, null));
         lightAiSubViews.put("aiTags", aiTagRow);
         body.addView(aiTagRow);
+        body.addView(hairline());
         View aiTagFastRow = buildSubSwitch(new Feature(
                 "aiTagsFast", "打标快速模式",
                 "关掉思考过程，打标出得更快",
@@ -3289,28 +2931,30 @@ public class MainActivity extends Activity {
         View digestAiRow = buildSubSwitch(new Feature(
                 "digestAi", "昨日回顾用 AI 写",
                 "让 AI 读昨天的通知，像朋友一样写成一段回顾",
-                "", Color.rgb(37, 99, 235), "顾", false,
+                "", Color.rgb(37, 99, 235), "顾", true,
                 null));
         lightAiSubViews.put("digestAi", digestAiRow);
         body.addView(digestAiRow);
+        body.addView(hairline());
         View morningAiRow = buildSubSwitch(new Feature(
                 "morningAi", "早报用 AI 写",
                 "天气数据不变，AI 把早报正文写成人话",
-                "", Color.rgb(37, 99, 235), "报", false,
+                "", Color.rgb(37, 99, 235), "报", true,
                 null));
         lightAiSubViews.put("morningAi", morningAiRow);
         body.addView(morningAiRow);
+        body.addView(hairline());
         // v635: 记忆本（wei 预览定版 + 扩围：记习惯、
         // 位置、家、日常）——开关 + 查看入口。
         View memRow = buildSubSwitch(new Feature(
                 "aiMemory", "记忆本",
                 "让它记住没了结的事、习惯、家和日常，写早报和回顾时带上",
-                "", Color.rgb(37, 99, 235), "忆", false,
+                "", Color.rgb(37, 99, 235), "忆", true,
                 null));
         lightAiSubViews.put("aiMemory", memRow);
         body.addView(memRow);
         TextView memBtn = buildWhitePillButton(
-                "查看记忆本", Color.rgb(37, 99, 235));
+                "查看记忆本", PILL_TEAL);
         LinearLayout.LayoutParams memBtnLp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -3330,21 +2974,23 @@ public class MainActivity extends Activity {
         View nudgeRow = buildSubSwitch(new Feature(
                 "aiNudge", "主动提醒",
                 "傍晚时从没了结的事里挑一件，主动闪你一下",
-                "", Color.rgb(37, 99, 235), "提", false,
+                "", Color.rgb(37, 99, 235), "提", true,
                 null));
         lightAiSubViews.put("aiNudge", nudgeRow);
         body.addView(nudgeRow);
+        body.addView(hairline());
         View todoRow = buildSubSwitch(new Feature(
                 "aiTodo", "待办提取",
                 "从昨天的通知里摘出要办的事，记进记忆本盯着",
-                "", Color.rgb(37, 99, 235), "办", false,
+                "", Color.rgb(37, 99, 235), "办", true,
                 null));
         lightAiSubViews.put("aiTodo", todoRow);
         body.addView(todoRow);
+        body.addView(hairline());
         View weeklyRow = buildSubSwitch(new Feature(
                 "aiWeekly", "每周回顾",
                 "周一早报里附一段上周小结，AI 像朋友一样写",
-                "", Color.rgb(37, 99, 235), "周", false,
+                "", Color.rgb(37, 99, 235), "周", true,
                 null));
         lightAiSubViews.put("aiWeekly", weeklyRow);
         body.addView(weeklyRow);
@@ -3374,6 +3020,8 @@ public class MainActivity extends Activity {
                 new android.widget.LinearLayout(this);
         aiSeg.setOrientation(
                 android.widget.LinearLayout.HORIZONTAL);
+        // v834: 上一稿的独立药丸渲染已回滚——恢复 v833
+        // 的共用轨道 + 白丸选中（着色见 refreshAiChannel）。
         aiSeg.setBackground(rounded(
                 Color.rgb(238, 240, 243), dp(999)));
         aiSeg.setPadding(dp(3), dp(3), dp(3), dp(3));
@@ -3407,7 +3055,7 @@ public class MainActivity extends Activity {
         aiAicyBox.setOrientation(
                 android.widget.LinearLayout.VERTICAL);
         aiAicyBox.setBackground(rounded(
-                Color.rgb(242, 247, 255), dp(12)));
+                PILL_TEAL_BG, dp(12)));
         aiAicyBox.setPadding(dp(12), dp(10), dp(12), dp(10));
         android.widget.LinearLayout.LayoutParams aiBoxLp =
                 new android.widget.LinearLayout.LayoutParams(
@@ -3441,7 +3089,7 @@ public class MainActivity extends Activity {
         // 验模型回话。不进 byokViews、不随通道显隐——
         // 通道选哪边都能测系统 AI 这套；不落盘不改设置。
         final TextView aiAicyTest = buildWhitePillButton(
-                "测试连接", L_ACCENT);
+                "测试连接", PILL_TEAL);
         LinearLayout.LayoutParams aiAicyTestLp =
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -3460,14 +3108,20 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 boolean aicy = "aicy".equals(aiPrefsCh.getString(
-                        "aiChannel", "byok"));
+                        "aiChannel", "aicy"));
+                // v834: 药丸着色已回滚——恢复 v833 白丸
+                // 选中（选中白底深字加粗、未选无底灰字）。
                 aiSegByok.setBackground(aicy ? null
                         : rounded(Color.WHITE, dp(999)));
-                aiSegByok.setTextColor(aicy ? L_SUB : L_INK);
+                // v839: 选中字色换青绿（与 SegControl 青
+                // 绿 accent 口径同：白丸 + 青绿加粗字）。
+                aiSegByok.setTextColor(aicy ? L_SUB
+                        : PILL_TEAL);
                 aiSegByok.getPaint().setFakeBoldText(!aicy);
                 aiSegAicy.setBackground(aicy
                         ? rounded(Color.WHITE, dp(999)) : null);
-                aiSegAicy.setTextColor(aicy ? L_INK : L_SUB);
+                aiSegAicy.setTextColor(aicy ? PILL_TEAL
+                        : L_SUB);
                 aiSegAicy.getPaint().setFakeBoldText(aicy);
                 for (View v : byokViews) {
                     v.setVisibility(aicy ? View.GONE
@@ -3475,6 +3129,11 @@ public class MainActivity extends Activity {
                 }
                 aiAicyBox.setVisibility(aicy ? View.VISIBLE
                         : View.GONE);
+                // v833: 卡头通道标同步。
+                if (aiHeadChannel != null) {
+                    aiHeadChannel.setText(aicy
+                            ? "系统 AI · 免费" : "自带 Key");
+                }
             }
         };
         View.OnClickListener aiSegClick =
@@ -3514,7 +3173,7 @@ public class MainActivity extends Activity {
         TextView aiInvite = new TextView(this);
         aiInvite.setText("没有 Key？用邀请链接注册硅基流动，双方都有免费额度 ›");
         aiInvite.setTextSize(12.5f);
-        aiInvite.setTextColor(L_ACCENT);
+        aiInvite.setTextColor(PILL_TEAL);
         aiInvite.getPaint().setUnderlineText(true);
         aiInvite.setPadding(0, dp(2), 0, dp(6));
         aiInvite.setOnClickListener(new View.OnClickListener() {
@@ -3588,7 +3247,7 @@ public class MainActivity extends Activity {
         // 滚动截图里贴成一片；竖排 + 明确间距后任何情况下
         // 都不可能再叠）。功能与点击逻辑不变。
         TextView aiPickSummary = buildWhitePillButton(
-                "选摘要模型", L_ACCENT);
+                "选摘要模型", PILL_TEAL);
         LinearLayout.LayoutParams aiPickLp1 =
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -3597,7 +3256,7 @@ public class MainActivity extends Activity {
         body.addView(aiPickSummary, aiPickLp1);
         byokViews.add(aiPickSummary);
         TextView aiPickFast = buildWhitePillButton(
-                "选打标模型", L_ACCENT);
+                "选打标模型", PILL_TEAL);
         LinearLayout.LayoutParams aiPickLp2 =
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -3609,7 +3268,7 @@ public class MainActivity extends Activity {
         // 交互：拉 /models 列表点选、也可手填）。
         // v806: 此模型只服务图片识别，按钮文案同步。
         TextView aiPickManual = buildWhitePillButton(
-                "选图片识别模型", L_ACCENT);
+                "选图片识别模型", PILL_TEAL);
         LinearLayout.LayoutParams aiPickLp3 =
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -3649,12 +3308,14 @@ public class MainActivity extends Activity {
         lightAiSubViews.put("manualRecognize",
                 manualTextRow);
         body.addView(manualTextRow);
+        body.addView(hairline());
         manualTextFastRow = buildSubSwitch(new Feature(
                 "manualTextFast", "文字识别快速思考",
                 "开着关掉思考过程，文字识别出得更快",
                 "", Color.rgb(37, 99, 235), "速", true,
                 null));
         body.addView(manualTextFastRow);
+        body.addView(hairline());
         manualImageRow = buildSubSwitch(new Feature(
                 "manualRecognizeImage", "图片识别",
                 "识屏圈选图片后，点菜单里的识图键认图中的票和码",
@@ -3663,6 +3324,7 @@ public class MainActivity extends Activity {
         lightAiSubViews.put("manualRecognizeImage",
                 manualImageRow);
         body.addView(manualImageRow);
+        body.addView(hairline());
         manualImageFastRow = buildSubSwitch(new Feature(
                 "manualImageFast", "图片识别快速思考",
                 "开着关掉思考过程，图片识别出得更快",
@@ -3674,7 +3336,7 @@ public class MainActivity extends Activity {
         // Key+摘要模型发一条最小 chat 请求验连通；不管通
         // 道选哪个，测的永远是 BYOK 这套，不落盘不改设置。
         TextView aiTest = buildWhitePillButton(
-                "测试连接", L_ACCENT);
+                "测试连接", PILL_TEAL);
         LinearLayout.LayoutParams aiTestLp =
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -3719,7 +3381,7 @@ public class MainActivity extends Activity {
             }
         });
         TextView aiSave = buildWhitePillButton("保存 AI 设置",
-                L_ACCENT);
+                PILL_TEAL);
         aiSave.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -3759,7 +3421,7 @@ public class MainActivity extends Activity {
         byokViews.add(aiSave);
         refreshAiChannel.run();
         if ("aicy".equals(aiPrefsCh.getString(
-                "aiChannel", "byok"))) {
+                "aiChannel", "aicy"))) {
             pingAiAicyStatus(aiAicyStatus);
         }
         TextView aiNote = new TextView(this);
@@ -3832,7 +3494,7 @@ public class MainActivity extends Activity {
         personaBtnsLp.topMargin = dp(8);
         personaBtns.setLayoutParams(personaBtnsLp);
         TextView personaPick = buildWhitePillButton(
-                "选择图片", Color.rgb(37, 99, 235));
+                "选择图片", PILL_TEAL);
         personaPick.setOnClickListener(
                 new View.OnClickListener() {
                     @Override
@@ -3842,7 +3504,7 @@ public class MainActivity extends Activity {
                 });
         personaBtns.addView(personaPick);
         TextView personaSave = buildWhitePillButton(
-                "保存名字", Color.rgb(37, 99, 235));
+                "保存名字", PILL_TEAL);
         android.widget.LinearLayout.LayoutParams personaSaveLp =
                 new android.widget.LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -4247,18 +3909,33 @@ public class MainActivity extends Activity {
         dlg.show();
     }
 
+    /** v832: 「外观」板块的卡（方案一定名「呼吸灯与面板」）：
+     * 呼吸灯（位置/颜色）/ 面板外观。（长按菜单 v839
+     * 迁去「面板卡片」卡。）
+     * 呼吸灯常亮已升「常用」、消息提醒/每日早报/昨日回顾
+     * 已归「提醒」。v838: 信息卡片 / 今日卡 / 音乐卡片三
+     * 区搬出、另立「面板卡片」卡（buildPanelCard）。 */
     private View buildLightCard() {
         LinearLayout card = newColorCard(LIGHT_CARD_COLOR);
-        // v595: wei 定——这张卡和安静规则一样是点击展开
-        // 的：卡头带箭头、正文默认收起，点头展开/收起。
-        LinearLayout head = buildColorCardHead(LIGHT_CARD_COLOR,
-                "轻", "轻气泡", "简洁收纳 · 横划呼吸灯或点药丸打开面板");
+        // v595: wei 定——这张卡是点击展开的：卡头带箭
+        // 头、正文默认收起，点头展开/收起。
+        // v833: 卡头按预览定稿——无图标砖，副文案换预
+        // 览句，右侧带摘要标（当前颜色 · 面板行数，随
+        // 颜色/外观滑杆刷新，见 refreshLightHeadSummary）。
+        lightHeadSummary = new TextView(this);
+        TextView[] lightChevOut = new TextView[1];
+        LinearLayout head = flatCardHead("呼吸灯与面板",
+                "细边颜色、发光、面板大小都在这一张卡里",
+                lightHeadSummary, lightChevOut);
         card.addView(head);
-        final TextView chev = buildExpandChevron();
-        head.addView(chev);
+        // v837: 卡头摘要标换青绿——flatCardHead 与 AI
+        // 卡共用（内部仍涂主题蓝），只在本卡建完后覆写
+        // 本卡这一颗的颜色，不动共用件、AI 卡头维持蓝。
+        lightHeadSummary.setTextColor(PILL_TEAL);
+        final TextView chev = lightChevOut[0];
         final LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        body.setPadding(dp(12), dp(2), dp(12), dp(12));
+        body.setPadding(dp(16), dp(2), dp(16), dp(12));
         body.setVisibility(View.GONE);
         card.addView(body);
         lightBody = body;
@@ -4302,13 +3979,9 @@ public class MainActivity extends Activity {
         body.addView(bandRow);
         refreshLightPosChips();
 
-        // v591: 呼吸灯边缘发光开关（wei 点名小功能，
-        // 默认开）——小签呼吸时边缘泛起同色光晕。
-        body.addView(buildSubSwitch(new Feature(
-                "lightDotGlow", "呼吸灯边缘发光",
-                "呼吸灯呼吸时，屏幕边缘跟着泛起一圈光晕",
-                "", Color.rgb(59, 130, 246), "光", true,
-                null)));
+        // v828: 呼吸灯边缘发光整行删除——wei 令取消
+        // 边缘发光（细条只剩本体），开关与发光层一并
+        // 撤（原 v591 的 lightDotGlow 行）。
 
         // v784: 形态开关整行删除——wei 拍板去掉小签，
         // 呼吸灯只剩细贴边一种（FeatureFlags
@@ -4325,9 +3998,16 @@ public class MainActivity extends Activity {
         // 同一个 lightDotY，与拖动同源不脑裂。
         body.addView(buildLightDotPosRow());
 
+        // v815: 横屏上下位置滑杆（wei 定：就放在上面
+        // 竖屏滑杆的正下方紧挨着）——横屏细边太细、
+        // 长按抓不住，位置改在设置里调，写独立键
+        // lightDotYLand，不动竖屏的 lightDotY。
+        body.addView(buildLightDotLandPosRow());
+
         // v595: 呼吸灯颜色（wei 点名）——六色点选，点完
         // 立即生效；呼吸照旧（wei 定：不是常亮），放歌
-        // 时仍按色相流转。
+        // 时仍按色相流转。v819: 行尾加「自定义」色点，
+        // 点开自绘取色弹窗（HSV + RGB 滑杆）。
         TextView colorLabel = new TextView(this);
         colorLabel.setText("呼吸灯颜色");
         colorLabel.setTextSize(13);
@@ -4356,23 +4036,32 @@ public class MainActivity extends Activity {
         colorRow.addView(buildLightColorChip("orange", "橙"));
         colorRow.addView(buildLightColorChip("pink", "粉"));
         colorRow.addView(buildLightColorChip("cyan", "青"));
+        // v819: 自定义色点——底色 = 当前生效色，点开
+        // 取色弹窗；选中态（当前色不是六预设之一）由
+        // refreshLightColorChips 一并描边。
+        lightCustomChip = buildRecallTtlChip("自定义");
+        fixLightColorChipLayout(lightCustomChip);
+        lightCustomChip.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showLightColorPicker();
+                    }
+                });
+        colorRow.addView(lightCustomChip);
         body.addView(colorRow);
         refreshLightColorChips();
 
         // v596: 呼吸灯常亮开关（wei 点名）——v597 定正：
         // 常亮 = 一直显示，栈空了也不隐藏，呼吸照旧。
-        body.addView(buildSubSwitch(new Feature(
-                "lightDotSteady", "呼吸灯常亮",
-                "呼吸灯一直显示，收纳空了也不隐藏（照常呼吸）",
-                "", Color.rgb(59, 130, 246), "亮", false,
-                null)));
+        // v832: 随板块重排升到「常用」板块平铺（buildCommon
+        // Card 同定义构建），此处不再建。
 
-        // v655: 今日卡 + 边缘滑动呼出（wei 预览定版）。
-        body.addView(buildSubSwitch(new Feature(
-                "lightTodayCard", "今日卡",
-                "面板顶部常驻：时间、日期、天气和最近行程倒计时",
-                "", Color.rgb(59, 130, 246), "今", true,
-                null)));
+        // v832: 长按菜单行曾随板块重排搬来这里。
+        // v839: wei 令再迁出——移到「面板卡片」卡
+        // （buildPanelCard 构建，排在打开方式之前），
+        // 构建与联动（refreshNotifSubLinkage）随行在
+        // 新卡刷新，本卡不再建。
         // v772: 「中段分页卡片」开关下线——分页是唯一
         // 布局（wei：「不做分离式了，就保留这一种」）。
         // v786: 「边缘滑动呼出」开关下线（wei 定）——
@@ -4384,255 +4073,278 @@ public class MainActivity extends Activity {
         // v631: 消息提醒（wei 定版）——消息类应用到达
         // 时形象药丸报「X 给你发消息了」，取代到达闪；
         // 子开关管带不带内容（默认不带）。
-        body.addView(buildSubSwitch(new Feature(
-                "msgRemind", "消息提醒",
-                "微信/QQ/短信等消息来了，药丸报谁找你（取代应用到达闪）",
-                "", Color.rgb(59, 130, 246), "信", true,
-                null)));
-        body.addView(buildSubSwitch(new Feature(
-                "msgRemindContent", "消息提醒带内容",
-                "提醒时带上消息开头一句；关着只报谁、不露内容",
-                "", Color.rgb(59, 130, 246), "文", false,
-                "msgRemind")));
+        // v832: 两行随板块重排搬去「提醒」卡（buildRemind
+        // Card 同定义构建），此处不再建。
 
 
-        // v631: 每日早报（wei 预览定版）——开关/时间/
-        // 城市存 flymebobo_morning，改完立即重排闹钟。
-        final android.content.SharedPreferences morningPrefs =
-                getSharedPreferences(MorningReceiver.PREFS,
-                        MODE_PRIVATE);
-        TextView morningLabel = new TextView(this);
-        morningLabel.setText("每日早报");
-        morningLabel.setTextSize(13);
-        morningLabel.setTextColor(L_INK);
-        morningLabel.setTypeface(morningLabel.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams mlp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        mlp.topMargin = dp(14);
-        morningLabel.setLayoutParams(mlp);
-        body.addView(morningLabel);
-        android.widget.LinearLayout morningRow =
-                new android.widget.LinearLayout(this);
-        morningRow.setOrientation(
-                android.widget.LinearLayout.HORIZONTAL);
-        morningRow.setGravity(
-                android.view.Gravity.CENTER_VERTICAL);
-        android.widget.LinearLayout.LayoutParams morningRowLp =
-                new android.widget.LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        morningRowLp.topMargin = dp(6);
-        morningRow.setLayoutParams(morningRowLp);
-        android.widget.LinearLayout morningTexts =
-                new android.widget.LinearLayout(this);
-        morningTexts.setOrientation(
-                android.widget.LinearLayout.VERTICAL);
-        TextView morningTitle = new TextView(this);
-        morningTitle.setText("到点发早报");
-        morningTitle.setTextSize(14);
-        morningTitle.setTextColor(L_INK);
-        morningTexts.addView(morningTitle);
-        TextView morningSub = new TextView(this);
-        morningSub.setText("天气 + 一句建议，进面板早报卡，呼吸灯闪一下");
-        morningSub.setTextSize(12);
-        morningSub.setTextColor(L_SUB);
-        morningTexts.addView(morningSub);
-        morningRow.addView(morningTexts,
-                new android.widget.LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
-                        1f));
-        final android.widget.FrameLayout morningTrack =
-                new android.widget.FrameLayout(this);
-        final TextView morningKnob = new TextView(this);
-        morningKnob.setBackground(rounded(Color.WHITE,
-                dp(999)));
-        android.widget.FrameLayout.LayoutParams mKnobLp =
-                new android.widget.FrameLayout.LayoutParams(
-                        dp(23), dp(23));
-        mKnobLp.topMargin = dp(2);
-        mKnobLp.bottomMargin = dp(2);
-        morningKnob.setLayoutParams(mKnobLp);
-        morningTrack.addView(morningKnob);
-        morningRow.addView(morningTrack,
-                new android.widget.LinearLayout.LayoutParams(
-                        dp(46), dp(27)));
-        final Runnable paintMorning = new Runnable() {
-            @Override
-            public void run() {
-                boolean on = morningPrefs.getBoolean(
-                        "on", false);
-                morningTrack.setBackground(rounded(on
-                        ? Color.rgb(61, 123, 214)
-                        : Color.rgb(199, 203, 209), dp(999)));
-                android.widget.FrameLayout.LayoutParams lp =
-                        (android.widget.FrameLayout.LayoutParams)
-                                morningKnob.getLayoutParams();
-                lp.gravity = on
-                        ? (android.view.Gravity.RIGHT
-                                | android.view.Gravity
-                                        .CENTER_VERTICAL)
-                        : (android.view.Gravity.LEFT
-                                | android.view.Gravity
-                                        .CENTER_VERTICAL);
-                lp.leftMargin = on ? 0 : dp(2);
-                lp.rightMargin = on ? dp(2) : 0;
-                morningKnob.setLayoutParams(lp);
-            }
-        };
-        paintMorning.run();
-        morningRow.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        boolean on = morningPrefs.getBoolean(
-                                "on", false);
-                        morningPrefs.edit()
-                                .putBoolean("on", !on).apply();
-                        paintMorning.run();
-                        MorningReceiver.reschedule(
-                                MainActivity.this);
-                    }
-                });
-        body.addView(morningRow);
-        // 时间行
-        android.widget.LinearLayout morningTimeRow =
-                new android.widget.LinearLayout(this);
-        morningTimeRow.setOrientation(
-                android.widget.LinearLayout.HORIZONTAL);
-        morningTimeRow.setGravity(
-                android.view.Gravity.CENTER_VERTICAL);
-        android.widget.LinearLayout.LayoutParams mtRowLp =
-                new android.widget.LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        mtRowLp.topMargin = dp(8);
-        morningTimeRow.setLayoutParams(mtRowLp);
-        TextView morningTimeLabel = new TextView(this);
-        morningTimeLabel.setText("时间");
-        morningTimeLabel.setTextSize(14);
-        morningTimeLabel.setTextColor(L_INK);
-        morningTimeRow.addView(morningTimeLabel);
-        final TextView morningTimeVal = new TextView(this);
-        morningTimeVal.setText(morningPrefs.getString(
-                "time", "07:30"));
-        morningTimeVal.setTextSize(14);
-        morningTimeVal.setTextColor(L_SUB);
-        android.widget.LinearLayout.LayoutParams mtValLp =
-                new android.widget.LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
-                        1f);
-        mtValLp.leftMargin = dp(10);
-        morningTimeVal.setLayoutParams(mtValLp);
-        morningTimeVal.setGravity(android.view.Gravity.END);
-        morningTimeRow.addView(morningTimeVal);
-        morningTimeRow.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        String t = morningPrefs.getString(
-                                "time", "07:30");
-                        int hh = 7, mm = 30;
-                        try {
-                            String[] parts = t.split(":");
-                            hh = Integer.parseInt(parts[0]);
-                            mm = Integer.parseInt(parts[1]);
-                        } catch (Throwable ignored) {
-                        }
-                        new android.app.TimePickerDialog(
-                                MainActivity.this,
-                                new android.app.TimePickerDialog
-                                        .OnTimeSetListener() {
-                                    @Override
-                                    public void onTimeSet(
-                                            android.widget
-                                                    .TimePicker view,
-                                            int hourOfDay,
-                                            int minute) {
-                                        String nt = String.format(
-                                                java.util.Locale.US,
-                                                "%02d:%02d",
-                                                hourOfDay, minute);
-                                        morningPrefs.edit()
-                                                .putString(
-                                                        "time", nt)
-                                                .apply();
-                                        morningTimeVal.setText(nt);
-                                        MorningReceiver.reschedule(
-                                                MainActivity.this);
-                                    }
-                                }, hh, mm, true).show();
-                    }
-                });
-        body.addView(morningTimeRow);
-        // 城市行
-        android.widget.LinearLayout morningCityRow =
-                new android.widget.LinearLayout(this);
-        morningCityRow.setOrientation(
-                android.widget.LinearLayout.HORIZONTAL);
-        morningCityRow.setGravity(
-                android.view.Gravity.CENTER_VERTICAL);
-        android.widget.LinearLayout.LayoutParams mcRowLp =
-                new android.widget.LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        mcRowLp.topMargin = dp(8);
-        morningCityRow.setLayoutParams(mcRowLp);
-        final EditText morningCityIn = new EditText(this);
-        morningCityIn.setHint("城市，比如 重庆");
-        morningCityIn.setSingleLine(true);
-        morningCityIn.setTextSize(14);
-        morningCityIn.setText(morningPrefs.getString(
-                "city", "重庆"));
-        morningCityIn.setBackground(rounded(
-                Color.rgb(243, 244, 246), dp(10)));
-        morningCityIn.setPadding(dp(10), dp(7), dp(10),
-                dp(7));
-        morningCityRow.addView(morningCityIn,
-                new android.widget.LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
-                        1f));
-        TextView morningCitySave = buildWhitePillButton(
-                "保存", Color.rgb(37, 99, 235));
-        android.widget.LinearLayout.LayoutParams mcSaveLp =
-                new android.widget.LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        mcSaveLp.leftMargin = dp(8);
-        morningCitySave.setLayoutParams(mcSaveLp);
-        morningCitySave.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        String c = morningCityIn.getText()
-                                .toString().trim();
-                        if (!c.isEmpty()) {
-                            morningPrefs.edit()
-                                    .putString("city", c)
-                                    .apply();
-                            Toast.makeText(MainActivity.this,
-                                    "城市已保存",
-                                    Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                });
-        morningCityRow.addView(morningCitySave);
-        body.addView(morningCityRow);
+        // v832: 每日早报整块（开关/时间/城市）随板块
+        // 重排搬去「提醒」卡（buildRemindCard），此处不再建。
 
         // v639: 昨日回顾搬到轻气泡卡、和早报并列（wei
         // 定）；AI 卡只留两个「用 AI 写」开关。（v638
         // 脚本失手只升了版本号，此版才是真搬。）
+        // v832: 随板块重排跟早报一起搬去「提醒」卡
+        // （buildRemindCard 同定义构建），此处不再建。
+
+
+        // v567: 面板外观（wei 定：面板要能调整大小）——
+        // 宽/高（行数）/圆角/不透明度/比例五条滑杆，松手
+        // 落盘 + 广播，下次打开面板生效。
+        TextView styleLabel = new TextView(this);
+        styleLabel.setText("面板外观（下次打开面板生效）");
+        styleLabel.setTextSize(13);
+        styleLabel.setTextColor(L_INK);
+        styleLabel.setTypeface(styleLabel.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams sllp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        sllp.topMargin = dp(14);
+        styleLabel.setLayoutParams(sllp);
+        body.addView(styleLabel);
+        // v572: 黑 / 白双模式（wei 定）——黑色 = 深色面板，
+        // 白色 = 白底 + 黑色描边；小签、面板、音乐卡、
+        // 内嵌菜单整套一起换，立即生效。
+        TextView themeLabel = new TextView(this);
+        themeLabel.setText("面板颜色（立即生效）");
+        themeLabel.setTextSize(13);
+        themeLabel.setTextColor(L_INK);
+        LinearLayout.LayoutParams thlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        thlp.topMargin = dp(10);
+        thlp.bottomMargin = dp(6);
+        themeLabel.setLayoutParams(thlp);
+        body.addView(themeLabel);
+        final SegControl themeSeg = new SegControl(
+                new String[]{"黑色模式", "白色模式"},
+                prefs.getBoolean("lightPanelWhite", false)
+                        ? 1 : 0, PILL_TEAL);
+        themeSeg.listener = new SegListener() {
+            @Override
+            public void onSelect(int idx) {
+                setFeatureFlag("lightPanelWhite", idx == 1);
+            }
+        };
+        body.addView(themeSeg.box);
+        int[] sv = FeatureFlags.lightPanelStyleValues(
+                prefs.getString("lightPanelStyle", null));
+        System.arraycopy(sv, 0, lightStyleVals, 0,
+                lightStyleVals.length);
+        body.addView(buildLightStyleSliderRow(
+                "面板宽度", 0, 240, 360, "dp"));
+        body.addView(buildLightStyleSliderRow(
+                "面板高度", 1, 3, 8, " 行"));
+        body.addView(buildLightStyleSliderRow(
+                "圆角", 2, 0, 36, "dp"));
+        body.addView(buildLightStyleSliderRow(
+                "不透明度", 3, 30, 100, "%"));
+        body.addView(buildLightStyleSliderRow(
+                "整体比例", 4, 80, 120, "%"));
+        return card;
+    }
+
+    /** v838: 「面板卡片」独立成卡（wei 令：这些卡片
+     * 单独一栏）——信息卡片 / 今日卡 / 音乐卡片 / 打开
+     * 方式四区自
+     * 「呼吸灯与面板」卡搬出、单独成卡紧随其后，区内
+     * 次序承「所有的都移动」定版：信息卡片 / 今日卡 /
+     * 音乐卡片 / 打开方式（打开方式经 wei 追加亦迁入、
+     * 排最后）。卡
+     * 名「面板卡片」为暂用名，等 wei 定名。形态同呼吸
+     * 灯卡：点击展开、默认收起，body/箭头留引用给搜
+     * 索跳转展开（expandCard "panel"）。三区的构建代
+     * 码自 buildLightCard 原样搬入，一字未改。
+     * v839: 长按菜单亦自呼吸灯卡迁入，排在打开方式
+     * 之前（wei 令：移动到面板那边）。 */
+    private View buildPanelCard() {
+        LinearLayout card = newColorCard(LIGHT_CARD_COLOR);
+        TextView[] panelChevOut = new TextView[1];
+        LinearLayout head = flatCardHead("面板卡片",
+                "信息卡片、今日卡、音乐卡片都在这一张卡里",
+                null, panelChevOut);
+        card.addView(head);
+        final TextView chev = panelChevOut[0];
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(2), dp(16), dp(12));
+        body.setVisibility(View.GONE);
+        card.addView(body);
+        panelBody = body;
+        panelChev = chev;
+        final boolean[] expanded = new boolean[]{false};
+        body.setTag(expanded);
+        head.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                expanded[0] = !expanded[0];
+                body.setVisibility(expanded[0]
+                        ? View.VISIBLE : View.GONE);
+                setChevronExpanded(chev, expanded[0]);
+            }
+        });
+
+        // v601: 信息卡片（wei 定：内置进模块、只在面
+        // 板显示）——收纳到的通知本地识别火车票/机票/
+        // 快递/账单，在面板成票面卡。总开关默认开（本
+        // 地功能）；自动提醒子开关默认开；提前量默认
+        // 60 分钟（NS 排闹钟时读 flymebobo_features 的
+        // infoLeadMin，已排的按旧值走）。
+        TextView infoLabel = new TextView(this);
+        infoLabel.setText("信息卡片（只在面板显示）");
+        infoLabel.setTextSize(13);
+        infoLabel.setTextColor(L_INK);
+        infoLabel.setTypeface(infoLabel.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams illp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        illp.topMargin = dp(14);
+        infoLabel.setLayoutParams(illp);
+        body.addView(infoLabel);
         body.addView(buildSubSwitch(new Feature(
-                "digestOn", "昨日回顾",
-                "早报里附一段昨天的通知回顾（本地统计，不用 AI 也能出）",
-                "", Color.rgb(37, 99, 235), "顾", true,
+                "infoCards", "信息卡片",
+                "火车票 / 机票 / 快递 / 账单在收纳面板里成卡",
+                "", Color.rgb(22, 163, 74), "卡", true,
                 null)));
+        body.addView(hairline());
+        lightInfoSubViews.clear();
+        View infoRemindRow = buildSubSwitch(new Feature(
+                "infoRemind", "票类自动提醒",
+                "认出发车 / 起飞时间后，提前发一条提醒通知",
+                "", Color.rgb(22, 163, 74), "醒", true,
+                null));
+        lightInfoSubViews.put("infoRemind", infoRemindRow);
+        body.addView(infoRemindRow);
+        // v805: 「手动识别入口」行已搬去 AI 卡并
+        // 拆成文字/图片两个入口开关 + 各自快速思
+        // 考开关（wei 定：它本来就是 AI 功能）；
+        // pref manualRecognize 沿用、语义改称
+        // 「文字识别」，此处不再建行。
+        TextView leadLabel = new TextView(this);
+        leadLabel.setText("提醒提前量");
+        leadLabel.setTextSize(12.5f);
+        leadLabel.setTextColor(L_SUB);
+        LinearLayout.LayoutParams lllp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        lllp.topMargin = dp(8);
+        lllp.bottomMargin = dp(6);
+        leadLabel.setLayoutParams(lllp);
+        body.addView(leadLabel);
+        LinearLayout leadRow = new LinearLayout(this);
+        leadRow.setOrientation(LinearLayout.HORIZONTAL);
+        infoLeadChips.clear();
+        for (final int lv : new int[]{30, 60, 120}) {
+            TextView chip = new TextView(this);
+            chip.setText(lv + " 分钟");
+            chip.setTextSize(13.5f);
+            chip.setGravity(android.view.Gravity.CENTER);
+            chip.setPadding(dp(16), dp(10), dp(16), dp(10));
+            LinearLayout.LayoutParams clp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            clp.rightMargin = dp(8);
+            chip.setLayoutParams(clp);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    prefs.edit().putInt("infoLeadMin", lv)
+                            .apply();
+                    paintInfoLeadChips();
+                }
+            });
+            infoLeadChips.put(lv, chip);
+            leadRow.addView(chip);
+        }
+        body.addView(leadRow);
+        paintInfoLeadChips();
+        refreshInfoLinkage();
+
+        TextView info = new TextView(this);
+        info.setText("音乐进收纳卡并永远置顶，系统的音乐通知会"
+                + "被隐藏，只在面板里控制播放。\n"
+                + "收纳里删掉的通知先进「时光机」，保留时长见"
+                + "本卡末尾的「时光机保留时长」。");
+        info.setTextSize(12);
+        info.setTextColor(L_SUB);
+        info.setLineSpacing(0, 1.3f);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = dp(4);
+        info.setLayoutParams(ilp);
+        body.addView(info);
+
+        // v655: 今日卡 + 边缘滑动呼出（wei 预览定版）。
+        body.addView(buildSubSwitch(new Feature(
+                "lightTodayCard", "今日卡",
+                "面板顶部常驻：时间、日期、天气和最近行程倒计时",
+                "", Color.rgb(59, 130, 246), "今", true,
+                null)));
+        body.addView(hairline());
+
+        // v578: 音乐卡片（wei 定）——这边就叫「音乐卡片」：总开关
+        // lightMusicCard 默认开，开了音乐显示在收纳面板
+        // 的卡片里，没开不显示（音乐按普通通知收纳）。
+        // 子设置：视频App / 反方向的钟（同键同值）。
+        TextView musicLabel = new TextView(this);
+        musicLabel.setText("音乐卡片（显示在收纳面板里）");
+        musicLabel.setTextSize(13);
+        musicLabel.setTextColor(L_INK);
+        musicLabel.setTypeface(musicLabel.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams mllp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        mllp.topMargin = dp(14);
+        musicLabel.setLayoutParams(mllp);
+        body.addView(musicLabel);
+        body.addView(buildSubSwitch(new Feature(
+                "lightMusicCard", "音乐卡片",
+                "开了就在收纳面板里显示，没开不显示",
+                "", Color.rgb(219, 39, 119), "音", true, null)));
+        body.addView(hairline());
+        lightMusicSubViews.clear();
+        boolean firstMusicSub = true;
+        for (String subKey : new String[]{
+                "musicVideo", "musicLed"}) {
+            Feature sub = featureFor(subKey);
+            if (sub != null) {
+                View w = buildSubSwitch(sub);
+                lightMusicSubViews.put(subKey, w);
+                if (!firstMusicSub) {
+                    body.addView(hairline());
+                }
+                firstMusicSub = false;
+                body.addView(w);
+            }
+        }
+        refreshLightMusicLinkage();
+
+        // v839: 长按菜单（wei 令：移动到面板那边）——
+        // 自「呼吸灯与面板」卡迁入，排在打开方式之前；
+        // 构建、登记（subRowViews）与联动
+        // （refreshNotifSubLinkage）一字未动，搜索路
+        // 径改记「面板卡片」。
+        Feature lpFeature = featureFor("longPressMenu");
+        if (lpFeature != null) {
+            View lpRow = buildSubSwitch(lpFeature);
+            subRowViews.put(lpFeature.key, lpRow);
+            body.addView(lpRow);
+            body.addView(hairline());
+        }
+        refreshNotifSubLinkage();
 
         // v572: 打开方式单独设计（预览定稿）——两张示意图
         // 卡：小窗（浮窗图）/ 全局（全屏图），点选即切换，
-        // 与经典共用 miniwindow 设置（通用元素）。
+        // miniwindow 设置（通用元素）。
         TextView openLabel = new TextView(this);
         openLabel.setText("打开方式（点面板里的通知时）");
         openLabel.setTextSize(13);
@@ -4672,212 +4384,22 @@ public class MainActivity extends Activity {
         body.addView(openRow);
         paintLightOpenTiles();
 
-        // v578: 音乐卡片（wei 定）——轻气泡这边不用经典
-        // 「音乐胶囊」卡，这边就叫「音乐卡片」：总开关
-        // lightMusicCard 默认开，开了音乐显示在收纳面板
-        // 的卡片里，没开不显示（音乐按普通通知收纳）。
-        // 经典音乐卡的子设置除「模拟音乐」外三个都办过
-        // 来（视频App / 反方向的钟 / QQ音乐免费听）——同
-        // 键同值，与经典共用一份设置。
-        TextView musicLabel = new TextView(this);
-        musicLabel.setText("音乐卡片（显示在收纳面板里）");
-        musicLabel.setTextSize(13);
-        musicLabel.setTextColor(L_INK);
-        musicLabel.setTypeface(musicLabel.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams mllp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        mllp.topMargin = dp(14);
-        musicLabel.setLayoutParams(mllp);
-        body.addView(musicLabel);
-        body.addView(buildSubSwitch(new Feature(
-                "lightMusicCard", "音乐卡片",
-                "开了就在收纳面板里显示，没开不显示",
-                "", Color.rgb(219, 39, 119), "音", true, null)));
-        lightMusicSubViews.clear();
-        for (String subKey : new String[]{
-                "musicVideo", "musicLed", "qqFree"}) {
-            Feature sub = featureFor(subKey);
-            if (sub != null) {
-                View w = buildSubSwitch(sub);
-                lightMusicSubViews.put(subKey, w);
-                body.addView(w);
-            }
-        }
-        refreshLightMusicLinkage();
+        // v843: 「时光机保留时长」自「数据与关于」迁入
+        // （wei 令），排本卡最后（打开方式之后）；行与
+        // 展开选择区的构建、落盘、联动一字未动。
+        body.addView(hairline());
+        recallTtlRow = buildRecallTtlRow();
+        body.addView(recallTtlRow);
+        recallTtlPanel = buildRecallTtlPanel();
+        body.addView(recallTtlPanel);
+        refreshRecallLinkage();
 
-        // v567: 面板外观（wei 定：面板要能调整大小）——
-        // 宽/高（行数）/圆角/不透明度/比例五条滑杆，松手
-        // 落盘 + 广播，下次打开面板生效。
-        TextView styleLabel = new TextView(this);
-        styleLabel.setText("面板外观（下次打开面板生效）");
-        styleLabel.setTextSize(13);
-        styleLabel.setTextColor(L_INK);
-        styleLabel.setTypeface(styleLabel.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams sllp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        sllp.topMargin = dp(14);
-        styleLabel.setLayoutParams(sllp);
-        body.addView(styleLabel);
-        // v572: 黑 / 白双模式（wei 定）——黑色 = 深色面板，
-        // 白色 = 白底 + 黑色描边；小签、面板、音乐卡、
-        // 内嵌菜单整套一起换，立即生效。
-        TextView themeLabel = new TextView(this);
-        themeLabel.setText("面板颜色（立即生效）");
-        themeLabel.setTextSize(13);
-        themeLabel.setTextColor(L_INK);
-        LinearLayout.LayoutParams thlp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        thlp.topMargin = dp(10);
-        thlp.bottomMargin = dp(6);
-        themeLabel.setLayoutParams(thlp);
-        body.addView(themeLabel);
-        final SegControl themeSeg = new SegControl(
-                new String[]{"黑色模式", "白色模式"},
-                prefs.getBoolean("lightPanelWhite", false)
-                        ? 1 : 0, L_ACCENT);
-        themeSeg.listener = new SegListener() {
-            @Override
-            public void onSelect(int idx) {
-                setFeatureFlag("lightPanelWhite", idx == 1);
-            }
-        };
-        body.addView(themeSeg.box);
-        int[] sv = FeatureFlags.lightPanelStyleValues(
-                prefs.getString("lightPanelStyle", null));
-        System.arraycopy(sv, 0, lightStyleVals, 0,
-                lightStyleVals.length);
-        body.addView(buildLightStyleSliderRow(
-                "面板宽度", 0, 240, 360, "dp"));
-        body.addView(buildLightStyleSliderRow(
-                "面板高度", 1, 3, 8, " 行"));
-        body.addView(buildLightStyleSliderRow(
-                "圆角", 2, 0, 36, "dp"));
-        body.addView(buildLightStyleSliderRow(
-                "不透明度", 3, 30, 100, "%"));
-        body.addView(buildLightStyleSliderRow(
-                "整体比例", 4, 80, 120, "%"));
-        // v601: 信息卡片（wei 定：内置进模块、只在面
-        // 板显示）——收纳到的通知本地识别火车票/机票/
-        // 快递/账单，在面板成票面卡。总开关默认开（本
-        // 地功能）；自动提醒子开关默认开；提前量默认
-        // 60 分钟（NS 排闹钟时读 flymebobo_features 的
-        // infoLeadMin，已排的按旧值走）。
-        TextView infoLabel = new TextView(this);
-        infoLabel.setText("信息卡片（只在面板显示）");
-        infoLabel.setTextSize(13);
-        infoLabel.setTextColor(L_INK);
-        infoLabel.setTypeface(infoLabel.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams illp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        illp.topMargin = dp(14);
-        infoLabel.setLayoutParams(illp);
-        body.addView(infoLabel);
-        body.addView(buildSubSwitch(new Feature(
-                "infoCards", "信息卡片",
-                "火车票 / 机票 / 快递 / 账单在收纳面板里成卡",
-                "", Color.rgb(22, 163, 74), "卡", true,
-                null)));
-        lightInfoSubViews.clear();
-        View infoRemindRow = buildSubSwitch(new Feature(
-                "infoRemind", "票类自动提醒",
-                "认出发车 / 起飞时间后，提前发一条提醒通知",
-                "", Color.rgb(22, 163, 74), "醒", true,
-                null));
-        lightInfoSubViews.put("infoRemind", infoRemindRow);
-        body.addView(infoRemindRow);
-        // v805: 「手动识别入口」行已搬去 AI 卡并
-        // 拆成文字/图片两个入口开关 + 各自快速思
-        // 考开关（wei 定：它本来就是 AI 功能）；
-        // pref manualRecognize 沿用、语义改称
-        // 「文字识别」，此处不再建行。
-        TextView leadLabel = new TextView(this);
-        leadLabel.setText("提醒提前量");
-        leadLabel.setTextSize(12.5f);
-        leadLabel.setTextColor(L_SUB);
-        LinearLayout.LayoutParams lllp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        lllp.topMargin = dp(8);
-        lllp.bottomMargin = dp(6);
-        leadLabel.setLayoutParams(lllp);
-        body.addView(leadLabel);
-        LinearLayout leadRow = new LinearLayout(this);
-        leadRow.setOrientation(LinearLayout.HORIZONTAL);
-        infoLeadChips.clear();
-        for (final int lv : new int[]{30, 60, 120}) {
-            TextView chip = new TextView(this);
-            chip.setText(lv + " 分钟");
-            chip.setTextSize(12.5f);
-            chip.setGravity(android.view.Gravity.CENTER);
-            chip.setPadding(dp(12), dp(6), dp(12), dp(6));
-            LinearLayout.LayoutParams clp =
-                    new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-            clp.rightMargin = dp(8);
-            chip.setLayoutParams(clp);
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    prefs.edit().putInt("infoLeadMin", lv)
-                            .apply();
-                    paintInfoLeadChips();
-                }
-            });
-            infoLeadChips.put(lv, chip);
-            leadRow.addView(chip);
-        }
-        body.addView(leadRow);
-        paintInfoLeadChips();
-        refreshInfoLinkage();
-
-        TextView info = new TextView(this);
-        info.setText("音乐进收纳卡并永远置顶，系统的音乐通知会"
-                + "被隐藏，只在面板里控制播放。\n"
-                + "收纳里删掉的通知先进「时光机」，保留时长与"
-                + "经典模式的时光机设置一致。");
-        info.setTextSize(12);
-        info.setTextColor(L_SUB);
-        info.setLineSpacing(0, 1.3f);
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        ilp.topMargin = dp(4);
-        info.setLayoutParams(ilp);
-        body.addView(info);
-
-        TextView back = buildWhitePillButton("切回经典",
-                LIGHT_CARD_COLOR);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = dp(10);
-        back.setLayoutParams(blp);
-        back.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                playModeSwitchAnimation(false);
-            }
-        });
-        body.addView(back);
         return card;
     }
 
     /** v572: 打开方式示意图卡（预览定稿）——手机框示意图：
      * 小窗 = 当前页上浮着一个小窗；全局 = 应用铺满全屏。
-     * 点选写 miniwindow（与经典共用同一个设置）。 */
+     * 点选写 miniwindow 设置。 */
     private LinearLayout buildLightOpenTile(final boolean mini) {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
@@ -4895,7 +4417,8 @@ public class MainActivity extends Activity {
         if (mini) {
             View win = new View(this);
             GradientDrawable wb = new GradientDrawable();
-            wb.setColor(L_ACCENT);
+            // v838: 示意小窗填充改青绿（外观卡统一收尾）。
+            wb.setColor(PILL_TEAL);
             wb.setCornerRadius(dp(3));
             win.setBackground(wb);
             FrameLayout.LayoutParams wlp =
@@ -4908,9 +4431,10 @@ public class MainActivity extends Activity {
         } else {
             View full = new View(this);
             GradientDrawable ub = new GradientDrawable();
-            ub.setColor(L_ACCENT_BG);
+            // v838: 全局示意底/描边改浅青/青绿（同上）。
+            ub.setColor(PILL_TEAL_BG);
             ub.setCornerRadius(dp(3));
-            ub.setStroke(dp(1), L_ACCENT);
+            ub.setStroke(dp(1), PILL_TEAL);
             full.setBackground(ub);
             FrameLayout.LayoutParams ulp =
                     new FrameLayout.LayoutParams(
@@ -4962,15 +4486,16 @@ public class MainActivity extends Activity {
             }
             boolean sel = (i == 0) == mini;
             GradientDrawable bg = new GradientDrawable();
-            bg.setColor(sel ? L_ACCENT_BG : Color.WHITE);
+            // v838: 选中态底/描边/名色改浅青/青绿（同上）。
+            bg.setColor(sel ? PILL_TEAL_BG : Color.WHITE);
             bg.setCornerRadius(dp(12));
             bg.setStroke(dp(sel ? 2 : 1),
-                    sel ? L_ACCENT : L_LINE);
+                    sel ? PILL_TEAL : L_LINE);
             tile.setBackground(bg);
             View name = tile.findViewWithTag("openTileName");
             if (name instanceof TextView) {
                 ((TextView) name).setTextColor(
-                        sel ? L_ACCENT : L_INK);
+                        sel ? PILL_TEAL : L_INK);
             }
         }
     }
@@ -4989,8 +4514,10 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** v601: 信息卡片提前量 chips 重绘（选中 = 蓝底
-     * 白字，未选 = 浅轨深字）。 */
+    /** v601: 信息卡片提前量 chips 重绘（v834: 上一稿
+     * 的青绿药丸着色已回滚，恢复 v833 口径；v838: 外观
+     * 卡统一收尾，选中改青绿 PILL_TEAL 实底白字，未选
+     * 浅灰底灰字不变）。 */
     private void paintInfoLeadChips() {
         int cur = prefs.getInt("infoLeadMin", 60);
         for (java.util.Map.Entry<Integer, TextView> e
@@ -5001,7 +4528,7 @@ public class MainActivity extends Activity {
             android.graphics.drawable.GradientDrawable g =
                     new android.graphics.drawable
                             .GradientDrawable();
-            g.setColor(sel ? L_ACCENT
+            g.setColor(sel ? PILL_TEAL
                     : Color.rgb(226, 232, 240));
             g.setCornerRadius(dp(999));
             chip.setBackground(g);
@@ -5016,7 +4543,7 @@ public class MainActivity extends Activity {
             if (w == null) {
                 continue;
             }
-            w.setAlpha(master || lightUi ? 1f : 0.45f);
+            w.setAlpha(1f);
             setViewTreeEnabled(w, master);
         }
     }
@@ -5030,7 +4557,7 @@ public class MainActivity extends Activity {
             if (w == null) {
                 continue;
             }
-            w.setAlpha(master || lightUi ? 1f : 0.45f);
+            w.setAlpha(1f);
             setViewTreeEnabled(w, master);
         }
     }
@@ -5044,14 +4571,14 @@ public class MainActivity extends Activity {
             boolean on = aiMaster
                     && isOn("manualRecognize");
             manualTextFastRow.setAlpha(
-                    on || lightUi ? 1f : 0.45f);
+                    1f);
             setViewTreeEnabled(manualTextFastRow, on);
         }
         if (manualImageFastRow != null) {
             boolean on = aiMaster
                     && isOn("manualRecognizeImage");
             manualImageFastRow.setAlpha(
-                    on || lightUi ? 1f : 0.45f);
+                    1f);
             setViewTreeEnabled(manualImageFastRow, on);
         }
     }
@@ -5073,7 +4600,7 @@ public class MainActivity extends Activity {
         chip.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                String cur = prefs.getString("lightDotPos", "L1");
+                String cur = prefs.getString("lightDotPos", "L0");
                 boolean right = cur != null
                         && cur.startsWith("R");
                 int band = 1;
@@ -5101,7 +4628,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshLightPosChips() {
-        String cur = prefs.getString("lightDotPos", "L1");
+        String cur = prefs.getString("lightDotPos", "L0");
         boolean right = cur != null && cur.startsWith("R");
         int band = 1;
         if (cur != null && cur.length() >= 2) {
@@ -5124,8 +4651,38 @@ public class MainActivity extends Activity {
             } else {
                 sel = band == 2;
             }
-            paintRecallTtlChip(e.getValue(), sel);
+            // v838: 位置 chips 走青绿分叉 painter（外观卡
+            // 统一收尾），不再共用蓝版 paintRecallTtlChip。
+            paintLightPosChip(e.getValue(), sel);
         }
+    }
+
+    /** v838: 呼吸灯位置 chips 专用 painter——自
+     * paintRecallTtlChip 分叉：选中改青绿 PILL_TEAL
+     * 实底 + 同色描边、白字加粗；未选与蓝版完全一致
+     * （浅灰底 + 细线描边、灰字）。共享蓝版 painter 的
+     * 其余用户（时光机时长药丸、AI 摘要三档）不动。 */
+    private void paintLightPosChip(TextView chip, boolean selected) {
+        if (chip == null) {
+            return;
+        }
+        android.graphics.drawable.GradientDrawable d =
+                new android.graphics.drawable.GradientDrawable();
+        d.setCornerRadius(dp(999));
+        if (selected) {
+            d.setColor(PILL_TEAL);
+            d.setStroke(dp(1), PILL_TEAL);
+            chip.setTextColor(Color.WHITE);
+            chip.setTypeface(chip.getTypeface(),
+                    android.graphics.Typeface.BOLD);
+        } else {
+            d.setColor(L_TRACK);
+            d.setStroke(dp(1), L_LINE);
+            chip.setTextColor(L_SUB);
+            chip.setTypeface(chip.getTypeface(),
+                    android.graphics.Typeface.NORMAL);
+        }
+        chip.setBackground(d);
     }
 
     /** v701: 摘要显示三档 chip。 */
@@ -5147,9 +4704,38 @@ public class MainActivity extends Activity {
                 prefs.getString("aiSummaryShow", "always"));
         for (java.util.Map.Entry<String, TextView> e
                 : aiShowChips.entrySet()) {
-            paintRecallTtlChip(e.getValue(),
+            paintAiShowChip(e.getValue(),
                     e.getKey().equals(cur));
         }
+    }
+
+    /** v839: 气泡显示三档专用 painter——自共用
+     * paintRecallTtlChip 分叉（同 v838 位置 chips 的
+     * paintLightPosChip 口径）：选中青绿实底白字加
+     * 粗，未选与共用版一字不变。共用 painter 的其余
+     * 用户（时光机时长药丸）不动。 */
+    private void paintAiShowChip(TextView chip,
+            boolean selected) {
+        if (chip == null) {
+            return;
+        }
+        android.graphics.drawable.GradientDrawable d =
+                new android.graphics.drawable.GradientDrawable();
+        d.setCornerRadius(dp(999));
+        if (selected) {
+            d.setColor(PILL_TEAL);
+            d.setStroke(dp(1), PILL_TEAL);
+            chip.setTextColor(Color.WHITE);
+            chip.setTypeface(chip.getTypeface(),
+                    android.graphics.Typeface.BOLD);
+        } else {
+            d.setColor(L_TRACK);
+            d.setStroke(dp(1), L_LINE);
+            chip.setTextColor(L_SUB);
+            chip.setTypeface(chip.getTypeface(),
+                    android.graphics.Typeface.NORMAL);
+        }
+        chip.setBackground(d);
     }
 
     // v725: 模型档位节的辅助方法（currentAiTier /
@@ -5201,8 +4787,8 @@ public class MainActivity extends Activity {
         final int max = 160;
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(rounded(L_TRACK, dp(10)));
-        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        // v833: 平铺——去灰底盒（卡身 16 内边距供齐）。
+        box.setPadding(0, dp(10), 0, dp(10));
         LinearLayout.LayoutParams blp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -5223,11 +4809,11 @@ public class MainActivity extends Activity {
         labelRow.addView(label);
         final TextView val = new TextView(this);
         val.setTextSize(13);
-        val.setTextColor(L_ACCENT);
+        val.setTextColor(PILL_TEAL);
         val.setTypeface(val.getTypeface(),
                 android.graphics.Typeface.BOLD);
         final int cur = FeatureFlags.parseLightSlimLen(
-                prefs.getString("lightSlimLen", "72"));
+                prefs.getString("lightSlimLen", "61"));
         val.setText(cur + "dp");
         labelRow.addView(val);
         box.addView(labelRow);
@@ -5237,7 +4823,7 @@ public class MainActivity extends Activity {
         try {
             android.content.res.ColorStateList accent =
                     android.content.res.ColorStateList.valueOf(
-                            L_ACCENT);
+                            PILL_TEAL);
             seek.setProgressTintList(accent);
             seek.setThumbTintList(accent);
             seek.setProgressBackgroundTintList(
@@ -5280,7 +4866,8 @@ public class MainActivity extends Activity {
      * 与 FeatureFlags.lightDotYFrac 一致：lightDotY
      * 存量优先（1%–97% 有效），空/越界回档位。 */
     private float curLightDotYFrac() {
-        String y = prefs.getString("lightDotY", "");
+        // v845: 没存过值时按新默认 "0.122"（wei 导出值）。
+        String y = prefs.getString("lightDotY", "0.122");
         if (y != null && !y.isEmpty()) {
             try {
                 float f = Float.parseFloat(y.trim());
@@ -5290,7 +4877,7 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
             }
         }
-        String pos = prefs.getString("lightDotPos", "L1");
+        String pos = prefs.getString("lightDotPos", "L0");
         int band = 1;
         if (pos != null && pos.length() >= 2) {
             band = pos.charAt(1) - '0';
@@ -5320,7 +4907,7 @@ public class MainActivity extends Activity {
         }
         String yStr = String.format(java.util.Locale.US,
                 "%.3f", frac);
-        String cur = prefs.getString("lightDotPos", "L1");
+        String cur = prefs.getString("lightDotPos", "L0");
         boolean right = cur != null && cur.startsWith("R");
         int h = getResources().getDisplayMetrics()
                 .heightPixels;
@@ -5355,8 +4942,8 @@ public class MainActivity extends Activity {
         final int max = 940;
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(rounded(L_TRACK, dp(10)));
-        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        // v833: 平铺——去灰底盒（卡身 16 内边距供齐）。
+        box.setPadding(0, dp(10), 0, dp(10));
         LinearLayout.LayoutParams blp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -5377,7 +4964,7 @@ public class MainActivity extends Activity {
         labelRow.addView(label);
         final TextView val = new TextView(this);
         val.setTextSize(13);
-        val.setTextColor(L_ACCENT);
+        val.setTextColor(PILL_TEAL);
         val.setTypeface(val.getTypeface(),
                 android.graphics.Typeface.BOLD);
         final float cur = curLightDotYFrac();
@@ -5397,7 +4984,7 @@ public class MainActivity extends Activity {
         try {
             android.content.res.ColorStateList accent =
                     android.content.res.ColorStateList.valueOf(
-                            L_ACCENT);
+                            PILL_TEAL);
             seek.setProgressTintList(accent);
             seek.setThumbTintList(accent);
             seek.setProgressBackgroundTintList(
@@ -5464,11 +5051,163 @@ public class MainActivity extends Activity {
         sendBroadcast(i);
     }
 
+    /** v815: 当前生效的横屏细条顶边比例——只读
+     * prefs 算，口径与 FeatureFlags.lightDotYLandFrac
+     * 一致：lightDotYLand 存量优先（6%–94% 有效），
+     * 空/越界回默认（≈ v812 写死的离顶 56dp）。 */
+    private float curLightDotYLandFrac() {
+        String y = prefs.getString("lightDotYLand", "");
+        if (y != null && !y.isEmpty()) {
+            try {
+                float f = Float.parseFloat(y.trim());
+                if (f >= 0.06f && f <= 0.94f) {
+                    return f;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return FeatureFlags.LIGHT_DOT_Y_LAND_DEFAULT;
+    }
+
+    /** v815: 横屏细条上下位置落盘/推送——独立键
+     * lightDotYLand（签顶占屏高比例文本 %.3f），与
+     * 竖屏 applyLightDotYFrac 同款保存方式：persist
+     * 时 prefs 落盘 + SettingsStore.saveAll 写镜像，
+     * 并走 FEATURE_TOGGLE 的 yfrac 通道让 SystemUI
+     * 当场 refreshLightDot 生效；拖动中 persist=
+     * false 只广播实时跟随。横屏不吃竖屏 lightDotY，
+     * 竖屏也不吃此值，两边不脑裂。 */
+    private void applyLightDotYLandFrac(float frac,
+            boolean persist) {
+        if (frac < 0.06f) {
+            frac = 0.06f;
+        }
+        if (frac > 0.94f) {
+            frac = 0.94f;
+        }
+        String yStr = String.format(java.util.Locale.US,
+                "%.3f", frac);
+        if (persist) {
+            prefs.edit().putString("lightDotYLand", yStr)
+                    .commit();
+            SettingsStore.saveAll(MainActivity.this);
+        }
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "lightDotYLand");
+        i.putExtra("enabled", true);
+        i.putExtra("yfrac", yStr);
+        sendBroadcast(i);
+    }
+
+    /** v815: 横屏细条上下位置滑杆行——wei 定：就
+     * 放在竖屏「上下位置」滑杆的正下方紧挨着。样式
+     * 照竖屏行（浅色轨行）；量程 = 签顶占屏高
+     * 6%–94%（千分刻度）；拖动中节流广播实时跟随，
+     * 松手落盘。 */
+    private View buildLightDotLandPosRow() {
+        final int min = 60;
+        final int max = 940;
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        // v833: 平铺——去灰底盒（卡身 16 内边距供齐）。
+        box.setPadding(0, dp(10), 0, dp(10));
+        LinearLayout.LayoutParams blp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(8);
+        box.setLayoutParams(blp);
+        LinearLayout labelRow = new LinearLayout(this);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText("横屏上下位置");
+        label.setTextSize(14);
+        label.setTextColor(L_INK);
+        label.setTypeface(label.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        labelRow.addView(label);
+        final TextView val = new TextView(this);
+        val.setTextSize(13);
+        val.setTextColor(PILL_TEAL);
+        val.setTypeface(val.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        final float cur = curLightDotYLandFrac();
+        val.setText(Math.round(cur * 100) + "%");
+        labelRow.addView(val);
+        box.addView(labelRow);
+        final SeekBar seek = new SeekBar(this);
+        seek.setMax(max - min);
+        int prog = Math.round(cur * 1000) - min;
+        if (prog < 0) {
+            prog = 0;
+        }
+        if (prog > max - min) {
+            prog = max - min;
+        }
+        seek.setProgress(prog);
+        try {
+            android.content.res.ColorStateList accent =
+                    android.content.res.ColorStateList.valueOf(
+                            PILL_TEAL);
+            seek.setProgressTintList(accent);
+            seek.setThumbTintList(accent);
+            seek.setProgressBackgroundTintList(
+                    android.content.res.ColorStateList.valueOf(
+                            L_LINE));
+        } catch (Throwable ignored) {
+        }
+        LinearLayout.LayoutParams slp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        seek.setLayoutParams(slp);
+        box.addView(seek);
+        final float[] lastSent = new float[]{cur};
+        seek.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb,
+                            int progress, boolean fromUser) {
+                        float frac = (progress + min)
+                                / 1000f;
+                        val.setText(Math.round(frac * 100)
+                                + "%");
+                        if (fromUser && Math.abs(frac
+                                - lastSent[0]) >= 0.003f) {
+                            lastSent[0] = frac;
+                            applyLightDotYLandFrac(frac,
+                                    false);
+                        }
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(
+                            SeekBar sb) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(
+                            SeekBar sb) {
+                        float frac = (sb.getProgress()
+                                + min) / 1000f;
+                        lastSent[0] = frac;
+                        applyLightDotYLandFrac(frac, true);
+                    }
+                });
+        return box;
+    }
+
     /** v595: 呼吸灯颜色色点——药丸底就是那一色、白字，
      * 选中加深色描边圈出来。 */
     private TextView buildLightColorChip(final String id,
             String label) {
         TextView chip = buildRecallTtlChip(label);
+        fixLightColorChipLayout(chip);
         lightColorChips.put(id, chip);
         chip.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -5479,6 +5218,21 @@ public class MainActivity extends Activity {
         return chip;
     }
 
+    /** v839: 颜色行七点收口——单行禁换行 + 横向内边
+     * 距/间距略收（14→10dp、8→6dp）。原口径下七点
+     * 自然宽超过卡内宽，横排 LinearLayout 把行尾的
+     * 「自定义」挤窄、三字竖排撑成高药丸（wei：「都
+     * 变形了」）；收口后七点同高同形、文字横排居中。 */
+    private void fixLightColorChipLayout(TextView chip) {
+        chip.setSingleLine(true);
+        chip.setPadding(dp(10), dp(7), dp(10), dp(7));
+        LinearLayout.LayoutParams lp =
+                (LinearLayout.LayoutParams)
+                        chip.getLayoutParams();
+        lp.rightMargin = dp(6);
+        chip.setLayoutParams(lp);
+    }
+
     private void paintLightColorChip(TextView chip, String id,
             boolean sel) {
         android.graphics.drawable.GradientDrawable bg =
@@ -5486,35 +5240,319 @@ public class MainActivity extends Activity {
         bg.setColor(FeatureFlags.lightDotColorValue(id));
         bg.setCornerRadius(dp(999));
         if (sel) {
-            bg.setStroke(dp(2), L_INK);
+            bg.setStroke(dp(2), PILL_TEAL);
         }
         chip.setBackground(bg);
         chip.setTextColor(Color.WHITE);
     }
 
+    /** v833: 外观卡头右侧摘要标——「<颜色>色 · 面板
+     * <行数> 行」（预览定稿样式）；自定义色显示「自
+     * 定义」。颜色变化（refreshLightColorChips）与面
+     * 板外观落盘（saveLightPanelStyle）后各刷一次。 */
+    private void refreshLightHeadSummary() {
+        if (lightHeadSummary == null) {
+            return;
+        }
+        String raw = prefs.getString("lightDotColor",
+                "blue");
+        int cur = FeatureFlags.resolveDotColorInt(raw);
+        String name = "自定义";
+        String[][] presets = new String[][]{
+                {"blue", "蓝"}, {"green", "绿"},
+                {"purple", "紫"}, {"orange", "橙"},
+                {"pink", "粉"}, {"cyan", "青"}};
+        for (String[] p : presets) {
+            if (FeatureFlags.lightDotColorValue(p[0]) == cur) {
+                name = p[1] + "色";
+                break;
+            }
+        }
+        int rows = FeatureFlags.lightPanelStyleValues(
+                prefs.getString("lightPanelStyle", null))[1];
+        lightHeadSummary.setText(name + " · 面板 " + rows + " 行");
+    }
+
     private void refreshLightColorChips() {
-        String cur = FeatureFlags.parseLightDotColor(
-                prefs.getString("lightDotColor", "blue"));
+        // v819: 选中态按「解析后的生效色」算——预设点
+        // 亮 = 它的色值等于生效色；当前色不属于任何
+        // 预设（自定义色）时亮「自定义」点。存量预设
+        // 名与新写入的 ARGB 十进制串都走同一个解析口
+        // FeatureFlags.resolveDotColorInt。
+        String raw = prefs.getString("lightDotColor",
+                "blue");
+        int cur = FeatureFlags.resolveDotColorInt(raw);
+        boolean custom = true;
         for (java.util.Map.Entry<String, TextView> e
                 : lightColorChips.entrySet()) {
+            boolean sel = FeatureFlags.lightDotColorValue(
+                    e.getKey()) == cur;
+            if (sel) {
+                custom = false;
+            }
             paintLightColorChip(e.getValue(), e.getKey(),
-                    e.getKey().equals(cur));
+                    sel);
         }
+        if (lightCustomChip != null) {
+            // v839: 自定义点着色定版——当前生效色就是
+            // 自定义色时：填该色 + 青绿选中环 + 白字；
+            // 否则回标准未选样子（浅灰底 + 细线描边 +
+            // 灰字，与 paintRecallTtlChip 未选口径同）。
+            android.graphics.drawable.GradientDrawable bg =
+                    new android.graphics.drawable
+                            .GradientDrawable();
+            bg.setCornerRadius(dp(999));
+            if (custom) {
+                bg.setColor(cur);
+                bg.setStroke(dp(2), PILL_TEAL);
+                lightCustomChip.setBackground(bg);
+                lightCustomChip.setTextColor(Color.WHITE);
+            } else {
+                bg.setColor(L_TRACK);
+                bg.setStroke(dp(1), L_LINE);
+                lightCustomChip.setBackground(bg);
+                lightCustomChip.setTextColor(L_SUB);
+            }
+        }
+        refreshLightHeadSummary();
     }
 
     /** v595: 呼吸灯颜色落盘：prefs + 备份 + 广播给
      * SystemUI 立即换色（字符串键走 FEATURE_TOGGLE 的
-     * color extra 通道，同 setLightDotPos 口径）。 */
+     * color extra 通道，同 setLightDotPos 口径）。
+     * v819: 预设点也把色值写成 ARGB 十进制串存进同
+     * 一个键 lightDotColor（键从此只存数字或老存量
+     * 的预设名，解析口在 FeatureFlags）。 */
     private void setLightDotColor(String id) {
-        prefs.edit().putString("lightDotColor", id).commit();
+        String val = String.valueOf(
+                FeatureFlags.lightDotColorValue(id));
+        prefs.edit().putString("lightDotColor", val)
+                .commit();
         SettingsStore.saveAll(MainActivity.this);
         Intent i = new Intent(
                 "com.chenan.flymebobo.FEATURE_TOGGLE");
         i.putExtra("key", "lightDotColor");
         i.putExtra("enabled", true);
-        i.putExtra("color", id);
+        i.putExtra("color", val);
         sendBroadcast(i);
         refreshLightColorChips();
+    }
+
+    /** v819: 自定义色落盘——与预设同一键、同一通道，
+     * 只是值来自取色弹窗定的 ARGB。 */
+    private void setLightDotCustomColor(int argb) {
+        String val = String.valueOf(argb);
+        prefs.edit().putString("lightDotColor", val)
+                .commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "lightDotColor");
+        i.putExtra("enabled", true);
+        i.putExtra("color", val);
+        sendBroadcast(i);
+        refreshLightColorChips();
+    }
+
+    /** v819: 取色弹窗一行滑杆（标签 + 滑杆 + 数值），
+     * 值变化回调给弹窗自己同步 HSV/RGB 两组与预览块。 */
+    private SeekBar addPickerSlider(LinearLayout box,
+            String label, int max, int value,
+            final android.widget.SeekBar
+                    .OnSeekBarChangeListener l) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView lab = new TextView(this);
+        lab.setText(label);
+        lab.setTextSize(13);
+        lab.setTextColor(L_INK);
+        lab.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(28), ViewGroup.LayoutParams.WRAP_CONTENT));
+        row.addView(lab);
+        SeekBar seek = new SeekBar(this);
+        seek.setMax(max);
+        seek.setProgress(value);
+        seek.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        seek.setOnSeekBarChangeListener(l);
+        row.addView(seek);
+        box.addView(row);
+        return seek;
+    }
+
+    /** v819: 自定义取色弹窗——原生自绘（无外部库）：
+     * 顶部预览块 + HSV 三滑杆 + RGB 三滑杆，两组互
+     * 相换算同步；确定才落盘（setLightDotCustomColor），
+     * 取消不动现有颜色。初始色 = 当前生效色。 */
+    private void showLightColorPicker() {
+        final int start = FeatureFlags.resolveDotColorInt(
+                prefs.getString("lightDotColor", "blue"));
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), dp(4));
+        final View preview = new View(this);
+        preview.setBackground(rounded(start, dp(10)));
+        LinearLayout.LayoutParams plp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(44));
+        plp.bottomMargin = dp(10);
+        preview.setLayoutParams(plp);
+        box.addView(preview);
+        float[] hsv = new float[3];
+        Color.colorToHSV(start, hsv);
+        final int[] rgb = new int[]{
+                Color.red(start), Color.green(start),
+                Color.blue(start)};
+        final float[] hsva = new float[]{
+                hsv[0], hsv[1], hsv[2]};
+        final boolean[] syncing = new boolean[]{false};
+        final SeekBar[] bars = new SeekBar[6];
+        final Runnable[] apply = new Runnable[1];
+        apply[0] = new Runnable() {
+            @Override
+            public void run() {
+                if (syncing[0]) {
+                    return;
+                }
+                syncing[0] = true;
+                int c = Color.HSVToColor(new float[]{
+                        hsva[0], hsva[1], hsva[2]});
+                rgb[0] = Color.red(c);
+                rgb[1] = Color.green(c);
+                rgb[2] = Color.blue(c);
+                bars[3].setProgress(rgb[0]);
+                bars[4].setProgress(rgb[1]);
+                bars[5].setProgress(rgb[2]);
+                preview.setBackground(rounded(c, dp(10)));
+                syncing[0] = false;
+            }
+        };
+        bars[0] = addPickerSlider(box, "色相", 360,
+                Math.round(hsva[0]),
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb,
+                            int p, boolean fromUser) {
+                        if (fromUser && !syncing[0]) {
+                            hsva[0] = p;
+                            apply[0].run();
+                        }
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(
+                            SeekBar sb) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(
+                            SeekBar sb) {
+                    }
+                });
+        bars[1] = addPickerSlider(box, "饱和", 100,
+                Math.round(hsva[1] * 100),
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb,
+                            int p, boolean fromUser) {
+                        if (fromUser && !syncing[0]) {
+                            hsva[1] = p / 100f;
+                            apply[0].run();
+                        }
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(
+                            SeekBar sb) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(
+                            SeekBar sb) {
+                    }
+                });
+        bars[2] = addPickerSlider(box, "明度", 100,
+                Math.round(hsva[2] * 100),
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb,
+                            int p, boolean fromUser) {
+                        if (fromUser && !syncing[0]) {
+                            hsva[2] = p / 100f;
+                            apply[0].run();
+                        }
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(
+                            SeekBar sb) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(
+                            SeekBar sb) {
+                    }
+                });
+        for (int k = 0; k < 3; k++) {
+            final int idx = k;
+            String[] names = new String[]{"红", "绿", "蓝"};
+            bars[3 + k] = addPickerSlider(box, names[k], 255,
+                    rgb[k],
+                    new SeekBar.OnSeekBarChangeListener() {
+                        @Override
+                        public void onProgressChanged(
+                                SeekBar sb, int p,
+                                boolean fromUser) {
+                            if (fromUser && !syncing[0]) {
+                                rgb[idx] = p;
+                                int c = Color.rgb(rgb[0],
+                                        rgb[1], rgb[2]);
+                                Color.colorToHSV(c, hsva);
+                                syncing[0] = true;
+                                bars[0].setProgress(
+                                        Math.round(hsva[0]));
+                                bars[1].setProgress(Math
+                                        .round(hsva[1] * 100));
+                                bars[2].setProgress(Math
+                                        .round(hsva[2] * 100));
+                                preview.setBackground(
+                                        rounded(c, dp(10)));
+                                syncing[0] = false;
+                            }
+                        }
+
+                        @Override
+                        public void onStartTrackingTouch(
+                                SeekBar sb) {
+                        }
+
+                        @Override
+                        public void onStopTrackingTouch(
+                                SeekBar sb) {
+                        }
+                    });
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("自定义呼吸灯颜色")
+                .setView(box)
+                .setPositiveButton("确定",
+                        new android.content.DialogInterface
+                                .OnClickListener() {
+                            @Override
+                            public void onClick(
+                                    android.content
+                                            .DialogInterface d,
+                                    int w) {
+                                setLightDotCustomColor(
+                                        Color.rgb(rgb[0],
+                                                rgb[1],
+                                                rgb[2]));
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
     }
 
     /** v567: 面板外观落盘：五项打包成 lightPanelStyle
@@ -5535,6 +5573,7 @@ public class MainActivity extends Activity {
         i.putExtra("enabled", true);
         i.putExtra("style", packed);
         sendBroadcast(i);
+        refreshLightHeadSummary();
     }
 
     /** v567: 面板外观滑条行——样式照外观滑条（透明白底
@@ -5547,8 +5586,8 @@ public class MainActivity extends Activity {
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         // v572: 浅色行（本构建器只在轻气泡卡里用）。
-        box.setBackground(rounded(L_TRACK, dp(10)));
-        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        // v833: 平铺——去灰底盒（卡身 16 内边距供齐）。
+        box.setPadding(0, dp(10), 0, dp(10));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -5569,7 +5608,7 @@ public class MainActivity extends Activity {
         labelRow.addView(label);
         final TextView val = new TextView(this);
         val.setTextSize(13);
-        val.setTextColor(L_ACCENT);
+        val.setTextColor(PILL_TEAL);
         val.setTypeface(val.getTypeface(),
                 android.graphics.Typeface.BOLD);
         val.setText(lightStyleVals[idx] + unit);
@@ -5582,7 +5621,7 @@ public class MainActivity extends Activity {
         try {
             android.content.res.ColorStateList accent =
                     android.content.res.ColorStateList.valueOf(
-                            L_ACCENT);
+                            PILL_TEAL);
             seek.setProgressTintList(accent);
             seek.setThumbTintList(accent);
             seek.setProgressBackgroundTintList(
@@ -5617,657 +5656,7 @@ public class MainActivity extends Activity {
         return box;
     }
 
-    /** 全屏切换动画（照预览分镜）：胶囊收拢 → 汇入左边缘
-     * 凝成呼吸点 → 浅色漫开 → 新界面升起；切回倒序意象
-     * （点散开成胶囊、白底漫回）。全程约 1.5 秒播完为止、
-     * 不可点穿（覆盖层吃掉触摸）；结束才真正翻开关并
-     * recreate，漫开色与新主页底色一致，衔接不断层。 */
-    // ================= v572 轻气泡三栏外壳 =================
-    // 预览定稿：底部三栏——收纳（音乐置顶卡 + 收纳列表 +
-    // 场景状态）/ 时光机 / 设置。收纳与时光机的数据来自
-    // SystemUI 写的镜像文件（light_mirror.txt），变化时
-    // 有广播催刷新；设置栏就是经典那张设置页（已浅色化）。
-
-    private View buildLightShell(ScrollView settingsScroll) {
-        FrameLayout shell = new FrameLayout(this);
-        shell.setBackgroundColor(LIGHT_BG);
-        FrameLayout content = new FrameLayout(this);
-        final int barH = dp(58);
-        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT);
-        clp.bottomMargin = barH;
-        content.setLayoutParams(clp);
-        shell.addView(content);
-
-        lightTabPages = new View[3];
-        // ---- 收纳页 ----
-        ScrollView homeScroll = new ScrollView(this);
-        homeScroll.setBackgroundColor(LIGHT_BG);
-        homeScroll.setFillViewport(true);
-        LinearLayout homeRoot = new LinearLayout(this);
-        homeRoot.setOrientation(LinearLayout.VERTICAL);
-        homeRoot.setPadding(dp(16), dp(16) + statusBarHeight(),
-                dp(16), dp(24));
-        homeScroll.addView(homeRoot);
-        TextView homeTitle = new TextView(this);
-        homeTitle.setText("收纳");
-        homeTitle.setTextSize(22);
-        homeTitle.setTextColor(L_INK);
-        homeTitle.setTypeface(homeTitle.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        homeRoot.addView(homeTitle);
-        lightHomeMeta = new TextView(this);
-        lightHomeMeta.setTextSize(12.5f);
-        lightHomeMeta.setTextColor(L_SUB);
-        LinearLayout.LayoutParams hmlp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        hmlp.topMargin = dp(4);
-        lightHomeMeta.setLayoutParams(hmlp);
-        homeRoot.addView(lightHomeMeta);
-        lightHomeList = new LinearLayout(this);
-        lightHomeList.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams hllp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        hllp.topMargin = dp(12);
-        lightHomeList.setLayoutParams(hllp);
-        homeRoot.addView(lightHomeList);
-        lightTabPages[0] = homeScroll;
-        // ---- 时光机页 ----
-        ScrollView recallScroll = new ScrollView(this);
-        recallScroll.setBackgroundColor(LIGHT_BG);
-        recallScroll.setFillViewport(true);
-        LinearLayout recallRoot = new LinearLayout(this);
-        recallRoot.setOrientation(LinearLayout.VERTICAL);
-        recallRoot.setPadding(dp(16), dp(16) + statusBarHeight(),
-                dp(16), dp(24));
-        recallScroll.addView(recallRoot);
-        TextView recallTitle = new TextView(this);
-        recallTitle.setText("时光机");
-        recallTitle.setTextSize(22);
-        recallTitle.setTextColor(L_INK);
-        recallTitle.setTypeface(recallTitle.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        recallRoot.addView(recallTitle);
-        lightRecallMeta = new TextView(this);
-        lightRecallMeta.setTextSize(12.5f);
-        lightRecallMeta.setTextColor(L_SUB);
-        LinearLayout.LayoutParams rmlp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        rmlp.topMargin = dp(4);
-        lightRecallMeta.setLayoutParams(rmlp);
-        recallRoot.addView(lightRecallMeta);
-        lightRecallList = new LinearLayout(this);
-        lightRecallList.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams rllp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        rllp.topMargin = dp(12);
-        lightRecallList.setLayoutParams(rllp);
-        recallRoot.addView(lightRecallList);
-        lightTabPages[1] = recallScroll;
-        lightTabPages[2] = settingsScroll;
-        for (View p : lightTabPages) {
-            content.addView(p);
-        }
-        // ---- 底部栏 ----
-        View line = new View(this);
-        line.setBackgroundColor(L_LINE);
-        FrameLayout.LayoutParams lilp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        lilp.gravity = Gravity.BOTTOM;
-        lilp.bottomMargin = barH;
-        line.setLayoutParams(lilp);
-        shell.addView(line);
-        LinearLayout bar = new LinearLayout(this);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setBackgroundColor(Color.WHITE);
-        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, barH);
-        blp.gravity = Gravity.BOTTOM;
-        bar.setLayoutParams(blp);
-        lightTabBtns = new TextView[3];
-        String[] labels = {"收纳", "时光机", "设置"};
-        for (int i = 0; i < labels.length; i++) {
-            final int idx = i;
-            TextView btn = new TextView(this);
-            btn.setText(labels[i]);
-            btn.setTextSize(13.5f);
-            btn.setGravity(Gravity.CENTER);
-            btn.setLayoutParams(new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-            btn.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    switchLightTab(idx);
-                }
-            });
-            lightTabBtns[i] = btn;
-            bar.addView(btn);
-        }
-        shell.addView(bar);
-        switchLightTab(0);
-        refreshLightMirrorViews();
-        return shell;
-    }
-
-    private void switchLightTab(int idx) {
-        lightTabIndex = idx;
-        if (lightTabPages != null) {
-            for (int i = 0; i < lightTabPages.length; i++) {
-                if (lightTabPages[i] != null) {
-                    lightTabPages[i].setVisibility(
-                            i == idx ? View.VISIBLE : View.GONE);
-                }
-            }
-        }
-        if (lightTabBtns != null) {
-            for (int i = 0; i < lightTabBtns.length; i++) {
-                if (lightTabBtns[i] == null) {
-                    continue;
-                }
-                boolean sel = i == idx;
-                lightTabBtns[i].setTextColor(
-                        sel ? L_ACCENT : L_SUB);
-                lightTabBtns[i].setTypeface(
-                        lightTabBtns[i].getTypeface(),
-                        sel ? android.graphics.Typeface.BOLD
-                                : android.graphics.Typeface.NORMAL);
-            }
-        }
-        if (idx < 2) {
-            refreshLightMirrorViews();
-        }
-    }
-
-    private static String mirrorDecode(String s) {
-        if (s == null) {
-            return "";
-        }
-        try {
-            return java.net.URLDecoder.decode(s, "UTF-8");
-        } catch (Throwable t) {
-            return s;
-        }
-    }
-
-    private String mirrorAppName(String pkg) {
-        try {
-            android.content.pm.ApplicationInfo ai =
-                    getPackageManager().getApplicationInfo(pkg, 0);
-            CharSequence label =
-                    getPackageManager().getApplicationLabel(ai);
-            return label != null ? label.toString() : pkg;
-        } catch (Throwable t) {
-            return pkg;
-        }
-    }
-
-    private String mirrorAgo(long postTime) {
-        long diff = System.currentTimeMillis() - postTime;
-        if (diff < 60_000L) {
-            return "刚刚";
-        }
-        if (diff < 3_600_000L) {
-            return (diff / 60_000L) + " 分钟前";
-        }
-        if (diff < 86_400_000L) {
-            return (diff / 3_600_000L) + " 小时前";
-        }
-        return (diff / 86_400_000L) + " 天前";
-    }
-
-    /** v572: 读镜像文件重画收纳 / 时光机两栏。 */
-    private void refreshLightMirrorViews() {
-        if (lightHomeList == null || lightRecallList == null) {
-            return;
-        }
-        java.util.List<String[]> collect =
-                new java.util.ArrayList<>();
-        java.util.List<String[]> recall =
-                new java.util.ArrayList<>();
-        String[] music = null;
-        boolean scene = false;
-        try {
-            java.io.File f = new java.io.File(
-                    "/sdcard/flymebobo/light_mirror.txt");
-            if (f.exists()) {
-                java.io.FileInputStream fis =
-                        new java.io.FileInputStream(f);
-                byte[] data = new byte[(int) f.length()];
-                int off = 0;
-                int r;
-                while (off < data.length
-                        && (r = fis.read(data, off,
-                                data.length - off)) > 0) {
-                    off += r;
-                }
-                fis.close();
-                String text = new String(data, 0, off, "UTF-8");
-                for (String lineText : text.split("\n")) {
-                    String[] p = lineText.split("\t", -1);
-                    if (p.length == 0) {
-                        continue;
-                    }
-                    if ("S".equals(p[0]) && p.length > 1) {
-                        scene = "1".equals(p[1]);
-                    } else if ("M".equals(p[0]) && p.length > 4) {
-                        music = p;
-                    } else if ("C".equals(p[0]) && p.length > 4) {
-                        collect.add(p);
-                    } else if ("R".equals(p[0]) && p.length > 4) {
-                        recall.add(p);
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        lightHomeList.removeAllViews();
-        if (music != null) {
-            lightHomeList.addView(buildLightMirrorMusicCard(music));
-        }
-        if (collect.isEmpty()) {
-            lightHomeList.addView(lightEmptyText(
-                    "收纳箱是空的\n通知来了会被静默收进这里"));
-        } else {
-            for (String[] p : collect) {
-                lightHomeList.addView(buildLightMirrorRow(p));
-            }
-        }
-        if (lightHomeMeta != null) {
-            lightHomeMeta.setText("共 " + collect.size() + " 条"
-                    + (scene ? " · 场景中（面板只看不动）" : ""));
-        }
-        lightRecallList.removeAllViews();
-        if (recall.isEmpty()) {
-            lightRecallList.addView(lightEmptyText(
-                    "时光机是空的\n打开过、删掉的通知会先来这里待一会儿"));
-        } else {
-            for (String[] p : recall) {
-                lightRecallList.addView(buildLightMirrorRow(p));
-            }
-        }
-        if (lightRecallMeta != null) {
-            lightRecallMeta.setText("共 " + recall.size()
-                    + " 条 · 到期自动清除");
-        }
-    }
-
-    private TextView lightEmptyText(String text) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(13);
-        t.setTextColor(L_SUB);
-        t.setGravity(Gravity.CENTER_HORIZONTAL);
-        t.setLineSpacing(0, 1.4f);
-        LinearLayout.LayoutParams lp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(36);
-        t.setLayoutParams(lp);
-        return t;
-    }
-
-    private View buildLightMirrorMusicCard(String[] p) {
-        // p: M, playing, title, artist, pkg
-        final String pkg = mirrorDecode(p[4]);
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(lightCardBg());
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
-        LinearLayout.LayoutParams clp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.bottomMargin = dp(10);
-        card.setLayoutParams(clp);
-        TextView disc = new TextView(this);
-        disc.setText("♪");
-        disc.setTextSize(17);
-        disc.setTextColor(L_ACCENT);
-        disc.setGravity(Gravity.CENTER);
-        disc.setBackground(rounded(L_ACCENT_BG, dp(999)));
-        disc.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(42), dp(42)));
-        card.addView(disc);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp =
-                new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(12);
-        texts.setLayoutParams(tlp);
-        TextView title = new TextView(this);
-        title.setText(mirrorDecode(p[2]));
-        title.setTextSize(14.5f);
-        title.setTextColor(L_INK);
-        title.setTypeface(title.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        title.setSingleLine(true);
-        title.setEllipsize(
-                android.text.TextUtils.TruncateAt.END);
-        texts.addView(title);
-        TextView artist = new TextView(this);
-        artist.setText(mirrorDecode(p[3]));
-        artist.setTextSize(12.5f);
-        artist.setTextColor(L_SUB);
-        artist.setSingleLine(true);
-        artist.setEllipsize(
-                android.text.TextUtils.TruncateAt.END);
-        texts.addView(artist);
-        card.addView(texts);
-        TextView state = new TextView(this);
-        boolean playing = "1".equals(p[1]);
-        state.setText(playing ? "播放中" : "已暂停");
-        state.setTextSize(12);
-        state.setTextColor(playing ? L_ACCENT : L_SUB);
-        card.addView(state);
-        card.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openMirrorPkg(pkg);
-            }
-        });
-        return card;
-    }
-
-    private View buildLightMirrorRow(String[] p) {
-        // p: C/R, pkg, title, text, postTime, key(v575 起)
-        final String pkg = mirrorDecode(p[1]);
-        final boolean recallRow = "R".equals(p[0]);
-        final String itemKey = p.length > 5
-                ? mirrorDecode(p[5]) : "";
-        String appName = mirrorAppName(pkg);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(lightCardBg());
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams rlp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.bottomMargin = dp(8);
-        row.setLayoutParams(rlp);
-        android.widget.ImageView icon =
-                new android.widget.ImageView(this);
-        icon.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(38), dp(38)));
-        try {
-            icon.setImageDrawable(
-                    getPackageManager().getApplicationIcon(pkg));
-        } catch (Throwable t) {
-            TextView fallback = new TextView(this);
-            fallback.setText(appName.isEmpty() ? "?"
-                    : appName.substring(0, 1));
-            fallback.setTextColor(L_ACCENT);
-            fallback.setTextSize(15);
-            fallback.setGravity(Gravity.CENTER);
-            fallback.setBackground(rounded(L_ACCENT_BG, dp(8)));
-            fallback.setLayoutParams(
-                    new LinearLayout.LayoutParams(dp(38), dp(38)));
-            row.addView(fallback);
-            icon = null;
-        }
-        if (icon != null) {
-            row.addView(icon);
-        }
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp =
-                new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
-        texts.setLayoutParams(tlp);
-        LinearLayout topRow = new LinearLayout(this);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView name = new TextView(this);
-        name.setText(appName);
-        name.setTextSize(11.5f);
-        name.setTextColor(L_SUB);
-        name.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        topRow.addView(name);
-        TextView ago = new TextView(this);
-        long when = 0;
-        try {
-            when = Long.parseLong(p[4]);
-        } catch (Throwable ignored) {
-        }
-        ago.setText(when > 0 ? mirrorAgo(when) : "");
-        ago.setTextSize(11);
-        ago.setTextColor(Color.rgb(148, 163, 184));
-        topRow.addView(ago);
-        texts.addView(topRow);
-        TextView title = new TextView(this);
-        title.setText(mirrorDecode(p[2]));
-        title.setTextSize(13.5f);
-        title.setTextColor(L_INK);
-        title.setTypeface(title.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        title.setSingleLine(true);
-        title.setEllipsize(
-                android.text.TextUtils.TruncateAt.END);
-        texts.addView(title);
-        String bodyText = mirrorDecode(p[3]);
-        if (!bodyText.isEmpty()) {
-            TextView body = new TextView(this);
-            body.setText(bodyText);
-            body.setTextSize(12.5f);
-            body.setTextColor(L_SUB);
-            body.setMaxLines(2);
-            body.setEllipsize(
-                    android.text.TextUtils.TruncateAt.END);
-            texts.addView(body);
-        }
-        row.addView(texts);
-        row.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                // v575: 有 key 就走面板同款打开流程（广播
-                // 给 SystemUI：出栈、进时光机、停闪、按打
-                // 开方式开）；老镜像没 key 才退回直接启动。
-                if (!itemKey.isEmpty()) {
-                    sendLightOpen(itemKey, recallRow);
-                } else {
-                    openMirrorPkg(pkg);
-                }
-            }
-        });
-        return row;
-    }
-
-    /** v575: 把 App 页里的点开转给 SystemUI 的收纳栈本
-     * 人处理（App 只是镜像，自己启动应用会让栈、时光机
-     * 和边缘药丸全都对不上）。 */
-    private void sendLightOpen(String key, boolean recall) {
-        try {
-            Intent it = new Intent(recall
-                    ? NotificationService.ACTION_LIGHT_RECALL_OPEN
-                    : NotificationService.ACTION_LIGHT_OPEN);
-            it.putExtra("key", key);
-            sendBroadcast(it);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private void openMirrorPkg(String pkg) {
-        try {
-            Intent launch = getPackageManager()
-                    .getLaunchIntentForPackage(pkg);
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(launch);
-            } else {
-                android.widget.Toast.makeText(this,
-                        "打不开这个应用",
-                        android.widget.Toast.LENGTH_SHORT).show();
-            }
-        } catch (Throwable t) {
-            android.widget.Toast.makeText(this,
-                    "打不开这个应用",
-                    android.widget.Toast.LENGTH_SHORT).show();
-        }
-    }
-
-    /** v572: 切换动画重做（预览定稿）——表达两套设计语言
-     * 之间的转换：去轻气泡时，五条经典彩色胶囊褪色、压扁
-     * 成细线铺平，底色同步漫到浅色；切回经典时，细线立起
-     * 来重新上色、弹回胶囊。约 72%（970ms）处换页，新页
-     * 再盖一层新底色淡出衔接，总时长约 1.35 秒。 */
-    private void playModeSwitchAnimation(final boolean toLight) {
-        if (modeSwitchAnimRunning) {
-            return;
-        }
-        modeSwitchAnimRunning = true;
-        final ViewGroup content = (ViewGroup) findViewById(
-                android.R.id.content);
-        if (content == null || content.getWidth() == 0) {
-            pendingModeAnimIn = true;
-            setFeatureFlag("lightMode", toLight);
-            modeSwitchAnimRunning = false;
-            recreate();
-            return;
-        }
-        final FrameLayout overlay = new FrameLayout(this);
-        overlay.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        overlay.setClickable(true);
-        content.addView(overlay);
-        final int w = content.getWidth();
-        final int h = content.getHeight();
-        // 底色漫换层。
-        final View wash = new View(this);
-        wash.setBackgroundColor(toLight ? Color.WHITE : LIGHT_BG);
-        wash.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        overlay.addView(wash);
-        android.animation.ValueAnimator washAnim =
-                android.animation.ValueAnimator.ofArgb(
-                        toLight ? Color.WHITE : LIGHT_BG,
-                        toLight ? LIGHT_BG : Color.WHITE);
-        washAnim.setDuration(1000);
-        washAnim.addUpdateListener(
-                new android.animation.ValueAnimator
-                        .AnimatorUpdateListener() {
-                    @Override
-                    public void onAnimationUpdate(
-                            android.animation.ValueAnimator a) {
-                        wash.setBackgroundColor(
-                                (Integer) a.getAnimatedValue());
-                    }
-                });
-        washAnim.start();
-        // 五条胶囊：经典卡的五个代表色。
-        final int[] saturated = new int[]{
-                Color.rgb(59, 130, 246), Color.rgb(16, 185, 129),
-                Color.rgb(245, 158, 11), Color.rgb(139, 92, 246),
-                Color.rgb(20, 184, 166)};
-        final int[] pale = new int[]{
-                Color.rgb(191, 219, 254), Color.rgb(203, 213, 225),
-                Color.rgb(191, 219, 254), Color.rgb(203, 213, 225),
-                Color.rgb(191, 219, 254)};
-        final int[] widths = {150, 190, 120, 170, 140};
-        final int capH = dp(34);
-        final int gap = dp(14);
-        final int totalH = capH * 5 + gap * 4;
-        final int top0 = h / 2 - totalH / 2;
-        final int centerY = h / 2;
-        for (int i = 0; i < 5; i++) {
-            final GradientDrawable gd = new GradientDrawable();
-            gd.setCornerRadius(dp(999));
-            gd.setColor(toLight ? saturated[i] : pale[i]);
-            final View cap = new View(this);
-            cap.setBackground(gd);
-            FrameLayout.LayoutParams clp2 =
-                    new FrameLayout.LayoutParams(
-                            dp(widths[i]), capH);
-            clp2.leftMargin = Math.max(0, w / 2 - dp(widths[i]) / 2);
-            clp2.topMargin = top0 + i * (capH + gap);
-            cap.setLayoutParams(clp2);
-            cap.setPivotY(capH / 2f);
-            overlay.addView(cap);
-            final int capCenterY = top0 + i * (capH + gap) + capH / 2;
-            final int fromCol = toLight ? saturated[i] : pale[i];
-            final int toCol = toLight ? pale[i] : saturated[i];
-            android.animation.ValueAnimator colAnim =
-                    android.animation.ValueAnimator.ofArgb(
-                            fromCol, toCol);
-            colAnim.setDuration(toLight ? 700 : 750);
-            colAnim.setStartDelay(toLight ? 0 : 150);
-            colAnim.addUpdateListener(
-                    new android.animation.ValueAnimator
-                            .AnimatorUpdateListener() {
-                        @Override
-                        public void onAnimationUpdate(
-                                android.animation.ValueAnimator a) {
-                            gd.setColor(
-                                    (Integer) a.getAnimatedValue());
-                        }
-                    });
-            colAnim.start();
-            if (toLight) {
-                // 压扁成线 + 向中心收拢 + 末段淡出铺平。
-                cap.animate().scaleY(0.07f)
-                        .translationY(centerY - capCenterY)
-                        .setDuration(700)
-                        .setInterpolator(
-                                new android.view.animation
-                                        .DecelerateInterpolator())
-                        .start();
-                cap.animate().alpha(0f).setDuration(240)
-                        .setStartDelay(730).start();
-            } else {
-                // 从细线立起、上色、散回原位。
-                cap.setScaleY(0.07f);
-                cap.setTranslationY(centerY - capCenterY);
-                cap.animate().scaleY(1f).translationY(0f)
-                        .setDuration(750).setStartDelay(150)
-                        .setInterpolator(
-                                new android.view.animation
-                                        .DecelerateInterpolator())
-                        .start();
-            }
-        }
-        new Handler(android.os.Looper.getMainLooper())
-                .postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        pendingModeAnimIn = true;
-                        try {
-                            setFeatureFlag("lightMode", toLight);
-                        } catch (Throwable ignored) {
-                        }
-                        modeSwitchAnimRunning = false;
-                        recreate();
-                    }
-                }, 970);
-    }
-
-
-
-
-
-
-
-
-
-
-
     // ================= 试听 =================
-
-
 
 
     // ================= 自定义文件 =================
@@ -6303,6 +5692,104 @@ public class MainActivity extends Activity {
                                             Toast.LENGTH_LONG)
                                             .show();
                                 }
+                            }
+                        });
+                    }
+                }).start();
+            }
+            return;
+        }
+        // v843: 导出配置——把先前组装好的 JSON 写进
+        // 用户在系统文件选择器里选的位置。
+        if (requestCode == REQ_EXPORT_CONFIG) {
+            if (resultCode == RESULT_OK && data != null
+                    && data.getData() != null
+                    && pendingExportJson != null) {
+                final Uri uri = data.getData();
+                final String json = pendingExportJson;
+                pendingExportJson = null;
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        boolean ok = false;
+                        try {
+                            java.io.OutputStream out =
+                                    getContentResolver()
+                                            .openOutputStream(
+                                                    uri, "wt");
+                            if (out != null) {
+                                out.write(json.getBytes(
+                                        "UTF-8"));
+                                out.flush();
+                                out.close();
+                                ok = true;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        final boolean fOk = ok;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                Toast.makeText(
+                                        MainActivity.this,
+                                        fOk ? "导出完成"
+                                                : "导出失败",
+                                        Toast.LENGTH_SHORT)
+                                        .show();
+                            }
+                        });
+                    }
+                }).start();
+            } else {
+                pendingExportJson = null;
+            }
+            return;
+        }
+        // v843: 导入配置——读文件 → 校验 → 弹确认 →
+        // 确认了才覆盖（showImportConfirmDialog）。
+        if (requestCode == REQ_IMPORT_CONFIG) {
+            if (resultCode == RESULT_OK && data != null
+                    && data.getData() != null) {
+                final Uri uri = data.getData();
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        String text = null;
+                        try {
+                            java.io.InputStream in =
+                                    getContentResolver()
+                                            .openInputStream(
+                                                    uri);
+                            if (in != null) {
+                                java.io.ByteArrayOutputStream
+                                        bos =
+                                        new java.io
+                                                .ByteArrayOutputStream();
+                                byte[] buf = new byte[8192];
+                                int n;
+                                int total = 0;
+                                while ((n = in.read(buf)) > 0) {
+                                    total += n;
+                                    if (total > 8 * 1024
+                                            * 1024) {
+                                        break;
+                                    }
+                                    bos.write(buf, 0, n);
+                                }
+                                in.close();
+                                if (total <= 8 * 1024 * 1024) {
+                                    text = new String(
+                                            bos.toByteArray(),
+                                            "UTF-8");
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        final String fText = text;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                handleImportedText(fText);
                             }
                         });
                     }
@@ -6540,36 +6027,18 @@ public class MainActivity extends Activity {
     }
 
 
-
-
-
-
     // ================= 按应用（卡内） =================
-
-
-
-
-
-
-
-
 
 
     // ================= 提示音状态读 =================
 
 
-
-
-
-
-    /** 卡内整行布局参数（左右各留 12dp，与其他卡内行对齐）。 */
+    /** 卡内整行布局参数。v833: 左右边距归零——静默规
+     * 则卡身统一 16 内边距供齐。 */
     private LinearLayout.LayoutParams quietRowLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+        return new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(12);
-        lp.rightMargin = dp(12);
-        return lp;
     }
 
     // ================= 临时静默（卡内） =================
@@ -6587,70 +6056,151 @@ public class MainActivity extends Activity {
         quietTicker.removeCallbacks(quietTick);
     }
 
-    private void buildQuietChips() {
-        if (quietChipsBox == null) {
+    /** v836: 展开/收起临时静默的展开区（与「应用规
+     * 则」同款：visibility + 箭头原地翻转）。 */
+    private void setQuietSilenceExpanded(boolean open) {
+        quietSilenceOpen[0] = open;
+        if (quietSilenceBlock != null) {
+            quietSilenceBlock.setVisibility(open
+                    ? View.VISIBLE : View.GONE);
+        }
+        setChevronExpanded(quietSilenceChev, open);
+    }
+
+    /** v836: 临时静默展开区的按钮行——[关闭][30 分钟]
+     * [1 小时][2 小时][4 小时] 五颗药丸（与原时长药
+     * 丸同款着色：选中 = 青绿实底白字加粗，未选 =
+     * 浅灰底灰字，12dp 圆角）。未开启时「关闭」选中、
+     * 时长档高亮存量所选；静默中改为正在跑的时长选
+     * 中、「关闭」可点。点时长 = 以该时长开启/重启
+     * 并收起，点「关闭」= 提前取消并收起。状态签名
+     * 变了才重建（refreshQuietSilence 调用）。 */
+    private void buildQuietSilenceButtons() {
+        if (quietSilenceBtnBox == null) {
             return;
         }
         TempSilence.State s = TempSilence.readState(this);
         boolean active = s.active();
-        String key = active + "|" + quietSelectedMinutes;
-        if (key.equals(quietChipsKey)
-                && quietChipsBox.getChildCount() > 0) {
+        String key = active + "|" + s.minutes + "|"
+                + quietSelectedMinutes;
+        if (key.equals(quietSilenceBtnKey)
+                && quietSilenceBtnBox.getChildCount() > 0) {
             return;
         }
-        quietChipsKey = key;
-        quietChipsBox.removeAllViews();
-        for (int i = 0; i < TempSilence.DURATIONS.length; i++) {
-            final int min = TempSilence.DURATIONS[i];
-            TextView chip = new TextView(this);
-            chip.setText(min >= 60 ? (min / 60) + " 小时"
-                    : min + " 分钟");
-            chip.setGravity(Gravity.CENTER);
-            chip.setTextSize(14);
-            boolean sel = min == quietSelectedMinutes;
-            // v583: 轻气泡下时长药丸换浅色口径（与时光机
-            // 时长药丸同款）——原先未选 = 白字半透明白底、
-            // 已选 = 白底，在白卡上全隐形、只剩已选的蓝字
-            // （wei 指着截图说「这的」）。
-            chip.setTextColor(lightUi
-                    ? (sel ? Color.WHITE : L_SUB)
-                    : (sel ? QUIET_INDIGO : Color.WHITE));
-            if (sel) {
-                chip.setTypeface(chip.getTypeface(),
-                        android.graphics.Typeface.BOLD);
-            }
-            chip.setBackground(lightUi
-                    ? rounded(sel ? L_ACCENT : L_TRACK, dp(12))
-                    : rounded(sel ? Color.WHITE
-                            : Color.argb(60, 255, 255, 255),
-                            dp(12)));
-            chip.setPadding(0, dp(10), 0, dp(10));
-            LinearLayout.LayoutParams p =
-                    new LinearLayout.LayoutParams(0,
-                            ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) {
-                p.leftMargin = dp(8);
-            }
-            chip.setLayoutParams(p);
-            chip.setAlpha(active ? 0.45f : 1f);
-            if (!active) {
-                chip.setOnClickListener(new View.OnClickListener() {
+        quietSilenceBtnKey = key;
+        quietSilenceBtnBox.removeAllViews();
+        TextView off = quietSilenceButton("关闭", !active,
+                active ? new Runnable() {
                     @Override
-                    public void onClick(View v) {
-                        quietSelectedMinutes = min;
-                        persistQuietSettings();
-                        buildQuietChips();
-                        refreshQuietSilence();
+                    public void run() {
+                        cancelQuietSilence();
                     }
-                });
-            }
-            quietChipsBox.addView(chip);
+                } : null);
+        quietSilenceBtnBox.addView(off);
+        int[] durations = {30, 60, 120, 240};
+        for (int i = 0; i < durations.length; i++) {
+            final int min = durations[i];
+            boolean sel = active ? min == s.minutes
+                    : min == quietSelectedMinutes;
+            TextView chip = quietSilenceButton(
+                    formatQuietDuration(min), sel,
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            startQuietSilence(min);
+                        }
+                    });
+            LinearLayout.LayoutParams p =
+                    (LinearLayout.LayoutParams)
+                            chip.getLayoutParams();
+            p.leftMargin = dp(8);
+            chip.setLayoutParams(p);
+            quietSilenceBtnBox.addView(chip);
         }
     }
 
+    private TextView quietSilenceButton(String label,
+            boolean sel, final Runnable action) {
+        TextView chip = new TextView(this);
+        chip.setText(label);
+        chip.setGravity(Gravity.CENTER);
+        chip.setTextSize(14);
+        chip.setTextColor(sel ? Color.WHITE : L_SUB);
+        if (sel) {
+            chip.setTypeface(chip.getTypeface(),
+                    android.graphics.Typeface.BOLD);
+        }
+        chip.setBackground(rounded(sel ? PILL_TEAL : PILL_GREY,
+                dp(12)));
+        chip.setPadding(0, dp(10), 0, dp(10));
+        chip.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (action != null) {
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    action.run();
+                }
+            });
+        }
+        return chip;
+    }
+
+    /** v836: 以所选时长开启/重启临时静默（展开区时长
+     * 按钮）：先把时长记下并落盘（存量键不变，其他
+     * 消费方读到的就是最后所选），再走原整宽按钮的
+     * 开启支；选完收起展开区。 */
+    private void startQuietSilence(int minutes) {
+        quietSelectedMinutes = minutes;
+        persistQuietSettings();
+        silenceExitAnimPending = false;
+        quietTicker.removeCallbacks(silenceExitAnimFallback);
+        TempSilence.start(this, minutes);
+        TempSilence.State now = TempSilence.readState(this);
+        if (now.active()) {
+            // 开启成功才播全屏动画（定稿版）。
+            showSilenceStartAnim(now.until);
+        }
+        if (now.linkDnd && !policyGranted()) {
+            Toast.makeText(this,
+                    "已静默；勿扰没同步开（还没授权，"
+                            + "见下方提示）",
+                    Toast.LENGTH_LONG).show();
+        }
+        setQuietSilenceExpanded(false);
+        refreshQuietSilence();
+    }
+
+    /** v836: 提前取消临时静默（展开区「关闭」按钮）：
+     * 与原整宽按钮的取消支同序——先 arm 退出回执再
+     * end()，SystemUI 在状态广播时 flush 并回传真实
+     * 条数，接收器据此播退出动画（兜底 1.5s）。 */
+    private void cancelQuietSilence() {
+        silenceExitAnimPending = true;
+        silenceExitAnimPendingAt = System.currentTimeMillis();
+        quietTicker.removeCallbacks(silenceExitAnimFallback);
+        quietTicker.postDelayed(silenceExitAnimFallback, 1500);
+        TempSilence.end(this, "cancel");
+        setQuietSilenceExpanded(false);
+        refreshQuietSilence();
+    }
+
+    /** v836: 时长格式：30 分钟 / 1 小时 / 1 小时 30 分
+     * / 2 小时 …（滑杆值标与开关行副文案共用）。 */
+    private static String formatQuietDuration(int minutes) {
+        if (minutes < 60) {
+            return minutes + " 分钟";
+        }
+        int h = minutes / 60;
+        int m = minutes % 60;
+        return m == 0 ? h + " 小时" : h + " 小时 " + m + " 分";
+    }
+
     private void persistQuietSettings() {
+        // 来电已全面走系统原生，静默不再管来电：callBreak
+        // 恒传 true（TempSilence 侧该参数仅剩存量兼容）。
         TempSilence.updateSettings(this, quietSelectedMinutes,
-                quietLinkRow.on, quietCallRow.on);
+                quietLinkRow.on, true);
     }
 
     private boolean policyGranted() {
@@ -6665,7 +6215,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshQuietSilence() {
-        if (quietStatusTitle == null) {
+        if (quietSilenceStateVal == null) {
             return;
         }
         // 与 TempSilenceActivity.refresh 同语义：先对账（过期/
@@ -6677,35 +6227,24 @@ public class MainActivity extends Activity {
             s = TempSilence.readState(this);
         }
         boolean active = s.active();
+        // v836: 状态只走菜单栏右值（未开启 / 剩 X 分
+        // 钟，与展开区按钮行的选中态互为镜像）。
         if (active) {
             long remainMs = s.until - System.currentTimeMillis();
-            quietStatusTitle.setText("正在静默 · 到点自动恢复");
-            quietCountdown.setText(formatQuietRemain(remainMs));
-            quietCountdown.setVisibility(View.VISIBLE);
-            String endAt = new SimpleDateFormat("HH:mm",
-                    Locale.CHINA).format(new Date(s.until));
-            quietStatusSub.setText("恢复时间 " + endAt
-                    + " · 消息先排队，恢复后按顺序补弹"
-                    + (s.linkDnd ? " · 系统勿扰联动中" : ""));
-            quietActionBtn.setText("提前取消，马上恢复");
+            long remainMin = Math.max(1,
+                    (remainMs + 59999) / 60000);
+            quietSilenceStateVal.setText("剩 " + remainMin
+                    + " 分钟");
         } else {
-            quietStatusTitle.setText("临时静默未开启");
-            quietCountdown.setVisibility(View.GONE);
-            quietStatusSub.setText("按一下开启，"
-                    + (quietSelectedMinutes >= 60
-                            ? (quietSelectedMinutes / 60) + " 小时"
-                            : quietSelectedMinutes + " 分钟")
-                    + "后自动恢复，随时能提前取消。");
-            quietActionBtn.setText("开启临时静默");
+            quietSilenceStateVal.setText("未开启");
         }
         quietDndHint.setVisibility(s.linkDnd && !policyGranted()
                 ? View.VISIBLE : View.GONE);
         quietLinkRow.setOn(s.linkDnd);
-        quietCallRow.setOn(s.callBreak);
         if (quietSelectedMinutes != s.minutes) {
             quietSelectedMinutes = s.minutes;
         }
-        buildQuietChips();
+        buildQuietSilenceButtons();
     }
 
     private static String formatQuietRemain(long ms) {
@@ -6903,74 +6442,45 @@ public class MainActivity extends Activity {
         return apps;
     }
 
-    /** v558: 「全部应用」行——全局默认规则（AppRules /
-     * SceneExceptions 的 KEY_DEFAULT 条目）。外观与普通
-     * 应用行同款（同底色/图标盘/分段），只是图标盘放通用
-     * 的「全」字、副文案说明它是默认行。回退顺序在数据层：
-     * 显式 per-app 条目 > 这一行 > 内置缺省，所以这一行设
-     * 「收纳」后，没单独设过的应用全部自动收纳；设「永不
-     * 弹」时场景里的「突破」同样被否决（popCapsule 的
-     * NEVER 判定走同一个 modeFor，与 per-app 串联一致）。 */
-    private View buildQuietDefaultRow() {
-        final LinearLayout box = new LinearLayout(this);
+    /** v833: 「全部应用」的默认行——原 v558 默认行拆
+     * 开后的下半段，住在名单展开区首行。
+     * v836: wei 指正展开区里「你只有场景里」——平时档
+     * 在这里补回一排（与逐应用行同构：平时在上、场景
+     * 里在下），写的仍是 KEY_DEFAULT，与卡首大药丸是
+     * 同一个设定，两处在 refreshQuietRuleSegs 里互刷。
+     * 「场景里」登记口径与旧默认行一字未动
+     * （quietSceneSegRows/quietSceneSegs +
+     * refreshSceneLinkage），场景模式总开关的置灰联动
+     * 照旧管到这一行。 */
+    private View buildQuietDefaultSceneRow() {
+        LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(lightUi ? rounded(L_TRACK, dp(10))
-                : rounded(Color.argb(60, 255, 255, 255),
-                        dp(16)));
-        box.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams blp = quietRowLp();
-        blp.topMargin = dp(10);
-        box.setLayoutParams(blp);
-
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout tile = new LinearLayout(this);
-        tile.setGravity(Gravity.CENTER);
-        tile.setBackground(rounded(Color.WHITE, dp(10)));
-        tile.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(40), dp(40)));
-        TextView glyph = new TextView(this);
-        glyph.setText("全");
-        glyph.setTextSize(15);
-        glyph.setTextColor(QUIET_INDIGO);
-        tile.addView(glyph);
-        head.addView(tile);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
-        texts.setLayoutParams(tlp);
-        TextView name = new TextView(this);
-        name.setText("全部应用");
-        name.setTextSize(14.5f);
-        name.setTextColor(lightUi ? L_INK : Color.WHITE);
-        name.setTypeface(name.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        name.setSingleLine(true);
-        texts.addView(name);
-        TextView sub = new TextView(this);
-        sub.setText("全局默认 · 单独设过的应用不跟这一行");
-        sub.setTextSize(10.5f);
-        sub.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
-        sub.setSingleLine(true);
-        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        texts.addView(sub);
-        head.addView(texts);
-        box.addView(head);
-
-        int ruleSel = 0;
-        Integer curRule = quietRules.get(AppRules.KEY_DEFAULT);
-        int ruleMode = curRule == null ? AppRules.DEFAULT : curRule;
+        TextView label = new TextView(this);
+        label.setText("全部应用");
+        label.setTextSize(13);
+        label.setTextColor(L_SUB);
+        LinearLayout.LayoutParams llp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.topMargin = dp(10);
+        llp.bottomMargin = dp(2);
+        label.setLayoutParams(llp);
+        box.addView(label);
+        // v836: 平时档补回——与卡首大药丸同一设定
+        // （KEY_DEFAULT），标签用默认行专用三档
+        // （弹出/收纳/永不弹），不走逐应用行的翻面
+        // 逻辑，故不登记进 quietRuleSegs，单独登记
+        // quietDefaultRuleSeg 在刷新时同步。
+        int defMode = quietDefaultRuleMode();
+        int defSel = 0;
         for (int i = 0; i < QUIET_RULE_MODES.length; i++) {
-            if (QUIET_RULE_MODES[i] == ruleMode) {
-                ruleSel = i;
+            if (QUIET_RULE_MODES[i] == defMode) {
+                defSel = i;
             }
         }
-        box.addView(quietSegRow("平时", QUIET_RULE_LABELS_DEFAULT,
-                ruleSel,
+        box.addView(quietSegRow("平时",
+                QUIET_RULE_LABELS_DEFAULT, defSel,
                 new SegListener() {
                     @Override
                     public void onSelect(int idx) {
@@ -6978,6 +6488,7 @@ public class MainActivity extends Activity {
                                 QUIET_RULE_MODES[idx]);
                     }
                 }));
+        quietDefaultRuleSeg = lastQuietSeg;
         Integer curScene = quietScene.get(
                 SceneExceptions.KEY_DEFAULT);
         int sceneSel = (curScene != null
@@ -6992,49 +6503,43 @@ public class MainActivity extends Activity {
                     }
                 });
         box.addView(sceneSegRow);
-        // 与普通行同口径登记，场景模式总开关的置灰联动
-        // （refreshSceneLinkage）一并管到这一行。
         quietSceneSegRows.put(SceneExceptions.KEY_DEFAULT,
                 sceneSegRow);
-        quietSceneSegs.put(SceneExceptions.KEY_DEFAULT, lastQuietSeg);
+        quietSceneSegs.put(SceneExceptions.KEY_DEFAULT,
+                lastQuietSeg);
         refreshSceneLinkage();
         return box;
     }
 
     private View buildQuietAppRow(final QuietAppEntry e) {
+        // v833: 平铺——去灰底盒；应用图标是真实图标，
+        // 直接平放（不再套白砖）。
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(lightUi ? rounded(L_TRACK, dp(10))
-                : rounded(Color.argb(60, 255, 255, 255),
-                        dp(16)));
-        box.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams blp = quietRowLp();
-        blp.topMargin = dp(10);
-        box.setLayoutParams(blp);
+        box.setPadding(0, dp(10), 0, dp(10));
+        box.setLayoutParams(quietRowLp());
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout tile = new LinearLayout(this);
-        tile.setGravity(Gravity.CENTER);
-        tile.setBackground(rounded(Color.WHITE, dp(10)));
-        tile.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(40), dp(40)));
         if (e.icon != null) {
             ImageView iv = new ImageView(this);
             iv.setImageDrawable(e.icon);
             iv.setLayoutParams(new LinearLayout.LayoutParams(
-                    dp(30), dp(30)));
-            tile.addView(iv);
+                    dp(34), dp(34)));
+            head.addView(iv);
         } else {
             TextView tv = new TextView(this);
             tv.setText(e.label.isEmpty() ? "?"
                     : e.label.substring(0, 1));
             tv.setTextSize(15);
-            tv.setTextColor(QUIET_INDIGO);
-            tile.addView(tv);
+            // v835: 无图标应用的首字色随卡统一换青绿。
+            tv.setTextColor(PILL_TEAL);
+            tv.setGravity(Gravity.CENTER);
+            tv.setLayoutParams(new LinearLayout.LayoutParams(
+                    dp(34), dp(34)));
+            head.addView(tv);
         }
-        head.addView(tile);
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
@@ -7044,7 +6549,7 @@ public class MainActivity extends Activity {
         TextView name = new TextView(this);
         name.setText(e.label);
         name.setTextSize(14.5f);
-        name.setTextColor(lightUi ? L_INK : Color.WHITE);
+        name.setTextColor(L_INK);
         name.setTypeface(name.getTypeface(),
                 android.graphics.Typeface.BOLD);
         name.setSingleLine(true);
@@ -7053,8 +6558,7 @@ public class MainActivity extends Activity {
         TextView pkg = new TextView(this);
         pkg.setText(e.pkg + (e.system ? " · 系统" : ""));
         pkg.setTextSize(10.5f);
-        pkg.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
+        pkg.setTextColor(L_SUB);
         pkg.setSingleLine(true);
         pkg.setEllipsize(android.text.TextUtils.TruncateAt.END);
         texts.addView(pkg);
@@ -7141,12 +6645,14 @@ public class MainActivity extends Activity {
         TextView lab = new TextView(this);
         lab.setText(label);
         lab.setTextSize(11.5f);
-        lab.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
+        lab.setTextColor(L_SUB);
         lab.setLayoutParams(new LinearLayout.LayoutParams(
                 dp(44), ViewGroup.LayoutParams.WRAP_CONTENT));
         row.addView(lab);
-        SegControl seg = new SegControl(labels, sel, QUIET_INDIGO);
+        // v835: 选中字色随静默规则卡统一换青绿（原
+        // QUIET_INDIGO 靛蓝）；SegControl 本体不动（外观
+        // 卡的主题分段仍传自己的 accent）。
+        SegControl seg = new SegControl(labels, sel, PILL_TEAL);
         seg.box.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         seg.listener = listener;
@@ -7262,6 +6768,26 @@ public class MainActivity extends Activity {
             seg.sel = quietRuleSel(mode);
             seg.paint();
         }
+        // v836: 「全部应用」平时档的两处控件（卡首大药
+        // 丸 + 展开区「平时」分段）同步——任一处改档都
+        // 经 setQuietRuleMode 走到这里，两边按当前默认
+        // 值重选重绘（paint 只重绘、不触发 listener，
+        // 无回环）。
+        int dMode = quietDefaultRuleMode();
+        int dSel = 0;
+        for (int i = 0; i < QUIET_RULE_MODES.length; i++) {
+            if (QUIET_RULE_MODES[i] == dMode) {
+                dSel = i;
+            }
+        }
+        if (quietDefaultRuleSeg != null) {
+            quietDefaultRuleSeg.sel = dSel;
+            quietDefaultRuleSeg.paint();
+        }
+        if (quietDefaultPills != null) {
+            quietDefaultPills.sel = dSel;
+            quietDefaultPills.paint();
+        }
     }
 
     private void setQuietSceneMode(String pkg, int mode) {
@@ -7276,6 +6802,39 @@ public class MainActivity extends Activity {
         }
         recomputeQuietPinned();
         applyQuietFilter();
+        refreshQuietRulesNavCount();
+    }
+
+    /** v833: 「应用规则」导航行右侧的「已设 N 个」——
+     * 数的是单独设过平时档的应用数（不含「全部应用」
+     * 默认行本身）。 */
+    private void refreshQuietRulesNavCount() {
+        if (quietRulesNavCount == null) {
+            return;
+        }
+        int n = 0;
+        for (String k : quietRules.keySet()) {
+            if (!AppRules.KEY_DEFAULT.equals(k)) {
+                n++;
+            }
+        }
+        quietRulesNavCount.setText("已设 " + n + " 个");
+    }
+
+    /** v833: 展开/收起静默规则的名单区（逐应用的平时
+     * 档与场景档都在每行里，顶部是全部应用的场景档）。
+     * 展开时按需加载应用列表。v835: 名单区只归「应用
+     * 规则」行管（场景模式已改作纯开关行，无展开）。 */
+    private void setQuietAppsExpanded(boolean open) {
+        quietAppsOpen[0] = open;
+        if (quietAppsBlock != null) {
+            quietAppsBlock.setVisibility(open
+                    ? View.VISIBLE : View.GONE);
+        }
+        setChevronExpanded(quietRulesChev, open);
+        if (open) {
+            ensureQuietAppsLoaded();
+        }
     }
 
     /** 默认展示名单：设过非默认规则的 + 场景里突破的 +
@@ -7354,166 +6913,6 @@ public class MainActivity extends Activity {
                 + " 个，其余排队、退出场景补弹");
     }
 
-    /** v527: 呈现形式三模式——落回 card/bigCard 两个现有标志位：
-     * 0 胶囊模式＝card 关+bigCard 关；1 展开卡片＝card 开+bigCard
-     * 关（默认）；2 大卡片模式＝bigCard 开。不新造存储。 */
-    private int presentMode() {
-        if (isOn("bigCard")) {
-            return 2;
-        }
-        return isOn("card") ? 1 : 0;
-    }
-
-    /** v527: 「打开方式」合并卡（青色）：呈现形式三段单选 +
-     * 点卡片打开 App 单选（小窗/全屏＝miniwindow）+ 自动消散 /
-     * 自动销毁两行开关（从原顶层卡迁入，标志位不变）。 */
-    private View buildOpenWayCard() {
-        final int color = Color.rgb(20, 184, 166);
-        final LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(color, dp(22)));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = dp(10);
-        card.setLayoutParams(clp);
-
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(12), dp(12), dp(12), dp(12));
-        TextView icon = new TextView(this);
-        icon.setText("开");
-        icon.setTextSize(15);
-        icon.setTextColor(color);
-        icon.setGravity(Gravity.CENTER);
-        icon.setBackground(rounded(Color.WHITE, dp(10)));
-        icon.setLayoutParams(new LinearLayout.LayoutParams(
-                dp(36), dp(36)));
-        head.addView(icon);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
-        texts.setLayoutParams(tlp);
-        TextView title = new TextView(this);
-        title.setText("打开方式");
-        title.setTextSize(15);
-        title.setTextColor(Color.WHITE);
-        title.setTypeface(title.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        texts.addView(title);
-        TextView sub = new TextView(this);
-        sub.setText(lightUi ? "点开通知之后怎么打开"
-                : "通知怎么出现、点开之后怎么打开");
-        sub.setTextSize(12);
-        sub.setTextColor(Color.argb(230, 255, 255, 255));
-        texts.addView(sub);
-        head.addView(texts);
-        final TextView chev = buildExpandChevron();
-        head.addView(chev);
-        card.addView(head);
-
-        final LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setVisibility(View.GONE);
-        body.setPadding(0, 0, 0, dp(12));
-        card.addView(body);
-        openWayBody = body;
-        openWayChev = chev;
-        final boolean[] expanded = new boolean[]{false};
-        head.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                expanded[0] = !expanded[0];
-                body.setVisibility(expanded[0]
-                        ? View.VISIBLE : View.GONE);
-                setChevronExpanded(chev, expanded[0]);
-            }
-        });
-        // 搜索展开钩子：直接改 visibility + 状态。
-        body.setTag(expanded);
-
-        // v571: 呈现形式是经典专属，轻气泡下整段不建。
-        if (!lightUi) {
-            // ---- 呈现形式 ----
-            body.addView(cardRowLabel("呈现形式", "通知出现的样子，三选一"));
-            final SegControl presentSeg = new SegControl(
-                    new String[]{"胶囊模式", "展开卡片", "大卡片模式"},
-                    presentMode(), Color.rgb(51, 51, 51));
-            LinearLayout.LayoutParams psLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            psLp.leftMargin = dp(12);
-            psLp.rightMargin = dp(12);
-            psLp.topMargin = dp(8);
-            presentSeg.box.setLayoutParams(psLp);
-            presentSeg.listener = new SegListener() {
-                @Override
-                public void onSelect(int idx) {
-                    setFeatureFlag("card", idx == 1);
-                    setFeatureFlag("bigCard", idx == 2);
-                }
-            };
-            body.addView(presentSeg.box);
-            searchTargets.put("present", presentSeg.box);
-            body.addView(cardDesc("胶囊模式：只出胶囊，点胶囊不展开。"
-                    + "展开卡片：先出胶囊，点一下展开看全文。"
-                    + "大卡片模式：通知一来就是大卡片依次排列。"
-                    + "音乐、来电不走这个设置。"));
-        }
-
-        // ---- 点卡片打开 App（v571: 通用元素，轻气泡下
-        // 换成面板口径的文案，单选本体共用） ----
-        body.addView(cardRowLabel(
-                lightUi ? "点通知打开 App" : "点卡片打开 App",
-                lightUi ? "点面板里的通知时，用哪种方式打开"
-                        : "点展开的卡片时，用哪种方式打开"));
-        final SegControl openSeg = new SegControl(
-                new String[]{"小窗", "全屏"},
-                isOn("miniwindow") ? 0 : 1, Color.rgb(51, 51, 51));
-        LinearLayout.LayoutParams osLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        osLp.leftMargin = dp(12);
-        osLp.rightMargin = dp(12);
-        osLp.topMargin = dp(8);
-        openSeg.box.setLayoutParams(osLp);
-        openSeg.listener = new SegListener() {
-            @Override
-            public void onSelect(int idx) {
-                setFeatureFlag("miniwindow", idx == 0);
-            }
-        };
-        body.addView(openSeg.box);
-        searchTargets.put("openapp", openSeg.box);
-        body.addView(cardDesc("小窗不离开当前界面，全屏直接跳过去。"));
-
-        // v571: 自动消散/自动销毁是胶囊行为，轻气泡下不建。
-        if (!lightUi) {
-            // ---- 自动消散 / 自动销毁 ----
-            Feature dissipate = featureFor("blankDissipate");
-            if (dissipate != null) {
-                View row = buildSubSwitch(dissipate);
-                subRowViews.put(dissipate.key, row);
-                body.addView(row);
-            }
-            body.addView(cardDesc("点一下屏幕空白处，所有没钉住的胶囊"
-                    + "逐条消散。关掉后只能右滑逐个消散、或左滑收纳。"));
-            Feature destroy = featureFor("autoDestroy");
-            if (destroy != null) {
-                View row = buildSubSwitch(destroy);
-                subRowViews.put(destroy.key, row);
-                body.addView(row);
-            }
-            body.addView(cardDesc("开着时消散的通知同时从通知栏消失；"
-                    + "关着（默认）通知还留在通知栏。"
-                    + "音乐通知不撤销，撤销会停掉音乐。"));
-        }
-        refreshDestroyLinkage();
-        return card;
-    }
 
     /** v527: 合并卡里的行标题（白字粗体 + 副标题）。 */
     private View cardRowLabel(String title, String sub) {
@@ -7548,64 +6947,32 @@ public class MainActivity extends Activity {
         return box;
     }
 
-    /** v527: 卡内说明小字（与子开关行同宽对齐）。 */
+    /** v527: 卡内说明小字（与子开关行同宽对齐）。
+     * v833: 左右边距归零——卡身统一 16 内边距供齐。 */
     private View cardDesc(String text) {
         TextView t = new TextView(this);
         t.setText(text);
         t.setTextSize(12);
-        t.setTextColor(lightUi ? L_BODY
-                : Color.argb(210, 255, 255, 255));
+        t.setTextColor(L_BODY);
         t.setLineSpacing(0, 1.6f);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(12);
-        lp.rightMargin = dp(12);
         lp.topMargin = dp(6);
         t.setLayoutParams(lp);
         return t;
     }
 
     /** v527: 展开某张卡（搜索跳转用）。key 是 feature key 或
-     * "appearance" / "openway"。 */
+     * "quiet" / "light" / "ai"。 */
     private void expandCard(String key) {
         if (key == null) {
             return;
         }
-        if ("appearance".equals(key)) {
-            if (appearanceBody != null
-                    && appearanceBody.getVisibility() != View.VISIBLE) {
-                appearanceBody.setVisibility(View.VISIBLE);
-                if (appearanceChev != null) {
-                    setChevronExpanded(appearanceChev, true);
-                }
-            }
-            return;
-        }
-        if ("openway".equals(key)) {
-            if (openWayBody != null
-                    && openWayBody.getVisibility() != View.VISIBLE) {
-                openWayBody.setVisibility(View.VISIBLE);
-                Object tag = openWayBody.getTag();
-                if (tag instanceof boolean[]) {
-                    ((boolean[]) tag)[0] = true;
-                }
-                if (openWayChev != null) {
-                    setChevronExpanded(openWayChev, true);
-                }
-            }
-            return;
-        }
         if ("quiet".equals(key)) {
-            if (quietBody != null
-                    && quietBody.getVisibility() != View.VISIBLE) {
-                quietBody.setVisibility(View.VISIBLE);
-                Object tag = quietBody.getTag();
-                if (tag instanceof boolean[]) {
-                    ((boolean[]) tag)[0] = true;
-                }
-                setChevronExpanded(quietChev, true);
-            }
+            // v833: 静默规则卡恒展开；搜索跳转改为展开
+            // 名单区（目标行在里面）。
+            setQuietAppsExpanded(true);
             refreshQuietSilence();
             ensureQuietAppsLoaded();
             startQuietTicker();
@@ -7621,6 +6988,22 @@ public class MainActivity extends Activity {
                 }
                 if (lightChev != null) {
                     setChevronExpanded(lightChev, true);
+                }
+            }
+            return;
+        }
+        if ("panel".equals(key)) {
+            // v838: 「面板卡片」卡（信息卡片/今日卡/音
+            // 乐卡片）的搜索跳转展开，同 "light" 口径。
+            if (panelBody != null
+                    && panelBody.getVisibility() != View.VISIBLE) {
+                panelBody.setVisibility(View.VISIBLE);
+                Object tag = panelBody.getTag();
+                if (tag instanceof boolean[]) {
+                    ((boolean[]) tag)[0] = true;
+                }
+                if (panelChev != null) {
+                    setChevronExpanded(panelChev, true);
                 }
             }
             return;
@@ -7670,154 +7053,111 @@ public class MainActivity extends Activity {
      * （搜「安静」命中临时静默、搜「验证码」命中打码等）。 */
     private void buildSearchIndex() {
         searchIndex.clear();
-        // v564: 设计模式 / 轻气泡
-        addSearch("设计模式", "设计模式",
-                "设计 模式 轻气泡 氢气泡 简洁 切换 经典 主题",
-                modeCardView, null);
-        addSearch("轻气泡", "设计模式 › 轻气泡",
-                "轻气泡 氢气泡 简洁模式 收纳 呼吸灯 不弹窗 音乐置顶",
-                modeCardView, null);
         if (lightCardView != null) {
-            addSearch("呼吸灯位置", "轻气泡 › 呼吸灯位置",
+            addSearch("呼吸灯位置", "呼吸灯与面板 › 呼吸灯位置",
                     "呼吸灯 位置 左边 右边 靠上 中间 靠下 拖动",
                     lightCardView, "light");
-            addSearch("呼吸灯颜色", "轻气泡 › 呼吸灯颜色",
+            addSearch("呼吸灯颜色", "呼吸灯与面板 › 呼吸灯颜色",
                     "呼吸灯 颜色 呼吸灯颜色 发光 边缘发光 光晕 常亮",
                     lightCardView, "light");
         }
         // v603: AI 助手独立成卡后的搜索条目。
         if (aiCardView != null) {
-            addSearch("AI 助手", "AI 助手",
+            addSearch("AI 助手", "AI 管家",
                     "ai 助手 智能 摘要 打标 deepseek key",
                     aiCardView, "ai");
-            addSearch("收纳摘要", "AI 助手 › 收纳摘要",
+            addSearch("收纳摘要", "AI 管家 › 收纳摘要",
                     "ai 摘要 总结 一句话 概括",
                     aiCardView, "ai");
-            addSearch("语义打标", "AI 助手 › 语义打标",
+            addSearch("语义打标", "AI 管家 › 语义打标",
                     "ai 打标 标签 诈骗 促销 重要",
                     aiCardView, "ai");
+            // v839: 今日心语 / 跟随场景模式迁回本卡，
+            // 搜索路径改记 AI 管家、展开键 "ai"。
+            addSearch("今日心语", "AI 管家 › 今日心语",
+                    "心语 今日一句 叮咛 新鲜事 边缘闪",
+                    lightAiSubViews.get("aiTodayLine"),
+                    "ai");
+            addSearch("跟随场景模式",
+                    "AI 管家 › 跟随场景模式",
+                    "跟随 场景 场景模式 摘要 心语 不闪",
+                    lightAiSubViews.get("aiFlashSceneFollow"),
+                    "ai");
             // v805: 手动识别搬进 AI 卡并拆文字/图片
             // 两入口 + 各自快速思考——四行都登记，
             // 搜「手动识别」也能命中。
-            addSearch("文字识别", "AI 助手 › 文字识别",
+            addSearch("文字识别", "AI 管家 › 文字识别",
                     "文字识别 手动识别 识屏 选字 分享 识别 入口",
                     manualTextRow, "ai");
             addSearch("文字识别快速思考",
-                    "AI 助手 › 文字识别快速思考",
+                    "AI 管家 › 文字识别快速思考",
                     "快速 思考 快速思考 关思考 文字识别 手动识别",
                     manualTextFastRow, "ai");
-            addSearch("图片识别", "AI 助手 › 图片识别",
+            addSearch("图片识别", "AI 管家 › 图片识别",
                     "图片识别 识图 圈选 截图 识屏 手动识别 入口",
                     manualImageRow, "ai");
             addSearch("图片识别快速思考",
-                    "AI 助手 › 图片识别快速思考",
+                    "AI 管家 › 图片识别快速思考",
                     "快速 思考 快速思考 关思考 图片识别 识图 手动识别",
                     manualImageFastRow, "ai");
         }
-        // 胶囊类型
-        addSearch("通知气泡", "胶囊类型", "通知 气泡 胶囊 贴边 总开关",
+        // v832: 总开关已升「常用」板块平铺行（行名「轻气泡」）。
+        addSearch("轻气泡总开关", "常用",
+                "通知 气泡 收纳 贴边 总开关 轻气泡",
+                notifRowView, null);
+        // v543: 时光机保留时长是值行；v843 起迁入
+        // 「面板卡片」卡末尾（折叠卡内，跳转先展开）。
+        addSearch("时光机保留时长", "面板卡片 › 时光机保留时长",
+                "时长 时间 保留 几分钟 时光机 回看",
+                recallTtlRow, "panel");
+        // v839: 长按菜单已迁入「面板卡片」卡，路径/
+        // 展开键随之改记面板卡片。
+        addSearch("长按菜单", "面板卡片 › 长按菜单",
+                "长按 快捷回复 回复 菜单",
+                subRowViews.get("longPressMenu"), "panel");
+        // v838: 音乐卡片整区已搬入「面板卡片」卡——
+        // 路径/跳转目标/展开键随之改记面板卡片。
+        addSearch("音乐卡片", "面板卡片 › 音乐卡片",
+                "音乐 播放器 歌词 歌手 专辑 面板",
+                panelCardView, "panel");
+        addSearch("视频App", "面板卡片 › 音乐卡片 › 视频App",
+                "视频 B站 哔哩哔哩 播放",
+                lightMusicSubViews.get("musicVideo"), "panel");
+        addSearch("反方向的钟", "面板卡片 › 音乐卡片 › 反方向的钟",
+                "彩蛋 钟 跑马灯",
+                lightMusicSubViews.get("musicLed"), "panel");
+        // v838: 打开方式亦随迁入「面板卡片」卡（区内
+        // 排在音乐卡片之后），登记次序/路径随之。
+        addSearch("点卡片打开 App", "面板卡片 › 打开方式",
+                "小窗 全屏 打开 应用 app 点卡片",
+                panelCardView, "panel");
+        // topCardViews 与 TOP_FEATURES 同序：v832 起
+        // 下载与安装=0、验证码与隐私=1（通知气泡卡已拆）。
+        // v834: 两卡挪到「常用」卡下方，路径记「常用下方」。
+        // v835: 两段已并入「常用」卡内，路径改记「常用」，
+        // 验证码子行路径前缀同步加「常用 ›」。
+        addSearch("下载与安装", "常用", "下载 安装 进度 速度",
                 topCardViews.size() > 0 ? topCardViews.get(0) : null,
                 null);
-        // v539: 回看胶囊是通知气泡卡里的子开关。
-        addSearch("时光机胶囊", "通知气泡 › 时光机胶囊",
-                "时光机 回看 错过 历史 找回 划掉 恢复",
-                subRowViews.get("recallCapsule"), "notif");
-        // v543: 回看保留时长是回看胶囊开关行下面的值行。
-        addSearch("时光机保留时长", "通知气泡 › 时光机保留时长",
-                "时长 时间 保留 几分钟 时光机 回看",
-                recallTtlRow, "notif");
-        addSearch("长按菜单", "通知气泡 › 长按菜单",
-                "长按 快捷回复 回复 菜单",
-                subRowViews.get("longPressMenu"), "notif");
-        // v578: 轻气泡下没有经典「音乐胶囊」卡——搜索改
-        // 指向轻气泡卡里的「音乐卡片」一节（模拟音乐不
-        // 办过来，不建条目）。
-        if (!lightUi) {
-            addSearch("音乐胶囊", "胶囊类型", "音乐 播放器 歌词 歌手 专辑",
-                    topCardViews.size() > 1 ? topCardViews.get(1) : null,
-                    null);
-            addSearch("音乐卡片", "音乐胶囊 › 音乐卡片",
-                    "音乐 展开 播放器卡片 点音乐",
-                    subRowViews.get("musicCard"), "music");
-            addSearch("视频App", "音乐胶囊 › 视频App",
-                    "视频 B站 哔哩哔哩 播放",
-                    subRowViews.get("musicVideo"), "music");
-            addSearch("模拟音乐", "音乐胶囊 › 模拟音乐",
-                    "模拟 假 调试 调大小",
-                    subRowViews.get("simMusic"), "music");
-            addSearch("反方向的钟", "音乐胶囊 › 反方向的钟",
-                    "彩蛋 钟 跑马灯",
-                    subRowViews.get("musicLed"), "music");
-            addSearch("QQ音乐flyme版免费听", "音乐胶囊 › QQ音乐免费听",
-                    "qq 音乐 免费 时长 补时长",
-                    subRowViews.get("qqFree"), "music");
-        } else {
-            addSearch("音乐卡片", "轻气泡 › 音乐卡片",
-                    "音乐 播放器 歌词 歌手 专辑 面板",
-                    lightCardView, "light");
-            addSearch("视频App", "轻气泡 › 音乐卡片 › 视频App",
-                    "视频 B站 哔哩哔哩 播放",
-                    lightMusicSubViews.get("musicVideo"), "light");
-            addSearch("反方向的钟", "轻气泡 › 音乐卡片 › 反方向的钟",
-                    "彩蛋 钟 跑马灯",
-                    lightMusicSubViews.get("musicLed"), "light");
-            addSearch("QQ音乐flyme版免费听", "轻气泡 › 音乐卡片 › QQ音乐免费听",
-                    "qq 音乐 免费 时长 补时长",
-                    lightMusicSubViews.get("qqFree"), "light");
-        }
-        // v578: 轻气泡下音乐卡不建，topCardViews 顺移一位
-        // （下载=1、验证码=2），下标按模式取。
-        addSearch("下载与安装", "胶囊类型", "下载 安装 进度 速度",
-                topCardViews.size() > (lightUi ? 1 : 2)
-                        ? topCardViews.get(lightUi ? 1 : 2) : null,
-                null);
-        addSearch("验证码与隐私", "胶囊类型",
+        addSearch("验证码与隐私", "常用",
                 "验证码 取件码 复制 钉住 柜号 快递 短信码 隐私",
-                topCardViews.size() > (lightUi ? 2 : 3)
-                        ? topCardViews.get(lightUi ? 2 : 3) : null,
+                topCardViews.size() > 1 ? topCardViews.get(1) : null,
                 null);
-        addSearch("自动复制验证码", "验证码与隐私 › 自动复制验证码",
+        addSearch("自动复制验证码", "常用 › 验证码与隐私 › 自动复制验证码",
                 "复制 剪贴板 自动复制 验证码 粘贴",
                 subRowViews.get("autoCopyCode"), "code");
-        addSearch("敏感打码", "验证码与隐私 › 敏感打码",
+        addSearch("敏感打码", "常用 › 验证码与隐私 › 敏感打码",
                 "打码 验证码 锁屏 录屏 投屏 隐私 隐藏 码 敏感",
                 subRowViews.get("mask"), "code");
-        addSearch("锁屏时", "验证码与隐私 › 锁屏时", "锁屏 打码 验证码",
+        addSearch("锁屏时", "常用 › 验证码与隐私 › 锁屏时", "锁屏 打码 验证码",
                 subRowViews.get("maskLock"), "code");
-        addSearch("录屏、投屏时", "验证码与隐私 › 录屏、投屏时",
+        addSearch("录屏、投屏时", "常用 › 验证码与隐私 › 录屏、投屏时",
                 "录屏 投屏 打码 验证码 录像",
                 subRowViews.get("maskRecord"), "code");
-        addSearch("普通应用也打码", "验证码与隐私 › 普通应用也打码",
+        addSearch("普通应用也打码", "常用 › 验证码与隐私 › 普通应用也打码",
                 "普通应用 隐藏 内容 打码 微信 消息",
                 subRowViews.get("maskApps"), "code");
-        // v573: 轻气泡下没有来电卡，搜索条目一并去掉。
-        if (!lightUi) {
-            addSearch("来电", "胶囊类型", "电话 来电 接听 挂断 扬声器",
-                    topCardViews.size() > 4 ? topCardViews.get(4)
-                            : null,
-                    null);
-            addSearch("来电放右边", "来电 › 来电放右边",
-                    "右边 位置 右手",
-                    subRowViews.get("callRight"), "live");
-            addSearch("模拟来电", "来电 › 模拟来电",
-                    "模拟 假 调试 调位置",
-                    subRowViews.get("simCall"), "live");
-        }
-        // 呈现与打开
-        searchIndex.add(new SearchEntry("打开方式", "呈现与打开",
-                "打开 呈现 大卡片 展开 小窗 全屏",
-                searchTargets.get("present"), "openway"));
-        addSearch("呈现形式", "打开方式 › 呈现形式",
-                "大卡片 大卡片模式 胶囊模式 展开卡片 呈现 形式 模式 三选一",
-                "present", "openway");
-        addSearch("点卡片打开 App", "打开方式 › 点卡片打开 App",
-                "小窗 全屏 打开 应用 app", "openapp", "openway");
-        addSearch("自动消散", "打开方式 › 自动消散",
-                "消散 空白 清除 点空白",
-                subRowViews.get("blankDissipate"), "openway");
-        addSearch("自动销毁", "打开方式 › 自动销毁",
-                "销毁 撤销 通知栏 一起没",
-                subRowViews.get("autoDestroy"), "openway");
+        // （打开方式条目 v838 已随音乐条目一并登记在上方。）
         // 安静规则（v528：收回主页展开卡，点结果展开卡定位）
         addSearch("临时静默", "静默规则 › 临时静默",
                 "静默 勿扰 开会 午睡 午休 一段时间",
@@ -7830,43 +7170,30 @@ public class MainActivity extends Activity {
         addSearch("全部应用", "静默规则 › 应用名单",
                 "全部 所有 应用 默认 全局 一键 弹出 收纳 贴边 永不弹",
                 quietAppsAnchor, "quiet");
-        addSearch("场景例外", "静默规则 › 应用名单",
-                "游戏 视频 全屏 突破 横屏 场景 例外 排队",
-                quietAppsAnchor, "quiet");
+        // v835 定稿：「场景模式」就是这颗开关行（原
+        // 「场景例外」导航行已撤销）；原名以整词留在关
+        // 键词里作隐藏同义词，搜旧名仍落到这一行（hay
+        // 是整串包含匹配，须整词在列）。原场景例外条
+        // 目的场景类关键词一并并入，不丢搜索覆盖。
         addSearch("场景模式", "静默规则 › 场景模式",
-                "游戏 视频 全屏 场景 模式 排队 总开关",
+                "游戏 视频 全屏 场景 模式 排队 总开关 突破 横屏 场景例外 例外",
                 quietSceneModeAnchor, "quiet");
-        // v555: 安静规则三件套（应用名单下方的突破与过滤区）。
+        // v555: 安静规则两件套（应用名单下方的突破区）。
         addSearch("连发突破", "静默规则 › 连发突破",
                 "连发 突破 急事 连发三条 刷屏 排队",
                 quietBurstAnchor, "quiet");
         addSearch("@我突破", "静默规则 › @我突破",
                 "@ 艾特 被@ 群聊 突破 提醒 排队",
                 quietMentionAnchor, "quiet");
-        addSearch("关键词过滤", "静默规则 › 关键词过滤",
-                "关键词 过滤 促销 秒杀 领券 广告 屏蔽词 词表",
-                quietKeywordAnchor, "quiet");
-        // 外观
-        searchIndex.add(new SearchEntry("外观设置", "外观",
-                "外观 扇子 位置 大小 圆角 长相",
-                searchTargets.get("appearanceCard"), null));
-        // v557: 胶囊长相三行迁进通知气泡卡——索引跟着改
-        // parent，搜出来展开的是通知气泡卡。
-        addSearch("胶囊自动取色", "通知气泡 › 胶囊自动取色",
-                "颜色 取色 图标 底色 主色",
-                subRowViews.get("autoTint"), "notif");
-        addSearch("胶囊滚动", "通知气泡 › 胶囊滚动",
-                "滚动 太长 省略 截断 跑马灯",
-                subRowViews.get("scroll"), "notif");
-        addSearch("扇子自动变淡", "通知气泡 › 扇子自动变淡",
-                "扇子 变淡 半透明 挡屏幕 挡住",
-                subRowViews.get("fanAutoDim"), "notif");
-        addSearch("扇子位置", "外观设置 › 扇子位置",
-                "扇子 位置 高度 上下", "fanpos", "appearance");
         // 页脚 / 状态行
         addSearch("重启系统界面", "顶部状态行",
                 "重启 系统界面 systemui 卡死", "restart", null);
-        addSearch("检查更新", "页脚", "更新 版本 新版", "update", null);
+        addSearch("检查更新", "数据与关于", "更新 版本 新版", "update", null);
+        // v843: 配置导入导出（数据与关于）。
+        addSearch("导出配置", "数据与关于 › 导出配置",
+                "导出 备份 配置 文件 保存 迁移", "exportcfg", null);
+        addSearch("导入配置", "数据与关于 › 导入配置",
+                "导入 恢复 配置 文件 还原 迁移", "importcfg", null);
         addSearch("功能引导", "页脚", "引导 教程 新手 重看",
                 "guide", null);
     }
@@ -8059,340 +7386,879 @@ public class MainActivity extends Activity {
         }
     }
 
-    private View buildFeatureCard(final Feature f) {
-        final LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        // v572: 轻气泡下统一白卡细线（不用经典色块）。
-        card.setBackground(lightUi ? lightCardBg()
-                : rounded(f.color, dp(22)));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = dp(10);
-        card.setLayoutParams(clp);
-        if (!isOn(f.key)) card.setAlpha((lightUi ? 1f : 0.45f));
 
-        // Header row: icon + titles + switch.
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(12), dp(12), dp(12), dp(12));
+    // ================= v832 板块重排（方案一） =================
 
-        TextView icon = new TextView(this);
-        icon.setText(f.icon);
-        icon.setTextSize(15);
-        icon.setTextColor(lightUi ? L_ACCENT : f.color);
-        icon.setGravity(Gravity.CENTER);
-        icon.setBackground(lightUi
-                ? rounded(L_ACCENT_BG, dp(8))
-                : rounded(Color.WHITE, dp(10)));
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        icon.setLayoutParams(ilp);
-        head.addView(icon);
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
-        texts.setLayoutParams(tlp);
-
-        TextView title = new TextView(this);
-        title.setText(f.title);
-        title.setTextSize(15);
-        title.setTextColor(lightUi ? L_INK : Color.WHITE);
-        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
-        texts.addView(title);
-
-        TextView sub = new TextView(this);
-        sub.setText(f.subtitle);
-        sub.setTextSize(12);
-        sub.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
-        texts.addView(sub);
-        head.addView(texts);
-
-        final View sw = buildSwitch(f, card);
-        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(dp(48), dp(28));
-        swlp.leftMargin = dp(8);
-        sw.setLayoutParams(swlp);
-        head.addView(sw);
-
-        card.addView(head);
-
-        // Body: full description, collapsed by default.
-        final TextView body = new TextView(this);
-        body.setText(f.body);
-        body.setTextSize(13);
-        body.setTextColor(lightUi ? L_BODY
-                : Color.argb(242, 255, 255, 255));
-        body.setLineSpacing(0, 1.7f);
-        body.setPadding(dp(12), 0, dp(12), dp(12));
-        body.setVisibility(View.GONE);
-        card.addView(body);
-
-        // v336: 嵌套子开关（音乐胶囊里放音乐卡片 + QQ免费听）。
-        // 点开卡片后和说明一起显示在卡片里面。
-        final LinearLayout subBox = new LinearLayout(this);
-        subBox.setOrientation(LinearLayout.VERTICAL);
-        subBox.setVisibility(View.GONE);
-        // v459 (user "把实时去掉吧"): 来电 / 音乐卡的实时预览 mock
-        // 已撤掉——mock 尺寸不对（apMin 没覆盖来电/音乐键，读到的是
-        // 滑条 progress 不是 dp 值），改成和来电一样的模拟（simMusic
-        // 开关，见 FEATURES）。滑条 onDrag 传 null，只发广播直播。
-        for (Feature s : FEATURES) {
-            if (f.key.equals(s.parent)) {
-                // v564: 轻气泡下胶囊长相三行不适用（不弹
-                // 胶囊、没有扇子），整行不建（连同下面的
-                // 「胶囊长相」分区标题与行下说明一起跳过）。
-                if (lightUi && ("autoTint".equals(s.key)
-                        || "scroll".equals(s.key)
-                        || "fanAutoDim".equals(s.key))) {
-                    continue;
-                }
-                // v527: 验证码与隐私卡里，打码四开关前加「敏感打码」
-                // 分区标题（码本身 / 打码两区，wei 定）。
-                if ("code".equals(f.key) && "mask".equals(s.key)) {
-                    subBox.addView(buildZoneLabel("敏感打码"));
-                }
-                // v557: 胶囊长相分区标题——三行迁入通知气泡
-                // 卡后，加在第一行（胶囊自动取色）之前（同
-                // 外观卡里原来的分区名）。
-                if ("autoTint".equals(s.key)) {
-                    subBox.addView(buildZoneLabel("胶囊长相"));
-                }
-                View subRow = buildSubSwitch(s);
-                subRowViews.put(s.key, subRow);
-                subBox.addView(subRow);
-                // v557: 胶囊长相三行各自的行下说明——随行从
-                // 外观卡迁入，原文一字不动；说明视图也随通知
-                // 气泡总开关联动置灰（refreshNotifSubLinkage）。
-                if ("autoTint".equals(s.key)) {
-                    autoTintDesc = cardDesc("关掉后全部用默认白色底+黑描边。"
-                            + "来电胶囊不受影响。");
-                    subBox.addView(autoTintDesc);
-                }
-                if ("scroll".equals(s.key)) {
-                    scrollDesc = cardDesc("关掉后超长内容以 … 截断。");
-                    subBox.addView(scrollDesc);
-                }
-                if ("fanAutoDim".equals(s.key)) {
-                    fanAutoDimDesc = cardDesc("点一下扇子恢复并展开。关掉后一直不透明。");
-                    subBox.addView(fanAutoDimDesc);
-                }
-                // v543: 回看保留时长行，紧贴「回看胶囊」开关
-                // 行下面（同 callRight 下面挂滑条的做法）。
-                if ("recallCapsule".equals(s.key)) {
-                    recallTtlRow = buildRecallTtlRow();
-                    subBox.addView(recallTtlRow);
-                    // v544: 时长行下面紧跟卡内展开选择区。
-                    recallTtlPanel = buildRecallTtlPanel();
-                    subBox.addView(recallTtlPanel);
-                }
-                // v442: 来电高度滑条，紧贴在「来电放右边」下面
-                // （用户 “就在那个来电放在右边下面”）。
-                if ("callRight".equals(s.key)) {
-                    subBox.addView(buildCallSliderRow());
-                    // v456: 来电胶囊三项（用户 “来电的在来电那一栏”）——
-                    // 圆角 / 高度 / 宽度，单独调，不走外观。
-                    subBox.addView(buildAppearanceSliderRow(
-                            "来电胶囊圆角", null,
-                            0, Appearance.MAX_CALL_CORNER_RADIUS,
-                            apInt(Appearance.KEY_CALL_CORNER_RADIUS,
-                                    Appearance.DEF_CALL_CORNER_RADIUS),
-                            Appearance.KEY_CALL_CORNER_RADIUS,
-                            "callCornerRadius", "dp",
-                            null));
-                    subBox.addView(buildAppearanceSliderRow(
-                            "来电胶囊高度", null,
-                            Appearance.MIN_CALL_CAPSULE_HEIGHT,
-                            Appearance.MAX_CALL_CAPSULE_HEIGHT,
-                            apInt(Appearance.KEY_CALL_CAPSULE_HEIGHT,
-                                    Appearance.DEF_CALL_CAPSULE_HEIGHT),
-                            Appearance.KEY_CALL_CAPSULE_HEIGHT,
-                            "callCapsuleHeight", "dp",
-                            null));
-                    subBox.addView(buildAppearanceSliderRow(
-                            "来电胶囊宽度", "响铃时的宽，缩后计时器 96/108dp 不动",
-                            Appearance.MIN_CALL_CAPSULE_WIDTH,
-                            Appearance.MAX_CALL_CAPSULE_WIDTH,
-                            apInt(Appearance.KEY_CALL_CAPSULE_WIDTH,
-                                    Appearance.DEF_CALL_CAPSULE_WIDTH),
-                            Appearance.KEY_CALL_CAPSULE_WIDTH,
-                            "callCapsuleWidth", "dp",
-                            null));
-                }
-                // v456: 音乐胶囊三项（用户 “音乐在音乐那一栏”）——
-                // 圆角 / 高度 / 宽度，单独调，不走外观；播放卡不动。
-                if ("musicCard".equals(s.key)) {
-                    subBox.addView(buildAppearanceSliderRow(
-                            "音乐胶囊圆角", null,
-                            0, Appearance.MAX_MUSIC_CORNER_RADIUS,
-                            apInt(Appearance.KEY_MUSIC_CORNER_RADIUS,
-                                    Appearance.DEF_MUSIC_CORNER_RADIUS),
-                            Appearance.KEY_MUSIC_CORNER_RADIUS,
-                            "musicCornerRadius", "dp",
-                            null));
-                    subBox.addView(buildAppearanceSliderRow(
-                            "音乐胶囊高度", null,
-                            Appearance.MIN_MUSIC_CAPSULE_HEIGHT,
-                            Appearance.MAX_MUSIC_CAPSULE_HEIGHT,
-                            apInt(Appearance.KEY_MUSIC_CAPSULE_HEIGHT,
-                                    Appearance.DEF_MUSIC_CAPSULE_HEIGHT),
-                            Appearance.KEY_MUSIC_CAPSULE_HEIGHT,
-                            "musicCapsuleHeight", "dp",
-                            null));
-                    subBox.addView(buildAppearanceSliderRow(
-                            "音乐胶囊宽度", null,
-                            Appearance.MIN_MUSIC_CAPSULE_WIDTH,
-                            Appearance.MAX_MUSIC_CAPSULE_WIDTH,
-                            apInt(Appearance.KEY_MUSIC_CAPSULE_WIDTH,
-                                    Appearance.defCapsuleWidth(this)),
-                            Appearance.KEY_MUSIC_CAPSULE_WIDTH,
-                            "musicCapsuleWidth", "dp",
-                            null));
-                    // v458: 音乐卡片也要支持大小调整（用户 “音乐卡片
-                    // 也要支持大小调整”）——播放卡的宽 / 圆角，跟普通
-                    // 卡片分开调。高度跟内容走（播放器布局固定，行数
-                    // 上限不截它，截了会把播放控制切掉），不设高度项。
-                    subBox.addView(buildAppearanceSliderRow(
-                            "音乐卡片宽度", "播放卡的宽，高度跟内容走",
-                            Appearance.MIN_MUSIC_CARD_WIDTH,
-                            Appearance.MAX_MUSIC_CARD_WIDTH,
-                            apInt(Appearance.KEY_MUSIC_CARD_WIDTH,
-                                    Appearance.defMusicCardWidth(this)),
-                            Appearance.KEY_MUSIC_CARD_WIDTH,
-                            "musicCardWidth", "dp",
-                            null));
-                    // v462（用户「改成卡片比例调整」）：歌词行数滑条
-                    // 撤掉，改成卡片比例调整——整张播放卡按比例
-                    // 缩放（60–100%，默认 100%），宽、高、圆盘、
-                    // 字、按钮一起缩。歌词固定 1 行。
-                    subBox.addView(buildAppearanceSliderRow(
-                            "卡片比例", "整张播放卡按比例缩放",
-                            Appearance.MIN_MUSIC_CARD_SCALE,
-                            Appearance.MAX_MUSIC_CARD_SCALE,
-                            apInt(Appearance.KEY_MUSIC_CARD_SCALE,
-                                    Appearance.DEF_MUSIC_CARD_SCALE),
-                            Appearance.KEY_MUSIC_CARD_SCALE,
-                            "musicCardScale", "%",
-                            null));
-                    subBox.addView(buildAppearanceSliderRow(
-                            "音乐卡片圆角", null,
-                            0, Appearance.MAX_MUSIC_CARD_CORNER_RADIUS,
-                            apInt(Appearance.KEY_MUSIC_CARD_CORNER_RADIUS,
-                                    Appearance.DEF_MUSIC_CARD_CORNER_RADIUS),
-                            Appearance.KEY_MUSIC_CARD_CORNER_RADIUS,
-                            "musicCardCornerRadius", "dp",
-                            null));
-                }
-            }
+    /** 「常用」板块——最常拨的三个开关平铺直达、不折
+     * 叠：轻气泡总开关（原「通知气泡」卡头）/ 保留原通
+     * 知（原卡内子行）/ 呼吸灯常亮（原呼吸灯与面板卡
+     * 内行）。三行都走 buildSubSwitch 原路构建，键与
+     * 联动不变。v833: 按预览定稿——一张平白卡、三行
+     * 发丝线分隔、无图标砖。
+     * v835: wei 定——下载与安装 / 验证码与隐私并入本
+     * 卡：三行之后以发丝线相隔，作卡内可展开行（点行
+     * 头在卡内展开原内容），五段之间全以发丝线分隔；
+     * 两段的段落视图仍按 TOP_FEATURES 同序登记进
+     * topCardViews（功能引导/搜索定位用）。 */
+    private View buildCommonCard() {
+        LinearLayout card = flatCard();
+        card.setPadding(dp(16), dp(6), dp(16), dp(6));
+        Feature nf = featureFor("notif");
+        if (nf != null) {
+            notifRowView = buildSubSwitch(nf);
+            card.addView(notifRowView);
         }
-        // v458: 来电 / 音乐卡的恢复默认（用户 “还有恢复默认”）——
-        // 各卡自己的滑条值回默认值（来电还含来电高度）。
-        if ("live".equals(f.key)) {
-            subBox.addView(buildCallResetButton());
+        card.addView(hairline());
+        Feature ko = featureFor("keepOriginal");
+        if (ko != null) {
+            View koRow = buildSubSwitch(ko);
+            subRowViews.put(ko.key, koRow);
+            card.addView(koRow);
         }
-        if ("music".equals(f.key)) {
-            subBox.addView(buildMusicResetButton());
+        card.addView(hairline());
+        // 呼吸灯常亮：与原呼吸灯与面板卡里同一颗行（同
+        // Feature 定义、同键 lightDotSteady），搬到这里。
+        // v833: 副文案按预览定稿。
+        card.addView(buildSubSwitch(new Feature(
+                "lightDotSteady", "呼吸灯常亮",
+                "没有待处理通知时，细边也一直显示",
+                "", Color.rgb(59, 130, 246), "亮", true,
+                null)));
+        // v835: 下载与安装 / 验证码与隐私——卡内可展开
+        // 段（buildFeatureCard 已改成段落形态：行头 +
+        // 卡内展开区），内容与接线原样。
+        for (int i = 0; i < TOP_FEATURES.length; i++) {
+            card.addView(hairline());
+            View sec = buildFeatureCard(TOP_FEATURES[i]);
+            topCardViews.add(sec);
+            card.addView(sec);
         }
-        // v528: 验证码与隐私卡——子行都建完后，刷一次敏感打码
-        // 总开关与三个子开关的初始联动状态。
-        // v540: 同理刷一次自动复制行的初始联动状态。
-        if ("code".equals(f.key)) {
-            refreshMaskLinkage();
-            refreshCodeLinkage();
-        }
-        // v543: 通知气泡卡——子行建完后刷一次回看保留
-        // 时长行的初始联动。
-        if ("notif".equals(f.key)) {
-            refreshRecallLinkage();
-            refreshNotifSubLinkage();
-        }
-        if (subBox.getChildCount() > 0) {
-            subBox.setPadding(0, 0, 0, dp(12));
-            card.addView(subBox);
-        }
-
-        final boolean[] expanded = new boolean[]{false};
-        // v527: 登记展开区，搜索跳转时能程序展开这张卡。
-        cardBodies.put(f.key, new View[]{body, subBox});
-        cardExpanded.put(f.key, expanded);
-        head.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                expanded[0] = !expanded[0];
-                body.setVisibility(expanded[0] ? View.VISIBLE : View.GONE);
-                subBox.setVisibility(expanded[0] ? View.VISIBLE : View.GONE);
-            }
-        });
         return card;
     }
 
-    /** v527: 卡内分区小标题（白字半透明）。 */
-    private View buildZoneLabel(String text) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(12);
-        t.setTextColor(lightUi ? L_SUB
-                : Color.argb(200, 255, 255, 255));
-        t.setTypeface(t.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(12);
-        lp.topMargin = dp(12);
-        lp.bottomMargin = dp(2);
-        t.setLayoutParams(lp);
-        return t;
+    /** 「提醒」板块——平铺不折叠：每日早报（开关/时间/
+     * 城市）/ 昨日回顾 / 消息提醒（+带内容）。前四块原
+     * 在呼吸灯与面板卡，整段搬过来：控件、落盘
+     * （flymebobo_morning / flymebobo_features）不变。
+     * v833: 按预览定稿——一张平白卡发丝线分隔：早报
+     * 开关行、「早报时间与城市」导航行（点开在卡内展
+     * 开时间/城市编辑，不再常驻占位）、昨日回顾、消息
+     * 提醒、提醒带上内容。
+     * v839: 今日心语 / 跟随场景模式两行迁回 AI 管家
+     * 卡（wei 令：最后两个移动到 AI），本卡到「提醒
+     * 带上内容」为止。 */
+    private View buildRemindCard() {
+        LinearLayout card = flatCard();
+        card.setPadding(dp(16), dp(6), dp(16), dp(6));
+        // v631: 每日早报（wei 预览定版）——开关/时间/
+        // 城市存 flymebobo_morning，改完立即重排闹钟。
+        final android.content.SharedPreferences morningPrefs =
+                getSharedPreferences(MorningReceiver.PREFS,
+                        MODE_PRIVATE);
+        // ---- 早报开关行（平铺） ----
+        android.widget.LinearLayout morningRow =
+                new android.widget.LinearLayout(this);
+        morningRow.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        morningRow.setGravity(
+                android.view.Gravity.CENTER_VERTICAL);
+        morningRow.setPadding(0, dp(11), 0, dp(11));
+        morningRow.addView(flatTexts("每日早报",
+                "到点把天气早报放进面板置顶，看过即收"));
+        final android.widget.FrameLayout morningTrack =
+                new android.widget.FrameLayout(this);
+        final TextView morningKnob = new TextView(this);
+        morningKnob.setBackground(rounded(Color.WHITE,
+                dp(999)));
+        android.widget.FrameLayout.LayoutParams mKnobLp =
+                new android.widget.FrameLayout.LayoutParams(
+                        dp(23), dp(23));
+        mKnobLp.topMargin = dp(2);
+        mKnobLp.bottomMargin = dp(2);
+        morningKnob.setLayoutParams(mKnobLp);
+        morningTrack.addView(morningKnob);
+        morningRow.addView(morningTrack,
+                new android.widget.LinearLayout.LayoutParams(
+                        dp(46), dp(27)));
+        final Runnable paintMorning = new Runnable() {
+            @Override
+            public void run() {
+                boolean on = morningPrefs.getBoolean(
+                        "on", true);
+                morningTrack.setBackground(rounded(on
+                        ? PILL_TEAL
+                        : Color.rgb(199, 203, 209), dp(999)));
+                android.widget.FrameLayout.LayoutParams lp =
+                        (android.widget.FrameLayout.LayoutParams)
+                                morningKnob.getLayoutParams();
+                lp.gravity = on
+                        ? (android.view.Gravity.RIGHT
+                                | android.view.Gravity
+                                        .CENTER_VERTICAL)
+                        : (android.view.Gravity.LEFT
+                                | android.view.Gravity
+                                        .CENTER_VERTICAL);
+                lp.leftMargin = on ? 0 : dp(2);
+                lp.rightMargin = on ? dp(2) : 0;
+                morningKnob.setLayoutParams(lp);
+            }
+        };
+        paintMorning.run();
+        morningRow.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        boolean on = morningPrefs.getBoolean(
+                                "on", true);
+                        morningPrefs.edit()
+                                .putBoolean("on", !on).apply();
+                        paintMorning.run();
+                        MorningReceiver.reschedule(
+                                MainActivity.this);
+                    }
+                });
+        card.addView(morningRow);
+        card.addView(hairline());
+        // ---- 「早报时间与城市」导航行 + 卡内展开编辑区 ----
+        final Runnable paintMorningNav = new Runnable() {
+            @Override
+            public void run() {
+                if (morningNavValue != null) {
+                    morningNavValue.setText(morningPrefs
+                            .getString("time", "07:30")
+                            + " · " + morningPrefs.getString(
+                                    "city", "重庆"));
+                }
+            }
+        };
+        LinearLayout morningNav = flatNavRow("早报时间与城市",
+                null);
+        morningNavValue = new TextView(this);
+        morningNavValue.setTextSize(13);
+        morningNavValue.setTextColor(L_SUB);
+        morningNav.addView(morningNavValue);
+        TextView mChev = buildExpandChevron();
+        LinearLayout.LayoutParams mChevLp =
+                (LinearLayout.LayoutParams)
+                        mChev.getLayoutParams();
+        mChevLp.rightMargin = 0;
+        mChev.setLayoutParams(mChevLp);
+        morningNavChev = mChev;
+        morningNav.addView(mChev);
+        morningNav.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        morningEditorOpen = !morningEditorOpen;
+                        if (morningEditor != null) {
+                            morningEditor.setVisibility(
+                                    morningEditorOpen
+                                            ? View.VISIBLE
+                                            : View.GONE);
+                        }
+                        setChevronExpanded(morningNavChev,
+                                morningEditorOpen);
+                    }
+                });
+        card.addView(morningNav);
+        morningEditor = new LinearLayout(this);
+        morningEditor.setOrientation(LinearLayout.VERTICAL);
+        morningEditor.setVisibility(View.GONE);
+        card.addView(morningEditor);
+        // 时间行（点开系统时间选择器，逻辑与旧版一字未动，
+        // 只是搬进展开区；选完同步导航行右侧值）。
+        android.widget.LinearLayout morningTimeRow =
+                new android.widget.LinearLayout(this);
+        morningTimeRow.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        morningTimeRow.setGravity(
+                android.view.Gravity.CENTER_VERTICAL);
+        android.widget.LinearLayout.LayoutParams mtRowLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        mtRowLp.topMargin = dp(8);
+        morningTimeRow.setLayoutParams(mtRowLp);
+        TextView morningTimeLabel = new TextView(this);
+        morningTimeLabel.setText("时间");
+        morningTimeLabel.setTextSize(14);
+        morningTimeLabel.setTextColor(L_INK);
+        morningTimeRow.addView(morningTimeLabel);
+        final TextView morningTimeVal = new TextView(this);
+        morningTimeVal.setText(morningPrefs.getString(
+                "time", "07:30"));
+        morningTimeVal.setTextSize(14);
+        morningTimeVal.setTextColor(L_SUB);
+        android.widget.LinearLayout.LayoutParams mtValLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f);
+        mtValLp.leftMargin = dp(10);
+        morningTimeVal.setLayoutParams(mtValLp);
+        morningTimeVal.setGravity(android.view.Gravity.END);
+        morningTimeRow.addView(morningTimeVal);
+        morningTimeRow.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        String t = morningPrefs.getString(
+                                "time", "07:30");
+                        int hh = 7, mm = 30;
+                        try {
+                            String[] parts = t.split(":");
+                            hh = Integer.parseInt(parts[0]);
+                            mm = Integer.parseInt(parts[1]);
+                        } catch (Throwable ignored) {
+                        }
+                        new android.app.TimePickerDialog(
+                                MainActivity.this,
+                                new android.app.TimePickerDialog
+                                        .OnTimeSetListener() {
+                                    @Override
+                                    public void onTimeSet(
+                                            android.widget
+                                                    .TimePicker view,
+                                            int hourOfDay,
+                                            int minute) {
+                                        String nt = String.format(
+                                                java.util.Locale.US,
+                                                "%02d:%02d",
+                                                hourOfDay, minute);
+                                        morningPrefs.edit()
+                                                .putString(
+                                                        "time", nt)
+                                                .apply();
+                                        morningTimeVal.setText(nt);
+                                        paintMorningNav.run();
+                                        MorningReceiver.reschedule(
+                                                MainActivity.this);
+                                    }
+                                }, hh, mm, true).show();
+                    }
+                });
+        morningEditor.addView(morningTimeRow);
+        // 城市行（输入 + 保存，逻辑与旧版一字未动；保存后
+        // 同步导航行右侧值）。
+        android.widget.LinearLayout morningCityRow =
+                new android.widget.LinearLayout(this);
+        morningCityRow.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        morningCityRow.setGravity(
+                android.view.Gravity.CENTER_VERTICAL);
+        android.widget.LinearLayout.LayoutParams mcRowLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        mcRowLp.topMargin = dp(8);
+        mcRowLp.bottomMargin = dp(8);
+        morningCityRow.setLayoutParams(mcRowLp);
+        final EditText morningCityIn = new EditText(this);
+        morningCityIn.setHint("城市，比如 重庆");
+        morningCityIn.setSingleLine(true);
+        morningCityIn.setTextSize(14);
+        morningCityIn.setText(morningPrefs.getString(
+                "city", "重庆"));
+        morningCityIn.setBackground(rounded(
+                Color.rgb(243, 244, 246), dp(10)));
+        morningCityIn.setPadding(dp(10), dp(7), dp(10),
+                dp(7));
+        morningCityRow.addView(morningCityIn,
+                new android.widget.LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        TextView morningCitySave = buildWhitePillButton(
+                "保存", PILL_TEAL);
+        android.widget.LinearLayout.LayoutParams mcSaveLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        mcSaveLp.leftMargin = dp(8);
+        morningCitySave.setLayoutParams(mcSaveLp);
+        morningCitySave.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        String c = morningCityIn.getText()
+                                .toString().trim();
+                        if (!c.isEmpty()) {
+                            morningPrefs.edit()
+                                    .putString("city", c)
+                                    .apply();
+                            paintMorningNav.run();
+                            Toast.makeText(MainActivity.this,
+                                    "城市已保存",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+        morningCityRow.addView(morningCitySave);
+        morningEditor.addView(morningCityRow);
+        paintMorningNav.run();
+        card.addView(hairline());
+        // v639: 昨日回顾——跟早报并列（原在呼吸灯与
+        // 面板卡里、紧跟早报块），随早报一起搬来。
+        card.addView(buildSubSwitch(new Feature(
+                "digestOn", "昨日回顾",
+                "早报里附一段昨天的通知回顾（本地统计，不用 AI 也能出）",
+                "", Color.rgb(37, 99, 235), "顾", true,
+                null)));
+        card.addView(hairline());
+        // v631: 消息提醒两行（原在呼吸灯与面板卡里）。
+        // v833: 第二行标题/副文案按预览定稿（键不变）。
+        card.addView(buildSubSwitch(new Feature(
+                "msgRemind", "消息提醒",
+                "消息类应用到达时，药丸报一句「谁给你发消息了」",
+                "", Color.rgb(59, 130, 246), "信", true,
+                null)));
+        card.addView(hairline());
+        card.addView(buildSubSwitch(new Feature(
+                "msgRemindContent", "提醒带上内容",
+                "连消息内容一起报；打码的消息永不带",
+                "", Color.rgb(59, 130, 246), "文", true,
+                "msgRemind")));
+        // v839: 今日心语 / 跟随场景模式两行迁回 AI
+        // 管家卡（wei 令：最后两个移动到 AI）——在
+        // buildAiCard 同定义构建、同样登记
+        // lightAiSubViews。本卡到「提醒带上内容」为止。
+        return card;
     }
 
-    /** 卡片里嵌套的一行子开关（小图标 + 标题/副标题 + 开关）。
-     * v346: noSwitch 的行不设开关（一直开着），点一下展开/收起介绍。 */
+    /** 「数据与关于」板块——平铺导航行列：导出配置 /
+     * 导入配置 / 检查更新 / 关于轻气泡，发丝线分隔、
+     * 无图标砖。
+     * v843: 导出/导入两行落地（预览定稿，PREVIEW-
+     * GAPS 1–2）；同时 wei 令删「时光机」导航行（时
+     * 光机本体从面板底部条进，不受影响）、「时光机
+     * 保留时长」行迁去「面板卡片」卡末尾
+     * （buildPanelCard 构建）。
+     * v844: wei 令删除 GitHub 备份功能——行、展开区
+     * 与整套逻辑全删，本地导入导出保留。 */
+    private View buildDataCard() {
+        LinearLayout card = flatCard();
+        card.setPadding(dp(16), dp(6), dp(16), dp(6));
+        // 导出配置（本地文件，系统文件选择器存出）。
+        LinearLayout exportRow = flatNavRow("导出配置",
+                "设置和提示词导出成一个文件");
+        exportRow.addView(flatChevron());
+        exportRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startExportConfig();
+            }
+        });
+        card.addView(exportRow);
+        searchTargets.put("exportcfg", exportRow);
+        card.addView(hairline());
+        // 导入配置（选文件 → 先弹确认 → 才覆盖）。
+        LinearLayout importRow = flatNavRow("导入配置",
+                "从导出的文件恢复；AI Key 不进备份");
+        importRow.addView(flatChevron());
+        importRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startImportConfig();
+            }
+        });
+        card.addView(importRow);
+        searchTargets.put("importcfg", importRow);
+        card.addView(hairline());
+        // 检查更新行（点法不变：v430 口径——只提示、
+        // 从不静默安装）。
+        LinearLayout row = flatNavRow("检查更新", null);
+        TextView ver = new TextView(this);
+        ver.setText("v" + appVersionName() + " ›");
+        ver.setTextSize(13);
+        ver.setTextColor(L_SUB);
+        row.addView(ver);
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                checkForUpdate(true);
+            }
+        });
+        card.addView(row);
+        searchTargets.put("update", row);
+        card.addView(hairline());
+        // 关于轻气泡（点开页脚同款信息：仓库/酷安/咖啡/GPL）。
+        LinearLayout aboutRow = flatNavRow("关于轻气泡", null);
+        aboutRow.addView(flatChevron());
+        aboutRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showAboutDialog();
+            }
+        });
+        card.addView(aboutRow);
+        return card;
+    }
+
+    // ================= v843 配置导入导出 =================
+
+    /** 导出：后台组装载荷（ConfigBackup 带 Key 自检）
+     * → 系统文件选择器（CREATE_DOCUMENT）选位置存。 */
+    private void startExportConfig() {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String json =
+                        ConfigBackup.buildPayloadString(
+                                MainActivity.this);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (json == null) {
+                            Toast.makeText(MainActivity.this,
+                                    "导出中止：配置自检没通过",
+                                    Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        pendingExportJson = json;
+                        try {
+                            Intent i = new Intent(Intent
+                                    .ACTION_CREATE_DOCUMENT);
+                            i.addCategory(
+                                    Intent.CATEGORY_OPENABLE);
+                            i.setType("application/json");
+                            String name = "flymebobo-config-"
+                                    + new java.text
+                                            .SimpleDateFormat(
+                                            "yyyyMMdd-HHmm",
+                                            java.util.Locale.US)
+                                            .format(new java.util
+                                                    .Date())
+                                    + ".json";
+                            i.putExtra(Intent.EXTRA_TITLE, name);
+                            startActivityForResult(i,
+                                    REQ_EXPORT_CONFIG);
+                        } catch (Throwable t) {
+                            pendingExportJson = null;
+                            Toast.makeText(MainActivity.this,
+                                    "打不开文件选择器",
+                                    Toast.LENGTH_SHORT).show();
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 导入：系统文件选择器选文件（结果在
+     * onActivityResult 里读 → handleImportedText）。 */
+    private void startImportConfig() {
+        try {
+            Intent i = new Intent(
+                    Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES,
+                    new String[]{"application/json",
+                            "text/plain"});
+            startActivityForResult(i, REQ_IMPORT_CONFIG);
+        } catch (Throwable t) {
+            try {
+                Intent i = new Intent(
+                        Intent.ACTION_GET_CONTENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                startActivityForResult(i, REQ_IMPORT_CONFIG);
+            } catch (Throwable t2) {
+                Toast.makeText(this, "打不开文件选择器",
+                        Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    /** 本地导入：解析 → 校验 → 先弹确认框，
+     * 用户点了导入才真正覆盖。 */
+    private void handleImportedText(String text) {
+        if (text == null || text.trim().isEmpty()) {
+            Toast.makeText(this, "文件读不出来",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        org.json.JSONObject root;
+        try {
+            root = new org.json.JSONObject(text.trim());
+        } catch (Throwable t) {
+            Toast.makeText(this, "这不是轻气泡导出的配置文件",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        String err = ConfigBackup.validateError(root);
+        if (err != null) {
+            Toast.makeText(this, err, Toast.LENGTH_LONG)
+                    .show();
+            return;
+        }
+        showImportConfirmDialog(root);
+    }
+
+    private void showImportConfirmDialog(
+            final org.json.JSONObject root) {
+        String msg = "导入会覆盖同名设置：\n"
+                + "· 应用规则、场景设置\n"
+                + "· 面板与呼吸灯\n"
+                + "· AI 设置（不含 Key）\n"
+                + "· 提示词\n\n"
+                + "时光机和通知记录不受影响。";
+        new AlertDialog.Builder(this)
+                .setTitle("导入配置")
+                .setMessage(msg)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("导入",
+                        new android.content.DialogInterface
+                                .OnClickListener() {
+                            @Override
+                            public void onClick(
+                                    android.content.DialogInterface d,
+                                    int w) {
+                                new Thread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        final boolean ok =
+                                                ConfigBackup
+                                                        .applyPayload(
+                                                                MainActivity
+                                                                        .this,
+                                                                root);
+                                        runOnUiThread(
+                                                new Runnable() {
+                                                    @Override
+                                                    public void run() {
+                                                        if (ok) {
+                                                            Toast.makeText(
+                                                                    MainActivity
+                                                                            .this,
+                                                                    "导入完成",
+                                                                    Toast.LENGTH_SHORT)
+                                                                    .show();
+                                                            recreate();
+                                                        } else {
+                                                            Toast.makeText(
+                                                                    MainActivity
+                                                                            .this,
+                                                                    "导入失败",
+                                                                    Toast.LENGTH_LONG)
+                                                                    .show();
+                                                        }
+                                                    }
+                                                });
+                                    }
+                                }).start();
+                            }
+                        })
+                .show();
+    }
+
+    // v844: 以下三个方法（buildZoneLabel /
+    // buildFeatureCard / showAboutDialog）原位于
+    // v843 GitHub 段之后、v833 段之前，删云备份时
+    // 一并误删——已从 v843 成品包反编译恢复，行为
+    // 与 v843 一致（下载/验证码卡与关于弹窗用）。
+
+    private View buildZoneLabel(String str) {
+        TextView textView = new TextView(this);
+        textView.setText(str);
+        textView.setTextSize(12.0f);
+        textView.setTextColor(L_SUB);
+        textView.setTypeface(textView.getTypeface(), 1);
+        LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-2, -2);
+        layoutParams.topMargin = dp(12);
+        layoutParams.bottomMargin = dp(2);
+        textView.setLayoutParams(layoutParams);
+        return textView;
+    }
+
+    private View buildFeatureCard(Feature feature) {
+        LinearLayout linearLayout = new LinearLayout(this);
+        linearLayout.setOrientation(1);
+        linearLayout.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout linearLayout2 = new LinearLayout(this);
+        linearLayout2.setOrientation(0);
+        linearLayout2.setGravity(16);
+        linearLayout2.setPadding(0, dp(11), 0, dp(11));
+        linearLayout2.addView(flatTexts(feature.title, feature.subtitle));
+        final TextView buildExpandChevron = buildExpandChevron();
+        LinearLayout.LayoutParams layoutParams = (LinearLayout.LayoutParams) buildExpandChevron.getLayoutParams();
+        layoutParams.rightMargin = 0;
+        buildExpandChevron.setLayoutParams(layoutParams);
+        linearLayout2.addView(buildExpandChevron);
+        linearLayout.addView(linearLayout2);
+        final LinearLayout linearLayout3 = new LinearLayout(this);
+        linearLayout3.setOrientation(1);
+        linearLayout3.setPadding(0, 0, 0, dp(4));
+        linearLayout3.setVisibility(8);
+        linearLayout.addView(linearLayout3);
+        LinearLayout linearLayout4 = new LinearLayout(this);
+        linearLayout4.setOrientation(0);
+        linearLayout4.setGravity(16);
+        linearLayout4.setPadding(0, dp(11), 0, dp(11));
+        linearLayout4.addView(flatTexts(feature.title, feature.subtitle));
+        View buildSwitch = buildSwitch(feature, linearLayout4);
+        LinearLayout.LayoutParams layoutParams2 = new LinearLayout.LayoutParams(dp(48), dp(28));
+        layoutParams2.leftMargin = dp(8);
+        buildSwitch.setLayoutParams(layoutParams2);
+        linearLayout4.addView(buildSwitch);
+        linearLayout3.addView(linearLayout4);
+        linearLayout3.addView(hairline());
+        TextView textView = new TextView(this);
+        textView.setText(feature.body);
+        textView.setTextSize(13.0f);
+        textView.setTextColor(L_BODY);
+        textView.setLineSpacing(0.0f, 1.7f);
+        textView.setPadding(0, dp(10), 0, dp(4));
+        linearLayout3.addView(textView);
+        LinearLayout linearLayout5 = new LinearLayout(this);
+        linearLayout5.setOrientation(1);
+        boolean z = true;
+        for (Feature feature2 : FEATURES) {
+            if (feature.key.equals(feature2.parent)) {
+                if (!z) {
+                    linearLayout5.addView(hairline());
+                }
+                if ("code".equals(feature.key) && "mask".equals(feature2.key)) {
+                    linearLayout5.addView(buildZoneLabel("敏感打码"));
+                }
+                View buildSubSwitch = buildSubSwitch(feature2);
+                this.subRowViews.put(feature2.key, buildSubSwitch);
+                linearLayout5.addView(buildSubSwitch);
+                z = false;
+            }
+        }
+        if ("code".equals(feature.key)) {
+            refreshMaskLinkage();
+            refreshCodeLinkage();
+        }
+        if (linearLayout5.getChildCount() > 0) {
+            linearLayout3.addView(hairline());
+            linearLayout3.addView(linearLayout5);
+        }
+        final boolean[] zArr = {false};
+        this.cardBodies.put(feature.key, new View[]{linearLayout3, null});
+        this.cardExpanded.put(feature.key, zArr);
+        linearLayout2.setOnClickListener(new View.OnClickListener() { // from class: com.chenan.flymebobo.MainActivity.109
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                zArr[0] = !zArr[0];
+                linearLayout3.setVisibility(zArr[0] ? 0 : 8);
+                MainActivity.this.setChevronExpanded(buildExpandChevron, zArr[0]);
+            }
+        });
+        return linearLayout;
+    }
+
+    public void showAboutDialog() {
+        LinearLayout linearLayout = new LinearLayout(this);
+        linearLayout.setOrientation(1);
+        linearLayout.setPadding(dp(20), dp(8), dp(20), dp(4));
+        TextView textView = new TextView(this);
+        textView.setText("轻气泡 v" + appVersionName() + " · 只做通知收纳这一件事");
+        textView.setTextSize(13.0f);
+        textView.setTextColor(L_SUB);
+        linearLayout.addView(textView);
+        TextView textView2 = new TextView(this);
+        textView2.setText("日志：/sdcard/Android/data/com.chenan.flymebobo/files/BubbleNotify.log");
+        textView2.setTextSize(12.0f);
+        textView2.setTextColor(L_SUB);
+        LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(-1, -2);
+        layoutParams.topMargin = dp(6);
+        textView2.setLayoutParams(layoutParams);
+        linearLayout.addView(textView2);
+        String[][] strArr = {new String[]{"开源仓库", "https://github.com/1enmon/flymebobo-next"}, new String[]{"酷安主页", "https://www.coolapk.com/u/44111882"}};
+        for (int i = 0; i < 2; i++) {
+            final String[] strArr2 = strArr[i];
+            TextView textView3 = new TextView(this);
+            textView3.setText(strArr2[0] + " ›");
+            textView3.setTextSize(14.0f);
+            textView3.setTextColor(Color.rgb(14, 165, 233));
+            textView3.setPadding(0, dp(10), 0, dp(2));
+            textView3.setOnClickListener(new View.OnClickListener() { // from class: com.chenan.flymebobo.MainActivity.107
+                @Override // android.view.View.OnClickListener
+                public void onClick(View view) {
+                    try {
+                        MainActivity.this.startActivity(new Intent("android.intent.action.VIEW", Uri.parse(strArr2[1])));
+                    } catch (Throwable th) {
+                    }
+                }
+            });
+            linearLayout.addView(textView3);
+        }
+        TextView textView4 = new TextView(this);
+        textView4.setText("请我喝咖啡 ›");
+        textView4.setTextSize(14.0f);
+        textView4.setTextColor(Color.rgb(14, 165, 233));
+        textView4.setPadding(0, dp(10), 0, dp(2));
+        textView4.setOnClickListener(new View.OnClickListener() { // from class: com.chenan.flymebobo.MainActivity.108
+            @Override // android.view.View.OnClickListener
+            public void onClick(View view) {
+                try {
+                    InputStream open = MainActivity.this.getAssets().open("coffee_qr.png");
+                    Bitmap decodeStream = BitmapFactory.decodeStream(open);
+                    try {
+                        open.close();
+                    } catch (Throwable th) {
+                    }
+                    if (decodeStream != null) {
+                        ImageView imageView = new ImageView(MainActivity.this);
+                        imageView.setImageBitmap(decodeStream);
+                        imageView.setPadding(MainActivity.this.dp(16), MainActivity.this.dp(8), MainActivity.this.dp(16), MainActivity.this.dp(8));
+                        new AlertDialog.Builder(MainActivity.this).setTitle("请我喝咖啡").setMessage("微信扫码，感谢支持！").setView(imageView).setPositiveButton("关闭", (android.content.DialogInterface.OnClickListener) null).show();
+                    }
+                } catch (Throwable th2) {
+                }
+            }
+        });
+        linearLayout.addView(textView4);
+        TextView textView5 = new TextView(this);
+        textView5.setText("GPL-3.0-only · 部分实现参考了 Flyme灵动岛");
+        textView5.setTextSize(12.0f);
+        textView5.setTextColor(L_SUB);
+        LinearLayout.LayoutParams layoutParams2 = new LinearLayout.LayoutParams(-1, -2);
+        layoutParams2.topMargin = dp(10);
+        textView5.setLayoutParams(layoutParams2);
+        linearLayout.addView(textView5);
+        new AlertDialog.Builder(this).setTitle("关于轻气泡").setView(linearLayout).setPositiveButton("关闭", (android.content.DialogInterface.OnClickListener) null).show();
+    }
+
+    // ================= v833 平铺行版式（预览定稿） =================
+    // 预览的版式语言：小灰字板块名 + 一张平白卡包住
+    // 整组行；行无图标砖，就是标题（粗）+ 一行副文
+    // 案 + 右侧控件（开关 / 值+箭头 / 分段），行与行
+    // 之间发丝线分隔。卡身统一左右 16 内边距，行自
+    // 己不再带边距/底色。
+
+    /** 发丝分隔线（1 物理像素，卡内行间用）。 */
+    private View hairline() {
+        View v = new View(this);
+        v.setBackgroundColor(L_LINE);
+        v.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        return v;
+    }
+
+    /** 平铺卡壳：白卡细线 + 顶部间距，内边距由调用方按需设。 */
+    private LinearLayout flatCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(lightCardBg());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(10);
+        card.setLayoutParams(clp);
+        return card;
+    }
+
+    /** 平铺行的文字半边：标题（粗、墨色）+ 副文案
+     * （灰、小字），占满左侧权重。副文案为 null 不加。 */
+    private LinearLayout flatTexts(String title, String sub) {
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(15);
+        t.setTextColor(L_INK);
+        t.setTypeface(t.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        texts.addView(t);
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(sub);
+            s.setTextSize(12);
+            s.setTextColor(L_SUB);
+            texts.addView(s);
+        }
+        return texts;
+    }
+
+    /** 平铺导航行：只有文字半边（右侧值/箭头由调用方续加）。 */
+    private LinearLayout flatNavRow(String title, String sub) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(11), 0, dp(11));
+        row.addView(flatTexts(title, sub));
+        return row;
+    }
+
+    /** 静态「›」（纯导航行用，不旋转）。 */
+    private TextView flatChevron() {
+        TextView c = new TextView(this);
+        c.setText("›");
+        c.setTextSize(20);
+        c.setTextColor(Color.rgb(148, 163, 184));
+        return c;
+    }
+
+    /** 折叠卡头（外观 / AI / 功能卡共用）：标题 + 副
+     * 文案 + 右侧摘要标（可为 null）+ 旋转箭头。箭头
+     * 通过 chevOut[0] 带出给调用方。 */
+    private LinearLayout flatCardHead(String title, String sub,
+            TextView rightLabel, TextView[] chevOut) {
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(16), dp(14), dp(16), dp(14));
+        head.addView(flatTexts(title, sub));
+        if (rightLabel != null) {
+            rightLabel.setTextSize(13);
+            rightLabel.setTextColor(L_ACCENT);
+            LinearLayout.LayoutParams rlp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.leftMargin = dp(8);
+            rightLabel.setLayoutParams(rlp);
+            head.addView(rightLabel);
+        }
+        TextView chev = buildExpandChevron();
+        // flatCardHead 自带 16 右内边距，箭头不再额外留白。
+        LinearLayout.LayoutParams chlp =
+                (LinearLayout.LayoutParams) chev.getLayoutParams();
+        chlp.rightMargin = 0;
+        chev.setLayoutParams(chlp);
+        head.addView(chev);
+        if (chevOut != null) {
+            chevOut[0] = chev;
+        }
+        return head;
+    }
+
+    /** 卡片里嵌套的一行子开关。
+     * v346: noSwitch 的行不设开关（一直开着），点一下展开/收起介绍。
+     * v833: 版式按预览定稿改平铺行——去掉图标砖与灰底盒，
+     * 只剩标题 + 副文案 + 右侧开关，左右内边距由卡身统一
+     * 供（16），行间分隔由调用方插 hairline()。开关本体、
+     * 落盘/广播、联动登记（mask/autoCopyCode/longPressMenu/
+     * burst/mention/musicLed）与旧版一字未动。 */
     private View buildSubSwitch(final Feature sub) {
         final LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wlp.topMargin = dp(8);
-        wlp.leftMargin = dp(12);
-        wlp.rightMargin = dp(12);
-        wrap.setLayoutParams(wlp);
+        wrap.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         final LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        // v572: 轻气泡下子行换浅灰底（白字行在白卡上看不见）。
-        row.setBackground(lightUi ? rounded(L_TRACK, dp(10))
-                : rounded(Color.argb(60, 255, 255, 255), dp(16)));
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        row.setPadding(0, dp(11), 0, dp(11));
         row.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        if (!sub.noSwitch && !isOn(sub.key)) row.setAlpha((lightUi ? 1f : 0.45f));
-
-        TextView icon = new TextView(this);
-        icon.setText(sub.icon);
-        icon.setTextSize(13);
-        icon.setTextColor(lightUi ? L_ACCENT : sub.color);
-        icon.setGravity(Gravity.CENTER);
-        icon.setBackground(lightUi
-                ? rounded(Color.WHITE, dp(8))
-                : rounded(Color.WHITE, dp(8)));
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(30), dp(30));
-        icon.setLayoutParams(ilp);
-        row.addView(icon);
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
         texts.setLayoutParams(tlp);
 
         TextView title = new TextView(this);
         title.setText(sub.title);
-        title.setTextSize(14);
-        title.setTextColor(lightUi ? L_INK : Color.WHITE);
-        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
+        title.setTextSize(15);
+        title.setTextColor(L_INK);
+        title.setTypeface(title.getTypeface(),
+                android.graphics.Typeface.BOLD);
         texts.addView(title);
         // v480: 反方向的钟——记下标题，开关打开之后标题要变成
         // “如果听一万次《反方向的钟》能否回到过去”。
@@ -8406,9 +8272,8 @@ public class MainActivity extends Activity {
         if (sub.subtitle != null && !sub.subtitle.isEmpty()) {
             TextView sub2 = new TextView(this);
             sub2.setText(sub.subtitle);
-            sub2.setTextSize(11);
-            sub2.setTextColor(lightUi ? L_SUB
-                    : Color.argb(230, 255, 255, 255));
+            sub2.setTextSize(12);
+            sub2.setTextColor(L_SUB);
             texts.addView(sub2);
         }
         row.addView(texts);
@@ -8418,10 +8283,9 @@ public class MainActivity extends Activity {
             final TextView intro = new TextView(this);
             intro.setText(sub.body);
             intro.setTextSize(12);
-            intro.setTextColor(lightUi ? L_BODY
-                    : Color.argb(242, 255, 255, 255));
+            intro.setTextColor(L_BODY);
             intro.setLineSpacing(0, 1.6f);
-            intro.setPadding(dp(12), dp(4), dp(12), dp(10));
+            intro.setPadding(0, dp(4), 0, dp(10));
             intro.setVisibility(View.GONE);
             wrap.addView(row);
             wrap.addView(intro);
@@ -8430,13 +8294,15 @@ public class MainActivity extends Activity {
                 @Override
                 public void onClick(View v) {
                     expanded[0] = !expanded[0];
-                    intro.setVisibility(expanded[0] ? View.VISIBLE : View.GONE);
+                    intro.setVisibility(expanded[0]
+                            ? View.VISIBLE : View.GONE);
                 }
             });
             return wrap;
         }
         final View sw = buildSwitch(sub, row);
-        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(dp(48), dp(28));
+        LinearLayout.LayoutParams swlp =
+                new LinearLayout.LayoutParams(dp(48), dp(28));
         swlp.leftMargin = dp(8);
         sw.setLayoutParams(swlp);
         row.addView(sw);
@@ -8444,18 +8310,15 @@ public class MainActivity extends Activity {
         if ("musicLed".equals(sub.key)) {
             musicLedCounter = new TextView(this);
             musicLedCounter.setTextSize(12);
-            musicLedCounter.setTextColor(lightUi ? L_SUB
-                    : Color.argb(230, 255, 255, 255));
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            musicLedCounter.setTextColor(L_SUB);
+            LinearLayout.LayoutParams clp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
             clp.leftMargin = dp(8);
             musicLedCounter.setLayoutParams(clp);
             refreshMusicLedCounter();
             row.addView(musicLedCounter);
-        }
-        if ("autoDestroy".equals(sub.key)) {
-            destroyRowView = row;
         }
         // v536: 气泡提示音已升为独立展开卡（buildSoundCard），
         // 不再作为通知气泡卡的子行出现，这里没有它的特殊处理了。
@@ -8470,25 +8333,12 @@ public class MainActivity extends Activity {
         if ("longPressMenu".equals(sub.key)) {
             longPressMenuRow = row;
         }
-        // v557: 胶囊长相三行的行引用（同上）。
-        if ("autoTint".equals(sub.key)) {
-            autoTintRow = row;
-        }
-        if ("scroll".equals(sub.key)) {
-            scrollRow = row;
-        }
-        if ("fanAutoDim".equals(sub.key)) {
-            fanAutoDimRow = row;
-        }
-        // v555: 安静规则三件套的行引用（总开关联动置灰用）。
+        // v555: 安静规则两件套的行引用（总开关联动置灰用）。
         if ("burstBreak".equals(sub.key)) {
             burstBreakRow = row;
         }
         if ("mentionBreak".equals(sub.key)) {
             mentionBreakRow = row;
-        }
-        if ("keywordFilter".equals(sub.key)) {
-            keywordFilterRow = row;
         }
         wrap.addView(row);
         return wrap;
@@ -8534,10 +8384,76 @@ public class MainActivity extends Activity {
     private View buildSwitch(final Feature f, final LinearLayout card) {
         final FrameLayout sw = new FrameLayout(this);
         final boolean on = isOn(f.key);
+        // v834: 「常用」三行（总开关/保留原通知/呼吸灯常
+        // 亮）的开态按预览截图换青绿 #0D9F8A；这三颗开关
+        // 只在常用卡里构建，按键名圈定、其余行维持主题
+        // 蓝 L_ACCENT 不变。
+        // v835: wei 定颜色风格统一——青绿圈定扩到本版
+        // 动过的两张卡里构建的全部开关：常用卡内并入的
+        // 下载与安装/验证码与隐私（主开关 dl/code + 验
+        // 证码子行 autoCopyCode/mask/maskLock/maskRecord/
+        // maskApps），静默规则卡的 sceneMode/burstBreak/
+        // mentionBreak。两卡之外构建的行仍维持主题蓝。
+        // v837: 圈定再扩「呼吸灯与面板」卡内构建的全部
+        // 开关（今日卡/长按菜单/音乐卡片/视频App/反方向
+        // 的钟/信息卡片/票类自动提醒——七键都只在本卡
+        // 里 buildSubSwitch，别卡不构建，不会误染）。
+        // v838: 其中六键（今日卡/音乐卡片/视频App/反
+        // 方向的钟/信息卡片/票类自动提醒）随三区搬入
+        // 「面板卡片」卡构建——圈定按 key 名走、与在哪
+        // 张卡构建无关，青绿口径不变。
+        // v839: 圈定再扩「提醒」卡三键（昨日回顾/消息
+        // 提醒/提醒带上内容）与 AI 管家卡全部开关
+        // （aiEnabled/aiSummary/aiSummaryFast/aiTags/
+        // aiTagsFast/digestAi/morningAi/aiMemory/
+        // aiNudge/aiTodo/aiWeekly/手动识别四键 + 本版
+        // 迁回的今日心语/跟随场景模式，两行随 AI 卡统
+        // 一一并换青绿）；长按菜单随迁「面板卡片」卡
+        // 构建，key 圈定不变、仍青绿。
+        final int swAccent = ("notif".equals(f.key)
+                || "keepOriginal".equals(f.key)
+                || "lightDotSteady".equals(f.key)
+                || "dl".equals(f.key)
+                || "code".equals(f.key)
+                || "autoCopyCode".equals(f.key)
+                || "mask".equals(f.key)
+                || "maskLock".equals(f.key)
+                || "maskRecord".equals(f.key)
+                || "maskApps".equals(f.key)
+                || "sceneMode".equals(f.key)
+                || "burstBreak".equals(f.key)
+                || "mentionBreak".equals(f.key)
+                || "lightTodayCard".equals(f.key)
+                || "longPressMenu".equals(f.key)
+                || "lightMusicCard".equals(f.key)
+                || "musicVideo".equals(f.key)
+                || "musicLed".equals(f.key)
+                || "infoCards".equals(f.key)
+                || "infoRemind".equals(f.key)
+                || "digestOn".equals(f.key)
+                || "msgRemind".equals(f.key)
+                || "msgRemindContent".equals(f.key)
+                || "aiEnabled".equals(f.key)
+                || "aiSummary".equals(f.key)
+                || "aiSummaryFast".equals(f.key)
+                || "aiTags".equals(f.key)
+                || "aiTagsFast".equals(f.key)
+                || "digestAi".equals(f.key)
+                || "morningAi".equals(f.key)
+                || "aiMemory".equals(f.key)
+                || "aiNudge".equals(f.key)
+                || "aiTodo".equals(f.key)
+                || "aiWeekly".equals(f.key)
+                || "manualRecognize".equals(f.key)
+                || "manualTextFast".equals(f.key)
+                || "manualRecognizeImage".equals(f.key)
+                || "manualImageFast".equals(f.key)
+                || "aiTodayLine".equals(f.key)
+                || "aiFlashSceneFollow".equals(f.key))
+                ? PILL_TEAL : L_ACCENT;
         sw.setBackground(rounded(on
-                ? (lightUi ? L_ACCENT : Color.rgb(22, 163, 74))
-                : (lightUi ? Color.rgb(203, 213, 225)
-                        : Color.argb(120, 255, 255, 255)), dp(999)));
+                ? (swAccent)
+                : (Color.rgb(203, 213, 225)), dp(999)));
         final View dot = new View(this);
         dot.setBackground(rounded(Color.WHITE, dp(999)));
         FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(22), dp(22));
@@ -8546,9 +8462,6 @@ public class MainActivity extends Activity {
         dlp.rightMargin = on ? dp(3) : 0;
         dot.setLayoutParams(dlp);
         sw.addView(dot);
-        if ("autoDestroy".equals(f.key)) {
-            destroySwitchView = sw;
-        }
         if ("maskLock".equals(f.key)
                 || "maskRecord".equals(f.key)
                 || "maskApps".equals(f.key)) {
@@ -8560,26 +8473,12 @@ public class MainActivity extends Activity {
         if ("longPressMenu".equals(f.key)) {
             longPressMenuSwitch = sw;
         }
-        // v557: 胶囊长相三行的开关引用（迁入通知气泡卡，
-        // 随总开关联动置灰用）。
-        if ("autoTint".equals(f.key)) {
-            autoTintSwitch = sw;
-        }
-        if ("scroll".equals(f.key)) {
-            scrollSwitch = sw;
-        }
-        if ("fanAutoDim".equals(f.key)) {
-            fanAutoDimSwitch = sw;
-        }
-        // v555: 安静规则三件套的开关引用（联动置灰用）。
+        // v555: 安静规则两件套的开关引用（联动置灰用）。
         if ("burstBreak".equals(f.key)) {
             burstBreakSwitch = sw;
         }
         if ("mentionBreak".equals(f.key)) {
             mentionBreakSwitch = sw;
-        }
-        if ("keywordFilter".equals(f.key)) {
-            keywordFilterSwitch = sw;
         }
         sw.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -8649,32 +8548,20 @@ public class MainActivity extends Activity {
                 i.putExtra("enabled", now);
                 sendBroadcast(i);
                 sw.setBackground(rounded(now
-                        ? (lightUi ? L_ACCENT
-                                : Color.rgb(22, 163, 74))
-                        : (lightUi ? Color.rgb(203, 213, 225)
-                                : Color.argb(120, 255, 255, 255)),
+                        ? (swAccent)
+                        : (Color.rgb(203, 213, 225)),
                         dp(999)));
                 FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) dot.getLayoutParams();
                 p.gravity = Gravity.CENTER_VERTICAL | (now ? Gravity.END : Gravity.START);
                 p.leftMargin = now ? 0 : dp(3);
                 p.rightMargin = now ? dp(3) : 0;
                 dot.setLayoutParams(p);
-                card.setAlpha(now ? 1f : (lightUi ? 1f : 0.45f));
+                card.setAlpha(now ? 1f : 1f);
                 // v480: 反方向的钟——开关一拨，标题跟着变：开着是
                 // “如果听一万次《反方向的钟》能否回到过去”，
                 // 关着是“反方向的钟”。
                 if ("musicLed".equals(f.key)) {
                     refreshMusicLedTitle();
-                }
-                // v442: 拨「来电放右边」开关时，来电高度滑条跟着
-                // 启用/置灰（联动）。
-                if ("callRight".equals(f.key)) {
-                    refreshCallSliderEnabled();
-                }
-                // v528: 自动销毁依附自动消散——拨消散时同步
-                // 刷新销毁行的置灰/可点状态（联动，wei 定）。
-                if ("blankDissipate".equals(f.key)) {
-                    refreshDestroyLinkage();
                 }
                 // v528: 敏感打码是总开关——拨它时同步刷新三个
                 // 子开关行的置灰/可点状态（联动，wei 定；行为层
@@ -8734,19 +8621,9 @@ public class MainActivity extends Activity {
                 if ("notif".equals(f.key)) {
                     refreshRecallLinkage();
                     refreshNotifSubLinkage();
-                    // v555: 安静规则三件套也依附通知气泡
-                    // 总开关——拨它时同步刷新三行的置灰。
+                    // v555: 安静规则两件套也依附通知气泡
+                    // 总开关——拨它时同步刷新两行的置灰。
                     refreshQuietGateLinkage();
-                }
-                // v555: 关键词过滤开关——拨它时同步展开/
-                // 收起下面的词表面板（联动，同回看时长）。
-                if ("keywordFilter".equals(f.key)) {
-                    refreshKeywordPanel();
-                }
-                // v543: 回看胶囊是保留时长行的总开关——拨它时
-                // 同步刷新时长行的置灰/可点状态（联动，wei 定）。
-                if ("recallCapsule".equals(f.key)) {
-                    refreshRecallLinkage();
                 }
                 // v530: 场景模式是总开关——拨它时同步刷新名单
                 // 里「场景里」一列的置灰/可点状态（联动）。
@@ -8768,23 +8645,27 @@ public class MainActivity extends Activity {
     }
 
     private boolean defaultFor(String key) {
-        // v596: 呼吸灯常亮默认关——它不在 FEATURES 表里，
-        // 不特判的话未知键默认 true，开关初值会反了。
-        if ("lightDotSteady".equals(key)) return false;
-        // v600: AI 助手总开关默认关（同 lightDotSteady
-        // 的特判理由：不在 FEATURES 表里）。
+        // v845: wei 令以他导出的配置为新装默认——下列
+        // 子开关默认改开（导出值 true）：呼吸灯常亮、
+        // 消息提醒带内容、早报/回顾 AI 四件套 + 记忆本/
+        // 主动提醒/待办提取/每周回顾。它们不在 FEATURES
+        // 表里（或初值另走 isOn），仍需在此特判。
+        if ("lightDotSteady".equals(key)) return true;
+        // v600: AI 助手总开关默认关（不在 FEATURES 表
+        // 里，特判保底）。v845 wei 明确：总开关不按导出
+        // 值（true）做默认，恒默认关；子开关默认开只
+        // 决定用户打开总开关后的初始配置。
         if ("aiEnabled".equals(key)) return false;
-        // v631: 消息提醒带内容默认关（只报谁，隐私优先）。
-        if ("msgRemindContent".equals(key)) return false;
-        // v634: 早报/回顾的 AI 与快速开关默认关。
-        if ("digestAi".equals(key)) return false;
-        if ("morningAi".equals(key)) return false;
-        if ("digestAiFast".equals(key)) return false;
-        if ("morningAiFast".equals(key)) return false;
-        if ("aiMemory".equals(key)) return false;
-        if ("aiNudge".equals(key)) return false;
-        if ("aiTodo".equals(key)) return false;
-        if ("aiWeekly".equals(key)) return false;
+        if ("msgRemindContent".equals(key)) return true;
+        if ("digestAi".equals(key)) return true;
+        if ("morningAi".equals(key)) return true;
+        // v840: digestAiFast / morningAiFast 两键已随
+        // 开关审计 §5 清理——从未接线的残留（v637 定
+        // 版早报/回顾不用快速），默认值特判一并摘除。
+        if ("aiMemory".equals(key)) return true;
+        if ("aiNudge".equals(key)) return true;
+        if ("aiTodo".equals(key)) return true;
+        if ("aiWeekly".equals(key)) return true;
         // v721: wei 定——摘要/打标快速模式默认开，
         // 不再承接旧全局 aiAicyFast（那个开关已下线，
         // 存量值会把快速模式悄悄压成关）。用户在开
@@ -8799,432 +8680,6 @@ public class MainActivity extends Activity {
         return true;
     }
 
-    // v439: 外观卡片——只有一个滑块，扇子位置（整组的锚点）。
-    // 胶囊和扇子是一个整体，胶囊从扇子那里弹出来、跟着走，
-    // 所以只设这一个位置。滑块松手/点预设时存 prefs + 发广播
-    // 给 SystemUI 重排，立即生效不用重启。
-    /** v456: 读外观 prefs 里的 int（滑条初值用）。 */
-    private int apInt(String key, int def) {
-        return getSharedPreferences(Appearance.PREFS,
-                Context.MODE_PRIVATE).getInt(key, def);
-    }
-
-    /** v456: 各外观滑条的最小值（SeekBar progress = value - min）。 */
-    private int apMin(String extraKey) {
-        if ("capsuleHeight".equals(extraKey)) return Appearance.MIN_CAPSULE_HEIGHT;
-        if ("capsuleWidth".equals(extraKey)) return Appearance.MIN_CAPSULE_WIDTH;
-        if ("cardWidth".equals(extraKey)) return Appearance.MIN_CARD_WIDTH;
-        if ("cardMaxRows".equals(extraKey)) return Appearance.MIN_CARD_MAX_ROWS;
-        // v462: 卡片比例 min 是 60，不是 0。
-        if ("musicCardScale".equals(extraKey)) return Appearance.MIN_MUSIC_CARD_SCALE;
-        // v484: 展开卡片比例 min 也是 60。
-        if ("cardScale".equals(extraKey)) return Appearance.MIN_CARD_SCALE;
-        return 0;
-    }
-
-    /** v456: 读某外观滑条的当前值（拖动中从 apSeeks 读，没登记
-     * 的读 prefs 默认值）。实时预览用。 */
-    private int seekVal(String extraKey, int def) {
-        SeekBar s = apSeeks.get(extraKey);
-        if (s != null) {
-            return s.getProgress() + apMin(extraKey);
-        }
-        return def;
-    }
-
-    /** v456: 把某外观滑条拨到指定值（恢复默认用；setProgress 会
-     * 触发 onProgressChanged 更新数值和直播广播）。 */
-    private void setApSeek(String extraKey, int value) {
-        SeekBar s = apSeeks.get(extraKey);
-        if (s != null) {
-            s.setProgress(value - apMin(extraKey));
-        }
-    }
-
-
-    /** v458: 来电卡的恢复默认——来电胶囊三项 + 来电高度回默认值，
-     * 滑条拨回去，发一条全量广播。（v459：实时预览已撤。） */
-    private TextView buildCallResetButton() {
-        TextView btn = new TextView(this);
-        btn.setText("恢复默认");
-        btn.setTextSize(14);
-        btn.setTextColor(Color.WHITE);
-        btn.setGravity(Gravity.CENTER);
-        btn.setTypeface(btn.getTypeface(), android.graphics.Typeface.BOLD);
-        btn.setBackground(rounded(Color.argb(60, 255, 255, 255), dp(12)));
-        btn.setPadding(0, dp(10), 0, dp(10));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(12);
-        lp.leftMargin = dp(12);
-        lp.rightMargin = dp(12);
-        btn.setLayoutParams(lp);
-        btn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                SharedPreferences apPrefs = getSharedPreferences(
-                        Appearance.PREFS, Context.MODE_PRIVATE);
-                SharedPreferences.Editor e = apPrefs.edit();
-                e.putInt(Appearance.KEY_CALL_CORNER_RADIUS,
-                        Appearance.DEF_CALL_CORNER_RADIUS);
-                e.putInt(Appearance.KEY_CALL_CAPSULE_HEIGHT,
-                        Appearance.DEF_CALL_CAPSULE_HEIGHT);
-                e.putInt(Appearance.KEY_CALL_CAPSULE_WIDTH,
-                        Appearance.DEF_CALL_CAPSULE_WIDTH);
-                e.putInt(Appearance.KEY_CALL_PCT, Appearance.DEF_CALL_PCT);
-                e.commit();
-                setApSeek("callCornerRadius", Appearance.DEF_CALL_CORNER_RADIUS);
-                setApSeek("callCapsuleHeight", Appearance.DEF_CALL_CAPSULE_HEIGHT);
-                setApSeek("callCapsuleWidth", Appearance.DEF_CALL_CAPSULE_WIDTH);
-                if (callHeightSeek != null) {
-                    callHeightSeek.setProgress(Appearance.DEF_CALL_PCT);
-                }
-                Intent i = new Intent("com.chenan.flymebobo.APPEARANCE");
-                i.putExtra("callCornerRadius", Appearance.DEF_CALL_CORNER_RADIUS);
-                i.putExtra("callCapsuleHeight", Appearance.DEF_CALL_CAPSULE_HEIGHT);
-                i.putExtra("callCapsuleWidth", Appearance.DEF_CALL_CAPSULE_WIDTH);
-                i.putExtra("callPct", Appearance.DEF_CALL_PCT);
-                sendBroadcast(i);
-            }
-        });
-        return btn;
-    }
-
-    /** v458: 音乐卡的恢复默认——音乐胶囊三项 + 音乐卡片两项回默认
-     * 值，滑条拨回去，发一条全量广播。（v459：实时预览已撤。） */
-    private TextView buildMusicResetButton() {
-        TextView btn = new TextView(this);
-        btn.setText("恢复默认");
-        btn.setTextSize(14);
-        btn.setTextColor(Color.WHITE);
-        btn.setGravity(Gravity.CENTER);
-        btn.setTypeface(btn.getTypeface(), android.graphics.Typeface.BOLD);
-        btn.setBackground(rounded(Color.argb(60, 255, 255, 255), dp(12)));
-        btn.setPadding(0, dp(10), 0, dp(10));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(12);
-        lp.leftMargin = dp(12);
-        lp.rightMargin = dp(12);
-        btn.setLayoutParams(lp);
-        btn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                SharedPreferences apPrefs = getSharedPreferences(
-                        Appearance.PREFS, Context.MODE_PRIVATE);
-                SharedPreferences.Editor e = apPrefs.edit();
-                e.putInt(Appearance.KEY_MUSIC_CORNER_RADIUS,
-                        Appearance.DEF_MUSIC_CORNER_RADIUS);
-                e.putInt(Appearance.KEY_MUSIC_CAPSULE_HEIGHT,
-                        Appearance.DEF_MUSIC_CAPSULE_HEIGHT);
-                e.putInt(Appearance.KEY_MUSIC_CAPSULE_WIDTH,
-                        Appearance.defCapsuleWidth(MainActivity.this));
-                e.putInt(Appearance.KEY_MUSIC_CARD_WIDTH,
-                        Appearance.defMusicCardWidth(MainActivity.this));
-                e.putInt(Appearance.KEY_MUSIC_CARD_CORNER_RADIUS,
-                        Appearance.DEF_MUSIC_CARD_CORNER_RADIUS);
-                // v462: 卡片比例回默认 100%。
-                e.putInt(Appearance.KEY_MUSIC_CARD_SCALE,
-                        Appearance.DEF_MUSIC_CARD_SCALE);
-                e.commit();
-                setApSeek("musicCornerRadius", Appearance.DEF_MUSIC_CORNER_RADIUS);
-                setApSeek("musicCapsuleHeight", Appearance.DEF_MUSIC_CAPSULE_HEIGHT);
-                setApSeek("musicCapsuleWidth",
-                        Appearance.defCapsuleWidth(MainActivity.this));
-                setApSeek("musicCardWidth",
-                        Appearance.defMusicCardWidth(MainActivity.this));
-                setApSeek("musicCardCornerRadius",
-                        Appearance.DEF_MUSIC_CARD_CORNER_RADIUS);
-                setApSeek("musicCardScale",
-                        Appearance.DEF_MUSIC_CARD_SCALE);
-                Intent i = new Intent("com.chenan.flymebobo.APPEARANCE");
-                i.putExtra("musicCornerRadius", Appearance.DEF_MUSIC_CORNER_RADIUS);
-                i.putExtra("musicCapsuleHeight", Appearance.DEF_MUSIC_CAPSULE_HEIGHT);
-                i.putExtra("musicCapsuleWidth",
-                        Appearance.defCapsuleWidth(MainActivity.this));
-                i.putExtra("musicCardWidth",
-                        Appearance.defMusicCardWidth(MainActivity.this));
-                i.putExtra("musicCardCornerRadius",
-                        Appearance.DEF_MUSIC_CARD_CORNER_RADIUS);
-                i.putExtra("musicCardScale",
-                        Appearance.DEF_MUSIC_CARD_SCALE);
-                sendBroadcast(i);
-            }
-        });
-        return btn;
-    }
-
-    // v456: 通用外观滑条行（外观胶囊 / 来电卡 / 音乐卡共用）——
-    // 透明白底圆角 16，白字白滑条。min>0 时 SeekBar 用偏移
-    // （progress = value - min）。拖动中发广播直播（SystemUI
-    // 实时改），松手落盘 + 再发一次。onDrag 是可选回调（外观卡
-    // 的实时预览用），拖动时跟着调。
-    private View buildAppearanceSliderRow(final String labelText,
-            final String hintText, final int min, final int max,
-            final int cur, final String key, final String extraKey,
-            final String unit, final Runnable onDrag) {
-        final SharedPreferences apPrefs = getSharedPreferences(
-                Appearance.PREFS, Context.MODE_PRIVATE);
-        final LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(rounded(Color.argb(60, 255, 255, 255), dp(16)));
-        box.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = dp(8);
-        blp.leftMargin = dp(12);
-        blp.rightMargin = dp(12);
-        box.setLayoutParams(blp);
-
-        LinearLayout labelRow = new LinearLayout(this);
-        labelRow.setOrientation(LinearLayout.HORIZONTAL);
-        labelRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView label = new TextView(this);
-        label.setText(labelText);
-        label.setTextSize(14);
-        label.setTextColor(Color.WHITE);
-        label.setTypeface(label.getTypeface(), android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        label.setLayoutParams(llp);
-        labelRow.addView(label);
-        final TextView val = new TextView(this);
-        val.setTextSize(13);
-        val.setTextColor(Color.WHITE);
-        labelRow.addView(val);
-        box.addView(labelRow);
-
-        if (hintText != null) {
-            TextView hint = new TextView(this);
-            hint.setText(hintText);
-            hint.setTextSize(11);
-            hint.setTextColor(Color.argb(230, 255, 255, 255));
-            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            hlp.topMargin = dp(2);
-            hint.setLayoutParams(hlp);
-            box.addView(hint);
-        }
-
-        final SeekBar seek = new SeekBar(this);
-        seek.setMax(max - min);
-        seek.setProgress(cur - min);
-        // v456: 登记起来，实时预览按 extraKey 读各滑条的当前值。
-        apSeeks.put(extraKey, seek);
-        try {
-            android.content.res.ColorStateList white =
-                    android.content.res.ColorStateList.valueOf(Color.WHITE);
-            seek.setProgressTintList(white);
-            seek.setThumbTintList(white);
-            seek.setProgressBackgroundTintList(
-                    android.content.res.ColorStateList.valueOf(
-                            Color.argb(90, 255, 255, 255)));
-        } catch (Throwable ignored) {
-        }
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(6);
-        seek.setLayoutParams(slp);
-        box.addView(seek);
-
-        final Runnable updateVal = new Runnable() {
-            @Override
-            public void run() {
-                val.setText((seek.getProgress() + min) + unit);
-            }
-        };
-        final Runnable preview = new Runnable() {
-            @Override
-            public void run() {
-                int v = seek.getProgress() + min;
-                Intent i = new Intent(
-                        "com.chenan.flymebobo.APPEARANCE");
-                i.putExtra(extraKey, v);
-                sendBroadcast(i);
-                if (onDrag != null) {
-                    onDrag.run();
-                }
-            }
-        };
-        final Runnable apply = new Runnable() {
-            @Override
-            public void run() {
-                int v = seek.getProgress() + min;
-                apPrefs.edit().putInt(key, v).commit();
-                // v464: 滑条一松手就同步写本地备份文件（重装不删），
-                // 更新后不用重新调外观。
-                SettingsStore.saveAll(MainActivity.this);
-                Intent i = new Intent(
-                        "com.chenan.flymebobo.APPEARANCE");
-                i.putExtra(extraKey, v);
-                sendBroadcast(i);
-                if (onDrag != null) {
-                    onDrag.run();
-                }
-            }
-        };
-        updateVal.run();
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar s, int progress,
-                    boolean fromUser) {
-                updateVal.run();
-                if (fromUser) {
-                    preview.run();
-                }
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar s) {
-                if (onDrag != null) {
-                    onDrag.run();
-                }
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar s) {
-                apply.run();
-            }
-        });
-        return box;
-    }
-
-    /** v442: 来电高度滑条——右边来电胶囊的上下位置（整颗一起移）。
-     * 放在「来电」卡片展开区、「来电放右边」开关下面（用户
-     * “就在那个来电放在右边下面”）。跟开关联动（用户 “和开关联动” /
-     * “不打开就无法滑动”）：只有 callRight 开着才能滑，关着置灰禁用。
-     * v443: Toast 拿掉（用户 “不是让你加个提示”）——位置由
-     * 「模拟来电」的假胶囊直接显示。拖动时只发广播（假胶囊实时跟
-     * 着动），松手才落盘。样式跟子开关一行：透明白底圆角 16，
-     * 白字白滑条，贴在紫色来电卡里。 */
-    private View buildCallSliderRow() {
-        final int max = Appearance.MAX_CALL_PCT;
-        final String key = Appearance.KEY_CALL_PCT;
-        final int def = Appearance.DEF_CALL_PCT;
-        final SharedPreferences apPrefs = getSharedPreferences(
-                Appearance.PREFS, Context.MODE_PRIVATE);
-        final int cur = apPrefs.getInt(key, def);
-
-        final LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(rounded(Color.argb(60, 255, 255, 255), dp(16)));
-        box.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = dp(8);
-        blp.leftMargin = dp(12);
-        blp.rightMargin = dp(12);
-        box.setLayoutParams(blp);
-
-        LinearLayout labelRow = new LinearLayout(this);
-        labelRow.setOrientation(LinearLayout.HORIZONTAL);
-        labelRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView label = new TextView(this);
-        label.setText("来电高度");
-        label.setTextSize(14);
-        label.setTextColor(Color.WHITE);
-        label.setTypeface(label.getTypeface(), android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        label.setLayoutParams(llp);
-        labelRow.addView(label);
-        final TextView val = new TextView(this);
-        val.setTextSize(13);
-        val.setTextColor(Color.WHITE);
-        labelRow.addView(val);
-        box.addView(labelRow);
-
-        TextView hint = new TextView(this);
-        hint.setText("右边来电胶囊在这个高度，整颗一起移");
-        hint.setTextSize(11);
-        hint.setTextColor(Color.argb(230, 255, 255, 255));
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = dp(2);
-        hint.setLayoutParams(hlp);
-        box.addView(hint);
-
-        final SeekBar seek = new SeekBar(this);
-        seek.setMax(max);
-        seek.setProgress(cur);
-        try {
-            android.content.res.ColorStateList white =
-                    android.content.res.ColorStateList.valueOf(Color.WHITE);
-            seek.setProgressTintList(white);
-            seek.setThumbTintList(white);
-            seek.setProgressBackgroundTintList(
-                    android.content.res.ColorStateList.valueOf(
-                            Color.argb(90, 255, 255, 255)));
-        } catch (Throwable ignored) {
-        }
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(6);
-        seek.setLayoutParams(slp);
-        box.addView(seek);
-
-        callHeightSeek = seek;
-        callHeightBox = box;
-
-        final Runnable updateVal = new Runnable() {
-            @Override
-            public void run() {
-                int pct = seek.getProgress();
-                int dpv = Appearance.pctToDp(MainActivity.this, pct);
-                val.setText(pct + "% · 约 " + dpv + "dp");
-            }
-        };
-        // 存 prefs + 发广播（SystemUI 立即重排）。只在松手/点预设时
-        // 发一次，拖动中途不发，免得广播刷屏。
-        // v443: Toast 不要了（用户 “不是让你加个提示”）——位置由
-        // 「模拟来电」的假胶囊直接显示。拖动时只发广播不落盘，
-        // 假胶囊跟着滑条实时动；松手才落盘 + 再发一次。
-        final Runnable preview = new Runnable() {
-            @Override
-            public void run() {
-                int progress = seek.getProgress();
-                Intent i = new Intent(
-                        "com.chenan.flymebobo.APPEARANCE");
-                i.putExtra("callPct", progress);
-                sendBroadcast(i);
-            }
-        };
-        final Runnable apply = new Runnable() {
-            @Override
-            public void run() {
-                int progress = seek.getProgress();
-                apPrefs.edit().putInt(key, progress).commit();
-                Intent i = new Intent(
-                        "com.chenan.flymebobo.APPEARANCE");
-                i.putExtra("callPct", progress);
-                sendBroadcast(i);
-            }
-        };
-        updateVal.run();
-        refreshCallSliderEnabled();
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
-                updateVal.run();
-                if (fromUser) {
-                    preview.run();
-                }
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar s) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar s) {
-                apply.run();
-            }
-        });
-        return box;
-    }
 
     /** v442: 来电高度滑条跟「来电放右边」开关联动——开着才能滑，
      * 关着置灰禁用（用户 “和开关联动”“不打开就无法滑动”）。 */
@@ -9244,7 +8699,7 @@ public class MainActivity extends Activity {
             View row = maskChildRows.get(k);
             if (row != null) {
                 row.setAlpha(link
-                        ? (isOn(k) ? 1f : (lightUi ? 1f : 0.45f)) : (lightUi ? 1f : 0.45f));
+                        ? (isOn(k) ? 1f : 1f) : 1f);
             }
         }
     }
@@ -9265,39 +8720,7 @@ public class MainActivity extends Activity {
         }
         if (longPressMenuRow != null) {
             longPressMenuRow.setAlpha(master
-                    ? (isOn("longPressMenu") ? 1f : (lightUi ? 1f : 0.45f)) : (lightUi ? 1f : 0.45f));
-        }
-        // v557: 胶囊长相三行（从外观卡迁入）同理随通知气泡
-        // 总开关联动，行下说明跟着一起灰。
-        if (autoTintSwitch != null) {
-            autoTintSwitch.setEnabled(master);
-        }
-        if (autoTintRow != null) {
-            autoTintRow.setAlpha(master
-                    ? (isOn("autoTint") ? 1f : (lightUi ? 1f : 0.45f)) : (lightUi ? 1f : 0.45f));
-        }
-        if (autoTintDesc != null) {
-            autoTintDesc.setAlpha(master ? 1f : (lightUi ? 1f : 0.45f));
-        }
-        if (scrollSwitch != null) {
-            scrollSwitch.setEnabled(master);
-        }
-        if (scrollRow != null) {
-            scrollRow.setAlpha(master
-                    ? (isOn("scroll") ? 1f : (lightUi ? 1f : 0.45f)) : (lightUi ? 1f : 0.45f));
-        }
-        if (scrollDesc != null) {
-            scrollDesc.setAlpha(master ? 1f : (lightUi ? 1f : 0.45f));
-        }
-        if (fanAutoDimSwitch != null) {
-            fanAutoDimSwitch.setEnabled(master);
-        }
-        if (fanAutoDimRow != null) {
-            fanAutoDimRow.setAlpha(master
-                    ? (isOn("fanAutoDim") ? 1f : (lightUi ? 1f : 0.45f)) : (lightUi ? 1f : 0.45f));
-        }
-        if (fanAutoDimDesc != null) {
-            fanAutoDimDesc.setAlpha(master ? 1f : (lightUi ? 1f : 0.45f));
+                    ? (isOn("longPressMenu") ? 1f : 1f) : 1f);
         }
     }
 
@@ -9308,7 +8731,7 @@ public class MainActivity extends Activity {
         }
         if (autoCopyCodeRow != null) {
             autoCopyCodeRow.setAlpha(link
-                    ? (isOn("autoCopyCode") ? 1f : (lightUi ? 1f : 0.45f)) : (lightUi ? 1f : 0.45f));
+                    ? (isOn("autoCopyCode") ? 1f : 1f) : 1f);
         }
     }
 
@@ -9361,57 +8784,22 @@ public class MainActivity extends Activity {
      * 箭头旋转。回看胶囊关着时这行置灰点不动、展开区收起
      * （refreshRecallLinkage）。 */
     private View buildRecallTtlRow() {
+        // v833: 平铺行——去灰底盒与图标砖（卡身 16 内边
+        // 距供齐），值与旋转箭头、点开逻辑一字未动。
         final LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        // v585: 轻气泡下换浅灰底（与子行同款）——原先整
-        // 行经典白字白底，在白卡上只剩蓝色「时」字浮着
-        // （wei：「时光机这个时间显示」）。
-        row.setBackground(lightUi ? rounded(L_TRACK, dp(10))
-                : rounded(Color.argb(60, 255, 255, 255), dp(16)));
-        row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+        row.setPadding(0, dp(11), 0, dp(11));
+        row.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT);
-        rlp.topMargin = dp(8);
-        rlp.leftMargin = dp(12);
-        rlp.rightMargin = dp(12);
-        row.setLayoutParams(rlp);
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView icon = new TextView(this);
-        icon.setText("时");
-        icon.setTextSize(13);
-        icon.setTextColor(Color.rgb(59, 130, 246));
-        icon.setGravity(Gravity.CENTER);
-        icon.setBackground(rounded(Color.WHITE, dp(8)));
-        icon.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(30)));
-        row.addView(icon);
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
-        texts.setLayoutParams(tlp);
-        TextView title = new TextView(this);
-        title.setText("时光机保留时长");
-        title.setTextSize(14);
-        title.setTextColor(lightUi ? L_INK : Color.WHITE);
-        title.setTypeface(title.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        texts.addView(title);
-        TextView sub = new TextView(this);
-        sub.setText("划掉的气泡在边缘留多久");
-        sub.setTextSize(11);
-        sub.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
-        texts.addView(sub);
-        row.addView(texts);
+        row.addView(flatTexts("时光机保留时长",
+                "划掉的气泡在边缘留多久"));
 
         recallTtlValue = new TextView(this);
         recallTtlValue.setTextSize(13);
-        recallTtlValue.setTextColor(lightUi ? L_ACCENT
-                : Color.argb(230, 255, 255, 255));
+        recallTtlValue.setTextColor(L_ACCENT);
         row.addView(recallTtlValue);
 
         // v544: 行尾统一「›」箭头（同 buildExpandChevron 的
@@ -9420,9 +8808,7 @@ public class MainActivity extends Activity {
         recallTtlChev = new TextView(this);
         recallTtlChev.setText("›");
         recallTtlChev.setTextSize(22);
-        recallTtlChev.setTextColor(lightUi
-                ? Color.rgb(148, 163, 184)
-                : Color.argb(230, 255, 255, 255));
+        recallTtlChev.setTextColor(Color.rgb(148, 163, 184));
         recallTtlChev.setGravity(Gravity.CENTER);
         recallTtlChev.setRotation(90f);
         LinearLayout.LayoutParams chlp = new LinearLayout.LayoutParams(
@@ -9443,10 +8829,10 @@ public class MainActivity extends Activity {
     }
 
     /** v544: 展开/收起回看保留时长的卡内选择区。展开时先按
-     * 当前值重绘药丸选中态；联动关着（回看关/总开关关）时
+     * 当前值重绘药丸选中态；联动关着（总开关关）时
      * 不许展开。 */
     private void setRecallTtlExpanded(boolean expanded) {
-        if (expanded && !(isOn("notif") && isOn("recallCapsule"))) {
+        if (expanded && !isOn("notif")) {
             expanded = false;
         }
         recallTtlExpanded = expanded;
@@ -9468,15 +8854,15 @@ public class MainActivity extends Activity {
     private LinearLayout buildRecallTtlPanel() {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(rounded(
-                Color.argb(60, 255, 255, 255), dp(16)));
+        // v833: 展开区改浅灰底（原半透明白在平白卡上看
+        // 不见），左右边距归零贴齐卡身。
+        panel.setBackground(rounded(L_TRACK, dp(12)));
         panel.setPadding(dp(12), dp(12), dp(4), dp(4));
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         plp.topMargin = dp(8);
-        plp.leftMargin = dp(12);
-        plp.rightMargin = dp(12);
+        plp.bottomMargin = dp(6);
         panel.setLayoutParams(plp);
         panel.setVisibility(View.GONE);
 
@@ -9528,16 +8914,10 @@ public class MainActivity extends Activity {
         recallTtlCustomInput.setTextSize(14);
         // v585: 自定义输入同行换色——轻气泡下墨字浅灰底，
         // 原先白字半透明白底在白卡上看不见。
-        recallTtlCustomInput.setTextColor(lightUi ? L_INK
-                : Color.WHITE);
+        recallTtlCustomInput.setTextColor(L_INK);
         recallTtlCustomInput.setHint("1–120");
-        recallTtlCustomInput.setHintTextColor(lightUi
-                ? Color.rgb(156, 163, 175)
-                : Color.argb(160, 255, 255, 255));
-        recallTtlCustomInput.setBackground(lightUi
-                ? rounded(L_TRACK, dp(10))
-                : rounded(Color.argb(60, 255, 255, 255),
-                        dp(10)));
+        recallTtlCustomInput.setHintTextColor(Color.rgb(156, 163, 175));
+        recallTtlCustomInput.setBackground(rounded(L_TRACK, dp(10)));
         recallTtlCustomInput.setPadding(dp(10), dp(7), dp(10), dp(7));
         recallTtlCustomInput.setLayoutParams(
                 new LinearLayout.LayoutParams(dp(84),
@@ -9546,8 +8926,7 @@ public class MainActivity extends Activity {
         TextView unit = new TextView(this);
         unit.setText("分钟");
         unit.setTextSize(13);
-        unit.setTextColor(lightUi ? L_SUB
-                : Color.argb(230, 255, 255, 255));
+        unit.setTextColor(L_SUB);
         LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -9561,9 +8940,7 @@ public class MainActivity extends Activity {
         ok.setTextColor(Color.rgb(59, 130, 246));
         ok.setTypeface(ok.getTypeface(),
                 android.graphics.Typeface.BOLD);
-        ok.setBackground(lightUi
-                ? rounded(L_ACCENT_BG, dp(999))
-                : rounded(Color.WHITE, dp(999)));
+        ok.setBackground(rounded(L_ACCENT_BG, dp(999)));
         ok.setPadding(dp(16), dp(7), dp(16), dp(7));
         LinearLayout.LayoutParams oklp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -9593,8 +8970,9 @@ public class MainActivity extends Activity {
         return panel;
     }
 
-    /** v544: 时长药丸——全圆角小胶囊，与卡内分段控件
-     * （SegControl）同语言。 */
+    /** v544: 时长药丸——全圆角小胶囊（v834: 上一稿的
+     * 内边距/字号加大已回滚，恢复 v833 的 13sp 与
+     * 14×7 内边距，着色见 paint）。 */
     private TextView buildRecallTtlChip(String label) {
         TextView chip = new TextView(this);
         chip.setText(label);
@@ -9636,22 +9014,19 @@ public class MainActivity extends Activity {
                 new android.graphics.drawable.GradientDrawable();
         d.setCornerRadius(dp(999));
         if (selected) {
+            // v834: 上一稿的青绿实底已回滚，恢复 v833
+            // 口径（主题蓝填充 + 同色描边、白字加粗）。
             d.setColor(Color.rgb(59, 130, 246));
-            d.setStroke(dp(1), lightUi ? L_ACCENT : Color.WHITE);
+            d.setStroke(dp(1), L_ACCENT);
             chip.setTextColor(Color.WHITE);
             chip.setTypeface(chip.getTypeface(),
                     android.graphics.Typeface.BOLD);
-        } else if (lightUi) {
-            // v572: 轻气泡下未选 chip 换浅灰底深字。
+        } else {
+            // v572: 轻气泡下未选 chip 换浅灰底 + 细线
+            // 描边、灰字（v833 口径）。
             d.setColor(L_TRACK);
             d.setStroke(dp(1), L_LINE);
             chip.setTextColor(L_SUB);
-            chip.setTypeface(chip.getTypeface(),
-                    android.graphics.Typeface.NORMAL);
-        } else {
-            d.setColor(Color.argb(40, 255, 255, 255));
-            d.setStroke(dp(1), Color.argb(160, 255, 255, 255));
-            chip.setTextColor(Color.WHITE);
             chip.setTypeface(chip.getTypeface(),
                     android.graphics.Typeface.NORMAL);
         }
@@ -9681,20 +9056,19 @@ public class MainActivity extends Activity {
         refreshRecallTtlChips();
     }
 
-/** v543: 回看保留时长行的联动（wei 的规矩，同打码/销毁）：
-     * 回看胶囊开关关（或通知气泡总开关关）→ 时长行置灰且
-     * 点不动；开 → 恢复。行为层 BubbleWindow 的入栈本来就
-     * 先过 recallCapsule，这里只补 UI。 */
+/** v543: 时光机保留时长行的联动（wei 的规矩，同打码）：
+     * 通知气泡总开关关→ 时长行置灰且
+     * 点不动；开 → 恢复。这里只补 UI。 */
     private void refreshRecallLinkage() {
         if (recallTtlRow == null) {
             return;
         }
-        boolean link = isOn("notif") && isOn("recallCapsule");
+        boolean link = isOn("notif");
         recallTtlRow.setEnabled(link);
-        recallTtlRow.setAlpha(link ? 1f : (lightUi ? 1f : 0.45f));
+        recallTtlRow.setAlpha(link ? 1f : 1f);
         // v544: 展开区跟着置灰；联动关时直接收起（收起即点不动）。
         if (recallTtlPanel != null) {
-            recallTtlPanel.setAlpha(link ? 1f : (lightUi ? 1f : 0.45f));
+            recallTtlPanel.setAlpha(link ? 1f : 1f);
             if (!link) {
                 setRecallTtlExpanded(false);
             }
@@ -9719,674 +9093,12 @@ public class MainActivity extends Activity {
             }
             View row = quietSceneSegRows.get(en.getKey());
             if (row != null) {
-                row.setAlpha(on ? 1f : (lightUi ? 1f : 0.45f));
+                row.setAlpha(on ? 1f : 1f);
             }
         }
     }
 
 
-
-
-    /** v528: 自动销毁依附自动消散（wei 定，原有联动）：
-     * 消散关 → 销毁行置灰且开关不可点；消散开 → 销毁行按
-     * 自身标志位正常显示、可点。与来电高度依附来电放右边
-     * 是同一套路（refreshCallSliderEnabled）。 */
-    private void refreshDestroyLinkage() {
-        if (destroyRowView == null || destroySwitchView == null) {
-            return;
-        }
-        boolean link = isOn("blankDissipate");
-        destroySwitchView.setEnabled(link);
-        destroyRowView.setAlpha(link
-                ? (isOn("autoDestroy") ? 1f : (lightUi ? 1f : 0.45f)) : (lightUi ? 1f : 0.45f));
-    }
-
-    private void refreshCallSliderEnabled() {
-        boolean on = isOn("callRight");
-        if (callHeightSeek != null) {
-            callHeightSeek.setEnabled(on);
-        }
-        if (callHeightBox != null) {
-            callHeightBox.setAlpha(on ? 1f : (lightUi ? 1f : 0.45f));
-        }
-    }
-    // v442: 外观卡片改风格——跟上面功能卡统一（用户 2026-11-23
-    // “最后这个重新设计下”“和其他风格统一一下”）：红底圆角 22，
-    // 白图标 + 白字，跟功能卡一个路子，不再是深灰卡。
-    // v443: 改成「外观胶囊」（用户 “改成外观胶囊”“点开后是扇子
-    // 调整滑块”“后面还有其他外观还没加上呢”）：平时收起只剩头，
-    // 点一下展开，里面才是扇子调整滑块；body 是个竖容器，
-    // 以后加别的外观项就往里再塞一行。 */
-    // v442: 外观卡片改风格——跟上面功能卡统一（用户 2026-11-23
-    // “最后这个重新设计下”“和其他风格统一一下”）：红底圆角 22，
-    // 白图标 + 白字，跟功能卡一个路子，不再是深灰卡。
-    // v443: 改成「外观胶囊」（用户 “改成外观胶囊”“点开后是扇子
-    // 调整滑块”“后面还有其他外观还没加上呢”）：平时收起只剩头，
-    // 点一下展开，里面才是扇子调整滑块；body 是个竖容器，
-    // 以后加别的外观项就往里再塞一行。
-    // v456: 外观细调全家（用户 2026-11-23 “调整胶囊圆角”“胶囊
-    // 卡片圆角”“大小也加上”“高度和宽度2项”“扇子图标重叠度”
-    // “扇子图标透明度”“扇子图标排列方向改变”“卡片的高度和宽度
-    // 圆角”“恢复默认”“调整的时候自动展开一个实时调整预览”）：
-    // body 里按组排——实时预览（拖滑条自动展开）/ 扇子位置 /
-    // 胶囊（圆角/高/宽）/ 卡片（宽/圆角/最大行数）/ 扇子图标
-    // （重叠度/透明度/方向）/ 恢复默认。来电、音乐各在自己栏里调，
-    // 不走这里。
-    private View buildAppearanceCard() {
-        final int max = Appearance.MAX_DOCK_PCT;
-        final String key = Appearance.KEY_DOCK_PCT;
-        final int def = Appearance.DEF_DOCK_PCT;
-        final SharedPreferences apPrefs = getSharedPreferences(
-                Appearance.PREFS, Context.MODE_PRIVATE);
-        final int cur = apPrefs.getInt(key, def);
-        final int cardColor = Color.rgb(220, 38, 38);
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(cardColor, dp(22)));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = dp(10);
-        card.setLayoutParams(clp);
-
-        // Header：白图标 + 标题/副标题 + 右边数值（白字粗体）+ 展开箭头。
-        // 点头展开/收起 body。
-        LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(dp(12), dp(12), dp(12), dp(12));
-        TextView icon = new TextView(this);
-        icon.setText("扇");
-        icon.setTextSize(15);
-        icon.setTextColor(cardColor);
-        icon.setGravity(Gravity.CENTER);
-        icon.setBackground(rounded(Color.WHITE, dp(10)));
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        icon.setLayoutParams(ilp);
-        head.addView(icon);
-
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.leftMargin = dp(10);
-        texts.setLayoutParams(tlp);
-        TextView title = new TextView(this);
-        // v464: 用户 2026-11-23 “外观胶囊改名外观设置”。
-        title.setText("外观设置");
-        title.setTextSize(15);
-        title.setTextColor(Color.WHITE);
-        title.setTypeface(title.getTypeface(), android.graphics.Typeface.BOLD);
-        texts.addView(title);
-        TextView sub = new TextView(this);
-        // v527: 卡内吸收了取色/滚动，副标题跟着改。
-        // v557: 取色/滚动/变淡迁去通知气泡卡，副标题同步去掉。
-        sub.setText("扇子位置 · 胶囊 · 卡片");
-        sub.setTextSize(12);
-        sub.setTextColor(Color.argb(230, 255, 255, 255));
-        // v464: 跟上面功能卡一样高——副标题只一行，不换行（原来
-        // 标题栏右边那个数值把副标题挤成两行，卡片比别的卡高）。
-        sub.setSingleLine(true);
-        texts.addView(sub);
-        head.addView(texts);
-
-        final TextView chev = buildExpandChevron();
-        head.addView(chev);
-        card.addView(head);
-
-        // Body：收起时 GONE，点开才出现。竖容器，以后加外观项往里塞。
-        final LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        body.setVisibility(View.GONE);
-        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bodyLp.leftMargin = dp(12);
-        bodyLp.rightMargin = dp(12);
-        bodyLp.bottomMargin = dp(12);
-        body.setLayoutParams(bodyLp);
-        card.addView(body);
-        // v527: 搜索展开钩子 + 索引目标登记。
-        appearanceBody = body;
-        appearanceChev = chev;
-        searchTargets.put("appearanceCard", card);
-        head.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                boolean open = body.getVisibility() != View.VISIBLE;
-                body.setVisibility(open ? View.VISIBLE : View.GONE);
-                setChevronExpanded(chev, open);
-            }
-        });
-
-        // ---- v557: 胶囊长相三行（取色/滚动/变淡）已按 wei
-        // 指示迁进「通知气泡」卡（parent 改 "notif"，在通用
-        // 建卡循环里随行挂上，含分区标题与行下说明），外观
-        // 卡这里不再重复挂。 ----
-
-        // ---- v456: 实时预览（拖滑条自动展开）----
-        //  mock 胶囊 + mock 卡片 + mock 扇子，按当前滑条值画。
-        //  平时收起（GONE）；任一滑条一上手拖就展开，边拖边变。
-        final LinearLayout previewBox = new LinearLayout(this);
-        previewBox.setOrientation(LinearLayout.VERTICAL);
-        previewBox.setBackground(rounded(Color.argb(60, 255, 255, 255), dp(16)));
-        previewBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams pvLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pvLp.bottomMargin = dp(4);
-        previewBox.setLayoutParams(pvLp);
-        previewBox.setVisibility(View.GONE);
-        body.addView(previewBox);
-
-        TextView pvLabel = new TextView(this);
-        pvLabel.setText("实时预览");
-        pvLabel.setTextSize(13);
-        pvLabel.setTextColor(Color.WHITE);
-        pvLabel.setTypeface(pvLabel.getTypeface(), android.graphics.Typeface.BOLD);
-        previewBox.addView(pvLabel);
-
-        // mock 胶囊：深色 pill，图标 + 一行字。
-        final LinearLayout pvCap = new LinearLayout(this);
-        pvCap.setOrientation(LinearLayout.HORIZONTAL);
-        pvCap.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams pvCapLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pvCapLp.topMargin = dp(8);
-        pvCap.setLayoutParams(pvCapLp);
-        TextView pvCapIcon = new TextView(this);
-        pvCapIcon.setText("微");
-        pvCapIcon.setTextSize(13);
-        pvCapIcon.setTextColor(Color.WHITE);
-        pvCapIcon.setGravity(Gravity.CENTER);
-        pvCapIcon.setBackground(rounded(Color.rgb(34, 197, 94), dp(14)));
-        LinearLayout.LayoutParams pvCiLp = new LinearLayout.LayoutParams(dp(28), dp(28));
-        pvCiLp.leftMargin = dp(8);
-        pvCapIcon.setLayoutParams(pvCiLp);
-        pvCap.addView(pvCapIcon);
-        TextView pvCapText = new TextView(this);
-        pvCapText.setText("微信 · 张三：明天下午三点开会");
-        pvCapText.setTextSize(13);
-        pvCapText.setTextColor(Color.WHITE);
-        pvCapText.setSingleLine(true);
-        LinearLayout.LayoutParams pvCtLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pvCtLp.leftMargin = dp(8);
-        pvCtLp.rightMargin = dp(12);
-        pvCapText.setLayoutParams(pvCtLp);
-        pvCap.addView(pvCapText);
-        previewBox.addView(pvCap);
-
-        // mock 卡片：深色，头 + 标题 + 正文。
-        final LinearLayout pvCard = new LinearLayout(this);
-        pvCard.setOrientation(LinearLayout.VERTICAL);
-        pvCard.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams pvCardLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pvCardLp.topMargin = dp(8);
-        pvCard.setLayoutParams(pvCardLp);
-        TextView pvCardHead = new TextView(this);
-        pvCardHead.setText("微信 · 10:24");
-        pvCardHead.setTextSize(12);
-        pvCardHead.setTextColor(Color.argb(230, 255, 255, 255));
-        pvCard.addView(pvCardHead);
-        TextView pvCardTitle = new TextView(this);
-        pvCardTitle.setText("张三");
-        pvCardTitle.setTextSize(15);
-        pvCardTitle.setTextColor(Color.WHITE);
-        pvCardTitle.setTypeface(pvCardTitle.getTypeface(), android.graphics.Typeface.BOLD);
-        pvCard.addView(pvCardTitle);
-        final TextView pvCardBody = new TextView(this);
-        pvCardBody.setText("明天下午三点开会，记得带上上周的方案，会议室在三楼，迟到的人请客喝奶茶。");
-        pvCardBody.setTextSize(13);
-        pvCardBody.setTextColor(Color.argb(230, 255, 255, 255));
-        pvCardBody.setLineSpacing(0, 1.4f);
-        pvCard.addView(pvCardBody);
-        previewBox.addView(pvCard);
-
-        // mock 扇子：5 颗彩色图标。
-        final FrameLayout pvFan = new FrameLayout(this);
-        LinearLayout.LayoutParams pvFanLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pvFanLp.topMargin = dp(8);
-        pvFan.setLayoutParams(pvFanLp);
-        previewBox.addView(pvFan);
-        final int[] fanColors = new int[]{
-                Color.rgb(34, 197, 94), Color.rgb(22, 119, 255),
-                Color.rgb(255, 106, 0), Color.rgb(247, 181, 0),
-                Color.rgb(0, 0, 0)};
-        final String[] fanLetters = new String[]{"微", "支", "淘", "美", "抖"};
-        final java.util.ArrayList<TextView> pvFanIcons = new java.util.ArrayList<>();
-        for (int i = 0; i < fanColors.length; i++) {
-            TextView ic = new TextView(this);
-            ic.setText(fanLetters[i]);
-            ic.setTextSize(13);
-            ic.setTextColor(Color.WHITE);
-            ic.setGravity(Gravity.CENTER);
-            ic.setBackground(rounded(fanColors[i], dp(17)));
-            FrameLayout.LayoutParams icLp = new FrameLayout.LayoutParams(dp(34), dp(34));
-            ic.setLayoutParams(icLp);
-            pvFan.addView(ic);
-            pvFanIcons.add(ic);
-        }
-
-        // 读当前滑条值（拖动中 prefs 还没落盘，从 apSeeks 读；没登记
-        // 的（扇子位置）读 prefs）。预览更新器：按值重画 mock。
-        final Runnable updatePreview = new Runnable() {
-            @Override
-            public void run() {
-                int r = seekVal("cornerRadius", Appearance.DEF_CORNER_RADIUS);
-                int h = seekVal("capsuleHeight", Appearance.DEF_CAPSULE_HEIGHT);
-                int w = seekVal("capsuleWidth", Appearance.defCapsuleWidth(MainActivity.this));
-                int cw = seekVal("cardWidth", Appearance.defCardWidth(MainActivity.this));
-                int cr = seekVal("cardCornerRadius", Appearance.DEF_CARD_CORNER_RADIUS);
-                int rows = seekVal("cardMaxRows", Appearance.DEF_CARD_MAX_ROWS);
-                // v484: 展开卡片比例——预览卡片也跟着缩。
-                int cs = seekVal("cardScale", Appearance.DEF_CARD_SCALE);
-                float csf = cs / 100f;
-                int ov = seekVal("fanOverlap", Appearance.DEF_FAN_OVERLAP);
-                int dir = apInt(Appearance.KEY_FAN_DIRECTION, Appearance.DEF_FAN_DIRECTION);
-                // 胶囊：高/宽/圆角（贴边头不圆，圆角钳到高一半）。
-                int effR = Math.min(r, h / 2);
-                android.graphics.drawable.GradientDrawable capBg =
-                        new android.graphics.drawable.GradientDrawable();
-                capBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-                capBg.setCornerRadii(new float[]{0, 0, dp(effR), dp(effR), dp(effR), dp(effR), 0, 0});
-                capBg.setColor(Color.argb(217, 30, 32, 38));
-                pvCap.setBackground(capBg);
-                LinearLayout.LayoutParams capLp = new LinearLayout.LayoutParams(dp(w), dp(h));
-                capLp.topMargin = dp(8);
-                pvCap.setLayoutParams(capLp);
-                // 卡片：宽/圆角/最大行数（正文按行数截）。
-                android.graphics.drawable.GradientDrawable cardBg =
-                        new android.graphics.drawable.GradientDrawable();
-                cardBg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-                cardBg.setCornerRadii(new float[]{0, 0, dp(cr), dp(cr), dp(cr), dp(cr), 0, 0});
-                cardBg.setColor(Color.argb(217, 30, 32, 38));
-                pvCard.setBackground(cardBg);
-                LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
-                        Math.round(dp(cw) * csf),
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-                cardLp.topMargin = dp(8);
-                pvCard.setLayoutParams(cardLp);
-                // v484: 预览卡片按比例缩着画（左上角为轴），跟真卡一个路子。
-                pvCard.setPivotX(0f);
-                pvCard.setPivotY(0f);
-                pvCard.setScaleX(csf);
-                pvCard.setScaleY(csf);
-                pvCardBody.setMaxLines(Math.max(1, rows - 2));
-                // 扇子：重叠度/透明度/方向。
-                int step = dp(22 - ov);
-                boolean vertical = dir == Appearance.FAN_DIR_VERTICAL;
-                for (int i = 0; i < pvFanIcons.size(); i++) {
-                    TextView ic = pvFanIcons.get(i);
-                    FrameLayout.LayoutParams icLp = new FrameLayout.LayoutParams(dp(34), dp(34));
-                    if (vertical) {
-                        icLp.topMargin = i * step;
-                    } else {
-                        icLp.leftMargin = i * step;
-                    }
-                    ic.setLayoutParams(icLp);
-                    // v459: 手动透明度已撤，mock 扇子一直不透明。
-                    ic.setAlpha(1f);
-                }
-                int fanW = vertical ? dp(34) : dp(22) + 4 * step + dp(12);
-                int fanH = vertical ? dp(22) + 4 * step + dp(12) : dp(34);
-                LinearLayout.LayoutParams fanLp = new LinearLayout.LayoutParams(fanW, fanH);
-                fanLp.topMargin = dp(8);
-                pvFan.setLayoutParams(fanLp);
-            }
-        };
-        // 拖任一滑条就自动展开预览（用户 “调整的时候自动展开一个
-        // 实时调整预览”）；松手不收，点头部收起整个 body 时一起收。
-        final Runnable showPreview = new Runnable() {
-            @Override
-            public void run() {
-                if (previewBox.getVisibility() != View.VISIBLE) {
-                    previewBox.setVisibility(View.VISIBLE);
-                }
-                updatePreview.run();
-            }
-        };
-
-        // 扇子位置行：透明白底圆角 16，贴在红卡里（跟子开关一个路子）。
-        LinearLayout fanBox = new LinearLayout(this);
-        fanBox.setOrientation(LinearLayout.VERTICAL);
-        fanBox.setBackground(rounded(Color.argb(60, 255, 255, 255), dp(16)));
-        fanBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-        fanBox.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        body.addView(fanBox);
-        searchTargets.put("fanpos", fanBox);
-
-        // v464: 扇子位置的数值原来显示在标题栏右边（val），把副标题
-        // 挤成两行、卡片比别的卡高；现在数值挪进 body，跟滑条放一块。
-        LinearLayout fanTitleRow = new LinearLayout(this);
-        fanTitleRow.setOrientation(LinearLayout.HORIZONTAL);
-        fanTitleRow.setGravity(Gravity.CENTER_VERTICAL);
-        fanTitleRow.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        fanBox.addView(fanTitleRow);
-        TextView fanLabel = new TextView(this);
-        fanLabel.setText("扇子位置");
-        fanLabel.setTextSize(14);
-        fanLabel.setTextColor(Color.WHITE);
-        fanLabel.setTypeface(fanLabel.getTypeface(), android.graphics.Typeface.BOLD);
-        LinearLayout.LayoutParams flLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        fanLabel.setLayoutParams(flLp);
-        fanTitleRow.addView(fanLabel);
-        final TextView fanVal = new TextView(this);
-        fanVal.setTextSize(13);
-        fanVal.setTextColor(Color.WHITE);
-        fanVal.setTypeface(fanVal.getTypeface(), android.graphics.Typeface.BOLD);
-        fanTitleRow.addView(fanVal);
-        TextView fanHint = new TextView(this);
-        fanHint.setText("整组（胶囊 + 扇子）在这个高度，胶囊从扇子那里弹出来");
-        fanHint.setTextSize(11);
-        fanHint.setTextColor(Color.argb(230, 255, 255, 255));
-        LinearLayout.LayoutParams fhLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fhLp.topMargin = dp(2);
-        fanHint.setLayoutParams(fhLp);
-        fanBox.addView(fanHint);
-
-        final SeekBar seek = new SeekBar(this);
-        seek.setMax(max);
-        seek.setProgress(cur);
-        // 白色滑条，贴在红底上看得清（跟卡片白字一个路子）。
-        try {
-            android.content.res.ColorStateList white =
-                    android.content.res.ColorStateList.valueOf(Color.WHITE);
-            seek.setProgressTintList(white);
-            seek.setThumbTintList(white);
-            seek.setProgressBackgroundTintList(
-                    android.content.res.ColorStateList.valueOf(
-                            Color.argb(90, 255, 255, 255)));
-        } catch (Throwable ignored) {
-        }
-        LinearLayout.LayoutParams seekLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        seekLp.topMargin = dp(6);
-        seek.setLayoutParams(seekLp);
-        fanBox.addView(seek);
-
-        // 预设：顶部 0 / 中部 40 / 下部 70。透明白底，跟子开关一个路子。
-        LinearLayout presetRow = new LinearLayout(this);
-        presetRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        prLp.topMargin = dp(8);
-        presetRow.setLayoutParams(prLp);
-        final int[] presets = new int[]{0, 40, 70};
-        final String[] presetNames = new String[]{"顶部", "中部", "下部"};
-        for (int i = 0; i < presets.length; i++) {
-            TextView b = new TextView(this);
-            b.setText(presetNames[i]);
-            b.setTextSize(12);
-            b.setTextColor(Color.WHITE);
-            b.setGravity(Gravity.CENTER);
-            b.setBackground(rounded(Color.argb(60, 255, 255, 255), dp(8)));
-            b.setPadding(0, dp(6), 0, dp(6));
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i > 0) {
-                blp.leftMargin = dp(6);
-            }
-            b.setLayoutParams(blp);
-            presetRow.addView(b);
-        }
-        fanBox.addView(presetRow);
-
-        final Runnable updateVal = new Runnable() {
-            @Override
-            public void run() {
-                int pct = seek.getProgress();
-                int dpv = Appearance.pctToDp(MainActivity.this, pct);
-                fanVal.setText(pct + "% · 约 " + dpv + "dp");
-            }
-        };
-        // 存 prefs + 发广播（SystemUI 立即重排）。只在松手/点预设时
-        // 发一次，拖动中途不发，免得广播刷屏。
-        final Runnable apply = new Runnable() {
-            @Override
-            public void run() {
-                int progress = seek.getProgress();
-                // v343 同款：commit() 同步落盘，拨完立刻杀进程也不丢。
-                apPrefs.edit().putInt(key, progress).commit();
-                // v464: 扇子位置一变就同步写本地备份文件。
-                SettingsStore.saveAll(MainActivity.this);
-                Intent i = new Intent(
-                        "com.chenan.flymebobo.APPEARANCE");
-                i.putExtra("dockPct", progress);
-                sendBroadcast(i);
-            }
-        };
-        updateVal.run();
-        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar s, int progress, boolean fromUser) {
-                updateVal.run();
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar s) {
-            }
-
-            @Override
-            public void onStopTrackingTouch(SeekBar s) {
-                apply.run();
-            }
-        });
-        // 预设按钮：setProgress 只改数值和显示，保存/广播走 apply。
-        for (int i = 0; i < presets.length; i++) {
-            final int pv = presets[i];
-            final TextView b = (TextView) presetRow.getChildAt(i);
-            b.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    seek.setProgress(pv);
-                    apply.run();
-                }
-            });
-        }
-
-        // ---- v456: 胶囊三项 ----
-        body.addView(buildAppearanceSliderRow(
-                "胶囊圆角", "贴边那头永远不圆角，圆角最大不超过高度一半",
-                0, Appearance.MAX_CORNER_RADIUS,
-                apInt(Appearance.KEY_CORNER_RADIUS, Appearance.DEF_CORNER_RADIUS),
-                Appearance.KEY_CORNER_RADIUS, "cornerRadius", "dp", showPreview));
-        body.addView(buildAppearanceSliderRow(
-                "胶囊高度", null,
-                Appearance.MIN_CAPSULE_HEIGHT, Appearance.MAX_CAPSULE_HEIGHT,
-                apInt(Appearance.KEY_CAPSULE_HEIGHT, Appearance.DEF_CAPSULE_HEIGHT),
-                Appearance.KEY_CAPSULE_HEIGHT, "capsuleHeight", "dp", showPreview));
-        body.addView(buildAppearanceSliderRow(
-                "胶囊宽度", null,
-                Appearance.MIN_CAPSULE_WIDTH, Appearance.MAX_CAPSULE_WIDTH,
-                apInt(Appearance.KEY_CAPSULE_WIDTH, Appearance.defCapsuleWidth(this)),
-                Appearance.KEY_CAPSULE_WIDTH, "capsuleWidth", "dp", showPreview));
-
-        // ---- v456: 卡片三项（独立的，不跟胶囊走）----
-        body.addView(buildAppearanceSliderRow(
-                "卡片宽度", null,
-                Appearance.MIN_CARD_WIDTH, Appearance.MAX_CARD_WIDTH,
-                apInt(Appearance.KEY_CARD_WIDTH, Appearance.defCardWidth(this)),
-                Appearance.KEY_CARD_WIDTH, "cardWidth", "dp", showPreview));
-        body.addView(buildAppearanceSliderRow(
-                "卡片圆角", null,
-                0, Appearance.MAX_CARD_CORNER_RADIUS,
-                apInt(Appearance.KEY_CARD_CORNER_RADIUS, Appearance.DEF_CARD_CORNER_RADIUS),
-                Appearance.KEY_CARD_CORNER_RADIUS, "cardCornerRadius", "dp", showPreview));
-        body.addView(buildAppearanceSliderRow(
-                "卡片最多行数", "卡片高度跟内容走，这个是行数上限，超了截断",
-                Appearance.MIN_CARD_MAX_ROWS, Appearance.MAX_CARD_MAX_ROWS,
-                apInt(Appearance.KEY_CARD_MAX_ROWS, Appearance.DEF_CARD_MAX_ROWS),
-                Appearance.KEY_CARD_MAX_ROWS, "cardMaxRows", "行", showPreview));
-        // v484（用户「给展开卡片也加个比例」）：展开卡片比例调整——
-        // 整张展开卡按比例缩放（60–100%，默认 100%），宽、高、
-        // 字、按钮一起缩。跟音乐卡片的「卡片比例」一个路子。
-        body.addView(buildAppearanceSliderRow(
-                "卡片比例", "整张展开卡按比例缩放",
-                Appearance.MIN_CARD_SCALE, Appearance.MAX_CARD_SCALE,
-                apInt(Appearance.KEY_CARD_SCALE,
-                        Appearance.DEF_CARD_SCALE),
-                Appearance.KEY_CARD_SCALE, "cardScale", "%", showPreview));
-
-        // ---- v456: 扇子图标三项 ----
-        body.addView(buildAppearanceSliderRow(
-                "扇子图标重叠度", "0 不重叠，16 重叠最多",
-                0, Appearance.MAX_FAN_OVERLAP,
-                apInt(Appearance.KEY_FAN_OVERLAP, Appearance.DEF_FAN_OVERLAP),
-                Appearance.KEY_FAN_OVERLAP, "fanOverlap", "dp", showPreview));
-        // v459 (user "取消扇子透明度调整功能"): 手动透明度滑条已撤——
-        // 拖了不生效（见下）。改成「扇子自动变淡」开关（FEATURES 里
-        // fanAutoDim）：扇子出现后 5 秒没点自动变半透明，点一下恢复。
-
-        // 扇子图标排列方向：横向 / 纵向两个按钮。
-        LinearLayout dirBox = new LinearLayout(this);
-        dirBox.setOrientation(LinearLayout.VERTICAL);
-        dirBox.setBackground(rounded(Color.argb(60, 255, 255, 255), dp(16)));
-        dirBox.setPadding(dp(12), dp(10), dp(12), dp(10));
-        LinearLayout.LayoutParams dirLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dirLp.topMargin = dp(8);
-        dirLp.leftMargin = dp(12);
-        dirLp.rightMargin = dp(12);
-        dirBox.setLayoutParams(dirLp);
-        body.addView(dirBox);
-        TextView dirLabel = new TextView(this);
-        dirLabel.setText("扇子图标排列方向");
-        dirLabel.setTextSize(14);
-        dirLabel.setTextColor(Color.WHITE);
-        dirLabel.setTypeface(dirLabel.getTypeface(), android.graphics.Typeface.BOLD);
-        dirBox.addView(dirLabel);
-        TextView dirHint = new TextView(this);
-        dirHint.setText("横向往中心扇开，纵向往下叠");
-        dirHint.setTextSize(11);
-        dirHint.setTextColor(Color.argb(230, 255, 255, 255));
-        dirBox.addView(dirHint);
-        LinearLayout dirRow = new LinearLayout(this);
-        dirRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams dirRowLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dirRowLp.topMargin = dp(8);
-        dirRow.setLayoutParams(dirRowLp);
-        dirBox.addView(dirRow);
-        final TextView dirH = new TextView(this);
-        dirH.setText("横向");
-        dirH.setTextSize(13);
-        dirH.setTextColor(Color.WHITE);
-        dirH.setGravity(Gravity.CENTER);
-        dirH.setPadding(0, dp(8), 0, dp(8));
-        LinearLayout.LayoutParams dirHLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        dirH.setLayoutParams(dirHLp);
-        dirRow.addView(dirH);
-        final TextView dirV = new TextView(this);
-        dirV.setText("纵向");
-        dirV.setTextSize(13);
-        dirV.setTextColor(Color.WHITE);
-        dirV.setGravity(Gravity.CENTER);
-        dirV.setPadding(0, dp(8), 0, dp(8));
-        LinearLayout.LayoutParams dirVLp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        dirVLp.leftMargin = dp(8);
-        dirV.setLayoutParams(dirVLp);
-        dirRow.addView(dirV);
-        final Runnable paintDir = new Runnable() {
-            @Override
-            public void run() {
-                int d = apInt(Appearance.KEY_FAN_DIRECTION, Appearance.DEF_FAN_DIRECTION);
-                boolean v = d == Appearance.FAN_DIR_VERTICAL;
-                dirH.setBackground(rounded(v ? Color.argb(60, 255, 255, 255) : Color.WHITE, dp(8)));
-                dirH.setTextColor(v ? Color.WHITE : cardColor);
-                dirV.setBackground(rounded(v ? Color.WHITE : Color.argb(60, 255, 255, 255), dp(8)));
-                dirV.setTextColor(v ? cardColor : Color.WHITE);
-            }
-        };
-        paintDir.run();
-        View.OnClickListener dirClick = new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                int d = v == dirV ? Appearance.FAN_DIR_VERTICAL : Appearance.FAN_DIR_HORIZONTAL;
-                apPrefs.edit().putInt(Appearance.KEY_FAN_DIRECTION, d).commit();
-                Intent i = new Intent("com.chenan.flymebobo.APPEARANCE");
-                i.putExtra("fanDirection", d);
-                sendBroadcast(i);
-                paintDir.run();
-                showPreview.run();
-            }
-        };
-        dirH.setOnClickListener(dirClick);
-        dirV.setOnClickListener(dirClick);
-
-        // ---- v456: 恢复默认（用户 “记得加上恢复默认”）----
-        TextView resetBtn = new TextView(this);
-        resetBtn.setText("恢复默认");
-        resetBtn.setTextSize(14);
-        resetBtn.setTextColor(Color.WHITE);
-        resetBtn.setGravity(Gravity.CENTER);
-        resetBtn.setTypeface(resetBtn.getTypeface(), android.graphics.Typeface.BOLD);
-        resetBtn.setBackground(rounded(Color.argb(60, 255, 255, 255), dp(12)));
-        resetBtn.setPadding(0, dp(10), 0, dp(10));
-        LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        resetLp.topMargin = dp(12);
-        resetLp.leftMargin = dp(12);
-        resetLp.rightMargin = dp(12);
-        resetBtn.setLayoutParams(resetLp);
-        body.addView(resetBtn);
-        resetBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                // 全部回默认值（宽按设备：手机 180/300，平板 260/380）。
-                SharedPreferences.Editor e = apPrefs.edit();
-                e.putInt(Appearance.KEY_DOCK_PCT, Appearance.DEF_DOCK_PCT);
-                e.putInt(Appearance.KEY_CORNER_RADIUS, Appearance.DEF_CORNER_RADIUS);
-                e.putInt(Appearance.KEY_CAPSULE_HEIGHT, Appearance.DEF_CAPSULE_HEIGHT);
-                e.putInt(Appearance.KEY_CAPSULE_WIDTH, Appearance.defCapsuleWidth(MainActivity.this));
-                e.putInt(Appearance.KEY_CARD_WIDTH, Appearance.defCardWidth(MainActivity.this));
-                e.putInt(Appearance.KEY_CARD_CORNER_RADIUS, Appearance.DEF_CARD_CORNER_RADIUS);
-                e.putInt(Appearance.KEY_CARD_MAX_ROWS, Appearance.DEF_CARD_MAX_ROWS);
-                // v484: 展开卡片比例回默认 100%。
-                e.putInt(Appearance.KEY_CARD_SCALE, Appearance.DEF_CARD_SCALE);
-                e.putInt(Appearance.KEY_FAN_OVERLAP, Appearance.DEF_FAN_OVERLAP);
-                e.putInt(Appearance.KEY_FAN_DIRECTION, Appearance.DEF_FAN_DIRECTION);
-                e.commit();
-                // 滑条拨回默认值（会触发各自的 updateVal + preview 广播；
-                // apply 只在松手时跑，setProgress 不触发 onStopTracking，
-                // 所以这里手动再发一次全量广播）。
-                seek.setProgress(Appearance.DEF_DOCK_PCT);
-                setApSeek("cornerRadius", Appearance.DEF_CORNER_RADIUS);
-                setApSeek("capsuleHeight", Appearance.DEF_CAPSULE_HEIGHT);
-                setApSeek("capsuleWidth", Appearance.defCapsuleWidth(MainActivity.this));
-                setApSeek("cardWidth", Appearance.defCardWidth(MainActivity.this));
-                setApSeek("cardCornerRadius", Appearance.DEF_CARD_CORNER_RADIUS);
-                setApSeek("cardMaxRows", Appearance.DEF_CARD_MAX_ROWS);
-                // v484: 展开卡片比例滑条拨回默认 100%。
-                setApSeek("cardScale", Appearance.DEF_CARD_SCALE);
-                setApSeek("fanOverlap", Appearance.DEF_FAN_OVERLAP);
-                Intent i = new Intent("com.chenan.flymebobo.APPEARANCE");
-                i.putExtra("dockPct", Appearance.DEF_DOCK_PCT);
-                i.putExtra("cornerRadius", Appearance.DEF_CORNER_RADIUS);
-                i.putExtra("capsuleHeight", Appearance.DEF_CAPSULE_HEIGHT);
-                i.putExtra("capsuleWidth", Appearance.defCapsuleWidth(MainActivity.this));
-                i.putExtra("cardWidth", Appearance.defCardWidth(MainActivity.this));
-                i.putExtra("cardCornerRadius", Appearance.DEF_CARD_CORNER_RADIUS);
-                i.putExtra("cardMaxRows", Appearance.DEF_CARD_MAX_ROWS);
-                // v484: 展开卡片比例回默认 100%。
-                i.putExtra("cardScale", Appearance.DEF_CARD_SCALE);
-                i.putExtra("fanOverlap", Appearance.DEF_FAN_OVERLAP);
-                i.putExtra("fanDirection", Appearance.DEF_FAN_DIRECTION);
-                sendBroadcast(i);
-                updateVal.run();
-                paintDir.run();
-                showPreview.run();
-            }
-        });
-        updatePreview.run();
-        return card;
-    }
     private int dp(int value) {
         return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value,
                 getResources().getDisplayMetrics());

@@ -75,6 +75,10 @@ public final class UpdateChecker {
         public String latestName;
         /** The APK's browser download URL (null when unavailable). */
         public String downloadUrl;
+        /** v840: the asset's byte size from the GitHub API
+         * (integrity check for downloads and cache reuse,
+         * audit high-9). 0 when the API didn't report one. */
+        public long latestSize;
         /** v524: the release notes (GitHub release "body") so the
          * update dialog can show what's new before downloading. */
         public String releaseNotes;
@@ -165,6 +169,7 @@ public final class UpdateChecker {
             }
             int bestCode = 0;
             String bestUrl = null;
+            long bestSize = 0;
             for (int i = 0; i < assets.length(); i++) {
                 JSONObject a = assets.optJSONObject(i);
                 if (a == null) {
@@ -180,6 +185,7 @@ public final class UpdateChecker {
                     bestCode = code;
                     bestUrl = a.optString("browser_download_url",
                             null);
+                    bestSize = a.optLong("size", 0);
                 }
             }
             if (bestCode <= 0 || bestUrl == null) {
@@ -188,6 +194,7 @@ public final class UpdateChecker {
             }
             info.latestCode = bestCode;
             info.downloadUrl = bestUrl;
+            info.latestSize = bestSize;
             info.available = bestCode > installed;
             return info;
         } catch (Throwable t) {
@@ -265,7 +272,7 @@ public final class UpdateChecker {
                 b = new Notification.Builder(ctx);
             }
             b.setSmallIcon(android.R.drawable.ic_dialog_info)
-                    .setContentTitle("煤气泡有新版本")
+                    .setContentTitle("轻气泡有新版本")
                     .setContentText(text)
                     .setContentIntent(pi)
                     .setAutoCancel(true);
@@ -285,7 +292,7 @@ public final class UpdateChecker {
             return;
         }
         try {
-            String msg = "煤气泡 v" + info.latestName + "（版本 "
+            String msg = "轻气泡 v" + info.latestName + "（版本 "
                     + info.latestCode + "）已发布";
             // v524: show the release notes first, so the user sees
             // what's new before choosing download or ignore.
@@ -334,6 +341,35 @@ public final class UpdateChecker {
                 "flymebobo-update-" + info.latestCode + ".apk");
     }
 
+    /** v840: 下载包完整性校验（全盘审计高-9）——能被
+     * PackageManager 解析、包名是本模块、版本号与目标
+     * 版本一致，三样全过才算好包。此前零校验：弱网截
+     * 断的坏包被 rename 成正式文件后，复用判定只看
+     * 「存在且 >0」，每次更新都拿坏包去装、失败、永
+     * 不重下，用户无自愈入口。 */
+    private static boolean verifyDownloadedApk(Context ctx,
+            File file, int expectCode) {
+        try {
+            if (file == null || !file.isFile()
+                    || file.length() <= 0) {
+                return false;
+            }
+            android.content.pm.PackageInfo pi = ctx
+                    .getPackageManager()
+                    .getPackageArchiveInfo(
+                            file.getAbsolutePath(), 0);
+            if (pi == null) {
+                return false;
+            }
+            if (!ctx.getPackageName().equals(pi.packageName)) {
+                return false;
+            }
+            return pi.versionCode == expectCode;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** Download the release APK inside the app, with a progress
      * dialog, then hand it to the system installer. A finished
      * download for the same versionCode is reused, so the
@@ -346,8 +382,20 @@ public final class UpdateChecker {
         }
         final File target = updateFile(activity, info);
         if (target.isFile() && target.length() > 0) {
-            installDownloaded(activity, target);
-            return;
+            // v840: 复用前先验包（高-9）——大小与 API 报
+            // 的 asset size 对不上、或解析/包名/版本任
+            // 一不过，删掉坏包走正常下载，不再永久复用。
+            boolean sizeOk = info.latestSize <= 0
+                    || target.length() == info.latestSize;
+            if (sizeOk && verifyDownloadedApk(activity,
+                    target, info.latestCode)) {
+                installDownloaded(activity, target);
+                return;
+            }
+            try {
+                target.delete();
+            } catch (Throwable ignored) {
+            }
         }
 
         final Handler main = new Handler(Looper.getMainLooper());
@@ -449,6 +497,27 @@ public final class UpdateChecker {
                     }
                     out.close();
                     in.close();
+                    // v840: 落盘前完整性校验（高-9）——
+                    // 字节数与 ContentLength / API asset
+                    // size 任一对不上即判截断，删 .part
+                    // 报错（catch 会清 tmp），绝不 rename
+                    // 成正式文件毒化缓存；字节对上再验
+                    // 可解析 + 包名 + 版本号。
+                    if (total > 0 && done != total) {
+                        throw new java.io.IOException(
+                                "下载不完整（" + done + "/"
+                                        + total + "），请重试");
+                    }
+                    if (info.latestSize > 0
+                            && done != info.latestSize) {
+                        throw new java.io.IOException(
+                                "下载大小异常，请重试");
+                    }
+                    if (!verifyDownloadedApk(activity, tmp,
+                            info.latestCode)) {
+                        throw new java.io.IOException(
+                                "安装包校验失败，请重试");
+                    }
                     if (!tmp.renameTo(target)) {
                         throw new java.io.IOException(
                                 "保存安装包失败");
@@ -494,7 +563,7 @@ public final class UpdateChecker {
                         .canRequestPackageInstalls()) {
             new AlertDialog.Builder(activity)
                     .setTitle("需要安装权限")
-                    .setMessage("系统要求先允许煤气泡安装应用。"
+                    .setMessage("系统要求先允许轻气泡安装应用。"
                             + "开启后回来再点一次「检查更新」即可继续"
                             + "安装（安装包已下载好，不用重下）。")
                     .setPositiveButton("去设置",

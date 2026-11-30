@@ -75,29 +75,7 @@ public class XposedEntry extends XposedModule {
             } catch (Throwable ignored) {
             }
             log(4, TAG, "flymebobo 2.0 loaded in SystemUI");
-            hookAppOnCreate(false);
-        } else if ("com.android.incallui".equals(pkg)) {
-            // Incoming-call UI interception (v104, 1.x InCallUiHide):
-            // hide the system fullscreen call page so only the bubble
-            // shows. scope.list already includes incallui.
-            log(4, TAG, "flymebobo 2.0 loaded in incallui");
-            hookAppOnCreate(true);
-            // v120: the incallui process is often already running
-            // when the module loads, so Application.onCreate already
-            // fired and the hook above never triggers. 1.x also
-            // inits immediately from ActivityThread
-            // .currentApplication() for exactly this case; without
-            // it InCallUiHide never installs, the system call page
-            // shows (its two answer buttons), and the system's
-            // earpiece route overrides our setSpeakerphoneOn.
-            tryInitInCallUiNow();
-        } else if ("com.autonavi.minimap".equals(pkg)) {
-            // v311: Amap live navigation (foot/ride only, user
-            // "不写驾车"). The notification never carries turn
-            // data, so hook Amap's own Ajx bridge
-            // (ModuleRoute.notifyNaviInfo) for turn + distance.
-            log(4, TAG, "flymebobo 2.0 loaded in Amap");
-            hookAppOnCreateAmap();
+            hookAppOnCreate();
         } else if ("com.meizu.voiceassistant".equals(pkg)) {
             // v620: Aicy 借道侦察——截获 LLM 路由客户端实例，
             // 自动发一条测试请求验证借道链路（见 AicyBorrow）。
@@ -464,7 +442,7 @@ public class XposedEntry extends XposedModule {
         }
     }
 
-    private void hookAppOnCreate(final boolean inCallUi) {
+    private void hookAppOnCreate() {
         try {
             Method onCreate = Application.class.getMethod("onCreate");
             hook(onCreate).intercept(new XposedInterface.Hooker() {
@@ -474,11 +452,7 @@ public class XposedEntry extends XposedModule {
                     try {
                         Object thisObj = chain.getThisObject();
                         if (thisObj instanceof Application) {
-                            if (inCallUi) {
-                                tryInitInCallUi((Application) thisObj);
-                            } else {
-                                tryInit((Application) thisObj);
-                            }
+                            tryInit((Application) thisObj);
                         }
                     } catch (Throwable t) {
                         log(6, TAG, "flymebobo init error", t);
@@ -488,95 +462,6 @@ public class XposedEntry extends XposedModule {
             });
         } catch (Throwable t) {
             log(6, TAG, "flymebobo failed to hook Application.onCreate", t);
-        }
-    }
-
-    private static volatile boolean inCallUiInitialized = false;
-
-    private void tryInitInCallUi(Application app) {
-        if (inCallUiInitialized) {
-            return;
-        }
-        inCallUiInitialized = true;
-        try {
-            new InCallUiHide(this, app).install();
-        } catch (Throwable t) {
-            log(6, TAG, "InCallUiHide install failed", t);
-        }
-    }
-
-    // v120: init InCallUiHide from the already-running Application
-    // (1.x BubbleNotifyModule does the same via
-    // ActivityThread.currentApplication()). Safe to call alongside
-    // the onCreate hook — tryInitInCallUi guards against double
-    // init.
-    private void tryInitInCallUiNow() {
-        try {
-            Class<?> at =
-                    Class.forName("android.app.ActivityThread");
-            Method m = at.getMethod("currentApplication");
-            Object appObj = m.invoke(null);
-            if (appObj instanceof Application) {
-                tryInitInCallUi((Application) appObj);
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static volatile boolean amapInitialized = false;
-
-    private void hookAppOnCreateAmap() {
-        try {
-            Method onCreate = Application.class.getMethod("onCreate");
-            hook(onCreate).intercept(new XposedInterface.Hooker() {
-                @Override
-                public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                    Object result = chain.proceed();
-                    try {
-                        Object thisObj = chain.getThisObject();
-                        if (thisObj instanceof Application) {
-                            tryInitAmap((Application) thisObj);
-                        }
-                    } catch (Throwable t) {
-                        log(6, TAG, "flymebobo amap init error", t);
-                    }
-                    return result;
-                }
-            });
-        } catch (Throwable t) {
-            log(6, TAG, "flymebobo failed to hook Application.onCreate (amap)", t);
-        }
-        // Amap may already be running when the module loads.
-        tryInitAmapNow();
-    }
-
-    private void tryInitAmap(Application app) {
-        if (amapInitialized) {
-            return;
-        }
-        amapInitialized = true;
-        try {
-            new AmapNaviHook(this, app).install();
-        } catch (Throwable t) {
-            log(6, TAG, "AmapNaviHook install failed", t);
-        }
-        // v320: Amap bus live navigation (no voice announcements).
-        try {
-            new BusNaviHook(this, app).install();
-        } catch (Throwable t) {
-            log(6, TAG, "BusNaviHook install failed", t);
-        }
-    }
-
-    private void tryInitAmapNow() {
-        try {
-            Class<?> at = Class.forName("android.app.ActivityThread");
-            Method m = at.getMethod("currentApplication");
-            Object appObj = m.invoke(null);
-            if (appObj instanceof Application) {
-                tryInitAmap((Application) appObj);
-            }
-        } catch (Throwable ignored) {
         }
     }
 
@@ -619,35 +504,11 @@ public class XposedEntry extends XposedModule {
         } catch (Throwable t) {
             log(6, TAG, "NotifCollectionHook install failed", t);
         }
-        // Suppress the system incoming-call heads-up banner in
-        // SystemUI (v104, 1.x CallBannerSuppress) — dropping it at
-        // the heads-up layer removes the race with the listener's
-        // cancelNotification.
-        try {
-            new CallBannerSuppress(this, app).install();
-        } catch (Throwable t) {
-            log(6, TAG, "CallBannerSuppress install failed", t);
-        }
-        // Drop the call notification from SystemUI's collection (v136)
-        // so it never renders anywhere — heads-up, shade, or the
-        // ongoing-call card in the control center. The module's own
-        // listener still gets it, so the bubble keeps working.
-        try {
-            new CallNotifSuppress(this, app).install();
-        } catch (Throwable t) {
-            log(6, TAG, "CallNotifSuppress install failed", t);
-        }
-        // v565 曾在此装 LightQsMediaSuppress 藏控制中心
-        // 的系统音乐卡；v566 摘除——wei 2026-11-27 定
-        // 「状态栏的音乐不管他了」，控制中心音乐卡保持
-        // 系统原样，不再拦截（类文件保留，不安装）。
         IntentFilter filter = new IntentFilter(NotificationService.ACTION_NOTIFY);
         filter.addAction(NotificationService.ACTION_LYRIC);
         filter.addAction(NotificationService.ACTION_DOWNLOAD);
         filter.addAction(NotificationService.ACTION_DOWNLOAD_REMOVE);
         filter.addAction(NotificationService.ACTION_MUSIC_GONE);
-        filter.addAction(NotificationService.ACTION_CALL);
-        filter.addAction(NotificationService.ACTION_CALL_RESULT);
         filter.addAction(NotificationService.ACTION_MUSIC_PROGRESS);
         filter.addAction(NotificationService.ACTION_FEATURE_TOGGLE);
         filter.addAction(NotificationService.ACTION_AI_RESULT);
@@ -693,32 +554,15 @@ public class XposedEntry extends XposedModule {
         filter.addAction(NotificationService.ACTION_SCENE_EXC);
         filter.addAction(NotificationService.ACTION_SOUND_RULES);
         filter.addAction(NotificationService.ACTION_GAME_LIST);
-        filter.addAction(NotificationService.ACTION_APPEARANCE);
         // v471: 打开 App 时恢复本地备份后推一次全量重载（见
         // ACTION_RELOAD_SETTINGS）。
         filter.addAction(NotificationService.ACTION_RELOAD_SETTINGS);
-        filter.addAction(NotificationService.ACTION_NAVI_INFO);
-        filter.addAction(NotificationService.ACTION_NAVI_END);
-        filter.addAction(NotificationService.ACTION_NAVI_HOOK_STATUS);
-        filter.addAction(NotificationService.ACTION_NAVI_REMAIN);
         // v427: push-cancel diagnostic from the listener service
         // (see ACTION_CANCEL_DIAG) — log it in SystemUI so it
         // lands in the log the user sends.
         filter.addAction(NotificationService.ACTION_CANCEL_DIAG);
         // v620: Aicy 进程的侦察日志（其 FileLog 不落盘）。
         filter.addAction(AicyBorrow.ACTION_AICY_LOG);
-        // v320: Amap bus live navigation.
-        filter.addAction(NotificationService.ACTION_BUS_INFO);
-        filter.addAction(NotificationService.ACTION_BUS_ROUTE);
-        filter.addAction(NotificationService.ACTION_BUS_HOOK_STATUS);
-        // v322: Amap foot navigation route (compute-it-yourself).
-        filter.addAction(NotificationService.ACTION_FOOT_ROUTE);
-        filter.addAction(NotificationService.ACTION_FOOT_DIAG);
-        filter.addAction(NotificationService.ACTION_FOOT_HOOK_STATUS);
-        // v326: route details JSON diagnostic.
-        filter.addAction(NotificationService.ACTION_ROUTE_DIAG);
-        filter.addAction(
-                NotificationService.ACTION_ROUTE_HOOK_STATUS);
         // v374: screen on/off — hide the bubble windows while the
         // screen is off so they never show on the AOD.
         filter.addAction(Intent.ACTION_SCREEN_ON);
@@ -754,12 +598,6 @@ public class XposedEntry extends XposedModule {
                         boolean on = Intent.ACTION_SCREEN_ON.equals(
                                 intent.getAction());
                         bw.setScreenOn(on);
-                        // v524: waking to the lockscreen re-renders
-                        // visible code capsules masked; the unlock
-                        // itself comes through ACTION_USER_PRESENT.
-                        if (on) {
-                            bw.refreshMasking();
-                        }
                     }
                     return;
                 }
@@ -770,10 +608,6 @@ public class XposedEntry extends XposedModule {
                         intent.getAction())) {
                     BubbleWindow bw = BubbleWindow.getInstance();
                     if (bw != null) {
-                        bw.refreshMasking();
-                        // v539: unlocked — the recall handle may
-                        // show again (if its 3 minutes are not up).
-                        bw.refreshRecallHandle();
                         // v564: unlocked — the light dot may
                         // show again too.
                         bw.refreshLightDot();
@@ -1010,25 +844,13 @@ public class XposedEntry extends XposedModule {
                     // v723: 气泡提示音整个取消——bubbleSoundId /
                     // bubbleSoundCustom 的字符串开关通道随之
                     // 摘除（设置页已无此功能，广播不会再来）。
-                    // v262: scroll switch flips apply at once.
-                    if ("scroll".equals(fkey)) {
-                        BubbleWindow.getInstance().refreshLyricsScroll();
-                    }
-                    // v539: 回看胶囊关掉时立即清栈收把手（开着
-                    // 时不用做什么——入栈发生在划掉的那一刻）。
-                    if ("recallCapsule".equals(fkey) && !fenabled) {
-                        BubbleWindow bw = BubbleWindow.getInstance();
-                        if (bw != null) {
-                            bw.onRecallCapsuleDisabled();
-                        }
-                    }
                     // v564: 轻气泡设计模式翻动——SystemUI 侧
                     // 立即换挡（开：小签按栈刷新；关：面板与
                     // 小签立即收、音乐状态清）。
                     if ("lightMode".equals(fkey)) {
                         BubbleWindow bw = BubbleWindow.getInstance();
                         if (bw != null) {
-                            bw.onLightModeChanged(fenabled);
+                            bw.onLightModeChanged(FeatureFlags.lightMode);
                         }
                     }
                     // v572: 轻气泡黑/白模式翻动——小签与面板
@@ -1045,14 +867,6 @@ public class XposedEntry extends XposedModule {
                         BubbleWindow bw = BubbleWindow.getInstance();
                         if (bw != null) {
                             bw.onLightMusicCardChanged(fenabled);
-                        }
-                    }
-                    // v591: 边缘发光开关翻动——refresh 里
-                    // 同步光晕窗口的挂/撤。
-                    if ("lightDotGlow".equals(fkey)) {
-                        BubbleWindow bw = BubbleWindow.getInstance();
-                        if (bw != null) {
-                            bw.refreshLightDot();
                         }
                     }
                     // v596: 常亮开关翻动——refresh 里按常显
@@ -1104,6 +918,35 @@ public class XposedEntry extends XposedModule {
                                     BubbleWindow.getInstance();
                             if (bw != null) {
                                 bw.refreshLightDot();
+                                // v820: 位置直达落位，不等
+                                // refresh 顺路（见 Bubble
+                                // Window.applyLightDotPosLive）。
+                                bw.applyLightDotPosLive(
+                                        "pos-slider");
+                            }
+                        }
+                    }
+                    // v815: 横屏呼吸灯高度是字符串——设
+                    // 置页横屏滑杆借这条广播带 yfrac
+                    // extra，SystemUI 当场换位（镜像文
+                    // 件已由设置页 saveAll 落盘，重启后
+                    // FeatureFlags 照常读到）。
+                    if ("lightDotYLand".equals(fkey)) {
+                        String yf = intent
+                                .getStringExtra("yfrac");
+                        if (yf != null) {
+                            FeatureFlags.lightDotYLand = yf;
+                            FileLog.i("Light dot land -> "
+                                    + yf);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.refreshLightDot();
+                                // v820: 位置直达落位——旧链
+                                // 只有 refresh 顺路重排，wei
+                                // 实测拖完要等通知才挪位。
+                                bw.applyLightDotPosLive(
+                                        "land-slider");
                             }
                         }
                     }
@@ -1205,19 +1048,6 @@ public class XposedEntry extends XposedModule {
                             bw.onNotifMasterDisabled();
                         }
                     }
-                    // v555: 关键词词表不是布尔开关——设置页
-                    // 改词表时借这条广播带 words extra 过来，
-                    // SystemUI 立刻换上新词表（同 recallTtlMin
-                    // 的路子）。
-                    if ("filterWords".equals(fkey)) {
-                        String words = intent.getStringExtra("words");
-                        if (words != null) {
-                            FeatureFlags.filterWords = words;
-                            FileLog.i("FilterWords -> "
-                                    + FeatureFlags.filterWordList()
-                                            .size() + " words");
-                        }
-                    }
                     // v543: 回看保留时长不是布尔开关——设置页
                     // 改时长时借这条广播带 int extra 过来，
                     // SystemUI 立刻换上新值并按新值重排栈的
@@ -1235,34 +1065,6 @@ public class XposedEntry extends XposedModule {
                             }
                         }
                     }
-                    // v376: callRight flips move an active call
-                    // capsule between the dock and the right window.
-                    if ("callRight".equals(fkey)) {
-                        BubbleWindow.getInstance().onCallRightChanged();
-                    }
-                    // v443: simCall flips show/hide the fake call
-                    // capsule (position preview for the call-height
-                    // slider). Only on a live flip; never auto-shown
-                    // at startup.
-                    if ("simCall".equals(fkey)) {
-                        BubbleWindow.getInstance().setSimCall(fenabled);
-                    }
-                    // v459: simMusic flips show/hide the fake music
-                    // capsule (size preview for the music capsule /
-                    // card sliders). Same pattern as simCall.
-                    if ("simMusic".equals(fkey)) {
-                        BubbleWindow.getInstance().setSimMusic(fenabled);
-                    }
-                    // v459: fanAutoDim flips the fan idle-dim on/off.
-                    // Off = fan stays fully opaque, any dim is lifted.
-                    if ("fanAutoDim".equals(fkey)) {
-                        BubbleWindow.getInstance().setFanAutoDim(fenabled);
-                    }
-                    // v465: autoTint flips re-tint the capsules that
-                    // are already out (icon colour <-> default dark).
-                    if ("autoTint".equals(fkey)) {
-                        BubbleWindow.getInstance().refreshCapsuleTint();
-                    }
                     // v478: 反方向的钟——开关翻动。开着：正在放音乐
                     // 就亮跑马灯；关着：灯灭（正在跑也灭）。
                     if ("musicLed".equals(fkey)) {
@@ -1270,146 +1072,11 @@ public class XposedEntry extends XposedModule {
                     }
                     return;
                 }
-                // v438/v439: APP appearance slider moved — update the
-                // live value at once and re-lay out, no restart.
-                // One slider only (the fan / whole unit anchor).
-                // v442: 同一条广播也带来电高度 callPct——只移右边来电窗，
-                // 不重排左边胶囊（onCallPositionChanged）。两个值各管各的，
-                // 广播里带哪个就改哪个。
-                // v456: 外观细调全家都走这条广播——带哪个改哪个；改了
-                // 尺寸/圆角/扇子的，重排整组（onAppearanceChanged，
-                // rebuildDock，胶囊按新值重造）；只改来电高度的还是
-                // 只移右窗。
-                if (NotificationService.ACTION_APPEARANCE.equals(
-                        intent.getAction())) {
-                    int dockPct = intent.getIntExtra("dockPct", -1);
-                    int callPct = intent.getIntExtra("callPct", -1);
-                    BubbleWindow bw = BubbleWindow.getInstance();
-                    boolean relayout = false;
-                    if (dockPct >= 0) {
-                        Appearance.setDock(dockPct);
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("cornerRadius")) {
-                        Appearance.setCornerRadius(intent.getIntExtra(
-                                "cornerRadius", Appearance.DEF_CORNER_RADIUS));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("capsuleHeight")) {
-                        Appearance.setCapsuleHeight(intent.getIntExtra(
-                                "capsuleHeight", Appearance.DEF_CAPSULE_HEIGHT));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("capsuleWidth")) {
-                        Appearance.setCapsuleWidth(intent.getIntExtra(
-                                "capsuleWidth", Appearance.DEF_CAPSULE_WIDTH));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("cardWidth")) {
-                        Appearance.setCardWidth(intent.getIntExtra(
-                                "cardWidth", Appearance.DEF_CARD_WIDTH));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("cardCornerRadius")) {
-                        Appearance.setCardCornerRadius(intent.getIntExtra(
-                                "cardCornerRadius",
-                                Appearance.DEF_CARD_CORNER_RADIUS));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("cardMaxRows")) {
-                        Appearance.setCardMaxRows(intent.getIntExtra(
-                                "cardMaxRows", Appearance.DEF_CARD_MAX_ROWS));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("fanOverlap")) {
-                        Appearance.setFanOverlap(intent.getIntExtra(
-                                "fanOverlap", Appearance.DEF_FAN_OVERLAP));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("fanDirection")) {
-                        Appearance.setFanDirection(intent.getIntExtra(
-                                "fanDirection", Appearance.DEF_FAN_DIRECTION));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("callCornerRadius")) {
-                        Appearance.setCallCornerRadius(intent.getIntExtra(
-                                "callCornerRadius",
-                                Appearance.DEF_CALL_CORNER_RADIUS));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("callCapsuleHeight")) {
-                        Appearance.setCallCapsuleHeight(intent.getIntExtra(
-                                "callCapsuleHeight",
-                                Appearance.DEF_CALL_CAPSULE_HEIGHT));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("callCapsuleWidth")) {
-                        Appearance.setCallCapsuleWidth(intent.getIntExtra(
-                                "callCapsuleWidth",
-                                Appearance.DEF_CALL_CAPSULE_WIDTH));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("musicCornerRadius")) {
-                        Appearance.setMusicCornerRadius(intent.getIntExtra(
-                                "musicCornerRadius",
-                                Appearance.DEF_MUSIC_CORNER_RADIUS));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("musicCapsuleHeight")) {
-                        Appearance.setMusicCapsuleHeight(intent.getIntExtra(
-                                "musicCapsuleHeight",
-                                Appearance.DEF_MUSIC_CAPSULE_HEIGHT));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("musicCapsuleWidth")) {
-                        Appearance.setMusicCapsuleWidth(intent.getIntExtra(
-                                "musicCapsuleWidth",
-                                Appearance.DEF_MUSIC_CAPSULE_WIDTH));
-                        relayout = true;
-                    }
-                    // v458: 音乐卡片宽 / 圆角（播放卡大小调整）。
-                    if (intent.hasExtra("musicCardWidth")) {
-                        Appearance.setMusicCardWidth(intent.getIntExtra(
-                                "musicCardWidth",
-                                Appearance.DEF_MUSIC_CARD_WIDTH));
-                        relayout = true;
-                    }
-                    if (intent.hasExtra("musicCardCornerRadius")) {
-                        Appearance.setMusicCardCornerRadius(intent.getIntExtra(
-                                "musicCardCornerRadius",
-                                Appearance.DEF_MUSIC_CARD_CORNER_RADIUS));
-                        relayout = true;
-                    }
-                    // v462: 音乐卡片比例（60–100%）。
-                    if (intent.hasExtra("musicCardScale")) {
-                        Appearance.setMusicCardScalePct(intent.getIntExtra(
-                                "musicCardScale",
-                                Appearance.DEF_MUSIC_CARD_SCALE));
-                        relayout = true;
-                    }
-                    // v484: 展开卡片（普通卡）比例（60–100%）。
-                    if (intent.hasExtra("cardScale")) {
-                        Appearance.setCardScalePct(intent.getIntExtra(
-                                "cardScale",
-                                Appearance.DEF_CARD_SCALE));
-                        relayout = true;
-                    }
-                    if (relayout && bw != null) {
-                        bw.onAppearanceChanged();
-                    }
-                    if (callPct >= 0) {
-                        Appearance.setCall(callPct);
-                        if (bw != null) {
-                            bw.onCallPositionChanged();
-                        }
-                    }
-                    return;
-                }
                 // v471: 打开 App 时恢复本地备份后推一次全量重载（用户
                 // 2026-11-23 “改成打开自动加载一次”）。重读
-                // FeatureFlags + Appearance（文件优先，没文件读
+                // FeatureFlags（文件优先，没文件读
                 // prefs——App 刚把文件值写进 prefs，所以一定读到
-                // 恢复后的值），再重排 dock、重着色胶囊，开关和
+                // 恢复后的值），开关和
                 // 功能就对上了。Application context 走
                 // ActivityThread.currentApplication()（receiver
                 // 的 context 是受限的，createPackageContext 会炸）。
@@ -1438,15 +1105,6 @@ public class XposedEntry extends XposedModule {
                             }
                         } catch (Throwable ignored) {
                         }
-                    }
-                    // v507: a rule change also evicts capsules
-                    // already on screen for NEVER-ruled apps.
-                    try {
-                        BubbleWindow bw = BubbleWindow.getInstance();
-                        if (bw != null) {
-                            bw.evictNeverRuled();
-                        }
-                    } catch (Throwable ignored) {
                     }
                     return;
                 }
@@ -1592,30 +1250,6 @@ public class XposedEntry extends XposedModule {
                             intent.getStringExtra("lyricSrc");
                     BubbleWindow.getInstance().updateMusicLyric(
                             key, lyrics, lyricSrc);
-                    return;
-                }
-                // Incoming / ongoing call (v103).
-                if (NotificationService.ACTION_CALL_RESULT.equals(
-                        intent.getAction())) {
-                    // v142: diagnostic Toast removed — the toggle
-                    // works now, no prompt needed.
-                    return;
-                }
-                if (NotificationService.ACTION_CALL.equals(
-                        intent.getAction())) {
-                    String state = intent.getStringExtra("call_state");
-                    String name = intent.getStringExtra("call_name");
-                    String number = intent.getStringExtra("call_number");
-                    String callKey = intent.getStringExtra("call_key");
-                    android.app.PendingIntent spkOn =
-                            intent.getParcelableExtra(
-                                    "speaker_on_intent");
-                    android.app.PendingIntent spkOff =
-                            intent.getParcelableExtra(
-                                    "speaker_off_intent");
-                    BubbleWindow.getInstance().onCall(
-                            state, name, number, callKey,
-                            spkOn, spkOff);
                     return;
                 }
                 // v242: download notification gone — drop its
@@ -1797,182 +1431,6 @@ public class XposedEntry extends XposedModule {
                 // key, popCapsule's dedup (same key = update, never
                 // a second pop) absorbs the duplicate, so restoring
                 // the broadcast cannot double-pop.
-                // v311: Amap live navigation (foot/ride) — the
-                // hook in the Amap process forwards turn + distance.
-                if (NotificationService.ACTION_NAVI_INFO.equals(
-                        intent.getAction())) {
-                    String bizType = intent.getStringExtra("bizType");
-                    String nTitle = intent.getStringExtra("title");
-                    String nContent = intent.getStringExtra("content");
-                    int nStatus = intent.getIntExtra("status", 0);
-                    int nIcon = intent.getIntExtra("icon", 0);
-                    // v515: foot label stream's route total
-                    // (walked + remaining); absent (0) for ride.
-                    int nTotal = intent.getIntExtra(
-                            "totalMeters", 0);
-                    BubbleWindow.getInstance().onNaviInfo(
-                            bizType, nTitle, nContent, nStatus,
-                            nIcon, nTotal);
-                    return;
-                }
-                // v312: Amap hook install status — FileLog it so
-                // the user can see from BubbleNotify.log whether the
-                // hook got into the Amap process at all.
-                if (NotificationService.ACTION_NAVI_HOOK_STATUS.equals(
-                        intent.getAction())) {
-                    String st = intent.getStringExtra("status");
-                    String err = intent.getStringExtra("error");
-                    try {
-                        FileLog.i("NaviHook status=" + st
-                                + (err != null ? " error=" + err : ""));
-                    } catch (Throwable ignored) {
-                    }
-                    return;
-                }
-                // v318 (diagnostic): remaining nav data from the
-                // engine's PerfOptimization store — FileLog it so
-                // the user can see whether foot/ride populate
-                // remainDistance/remainTime and in what format.
-                if (NotificationService.ACTION_NAVI_REMAIN.equals(
-                        intent.getAction())) {
-                    String rd = intent.getStringExtra("remainDistance");
-                    String rt = intent.getStringExtra("remainTime");
-                    String d = intent.getStringExtra("distance");
-                    String ct = intent.getStringExtra("costTime");
-                    String src = intent.getStringExtra("src");
-                    try {
-                        FileLog.i("NaviRemain src=" + src
-                                + " remainDistance=" + rd
-                                + " remainTime=" + rt
-                                + " distance=" + d
-                                + " costTime=" + ct);
-                    } catch (Throwable ignored) {
-                    }
-                    return;
-                }
-                // v311: Amap navigation ended (its notification was
-                // removed) — drop the nav capsule for this type.
-                if (NotificationService.ACTION_NAVI_END.equals(
-                        intent.getAction())) {
-                    String bizType = intent.getStringExtra("bizType");
-                    BubbleWindow.getInstance().onNaviEnd(bizType);
-                    return;
-                }
-                // v320: Amap bus live navigation. BUS_INFO (mode A,
-                // real-time arrival) and BUS_ROUTE (mode B station
-                // list) come from BusNaviHook in the Amap process.
-                if (NotificationService.ACTION_BUS_INFO.equals(
-                        intent.getAction())) {
-                    BubbleWindow.getInstance().onBusInfo(
-                            intent.getStringExtra("line"),
-                            intent.getStringExtra("station"),
-                            intent.getStringExtra("stationLeft"),
-                            intent.getStringExtra("arrival"),
-                            intent.getStringExtra("busX"),
-                            intent.getStringExtra("busY"));
-                    return;
-                }
-                if (NotificationService.ACTION_BUS_ROUTE.equals(
-                        intent.getAction())) {
-                    BubbleWindow.getInstance().onBusRoute(
-                            intent.getStringExtra("busname"),
-                            intent.getStringExtra("direction"),
-                            intent.getStringExtra("startName"),
-                            intent.getStringExtra("endName"),
-                            intent.getStringExtra("passNames"),
-                            intent.getStringExtra("passCoords"));
-                    return;
-                }
-                if (NotificationService.ACTION_BUS_HOOK_STATUS.equals(
-                        intent.getAction())) {
-                    String st = intent.getStringExtra("status");
-                    String err = intent.getStringExtra("error");
-                    try {
-                        FileLog.i("BusHook status=" + st
-                                + (err != null ? " error=" + err : ""));
-                    } catch (Throwable ignored) {
-                    }
-                    return;
-                }
-                // v322: Amap foot navigation route (compute-it-
-                // yourself) — store the polyline and start
-                // position tracking.
-                if (NotificationService.ACTION_FOOT_ROUTE.equals(
-                        intent.getAction())) {
-                    BubbleWindow.getInstance().onFootRoute(
-                            intent.getIntExtra("totalLength", -1),
-                            intent.getIntExtra("totalTime", -1),
-                            intent.getStringExtra("points"));
-                    return;
-                }
-                // v322 (diagnostic): foot route JSON structure —
-                // FileLog it so the user can report whether the JS
-                // route JSON carries a polyline at all.
-                if (NotificationService.ACTION_FOOT_DIAG.equals(
-                        intent.getAction())) {
-                    try {
-                        FileLog.i("FootDiag jsonKeys="
-                                + intent.getStringExtra("jsonKeys")
-                                + " hasPolyline="
-                                + intent.getBooleanExtra(
-                                        "hasPolyline", false)
-                                + " jsonLen="
-                                + intent.getIntExtra("jsonLen", -1));
-                    } catch (Throwable ignored) {
-                    }
-                    return;
-                }
-                // v323: foot route hook install status.
-                // v325: detail now lists WHICH hooks installed
-                // (jumpFootNavi/startFootNaviPage/onPageCreated).
-                if (NotificationService.ACTION_FOOT_HOOK_STATUS.equals(
-                        intent.getAction())) {
-                    String st = intent.getStringExtra("status");
-                    String dt = intent.getStringExtra("detail");
-                    try {
-                        FileLog.i("FootHook status=" + st
-                                + (dt != null ? " detail=" + dt
-                                        : ""));
-                    } catch (Throwable ignored) {
-                    }
-                    return;
-                }
-                // v326 (diagnostic): route details JSON structure
-                // — the JSON JS renders as route options + the
-                // "路线详情" step list. Log it so the user can
-                // report the top-level keys and whether a steps
-                // array exists.
-                if (NotificationService.ACTION_ROUTE_DIAG.equals(
-                        intent.getAction())) {
-                    try {
-                        FileLog.i("RouteDiag mode="
-                                + intent.getStringExtra("mode")
-                                + " action="
-                                + intent.getStringExtra("action")
-                                + " jsonKeys="
-                                + intent.getStringExtra("jsonKeys")
-                                + " hasSteps="
-                                + intent.getBooleanExtra(
-                                        "hasSteps", false)
-                                + " jsonLen="
-                                + intent.getIntExtra("jsonLen", -1));
-                    } catch (Throwable ignored) {
-                    }
-                    return;
-                }
-                // v327: route jump hook install status.
-                if (NotificationService.ACTION_ROUTE_HOOK_STATUS
-                        .equals(intent.getAction())) {
-                    String st = intent.getStringExtra("status");
-                    String dt = intent.getStringExtra("detail");
-                    try {
-                        FileLog.i("RouteHook status=" + st
-                                + (dt != null ? " detail=" + dt
-                                        : ""));
-                    } catch (Throwable ignored) {
-                    }
-                    return;
-                }
                 String key = intent.getStringExtra("key");
                 boolean isMusic = intent.getBooleanExtra("isMusic", false);
                 // v194 (smart guard): v190 removed the v176 guard
@@ -2074,8 +1532,12 @@ public class XposedEntry extends XposedModule {
                 } catch (Throwable ignored) {
                 }
                 // v723: 原通知声音 + 撤除标记（OrigSound 回放
-                // 用）：NS 只在确实撤除时带 origCancelled=true
-                // 并尽量带解析好的声音 Uri。
+                // 用）：声音 Uri 只在这条真会被 NS 撤除时带。
+                // v841: origCancelled 改恒带——它是 NS 裁决
+                // 本身（KeepDecision 唯一公式、裁决点现读），
+                // 广播路以这份为准；「保留原通知」时为
+                // false——原通知还在，系统自己会响（v830
+                // 口径，见 NotificationService 侧注释）。
                 try {
                     data.soundUri = intent.getStringExtra(
                             "origSound");
@@ -2115,8 +1577,6 @@ public class XposedEntry extends XposedModule {
         // v259: read the APP's saved switches so the flags
         // match what the user left them at (defaults are all on).
         FeatureFlags.load(app);
-        // v438: read the APP's saved appearance (pop/fan position).
-        Appearance.load(app);
         // v504 (2.4.2): read the APP's per-app bubble rules.
         AppRules.load(app);
         // v508: read the APP's scene exception list.
@@ -2181,7 +1641,6 @@ public class XposedEntry extends XposedModule {
             return;
         }
         FeatureFlags.load(app);
-        Appearance.load(app);
         AppRules.load(app);
         SceneExceptions.load(app);
         SoundRules.load(app);
@@ -2191,8 +1650,6 @@ public class XposedEntry extends XposedModule {
         TempSilence.load(app);
         BubbleWindow bw = BubbleWindow.getInstance();
         if (bw != null) {
-            bw.onAppearanceChanged();
-            bw.refreshCapsuleTint();
             bw.onTempSilenceStateChanged();
             // v718: 设置重载顺带清掉过期的概览让位——
             // hidden 边丢失时，重载必须能把呼吸灯救回来。

@@ -80,6 +80,11 @@ public class AicyBorrow {
     private void log(String msg) {
         try {
             Intent it = new Intent(ACTION_AICY_LOG);
+            // v840: 回执类广播一律显式投递本模块包
+            // （全盘审计高-5）——消费方只有 NS 与
+            // MainActivity（同包），隐式发会把 AI
+            // 回包正文送给任何注册同 action 的应用。
+            it.setPackage("com.chenan.flymebobo");
             it.putExtra("msg", msg);
             app.sendBroadcast(it);
         } catch (Throwable ignored) {
@@ -271,6 +276,7 @@ public class AicyBorrow {
                     if (ACTION_AICY_PING.equals(intent.getAction())) {
                         scheduleCatalogExport("ping");
                         Intent pong = new Intent(ACTION_AICY_PONG);
+                        pong.setPackage("com.chenan.flymebobo"); // v840 explicit delivery
                         pong.putExtra("id", id);
                         pong.putExtra("ok", !clients.isEmpty());
                         try {
@@ -321,6 +327,7 @@ public class AicyBorrow {
 
     private void reply(String id, String text, String err) {
         Intent it = new Intent(ACTION_AICY_REPLY);
+        it.setPackage("com.chenan.flymebobo"); // v840 explicit delivery
         it.putExtra("id", id);
         if (text != null) {
             it.putExtra("text", text);

@@ -25,8 +25,8 @@ import android.os.Looper;
 import android.os.Parcelable;
 import android.os.SystemClock;
 import android.service.notification.NotificationListenerService;
+import android.service.notification.NotificationListenerService.RankingMap;
 import android.service.notification.StatusBarNotification;
-import android.telephony.TelephonyManager;
 import android.widget.RemoteViews;
 import com.chenan.flymebobo.UpdateChecker;
 import java.io.BufferedReader;
@@ -68,13 +68,7 @@ public class NotificationService extends NotificationListenerService {
     public static final String ACTION_LYRIC = "com.chenan.flymebobo.LYRIC";
     public static final String ACTION_DOWNLOAD = "com.chenan.flymebobo.DOWNLOAD";
     public static final String ACTION_DOWNLOAD_REMOVE = "com.chenan.flymebobo.DOWNLOAD_REMOVE";
-    public static final String ACTION_CALL = "com.chenan.flymebobo.CALL";
-    public static final String ACTION_CALL_CONTROL = "com.chenan.flymebobo.CALL_CONTROL";
     public static final String ACTION_DISMISS = "com.chenan.flymebobo.DISMISS";
-    public static final String ACTION_CALL_RESULT = "com.chenan.flymebobo.CALL_RESULT";
-    public static final String CALL_RINGING = "ringing";
-    public static final String CALL_OFFHOOK = "offhook";
-    public static final String CALL_IDLE = "idle";
     public static final String ACTION_LYRIC_LISTEN = "com.chenan.flymebobo.LYRIC_LISTEN";
     public static final String ACTION_AI_ANALYZE = "com.chenan.flymebobo.AI_ANALYZE";
     public static final String ACTION_AI_RESULT = "com.chenan.flymebobo.AI_RESULT";
@@ -189,12 +183,6 @@ public class NotificationService extends NotificationListenerService {
     private String netLyricSource = "";
     private long netLyricStartTime;
     private String downloadKey;
-    private String callKey;
-    private PendingIntent callSpeakerOnIntent;
-    private PendingIntent callSpeakerOffIntent;
-    private String callActionsDesc;
-    private String callNumber;
-    private String callName;
     private Handler downloadTickHandler;
     private Runnable downloadTickRunnable;
     private String downloadTickKey;
@@ -289,11 +277,6 @@ public class NotificationService extends NotificationListenerService {
                     }
                     return;
                 }
-                String stringExtra4 = intent.getStringExtra("command");
-                if (stringExtra4 == null) {
-                    return;
-                }
-                NotificationService.this.fireCallAction(stringExtra4, intent.getStringExtra("call_key"));
             }
         }
     };
@@ -694,6 +677,7 @@ public class NotificationService extends NotificationListenerService {
                         FileLog.i("cancelNotif stillActive=" + z + " key=" + key);
                         try {
                             Intent intent = new Intent(NotificationService.ACTION_CANCEL_DIAG);
+                            intent.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                             intent.putExtra("key", key);
                             intent.putExtra("stillActive", z);
                             intent.putExtra("pkg", packageName);
@@ -708,6 +692,58 @@ public class NotificationService extends NotificationListenerService {
             }, 500L);
         } catch (Throwable th4) {
         }
+    }
+
+    /** v840: NS 裁决点现读 prefs（v827 keepOriginal
+     * 样板推广）——NS 内存里的 FeatureFlags 静态靠
+     * FEATURE_TOGGLE 广播更新，而该接收器在 NS 侧
+     * 已实锤不送达，静态会冻结在监听连接时的值。
+     * 凡是「用户拨了开关、NS 必须立刻跟上」的裁决
+     * 都走这里现读 flymebobo_features 落盘值，内存
+     * 静态只作缺省兜底。 */
+    private boolean freshFeatureBool(String key,
+            boolean def) {
+        try {
+            return getSharedPreferences(
+                    "flymebobo_features", 0)
+                    .getBoolean(key, def);
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+
+    /** v840: 这个 key 是不是本模块见过的通知——
+     * recordNotif 的已见集合里有，或当前还活在
+     * 通知栏里。给 cancelByKey 的三参撤除做发落
+     * 校验（全盘审计高-4）：伪造广播自造的
+     * pkg/tag/id 不在本集合里，三参撤除不执行，
+     * 堵住「借我们的手取消任意应用通知」。 */
+    private boolean isKnownNotifKey(String key) {
+        if (key == null) {
+            return false;
+        }
+        try {
+            synchronized (this.seenKeys) {
+                if (this.seenKeys.containsKey(key)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            StatusBarNotification[] act =
+                    getActiveNotifications();
+            if (act != null) {
+                for (StatusBarNotification sbn : act) {
+                    if (sbn != null
+                            && key.equals(sbn.getKey())) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
     }
 
     private void cancelByKey(final String str, String str2) {
@@ -734,14 +770,24 @@ public class NotificationService extends NotificationListenerService {
         } catch (Throwable th2) {
             FileLog.i("cancelByKey key-cancel threw: " + String.valueOf(th2));
         }
-        if (z && keyPackage != null && !keyPackage.isEmpty()) {
+        // v840: 三参撤除（按 pkg/tag/id 发落）必须先
+        // 过已见校验——key 本身精确撤除伤不到别人，
+        // 但解析出的 pkg/tag/id 可以指向任意应用的
+        // 通知；伪造 DISMISS 广播自造 key 时本模块没
+        // 见过这条，三参两发一律不执行（高-4）。
+        boolean knownKey = !z || isKnownNotifKey(str);
+        if (z && !knownKey) {
+            FileLog.i("cancelByKey rejected unknown key="
+                    + str);
+        }
+        if (z && knownKey && keyPackage != null && !keyPackage.isEmpty()) {
             try {
                 cancelNotification(keyPackage, str3, i);
             } catch (Throwable th3) {
                 FileLog.i("cancelByKey keyPkg cancel threw: " + String.valueOf(th3));
             }
         }
-        if (z && str2 != null && !str2.isEmpty() && !str2.equals(keyPackage)) {
+        if (z && knownKey && str2 != null && !str2.isEmpty() && !str2.equals(keyPackage)) {
             try {
                 cancelNotification(str2, str3, i);
             } catch (Throwable th4) {
@@ -1216,6 +1262,7 @@ public class NotificationService extends NotificationListenerService {
             FileLog.i("Lyric line src=" + lyricSrc + " -> "
                     + lyric);
             Intent intent = new Intent(ACTION_LYRIC);
+            intent.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             intent.putExtra("key", this.musicKey);
             intent.putExtra("lyrics", lyric);
             intent.putExtra("lyricSrc", lyricSrc);
@@ -2589,6 +2636,7 @@ public class NotificationService extends NotificationListenerService {
         }
         try {
             Intent intent = new Intent(ACTION_DOWNLOAD_REMOVE);
+            intent.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             intent.putExtra("key", str);
             sendBroadcast(intent);
         } catch (Throwable th) {
@@ -2644,6 +2692,7 @@ public class NotificationService extends NotificationListenerService {
                         String[] normalizeDownload = normalizeDownload(charSequence != null ? charSequence.toString() : null, charSequence2 != null ? charSequence2.toString() : null, 100, -1L, -1L, -1L, -1L);
                         String str = (charSequence == null || !charSequence.toString().contains("安装")) ? "下载完成" : "安装完成";
                         Intent intent = new Intent(ACTION_DOWNLOAD);
+                        intent.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                         intent.putExtra("key", this.downloadKey);
                         intent.putExtra("title", normalizeDownload[0]);
                         intent.putExtra("text", str);
@@ -2667,6 +2716,7 @@ public class NotificationService extends NotificationListenerService {
                     CharSequence charSequence6 = bundle.getCharSequence("android.text");
                     String[] normalizeDownload2 = normalizeDownload(charSequence5 != null ? charSequence5.toString() : null, charSequence6 != null ? charSequence6.toString() : null, readDownloadPct, j, j2, parseSpeedFromText, parseEtaSeconds);
                     Intent intent2 = new Intent(ACTION_DOWNLOAD);
+                    intent2.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                     intent2.putExtra("key", this.downloadKey);
                     intent2.putExtra("title", normalizeDownload2[0]);
                     intent2.putExtra("text", normalizeDownload2[1]);
@@ -2983,6 +3033,7 @@ public class NotificationService extends NotificationListenerService {
                     this.lastBroadcastDuration = j;
                 }
                 Intent intent = new Intent(ACTION_MUSIC_PROGRESS);
+                intent.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                 intent.putExtra("position", position);
                 intent.putExtra("duration", j);
                 intent.putExtra("playing", z);
@@ -3026,7 +3077,7 @@ public class NotificationService extends NotificationListenerService {
         startUpdateCheck();
         try {
             Method method = Context.class.getMethod("registerReceiver", BroadcastReceiver.class, IntentFilter.class, Integer.TYPE);
-            IntentFilter intentFilter = new IntentFilter(ACTION_CALL_CONTROL);
+            IntentFilter intentFilter = new IntentFilter();
             intentFilter.addAction(ACTION_DISMISS);
             intentFilter.addAction(ACTION_MUSIC_CONTROL);
             intentFilter.addAction(ACTION_SET_APP_RULE);
@@ -3034,7 +3085,7 @@ public class NotificationService extends NotificationListenerService {
             method.invoke(this, this.callControlReceiver, intentFilter, 2);
         } catch (Throwable th) {
             try {
-                IntentFilter intentFilter2 = new IntentFilter(ACTION_CALL_CONTROL);
+                IntentFilter intentFilter2 = new IntentFilter();
                 intentFilter2.addAction(ACTION_DISMISS);
                 intentFilter2.addAction(ACTION_MUSIC_CONTROL);
                 intentFilter2.addAction(ACTION_SET_APP_RULE);
@@ -3052,9 +3103,11 @@ public class NotificationService extends NotificationListenerService {
                         return;
                     }
                     FeatureFlags.set(intent.getStringExtra("key"), intent.getBooleanExtra("enabled", true));
-                    // v723: NS 应用 keepOriginal 新值的验收行——撤除
-                    // 决策读的就是 FeatureFlags.keepOriginal 本人，
-                    // 这行证明 NS 进程已跟上开关（SystemUI 侧是
+                    // v723: NS 应用 keepOriginal 新值的验收行。
+                    // v827 注：撤除决策已不读这个内存值（裁决点
+                    // 现读 prefs，见 onNotificationPosted），这行
+                    // 只作广播送达的见证——它若始终不出现，本身
+                    // 就证明广播没进 NS 进程（SystemUI 侧是
                     // 「Light keepOriginal ->」，两边对照看）。
                     if ("keepOriginal".equals(intent.getStringExtra("key"))) {
                         FileLog.i("NS keepOriginal -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
@@ -3070,9 +3123,11 @@ public class NotificationService extends NotificationListenerService {
                             return;
                         }
                         FeatureFlags.set(intent.getStringExtra("key"), intent.getBooleanExtra("enabled", true));
-                    // v723: NS 应用 keepOriginal 新值的验收行——撤除
-                    // 决策读的就是 FeatureFlags.keepOriginal 本人，
-                    // 这行证明 NS 进程已跟上开关（SystemUI 侧是
+                    // v723: NS 应用 keepOriginal 新值的验收行。
+                    // v827 注：撤除决策已不读这个内存值（裁决点
+                    // 现读 prefs，见 onNotificationPosted），这行
+                    // 只作广播送达的见证——它若始终不出现，本身
+                    // 就证明广播没进 NS 进程（SystemUI 侧是
                     // 「Light keepOriginal ->」，两边对照看）。
                     if ("keepOriginal".equals(intent.getStringExtra("key"))) {
                         FileLog.i("NS keepOriginal -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
@@ -3209,6 +3264,11 @@ public class NotificationService extends NotificationListenerService {
     // 己的快速开关，不跟全局 aiAicyFast）。
     private final ThreadLocal<Boolean> aiFastOverride =
             new ThreadLocal<>();
+    // v846: aicyAskInternal 本次等待是否以超时
+    // 收场（调用线程内对账）——手动识别文字链
+    // 靠它把 15 秒超时与其它空回分开归因。
+    private final ThreadLocal<Boolean> aicyAwaitTimedOut =
+            new ThreadLocal<>();
     // v805: 手动识别链关思考标记：aiChatOnce
     // 的 BYOK 段见此标记在请求体带 enable_
     // thinking=false（硅基流动 Qwen3 系口
@@ -3221,10 +3281,12 @@ public class NotificationService extends NotificationListenerService {
 
     private boolean aiUseAicy() {
         try {
+            // v845: 通道没存过值时默认 aicy（wei 令：以
+            // 他导出的配置为新装默认，导出值 "aicy"）。
             return "aicy".equals(getSharedPreferences(
                     "flymebobo_ai",
                     android.content.Context.MODE_PRIVATE)
-                    .getString("aiChannel", "byok"));
+                    .getString("aiChannel", "aicy"));
         } catch (Throwable t) {
             return false;
         }
@@ -3636,6 +3698,7 @@ public class NotificationService extends NotificationListenerService {
                             new android.content.Intent(
                                     MorningReceiver
                                             .ACTION_NUDGE);
+                    out.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                     out.putExtra("text", t);
                     sendBroadcast(out);
                     FileLog.i("Butler nudge sent");
@@ -3751,6 +3814,7 @@ public class NotificationService extends NotificationListenerService {
                     new android.content.Intent(
                             MorningReceiver
                                     .ACTION_TODAY_WEATHER);
+            out.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             out.putExtra("city", city);
             out.putExtra("cond", w[0]);
             out.putExtra("tmin", w[1]);
@@ -3775,6 +3839,7 @@ public class NotificationService extends NotificationListenerService {
         android.content.Intent out =
                 new android.content.Intent(
                         MorningReceiver.ACTION_TODAY_LINE);
+        out.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
         // v800: 跟刷下线——prep 只剩心语本体（随机
         // 闹钟/今日卡首建），摘要只是生成素材、不再
         // 是驱动来源，fromSummary 恒 false（协议字段
@@ -4288,6 +4353,7 @@ public class NotificationService extends NotificationListenerService {
         android.content.Intent out =
                 new android.content.Intent(
                         MorningReceiver.ACTION_REPORT);
+        out.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
         out.putExtra("line", in.getStringExtra("line"));
         out.putExtra("body", in.getStringExtra("body"));
         out.putExtra("dateStr",
@@ -4776,6 +4842,7 @@ public class NotificationService extends NotificationListenerService {
             android.content.Intent it =
                     new android.content.Intent(
                             AicyBorrow.ACTION_AICY_PING);
+            it.setPackage("com.meizu.voiceassistant"); // v840 explicit delivery (audit high-5)
             it.putExtra("id", id);
             sendBroadcast(it);
             ((java.util.concurrent.CountDownLatch) slot[0])
@@ -4817,8 +4884,27 @@ public class NotificationService extends NotificationListenerService {
         return aicyAskInternal(system, user, false);
     }
 
+    /** v846: 手动识别文字链专用带上限直问——
+     * wei 定「识别时间过长就换通道」：借道 15
+     * 秒内没定案就摘槽换通道，调用方按
+     * borrow-timeout15s 回退摘要路线；迟到回包
+     * 因槽已摘除、被接收器 slot==null 丢弃，不
+     * 会二次落卡或覆盖回退结果。 */
+    private String aicyAskDirectTimed(String system,
+            String user, long awaitSec) {
+        return aicyAskInternal(system, user, false,
+                awaitSec);
+    }
+
     private String aicyAskInternal(String system, String user,
             boolean withPing) {
+        return aicyAskInternal(system, user, withPing,
+                90L);
+    }
+
+    private String aicyAskInternal(String system, String user,
+            boolean withPing, long awaitSec) {
+        aicyAwaitTimedOut.set(Boolean.FALSE);
         if (withPing && !aicyPing()) {
             FileLog.i("Light ai aicy: no pong");
             return null;
@@ -4832,6 +4918,7 @@ public class NotificationService extends NotificationListenerService {
             android.content.Intent it =
                     new android.content.Intent(
                             AicyBorrow.ACTION_AICY_ASK);
+            it.setPackage("com.meizu.voiceassistant"); // v840 explicit delivery (audit high-5)
             it.putExtra("id", id);
             it.putExtra("system", system);
             it.putExtra("user", user);
@@ -4849,10 +4936,15 @@ public class NotificationService extends NotificationListenerService {
             sendBroadcast(it);
             boolean done =
                     ((java.util.concurrent.CountDownLatch)
-                            slot[0]).await(90,
+                            slot[0]).await(awaitSec,
                             java.util.concurrent.TimeUnit
                                     .SECONDS);
             if (!done) {
+                // v846: 超时摘槽并置位标记——迟到
+                // 回包此后一律被接收器丢弃；调用方
+                // 靠 aicyAwaitTimedOut 区分超时回退
+                // （手动文字链记 borrow-timeout15s）。
+                aicyAwaitTimedOut.set(Boolean.TRUE);
                 // v809: 只收到过 no-client 抢答也算
                 // 没等到真回包，日志分开记、结果同
                 // 样回 null（文字腿记 borrow-null）。
@@ -5008,6 +5100,7 @@ public class NotificationService extends NotificationListenerService {
                         android.content.Intent result =
                                 new android.content.Intent(
                                         ACTION_AI_RESULT);
+                        result.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                         result.putExtra("sig", sig);
                         result.putExtra("seq", seq);
                         result.putExtra("tagsBlob",
@@ -5066,6 +5159,7 @@ public class NotificationService extends NotificationListenerService {
                         android.content.Intent result =
                                 new android.content.Intent(
                                         ACTION_AI_RESULT);
+                        result.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                         result.putExtra("sig", sig);
                         result.putExtra("seq", seq);
                         result.putExtra("summaryText", summary);
@@ -5345,7 +5439,17 @@ public class NotificationService extends NotificationListenerService {
                             && code.length() <= 12
                             && text.contains(code)
                             && code.matches(".*\\d.*")) {
-                        r.kind = "code";
+                        // v840: 与图片链同款 label 检查
+                        // （高-1 附带项）——AI 报的码若
+                        // label 是验证码类，只回 vcode
+                        // 展示、不落普通码卡。
+                        if (label.contains("验证码")
+                                || label.contains("校验码")
+                                || label.contains("动态码")) {
+                            r.kind = "vcode";
+                        } else {
+                            r.kind = "code";
+                        }
                         r.codeArr = new String[]{code,
                                 label.isEmpty()
                                         ? "取件码"
@@ -5398,6 +5502,18 @@ public class NotificationService extends NotificationListenerService {
             FileLog.i("Manual recognize skipped"
                     + " (text entry off)");
             sendManualResult("none", text, null, null);
+            return;
+        }
+        // v840: 验证码红线补门（全盘审计高-1）——
+        // 分享/输入窗这条手动链此前全程无门：本地
+        // 没认出时整段先送 Bing 搜索、再送借道/
+        // BYOK，与识屏/选字/OCR 链的双层门不对齐。
+        // 与 OCR 链同款：命中即整段不外送，只回
+        // vcode 让 SystemUI 按规矩提示。
+        if (looksLikeOcrVcode(text)) {
+            FileLog.i("Manual recognize blocked"
+                    + " vcode-like len=" + text.length());
+            sendManualResult("vcode", text, null, null);
             return;
         }
         if (!features.getBoolean("aiEnabled", false)) {
@@ -5498,6 +5614,7 @@ public class NotificationService extends NotificationListenerService {
                             NotificationService.this
                                     .aiUseAicy();
                     String bOut = null;
+                    boolean borrowTimedOut = false;
                     if (useBorrow) {
                         aiFastOverride.set(
                                 Boolean.valueOf(textFast));
@@ -5505,9 +5622,21 @@ public class NotificationService extends NotificationListenerService {
                             // v809: 直问不带 ping 门
                             // （识屏场景 ping 必被短命
                             // 进程抢答毒掉，深查实证）。
-                            bOut = aicyAskDirect(
+                            // v846: 改 15 秒上限直问——
+                            // 借道 15 秒没定案即摘槽、
+                            // 置超时标记，下方按
+                            // borrow-timeout15s 立即回
+                            // 退摘要路线，不再等满 90
+                            // 秒；迟到回包被接收器丢
+                            // 弃，不二次落卡。
+                            bOut = aicyAskDirectTimed(
                                     "你是通知整理助手，只输出 JSON。",
-                                    prompt);
+                                    prompt, 15L);
+                            borrowTimedOut = Boolean.TRUE
+                                    .equals(
+                                            aicyAwaitTimedOut
+                                                    .get());
+                            aicyAwaitTimedOut.remove();
                         } finally {
                             aiFastOverride.remove();
                         }
@@ -5534,6 +5663,12 @@ public class NotificationService extends NotificationListenerService {
                             // v807: 通道=byok，借道
                             // 腿未启用，直走摘要路线。
                             aiMiss = "channel-byok";
+                        } else if (borrowTimedOut) {
+                            // v846: 借道 15 秒没定
+                            // 案、已摘槽换通道（回退
+                            // 动作与 borrow-null 同路，
+                            // 只是归因分开记）。
+                            aiMiss = "borrow-timeout15s";
                         } else if (bOut == null) {
                             aiMiss = "borrow-null";
                         } else if (bOc.aiFail) {
@@ -5627,6 +5762,7 @@ public class NotificationService extends NotificationListenerService {
             String aiVia, String aiMiss) {
         try {
             Intent it = new Intent(ACTION_MANUAL_RESULT);
+            it.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             it.putExtra("kind", kind);
             it.putExtra("text", text == null ? "" : text);
             it.putExtra("aiKind", aiKind);
@@ -5965,6 +6101,7 @@ public class NotificationService extends NotificationListenerService {
             String aiVia, String aiMiss) {
         try {
             Intent it = new Intent(ACTION_OCR_AI_RESULT);
+            it.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             it.putExtra("kind", kind);
             it.putExtra("text", text == null ? "" : text);
             it.putExtra("reply", reply == null ? "" : reply);
@@ -6287,6 +6424,7 @@ public class NotificationService extends NotificationListenerService {
         try {
             Intent it = new Intent(
                     ACTION_PICK_IMAGE_RESULT);
+            it.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             it.putExtra("stage", "recv");
             sendBroadcast(it);
         } catch (Throwable t) {
@@ -6301,6 +6439,7 @@ public class NotificationService extends NotificationListenerService {
         try {
             Intent it = new Intent(
                     ACTION_PICK_IMAGE_RESULT);
+            it.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             it.putExtra("stage", "start");
             sendBroadcast(it);
         } catch (Throwable t) {
@@ -6318,6 +6457,7 @@ public class NotificationService extends NotificationListenerService {
         try {
             Intent it = new Intent(
                     ACTION_PICK_IMAGE_RESULT);
+            it.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             it.putExtra("stage", "result");
             it.putExtra("kind", kind);
             it.putExtra("reply", reply == null
@@ -6926,6 +7066,7 @@ public class NotificationService extends NotificationListenerService {
                         }
                     }
                     Intent intent2 = new Intent(NotificationService.ACTION_AI_INFO_RESULT);
+                    intent2.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                     intent2.putExtra("infoResult", sb3.toString());
                     NotificationService.this.sendBroadcast(intent2);
                     FileLog.i("Light info ai result n=" + jSONArray2.length());
@@ -6934,48 +7075,6 @@ public class NotificationService extends NotificationListenerService {
                 }
             }
         }).start();
-    }
-
-    private static boolean isPhoneNumber(String str) {
-        if (str == null) {
-            return false;
-        }
-        String replace = str.trim().replace(" ", "").replace("-", "");
-        if (replace.startsWith("+")) {
-            replace = replace.substring(1);
-        }
-        if (replace.length() < 7) {
-            return false;
-        }
-        for (int i = 0; i < replace.length(); i++) {
-            if (!Character.isDigit(replace.charAt(i))) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static String digitsOnly(String str) {
-        if (str == null) {
-            return null;
-        }
-        String replace = str.trim().replace(" ", "").replace("-", "");
-        if (replace.startsWith("+")) {
-            replace = replace.substring(1);
-        }
-        return replace;
-    }
-
-    private static String formatNumber(String str) {
-        if (str == null) {
-            return null;
-        }
-        String trim = str.trim();
-        if (trim.isEmpty()) {
-            return trim;
-        }
-        String digitsOnly = digitsOnly(trim);
-        return (digitsOnly == null || digitsOnly.length() != 11 || trim.contains(" ")) ? trim : digitsOnly.substring(0, 3) + " " + digitsOnly.substring(3, 7) + " " + digitsOnly.substring(7);
     }
 
     private boolean isCallNotification(StatusBarNotification statusBarNotification, Notification notification) {
@@ -7010,148 +7109,6 @@ public class NotificationService extends NotificationListenerService {
         }
     }
 
-    private boolean fireCallAction(String str, String str2) {
-        if (fireCallActionPass(str, str2, true)) {
-            reportCallResult("切换: 已点扬声器");
-            return true;
-        }
-        if (fireCallActionPass(str, str2, false)) {
-            reportCallResult("切换: 已点扬声器(按包)");
-            return true;
-        }
-        reportCallResult(describeCallActions());
-        return false;
-    }
-
-    private void reportCallResult(String str) {
-        try {
-            Intent intent = new Intent(ACTION_CALL_RESULT);
-            intent.putExtra("call_result", str);
-            sendBroadcast(intent);
-        } catch (Throwable th) {
-        }
-    }
-
-    private String describeCallActions() {
-        try {
-            StatusBarNotification[] activeNotifications = getActiveNotifications();
-            if (activeNotifications == null) {
-                return "切换查找: 无通知列表";
-            }
-            for (StatusBarNotification statusBarNotification : activeNotifications) {
-                if (statusBarNotification != null && "com.android.incallui".equals(statusBarNotification.getPackageName())) {
-                    Notification notification = statusBarNotification.getNotification();
-                    if (notification == null || notification.actions == null) {
-                        return "切换查找: 通话通知无按钮";
-                    }
-                    StringBuilder sb = new StringBuilder("切换查找:");
-                    for (Notification.Action action : notification.actions) {
-                        if (action != null && action.title != null) {
-                            sb.append(" [").append(action.title.toString()).append("]");
-                        }
-                    }
-                    sb.append(" 无扬声器");
-                    return sb.toString();
-                }
-            }
-            return "切换查找: 无通话通知";
-        } catch (Throwable th) {
-            return "切换查找失败: " + String.valueOf(th);
-        }
-    }
-
-    private boolean fireCallActionPass(String str, String str2, boolean z) {
-        int classifyCallAction;
-        Notification notification;
-        try {
-            StatusBarNotification[] activeNotifications = getActiveNotifications();
-            if (activeNotifications == null || (classifyCallAction = classifyCallAction(str)) < 0) {
-                return false;
-            }
-            for (StatusBarNotification statusBarNotification : activeNotifications) {
-                if (statusBarNotification != null && "com.android.incallui".equals(statusBarNotification.getPackageName()) && ((!z || str2 == null || str2.isEmpty() || str2.equals(statusBarNotification.getKey())) && (notification = statusBarNotification.getNotification()) != null && notification.actions != null)) {
-                    for (Notification.Action action : notification.actions) {
-                        if (action != null && action.actionIntent != null && action.title != null) {
-                            int classifyCallAction2 = classifyCallAction(action.title.toString());
-                            boolean z2 = classifyCallAction == 3 || classifyCallAction == 4;
-                            boolean z3 = classifyCallAction2 == 3 || classifyCallAction2 == 4;
-                            if (z2) {
-                                if (!z3) {
-                                }
-                            } else if (classifyCallAction2 != classifyCallAction) {
-                            }
-                            try {
-                                if ("com.android.incallui".equals(action.actionIntent.getCreatorPackage())) {
-                                    action.actionIntent.send();
-                                    return true;
-                                }
-                            } catch (Throwable th) {
-                            }
-                        }
-                    }
-                }
-            }
-            return false;
-        } catch (Throwable th2) {
-            return false;
-        }
-    }
-
-    private int classifyCallAction(String str) {
-        if (str == null) {
-            return -1;
-        }
-        String lowerCase = str.trim().toLowerCase(Locale.ROOT);
-        if (lowerCase.equals("接听") || lowerCase.equals("接聽") || lowerCase.equals("answer") || lowerCase.equals("accept")) {
-            return 0;
-        }
-        if (lowerCase.equals("拒接") || lowerCase.equals("拒绝") || lowerCase.equals("拒絕") || lowerCase.equals("decline") || lowerCase.equals("reject")) {
-            return 1;
-        }
-        if (lowerCase.equals("挂断") || lowerCase.equals("掛斷") || lowerCase.equals("hang up")) {
-            return 2;
-        }
-        return (lowerCase.contains("扬声器") || lowerCase.contains("揚聲器") || lowerCase.contains("speaker") || lowerCase.contains("免提")) ? (lowerCase.contains("关") || lowerCase.contains("關") || lowerCase.contains("off")) ? 4 : 3 : (lowerCase.equals("静音") || lowerCase.equals("靜音") || lowerCase.equals("silence")) ? 5 : -1;
-    }
-
-    private void extractCallSpeakerIntents(Notification notification) {
-        this.callSpeakerOnIntent = null;
-        this.callSpeakerOffIntent = null;
-        if (notification == null || notification.actions == null) {
-            return;
-        }
-        for (Notification.Action action : notification.actions) {
-            if (action != null && action.actionIntent != null && action.title != null) {
-                int classifyCallAction = classifyCallAction(action.title.toString());
-                if (classifyCallAction == 3) {
-                    this.callSpeakerOnIntent = action.actionIntent;
-                } else if (classifyCallAction == 4) {
-                    this.callSpeakerOffIntent = action.actionIntent;
-                }
-            }
-        }
-    }
-
-    private void sendCallBroadcast(String str, String str2, String str3) {
-        try {
-            Intent intent = new Intent(ACTION_CALL);
-            intent.putExtra("call_state", str);
-            intent.putExtra("call_name", str2);
-            intent.putExtra("call_number", str3);
-            if (this.callKey != null) {
-                intent.putExtra("call_key", this.callKey);
-            }
-            if (this.callSpeakerOnIntent != null) {
-                intent.putExtra("speaker_on_intent", this.callSpeakerOnIntent);
-            }
-            if (this.callSpeakerOffIntent != null) {
-                intent.putExtra("speaker_off_intent", this.callSpeakerOffIntent);
-            }
-            sendBroadcast(intent);
-        } catch (Throwable th) {
-        }
-    }
-
     private static boolean isMeituanLiveNotif(StatusBarNotification statusBarNotification, Notification notification) {
         if (statusBarNotification == null || notification == null) {
             return false;
@@ -7177,87 +7134,13 @@ public class NotificationService extends NotificationListenerService {
     @Override // android.service.notification.NotificationListenerService
     public void onNotificationPosted(StatusBarNotification statusBarNotification) {
         CharSequence charSequence;
-        TelephonyManager telephonyManager = null;
-        boolean z;
         if (statusBarNotification == null || statusBarNotification.getNotification() == null) {
             return;
         }
         try {
             Notification notification = statusBarNotification.getNotification();
             FileLog.i("Posted pkg=" + statusBarNotification.getPackageName() + " key=" + statusBarNotification.getKey() + " flags=" + notification.flags);
-            if (isCallNotification(statusBarNotification, notification)) {
-                Bundle bundle = notification.extras;
-                String string = bundle != null ? bundle.getString("android.title") : null;
-                String string2 = bundle != null ? bundle.getString("android.text") : null;
-                String string3 = bundle != null ? bundle.getString("notification.live.titleOverlay") : null;
-                String string4 = bundle != null ? bundle.getString("notification.live.contentOverlay") : null;
-                String str = null;
-                if (isPhoneNumber(string3)) {
-                    str = formatNumber(string3);
-                } else if (isPhoneNumber(string2)) {
-                    str = formatNumber(string2);
-                } else if (isPhoneNumber(string4)) {
-                    str = formatNumber(string4);
-                } else if (isPhoneNumber(string)) {
-                    str = formatNumber(string);
-                }
-                String str2 = null;
-                if (string != null && !string.trim().isEmpty() && !isPhoneNumber(string)) {
-                    str2 = string.trim();
-                } else if (string3 != null && !string3.trim().isEmpty() && !isPhoneNumber(string3)) {
-                    str2 = string3.trim();
-                }
-                if (this.callKey != null && this.callKey.equals(statusBarNotification.getKey())) {
-                    boolean z2 = (this.callName == null || this.callName.trim().isEmpty() || isPhoneNumber(this.callName)) ? false : true;
-                    if (str2 == null || z2) {
-                        return;
-                    }
-                    this.callName = str2;
-                    if (str != null) {
-                        this.callNumber = digitsOnly(str);
-                    }
-                    extractCallSpeakerIntents(notification);
-                    sendCallBroadcast(CALL_RINGING, str2, str);
-                    return;
-                }
-                boolean z3 = (this.callNumber == null || str == null || !this.callNumber.equals(digitsOnly(str))) ? false : true;
-                boolean z4 = (this.callName == null || str2 == null || !this.callName.equals(str2)) ? false : true;
-                boolean z5 = false;
-                try {
-                    telephonyManager = (TelephonyManager) getSystemService("phone");
-                } catch (Throwable th) {
-                }
-                if (telephonyManager != null) {
-                    if (telephonyManager.getCallState() == 2) {
-                        z = true;
-                        z5 = z;
-                        if ((z3 && !z4) || !z5) {
-                            this.callKey = statusBarNotification.getKey();
-                            this.callNumber = digitsOnly(str);
-                            this.callName = str2;
-                            extractCallSpeakerIntents(notification);
-                            sendCallBroadcast(CALL_RINGING, str2, str);
-                            return;
-                        }
-                        if (statusBarNotification.getKey() != null || statusBarNotification.getKey().equals(this.callKey)) {
-                            return;
-                        }
-                        this.callKey = statusBarNotification.getKey();
-                        extractCallSpeakerIntents(notification);
-                        sendCallBroadcast(CALL_OFFHOOK, str2, str);
-                        return;
-                    }
-                }
-                z = false;
-                z5 = z;
-                if (z3) {
-                }
-                if (statusBarNotification.getKey() != null) {
-                    return;
-                } else {
-                    return;
-                }
-            }
+            if (isCallNotification(statusBarNotification, notification)) return;
             MediaSession.Token token = null;
             Bundle bundle2 = notification.extras;
             if (bundle2 != null) {
@@ -7270,7 +7153,7 @@ public class NotificationService extends NotificationListenerService {
                 }
             }
             boolean z6 = !isSongRecognition(notification) && ("transport".equals(notification.category) || token != null || isKnownMusicApp(statusBarNotification.getPackageName(), notification));
-            if (z6 && !FeatureFlags.musicVideo && isVideoApp(statusBarNotification.getPackageName())) {
+            if (z6 && !freshFeatureBool("musicVideo", FeatureFlags.musicVideo) && isVideoApp(statusBarNotification.getPackageName())) {
                 z6 = false;
             }
             if (isMeituanLiveNotif(statusBarNotification, notification)) {
@@ -7426,8 +7309,41 @@ public class NotificationService extends NotificationListenerService {
                         text2 = str7;
                     }
                 }
+                // v840: 前置过滤分支与主裁决共用的现读值
+                // （开关审计 §3-1/高-6）——NS 的内存静态
+                // FeatureFlags.notif 自 v827 起已被证伪
+                // （FEATURE_TOGGLE 接收器在 NS 侧不送
+                // 达、静态冻结在连接时），13 个前置分支
+                // 此前只看冻结值、且不认 keepOriginal 与
+                // 轻气泡「放行」档：总开关关了 NS 照撤、
+                // 开着保留原通知时被判重复/摘要/stale 的
+                // 通知照样被撤。这里在分支链之前统一现读
+                // prefs 一次：nsNotifOn = 总开关现值；
+                // nsKeepShade = 保留原通知现值 || 该应用
+                // 设为放行（mode 3）。任一成立，前置分支
+                // 只放行不撤除（与主裁决 origCancelled
+                // 同口径）。
+                // v841: 保留判定改走 KeepDecision 唯一公式
+                // （与 SystemUI 钩子侧同一份代码）；现读
+                // 值在这里算一次，主裁决直接复用，不再到
+                // 裁决点重读第二遍。
+                final boolean nsNotifOn = freshFeatureBool(
+                        "notif", FeatureFlags.notif);
+                boolean nsRel = false;
+                try {
+                    AppRules.load(this);
+                    nsRel = AppRules.modeFor(
+                            statusBarNotification
+                                    .getPackageName()) == 3;
+                } catch (Throwable ignored) {
+                }
+                final boolean nsKo = freshFeatureBool(
+                        "keepOriginal",
+                        FeatureFlags.keepOriginal);
+                final boolean nsKeepShade = KeepDecision
+                        .keepShade(nsKo, nsRel);
                 if ((text == null || text.isEmpty()) && (text2 == null || text2.isEmpty())) {
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7459,7 +7375,7 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (!z9 && !z6 && System.currentTimeMillis() - statusBarNotification.getPostTime() > STALE_WINDOW_MS) {
                     FileLog.i("Stale notification dropped (>5s old): " + packageName);
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7472,7 +7388,7 @@ public class NotificationService extends NotificationListenerService {
                 int i4 = z9 ? 512 : PKG_MEITUAN.equals(packageName) || PKG_ELEME.equals(packageName) || PKG_AMAP.equals(packageName) ? 576 : 578;
                 if (!z6 && (notification.flags & i4) != 0) {
                     FileLog.i("Notification dropped by flags mask " + i4 + ": " + packageName);
-                    if (z10 || !FeatureFlags.notif) {
+                    if (z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7484,7 +7400,7 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (isRepeatNotifFingerprint(packageName, statusBarNotification, text, text2, i, i2)) {
                     FileLog.i("Repeat notification fingerprint dropped: " + packageName);
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7496,7 +7412,7 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (isRepeatNotif(statusBarNotification.getKey(), text, text2, i, i2)) {
                     FileLog.i("Repeat notification key dropped: " + statusBarNotification.getKey());
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7508,7 +7424,7 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (isStalePostTime(statusBarNotification.getKey(), statusBarNotification.getPostTime())) {
                     FileLog.i("Stale postTime dropped: " + statusBarNotification.getKey());
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7520,7 +7436,7 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (isRedundantMessage(statusBarNotification, notification, bundle3, packageName, text, text2)) {
                     FileLog.i("Redundant message dropped (already seen): " + packageName);
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7532,7 +7448,7 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (isRedundantPushCopy(packageName, text, text2)) {
                     FileLog.i("Redundant push copy dropped: " + packageName);
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7544,7 +7460,7 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (!z9 && isPkgFingerprintRepeat(packageName, text, text2)) {
                     FileLog.i("Duplicate notification dropped (pkg fp): " + packageName);
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7556,7 +7472,7 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (!z9 && isFingerprintRepeat(packageName, text, text2)) {
                     FileLog.i("Duplicate notification dropped (content fp): " + packageName);
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7568,7 +7484,7 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (isRedundantGroupSummary(notification, packageName)) {
                     FileLog.i("Group summary dropped (child already shown): " + packageName);
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7580,7 +7496,7 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (isSummaryOf(packageName, text, text2)) {
                     FileLog.i("Summary dropped: " + packageName);
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7592,7 +7508,7 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (isAggregatedSummary(packageName, text2)) {
                     FileLog.i("Aggregated summary dropped: " + packageName);
-                    if (z6 || z10 || !FeatureFlags.notif) {
+                    if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
                     }
                     try {
@@ -7610,6 +7526,7 @@ public class NotificationService extends NotificationListenerService {
                     if (this.currentMusicNotifKey != null && this.currentMusicNotifKey.equals(statusBarNotification.getKey()) && !z11 && !z12) {
                         try {
                             Intent intent = new Intent(ACTION_LYRIC);
+                            intent.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                             intent.putExtra("key", statusBarNotification.getKey());
                             intent.putExtra("lyrics", str3);
                             sendBroadcast(intent);
@@ -7636,6 +7553,7 @@ public class NotificationService extends NotificationListenerService {
                     if (!((z11 || z12) ? z12 ? true : (this.currentMusicTitle == null || this.currentMusicTitle.isEmpty()) ? true : (j3 <= 0 || this.currentMusicDurationMs <= 0 || j3 == this.currentMusicDurationMs) ? (j4 < 0 || j4 >= STALE_WINDOW_MS) ? j4 < 0 && j3 <= 0 : true : true : false)) {
                         try {
                             Intent intent2 = new Intent(ACTION_LYRIC);
+                            intent2.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                             intent2.putExtra("key", statusBarNotification.getKey());
                             intent2.putExtra("lyrics", str3);
                             sendBroadcast(intent2);
@@ -7651,43 +7569,61 @@ public class NotificationService extends NotificationListenerService {
                         this.currentMusicDurationMs = j3;
                     }
                 }
-                // v723: 撤除裁决改读 FeatureFlags 本人（NS 有
-                // FEATURE_TOGGLE 接收器实时跟随 + 连接时 load
-                // 收敛），不再直读 flymebobo_features prefs——
-                // 直读 prefs 是「保留原通知不生效」的根因：
-                // MainActivity.onCreate 的 SettingsStore
-                // .restoreToPrefs 会用备份镜像无条件回写 prefs，
-                // 镜像落盘慢/失败时是旧值，能把用户刚开的
-                // keepOriginal 在 prefs 里回滚成关，而各进程
-                // FeatureFlags（广播喂的）一直是对的，两边分裂
-                // （真机实证：18:17:38 还留着、18:18:17 又被撤）。
+                // v841: 撤除裁决重写（wei 令，四轮补丁后
+                // 整条链换掉）。每条通知的裁决只在这里算
+                // 一次：输入是前置分支之前已现读好的
+                // nsNotifOn / nsKo / nsRel（裁决点不再重
+                // 读第二遍——v827 起这里另读一遍 prefs、
+                // 前置分支读的是更早一份，两份输入同一条
+                // 通知能读出两个值），公式走 KeepDecision
+                // （与 SystemUI 钩子侧同一份代码、同一组
+                // 输入）。裁决随 ACTION_NOTIFY 广播显式
+                // 带出（origCancelled 恒带，见下），钩子
+                // 侧不再自算第二份公式。验收看 KeepDecide
+                // 行（src=ns 与 src=hook 同 key 对照）。
+                // v654 口径不变：保留原通知是通用开关，
+                // 开着时气泡/收纳照常、NS 不撤这条，原
+                // 通知留在通知栏，两边都能点开。
                 boolean z13 = z10;
-                boolean z14 = false;
-                boolean keepOrigShade = false;
+                boolean z14 = nsRel;
+                boolean keepOrigShade = nsKo;
                 if (!z6 && !z13) {
-                    try {
-                        // v654: 保留原通知是通用开关（wei
-                        // 定：两边通用）——经典/轻气泡都读，
-                        // 不再嵌在 lightMode 分支里。开着时
-                        // 气泡/收纳照常，但 NS 不撤这条，
-                        // 原通知留在通知栏，两边都能点开。
-                        keepOrigShade = FeatureFlags.keepOriginal;
-                        if (keepOrigShade) {
-                            FileLog.i("KeepOriginal keep shade pkg=" + statusBarNotification.getPackageName());
-                        }
-                        if (FeatureFlags.lightMode) {
-                            AppRules.load(this);
-                            z14 = AppRules.modeFor(statusBarNotification.getPackageName()) == 3;
-                            if (z14) {
-                                FileLog.i("Light release keep shade pkg=" + statusBarNotification.getPackageName());
-                            }
-                        }
-                    } catch (Throwable th25) {
+                    if (keepOrigShade) {
+                        FileLog.i("KeepOriginal keep shade pkg=" + statusBarNotification.getPackageName());
+                    }
+                    if (z14) {
+                        FileLog.i("Light release keep shade pkg=" + statusBarNotification.getPackageName());
                     }
                 }
-                final boolean origCancelled = !z6 && !z13
-                        && FeatureFlags.notif && !z14 && !keepOrigShade;
+                final boolean origCancelled = KeepDecision
+                        .origCancelled(nsNotifOn, keepOrigShade,
+                                z14, z6, z13);
+                FileLog.i("KeepDecide src=ns key="
+                        + statusBarNotification.getKey()
+                        + " pkg="
+                        + statusBarNotification.getPackageName()
+                        + " keep=" + (!origCancelled)
+                        + " ko=" + keepOrigShade
+                        + " rel=" + z14
+                        + " master=" + nsNotifOn);
+                // v842 诊断：裁决为保留时挂 KeepAlive
+                // 探针——+800ms / +2500ms 各查一次这条
+                // 还在不在活跃通知里，配合 RemoveReason
+                // 行看它何时、因何消失。纯日志、零行为。
+                if (!origCancelled) {
+                    scheduleKeepAliveProbe(
+                            statusBarNotification.getKey());
+                }
+                // v830: 补播门与撤除决策不分家——补播只在
+                // 原通知真被撤时发生（同一个 origCancelled
+                // 把关带声与回放）。v827 曾分家（去掉
+                // keepOrigShade 单设 origReplay），前提是
+                // 「Flyme 上保留的原通知不响」；真机证明那
+                // 时它不响只是因为 NS 还在照撤，v827(b) 修
+                // 好撤除决策后原通知自己会响，分家只剩双
+                // 响，已回退。
                 Intent intent3 = new Intent(ACTION_NOTIFY);
+                intent3.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                 intent3.putExtra("key", statusBarNotification.getKey());
                 intent3.putExtra("pkg", statusBarNotification.getPackageName());
                 intent3.putExtra("title", text);
@@ -7738,10 +7674,16 @@ public class NotificationService extends NotificationListenerService {
                     } catch (Throwable th23) {
                     }
                 }
-                // v723: 原声随广播带给 SystemUI——只在确实
-                // 撤除时带（防叠播门与撤除共用 origCancelled
-                // 这一个值算）：SystemUI 在气泡弹出/收纳到达
-                // 时用 OrigSound 补播原通知自带的声音。
+                // v723: 原声随广播带给 SystemUI：SystemUI
+                // 在气泡弹出/收纳到达时用 OrigSound 补播原
+                // 通知自带的声音。只有这条真会被 NS 撤除
+                // （origCancelled）时才带——原通知保留时系
+                // 统自己会响，不带声、SystemUI 侧也不补播
+                // （v830 回退 v827 的分家，见上）。
+                // v841: origCancelled 改恒带——true/false
+                // 都是 NS 的裁决本身，广播路以这份为准
+                // （此前只在 true 时带，false 靠接收侧缺省
+                // 猜，"没带"与"裁决为保留"分不清）。
                 if (origCancelled) {
                     try {
                         android.net.Uri origSnd = OrigSound
@@ -7754,8 +7696,8 @@ public class NotificationService extends NotificationListenerService {
                         }
                     } catch (Throwable ignored) {
                     }
-                    intent3.putExtra("origCancelled", true);
                 }
+                intent3.putExtra("origCancelled", origCancelled);
                 try {
                     sendBroadcast(intent3);
                 } catch (Throwable th24) {
@@ -7772,6 +7714,83 @@ public class NotificationService extends NotificationListenerService {
         }
     }
 
+    /** v842 诊断探针：裁决为保留（keep=true）的通知，
+     * 在 +800ms / +2500ms 各查一次 getActiveNotifications
+     * 里还有没有它的 key，落 KeepAlive 行。与 RemoveReason
+     * （下面三参版移除回调）对照，可定死留下来的原通知
+     * 是何时、被以什么 reason 撤走的。纯日志、零行为；
+     * 服务拆除等异常一律吞掉，不影响主流程。 */
+    private void scheduleKeepAliveProbe(final String key) {
+        if (key == null) {
+            return;
+        }
+        try {
+            Handler handler = new Handler(Looper.getMainLooper());
+            final long[] delays = new long[]{800L, 2500L};
+            for (int di = 0; di < delays.length; di++) {
+                final long delay = delays[di];
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        boolean active = false;
+                        try {
+                            StatusBarNotification[] actives =
+                                    getActiveNotifications();
+                            if (actives != null) {
+                                for (int ai = 0;
+                                        ai < actives.length; ai++) {
+                                    StatusBarNotification a =
+                                            actives[ai];
+                                    if (a != null
+                                            && key.equals(
+                                                    a.getKey())) {
+                                        active = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        try {
+                            FileLog.i("KeepAlive key=" + key
+                                    + " t=" + delay
+                                    + " active=" + active);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }, delay);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v842 诊断：三参版移除回调——系统撤走每条通知时
+     * 把 reason 一并落盘（RemoveReason 行），与 KeepAlive
+     * 探针对照，定死保留下来的原通知是被谁、以什么理由
+     * 撤走的。super 的默认实现链回下面的一参版，本类原
+     * 有移除处理（高德导航结束 / 下载 / 音乐善后）原样
+     * 执行一次，不重复、不遗漏。 */
+    @Override // android.service.notification.NotificationListenerService
+    public void onNotificationRemoved(
+            StatusBarNotification statusBarNotification,
+            RankingMap rankingMap, int reason) {
+        try {
+            FileLog.i("RemoveReason key="
+                    + (statusBarNotification == null
+                            ? "null"
+                            : statusBarNotification.getKey())
+                    + " pkg="
+                    + (statusBarNotification == null
+                            ? "null"
+                            : statusBarNotification
+                                    .getPackageName())
+                    + " reason=" + reason);
+        } catch (Throwable ignored) {
+        }
+        super.onNotificationRemoved(statusBarNotification,
+                rankingMap, reason);
+    }
+
     @Override // android.service.notification.NotificationListenerService
     public void onNotificationRemoved(StatusBarNotification statusBarNotification) {
         if (statusBarNotification != null) {
@@ -7786,6 +7805,7 @@ public class NotificationService extends NotificationListenerService {
                     if (str != null) {
                         try {
                             Intent intent = new Intent(ACTION_NAVI_END);
+                            intent.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                             intent.putExtra("bizType", str);
                             sendBroadcast(intent);
                         } catch (Throwable th) {
@@ -7800,29 +7820,12 @@ public class NotificationService extends NotificationListenerService {
             stopDownloadTick();
             this.downloadKey = null;
         }
-        if (statusBarNotification != null && this.callKey != null && this.callKey.equals(statusBarNotification.getKey())) {
-            boolean z = false;
-            try {
-                TelephonyManager telephonyManager = (TelephonyManager) getSystemService("phone");
-                if (telephonyManager != null) {
-                    if (telephonyManager.getCallState() != 0) {
-                        z = true;
-                    }
-                }
-            } catch (Throwable th3) {
-            }
-            if (!z) {
-                this.callKey = null;
-                this.callNumber = null;
-                this.callName = null;
-                sendCallBroadcast(CALL_IDLE, null, null);
-            }
-        }
         if (statusBarNotification == null || this.musicKey == null || !this.musicKey.equals(statusBarNotification.getKey())) {
             return;
         }
         try {
             Intent intent2 = new Intent(ACTION_MUSIC_GONE);
+            intent2.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             intent2.putExtra("key", statusBarNotification.getKey());
             sendBroadcast(intent2);
         } catch (Throwable th4) {

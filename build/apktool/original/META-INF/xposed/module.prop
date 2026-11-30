@@ -1,8 +1,8 @@
 id=com.chenan.flymebobo
-name=flymebobo
+name=轻气泡
 version=2.0
 author=Chenan
-description=flymebobo 2.0: 气泡通知, 贴边锚点, 粒子展开/收缩; 音乐播放器; 来电接管; 本地识别验证码/取件码。
+description=轻气泡: 通知静默收纳进边缘呼吸灯, 轻气泡面板, 音乐/下载/信息卡, AI 摘要与识别。
 minApiVersion=102
 targetApiVersion=102
 staticScope=true

@@ -49,6 +49,100 @@ public final class GamePackages {
 
     private static final long FETCH_INTERVAL_MS = 6L * 3600L * 1000L;
 
+    /** v845: 内置默认名单——wei 令以他 2026-11-30 导出的
+     * 配置（games 组 79 个）为新装默认。只在 prefs 与设置
+     * 镜像文件都为空（真·新装、线上名单还没拉到）时兜底，
+     * 线上更新照旧整表覆盖 prefs、之后不再用这份。 */
+    private static final String[] BUILTIN = {
+            "com.HoYoverse.Nap",
+            "com.HoYoverse.hkrpgoversea",
+            "com.activision.callofduty.shooter",
+            "com.aligames.sgzzlb",
+            "com.aligames.sgzzlb.aligames",
+            "com.bilibili.azurlane",
+            "com.bilibili.deadcells.mobile",
+            "com.bilibili.fatego",
+            "com.bilibili.sky",
+            "com.blizzard.diablo.immortal",
+            "com.blizzard.wtcg.hearthstone",
+            "com.bluepoch.m.en.reverse1999",
+            "com.chucklefish.stardewvalley",
+            "com.dts.freefiremax",
+            "com.dts.freefireth",
+            "com.ea.gp.fifamobile",
+            "com.epicgames.fortnite",
+            "com.hypergryph.arknights",
+            "com.innersloth.spacemafia",
+            "com.konami.pesam",
+            "com.kurogame.haru.hero",
+            "com.kurogame.wutheringwaves",
+            "com.kurogame.wutheringwaves.global",
+            "com.levelinfinite.hotta.gp",
+            "com.levelinfinite.sgameGlobal",
+            "com.miHoYo.GenshinImpact",
+            "com.miHoYo.Nap",
+            "com.miHoYo.Yuanshen",
+            "com.miHoYo.bh3",
+            "com.miHoYo.hkrpg",
+            "com.minitech.miniworld",
+            "com.mobile.legends",
+            "com.mojang.minecraftpe",
+            "com.netease.aceracer",
+            "com.netease.dwrg",
+            "com.netease.harrypotter",
+            "com.netease.hyxd",
+            "com.netease.moba",
+            "com.netease.mrzh",
+            "com.netease.my",
+            "com.netease.nshm",
+            "com.netease.onmyoji",
+            "com.netease.party",
+            "com.netease.pes",
+            "com.netease.race",
+            "com.netease.racerna",
+            "com.netease.sky",
+            "com.netease.wyclx",
+            "com.netease.x19",
+            "com.playdigious.deadcells",
+            "com.pwrd.hotta.laohu",
+            "com.riotgames.league.teamfighttactics",
+            "com.riotgames.league.wildrift",
+            "com.roblox.client",
+            "com.shenlan.m.reverse1999",
+            "com.sofunny.chicken",
+            "com.sofunny.chickendinnerfirst",
+            "com.supercell.brawlstars",
+            "com.supercell.clashofclans",
+            "com.tencent.KiHan",
+            "com.tencent.ig",
+            "com.tencent.jkchess",
+            "com.tencent.letsgo",
+            "com.tencent.lolm",
+            "com.tencent.mf.uam",
+            "com.tencent.tmgp.cf",
+            "com.tencent.tmgp.cod",
+            "com.tencent.tmgp.codev",
+            "com.tencent.tmgp.dfm",
+            "com.tencent.tmgp.dnf",
+            "com.tencent.tmgp.dragonraja",
+            "com.tencent.tmgp.hotta",
+            "com.tencent.tmgp.pubgmhd",
+            "com.tencent.tmgp.sgame",
+            "com.tencent.tmgp.speedmobile",
+            "com.tencent.tmgp.wuxia",
+            "com.tencent.toaa",
+            "com.zloong.eu.dr.gp",
+            "com.ztgame.bob",
+    };
+
+    private static Set<String> builtinSet() {
+        Set<String> s = new HashSet<>();
+        for (String p : BUILTIN) {
+            s.add(p);
+        }
+        return s;
+    }
+
     private static volatile Set<String> remote = new HashSet<>();
 
     private GamePackages() {
@@ -123,6 +217,11 @@ public final class GamePackages {
             }
         } catch (Throwable ignored) {
         }
+        if (s.isEmpty()) {
+            // v845: prefs 与镜像都空 = 新装还没拉到线上
+            // 名单，用内置默认名单兜底（wei 导出配置）。
+            s = builtinSet();
+        }
         remote = s;
         FileLog.i("GameList load n=" + s.size());
     }
@@ -145,6 +244,10 @@ public final class GamePackages {
                 }
             }
         } catch (Throwable ignored) {
+        }
+        if (s.isEmpty()) {
+            // v845: 同 load()——新装兜底内置默认名单。
+            return builtinSet();
         }
         return s;
     }

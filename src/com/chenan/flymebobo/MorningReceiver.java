@@ -1,9 +1,6 @@
 package com.chenan.flymebobo;
 
 import android.app.AlarmManager;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -29,8 +26,7 @@ import java.util.Map;
 
 /** v631: 每日早报（wei 预览定版）——App 进程精确闹钟
  * 到点拉 Open-Meteo 天气（免费无 Key），组装一句话 +
- * 卡片正文：轻气泡开着广播给 SystemUI 成早报卡 + 小
- * 签闪；经典模式发一条普通通知。设置存
+ * 卡片正文：广播给 SystemUI 成早报卡 + 小签闪。设置存
  * flymebobo_morning（on/time/city），改完由设置页调
  * reschedule 立即重排；开机自动重排。 */
 public class MorningReceiver extends BroadcastReceiver {
@@ -68,7 +64,6 @@ public class MorningReceiver extends BroadcastReceiver {
     public static final String ACTION_TODAY_LINE =
             "com.chenan.flymebobo.TODAY_LINE";
     public static final String PREFS = "flymebobo_morning";
-    private static final String CHANNEL = "morning_report";
     private static final int REQ = 7717;
 
     public static SharedPreferences prefs(Context ctx) {
@@ -77,7 +72,9 @@ public class MorningReceiver extends BroadcastReceiver {
     }
 
     public static boolean isOn(Context ctx) {
-        return prefs(ctx).getBoolean("on", false);
+        // v845: 早报没存过值时默认开（wei 令：以他导出
+        // 的配置为新装默认，导出 morning.on=true）。
+        return prefs(ctx).getBoolean("on", true);
     }
 
     public static String timeOf(Context ctx) {
@@ -158,10 +155,8 @@ public class MorningReceiver extends BroadcastReceiver {
             scheduleNudge(ctx);
             scheduleTodayLine(ctx);
             // v715: 开机自愈——不等用户打开 App，广播一到就先
-            // 把设置镜像按当前 prefs 真值重写、lightMode 重广播
-            // 一次（用户反馈“重启后轻气泡变经典、开关还显示
-            // 开着”）。saveAll 可能走 su 等待，放后台线程跑，
-            // 不堵广播主线程。
+            // 把设置镜像按当前 prefs 真值重写一次。saveAll 可能
+            // 走 su 等待，放后台线程跑，不堵广播主线程。
             final Context bootCtx = ctx.getApplicationContext();
             new Thread(new Runnable() {
                 @Override
@@ -195,9 +190,14 @@ public class MorningReceiver extends BroadcastReceiver {
                         ctx.getSharedPreferences(
                                 "flymebobo_features",
                                 Context.MODE_PRIVATE);
-                if (f.getBoolean("lightMode", false)
+                // v840: 总开关关时心语不生成（开关审
+                // 计 §0.2）——此前这条链全程不查
+                // notif，关着总开关心语照样生成、照
+                // 样进今日卡共享槽。排期链照常续（上
+                // 面已重排），只是不敲生成。
+                if (f.getBoolean("notif", true)
                         && f.getBoolean("lightTodayCard",
-                                true)) {
+                        true)) {
                     ctx.sendBroadcast(new Intent(
                             ACTION_TODAY_LINE_ASK));
                 }
@@ -333,8 +333,8 @@ public class MorningReceiver extends BroadcastReceiver {
         }
     }
 
-    /** 巡检门槛：AI 开着、主动提醒开着、轻气泡开着、
-     * 记忆里真有没了结的事——才值得敲 NS 问一句。 */
+    /** 巡检门槛：AI 开着、主动提醒开着、记忆里真有
+     * 没了结的事——才值得敲 NS 问一句。 */
     private void butlerCheck(Context ctx) {
         try {
             android.content.SharedPreferences features =
@@ -343,9 +343,7 @@ public class MorningReceiver extends BroadcastReceiver {
                             Context.MODE_PRIVATE);
             if (!features.getBoolean("aiEnabled", false)
                     || !features.getBoolean("aiNudge",
-                            false)
-                    || !features.getBoolean("lightMode",
-                            false)) {
+                            true)) {
                 return;
             }
             org.json.JSONObject mem = AiMemory.load(ctx);
@@ -437,26 +435,8 @@ public class MorningReceiver extends BroadcastReceiver {
                 java.util.Calendar.DAY_OF_WEEK)
                 == java.util.Calendar.MONDAY
                 && features.getBoolean("aiWeekly",
-                        false)) {
+                        true)) {
             wk = buildWeekly(ctx);
-        }
-        boolean light = false;
-        try {
-            light = features.getBoolean("lightMode",
-                    false);
-        } catch (Throwable ignored) {
-        }
-        if (!light) {
-            String full = body.toString();
-            if (dg != null) {
-                full += "\n" + dg.head + "：" + dg.text;
-            }
-            if (wk != null) {
-                full += "\n" + wk.head + "：" + wk.text;
-            }
-            postNotification(ctx, line, full);
-            FileLog.i("Morning report posted (classic)");
-            return;
         }
         Intent report = new Intent(ACTION_REPORT);
         report.putExtra("line", line);
@@ -488,13 +468,15 @@ public class MorningReceiver extends BroadcastReceiver {
         }
         boolean aiMaster = features.getBoolean(
                 "aiEnabled", false);
+        // v845: 子开关没存过值时默认开（wei 导出配置为
+        // 新装默认）；总开关 aiEnabled 恒默认关不变。
         boolean wantMAi = aiMaster && features.getBoolean(
-                "morningAi", false);
+                "morningAi", true);
         boolean wantDAi = aiMaster && dg != null
-                && features.getBoolean("digestAi", false);
+                && features.getBoolean("digestAi", true);
         // v635: 记忆本开关（AI 卡）——有流水才更新。
         boolean wantMem = aiMaster && dgAll != null
-                && features.getBoolean("aiMemory", false);
+                && features.getBoolean("aiMemory", true);
         boolean wantWeekly = aiMaster && wk != null;
         if (!wantMAi && !wantDAi && !wantMem
                 && !wantWeekly) {
@@ -575,7 +557,7 @@ public class MorningReceiver extends BroadcastReceiver {
         prep.putExtra("wantDigestAi", wantDAi);
         prep.putExtra("wantMemory", wantMem);
         prep.putExtra("wantTodo", aiMaster
-                && features.getBoolean("aiTodo", false));
+                && features.getBoolean("aiTodo", true));
         prep.putExtra("yday", new SimpleDateFormat(
                 "yyyy-MM-dd", Locale.US)
                 .format(new java.util.Date(
@@ -805,35 +787,6 @@ public class MorningReceiver extends BroadcastReceiver {
         }
     }
 
-    private void postNotification(Context ctx, String line,
-            String body) {
-        try {
-            NotificationManager nm = (NotificationManager)
-                    ctx.getSystemService(
-                            Context.NOTIFICATION_SERVICE);
-            if (nm == null) {
-                return;
-            }
-            NotificationChannel ch = new NotificationChannel(
-                    CHANNEL, "每日早报",
-                    NotificationManager.IMPORTANCE_DEFAULT);
-            nm.createNotificationChannel(ch);
-            Notification n = new Notification.Builder(ctx,
-                    CHANNEL)
-                    .setSmallIcon(
-                            android.R.drawable.ic_dialog_info)
-                    .setContentTitle("每日早报")
-                    .setContentText(line)
-                    .setStyle(new Notification.BigTextStyle()
-                            .bigText(body))
-                    .setAutoCancel(true)
-                    .build();
-            nm.notify(REQ, n);
-        } catch (Throwable t) {
-            FileLog.i("Morning post fail " + t);
-        }
-    }
-
     /** v735: 今日卡实时天气入口——NS 代拉时用，
      * 城市与经纬度缓存口径与早报完全一致。 */
     public static String[] fetchWeatherNow(Context ctx) {
@@ -857,6 +810,13 @@ public class MorningReceiver extends BroadcastReceiver {
                         p.getLong("lat:" + city, 0));
                 lon = Double.longBitsToDouble(
                         p.getLong("lon:" + city, 0));
+            } else if ("重庆".equals(city)) {
+                // v845: 默认城市重庆的坐标兜底——wei 导
+                // 出配置里的 lat/lon（29.56026, 106.55771）
+                // 做新装默认，没缓存坐标时直接用、不必
+                // 先跑一趟地理编码（与 wei 本机行为一致）。
+                lat = 29.56026;
+                lon = 106.55771;
             } else {
                 JSONObject g = new JSONObject(get(
                         "https://geocoding-api.open-meteo.com"

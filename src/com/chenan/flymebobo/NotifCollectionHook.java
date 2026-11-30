@@ -28,10 +28,11 @@ import java.lang.reflect.Method;
 // Only the hook point is shared — the intake, detection and
 // NotifData assembly below are fresh 2.0 code.
 //
-// Calls are NOT popped here: call handling is stateful
-// (RINGING/OFFHOOK, speaker intents, TelephonyManager) and stays
-// with NotificationService, which keeps sending ACTION_CALL. The
-// hook skips call notifications so the two paths never fight.
+// Calls are NOT popped here and are not handled anywhere in
+// the module (v831: classic mode removed, calls are 100%
+// system-native). The hook's isCall guard skips call
+// notifications, and NotificationService ignores them with a
+// matching bare guard, so call UI is never touched.
 //
 // Music and downloads ARE popped here. The heavy lifting (lyric
 // resolution, progress tick) stays in NotificationService, which
@@ -70,6 +71,30 @@ public final class NotifCollectionHook {
         this.app = app;
     }
 
+    // v841: SystemUI 侧裁决输入一律现读镜像文件
+    // （SettingsStore.fileFeature 每次调用都现读落盘
+    // 文件、无缓存）。FeatureFlags 的 keepOriginal /
+    // notif / dl 静态由 FEATURE_TOGGLE 广播维护，自
+    // v841 起退出一切裁决（只剩 UI 显示）——四轮补丁
+    // 的教训是广播维护的静态与落盘值迟早分裂，分裂
+    // 时行为分裂且无日志可查。文件里没有该键（镜像
+    // 还没写过 / 文件不可读）时用功能出厂默认兜底
+    // （总开关 true、保留原通知 false、下载 true，
+    // 与 FeatureFlags 的默认一致），不回头读静态。
+    private static boolean liveFeature(String key,
+            boolean def) {
+        Boolean v = SettingsStore.fileFeature(key);
+        return v != null ? v.booleanValue() : def;
+    }
+
+    private static boolean liveMasterOn() {
+        return liveFeature("notif", true);
+    }
+
+    private static boolean liveKeepOriginal() {
+        return liveFeature("keepOriginal", false);
+    }
+
     public void install() {
         if (done) {
             return;
@@ -95,25 +120,42 @@ public final class NotifCollectionHook {
                     // / download progress re-reads keep working. Only
                     // when the master switch is on; otherwise the lock
                     // screen would lose notifications with no bubble
-                    // to show. Calls are skipped (CallNotifSuppress
-                    // already drops them from the collection).
+                    // to show. Calls are skipped by the isCall
+                    // guard below (and in onPosted), which keeps
+                    // call notifications out of this collection.
+                    // v829: keepOriginal 开时不改 visibility——保留
+                    // 下来的原通知要像普通通知一样在锁屏弹出/显示，
+                    // 可见性完全按发通知应用自己的设置为准。此前
+                    // 这块没看 keepOriginal，NS 不撤了它也被我们
+                    // 自己的手改成 SECRET，锁屏上照样看不见
+                    // （wei 真机实锤：保留原通知开着，锁屏没原
+                    // 通知）。
+                    // v841: 这块的门改现读镜像 + KeepDecision
+                    // 唯一公式（总开关/保留原通知都现读落盘，
+                    // 「放行」档 v840 已补的豁免并入公式）：
+                    // 保留判定成立时对原通知什么都不做。
+                    // FeatureFlags 静态不再参与（见 liveFeature）。
                     try {
-                        if (FeatureFlags.notif) {
-                            StatusBarNotification sbn =
-                                    (StatusBarNotification) chain.getArg(0);
-                            if (sbn != null
-                                    && sbn.getNotification() != null) {
-                                String pkg = sbn.getPackageName();
-                                if (pkg != null
-                                        && !pkg.equals("com.chenan.flymebobo")
-                                        && !pkg.equals("com.android.systemui")
-                                        && !pkg.equals("android")
-                                        && !isMeituanLiveSbn(sbn)
-                                        && !isCall(sbn,
-                                                sbn.getNotification())) {
-                                    sbn.getNotification().visibility =
-                                            Notification.VISIBILITY_SECRET;
-                                }
+                        StatusBarNotification sbn =
+                                (StatusBarNotification) chain.getArg(0);
+                        if (sbn != null
+                                && sbn.getNotification() != null) {
+                            String pkg = sbn.getPackageName();
+                            boolean keep = pkg != null
+                                    && KeepDecision.keepShade(
+                                            liveKeepOriginal(),
+                                            AppRules.modeFor(pkg) == 3);
+                            if (pkg != null
+                                    && liveMasterOn()
+                                    && !keep
+                                    && !pkg.equals("com.chenan.flymebobo")
+                                    && !pkg.equals("com.android.systemui")
+                                    && !pkg.equals("android")
+                                    && !isMeituanLiveSbn(sbn)
+                                    && !isCall(sbn,
+                                            sbn.getNotification())) {
+                                sbn.getNotification().visibility =
+                                        Notification.VISIBILITY_SECRET;
                             }
                         }
                     } catch (Throwable ignored) {
@@ -123,10 +165,27 @@ public final class NotifCollectionHook {
                     // 锁屏都不出现），但 onPosted 照常走，音乐
                     // 数据进轻气泡面板的置顶音乐卡；NS 监听器
                     // 是另一条管线，歌词/进度读取不受影响
-                    // （CallNotifSuppress 同款口径）。
+                    // （与 isCall 守卫同款口径：只藏不进集合）。
                     try {
+                        // v840: 补查总开关 notif（全盘审计
+                        // 高-13 / 开关审计 §0.4）——此前只
+                        // 查 lightMode 与 keepOriginal，总
+                        // 开关关着时音乐通知被藏出通知栏、
+                        // 面板又不收（入口查 notif 直接
+                        // return），两头不到凭空消失。补
+                        // 上后关总开关 = 音乐通知完全走系
+                        // 统。lightMusicCard 不入此门：关
+                        // 卡片时 BubbleWindow 把音乐按普通
+                        // 通知收纳，藏匿与收纳口径一致
+                        // （开关审计 §6B 口径未定项，按现
+                        // 行一致性保留）。
+                        // v841: 门里的总开关/保留原通知改现读
+                        // 镜像 + KeepDecision（见 liveFeature）；
+                        // 保留原通知开着 = 音乐不藏、留系统卡。
                         if (FeatureFlags.lightMode
-                                && !FeatureFlags.keepOriginal) {
+                                && liveMasterOn()
+                                && !KeepDecision.keepShade(
+                                        liveKeepOriginal(), false)) {
                             StatusBarNotification msbn =
                                     (StatusBarNotification)
                                             chain.getArg(0);
@@ -155,10 +214,14 @@ public final class NotifCollectionHook {
                     // 条件（notif + dl），关着时不藏，免得
                     // 通知两头不到。
                     try {
+                        // v841: 门改现读镜像 + KeepDecision
+                        // （总开关/保留原通知/下载开关都现读
+                        // 落盘，见 liveFeature）。
                         if (FeatureFlags.lightMode
-                                && !FeatureFlags.keepOriginal
-                                && FeatureFlags.notif
-                                && FeatureFlags.dl) {
+                                && !KeepDecision.keepShade(
+                                        liveKeepOriginal(), false)
+                                && liveMasterOn()
+                                && liveFeature("dl", true)) {
                             StatusBarNotification dsbn =
                                     (StatusBarNotification)
                                             chain.getArg(0);
@@ -317,31 +380,6 @@ public final class NotifCollectionHook {
                 || (extras != null
                         && extras.getBoolean("android.progressIndeterminate", false));
         boolean isMusic = isMusic(sbn, n);
-        // v222: Flyme live activity (实况). Two shapes seen
-        // 2026-11-20: Meituan takeout (posted by
-        // com.meizu.suggestion, delegated to com.sankuai.meituan,
-        // no title/text, content only in the capsule RemoteViews)
-        // and the timer (posted directly, title/text present,
-        // countdown ticks every second). Both carry is_live and a
-        // notification.live.capsule bundle. A live activity must
-        // pop (it is not an ongoing-service notification), and a
-        // same-key re-post is an UPDATE, not a duplicate.
-        boolean isLive = false;
-        String liveDelegatedPkg = null;
-        android.os.Bundle liveCapsule = null;
-        int liveType = -1;
-        try {
-            if (extras != null) {
-                liveCapsule = extras.getBundle("notification.live.capsule");
-                if (extras.getBoolean("is_live", false) || liveCapsule != null) {
-                    isLive = true;
-                }
-                liveDelegatedPkg = extras.getString(
-                        "notification.live.app.pkg.delegated");
-                liveType = extras.getInt("notification.live.type", -1);
-            }
-        } catch (Throwable ignored) {
-        }
         // v187: one line per notification the hook sees — the
         // diagnosis for "never pops" lives here, not in logcat.
         log("HookPosted pkg=" + pkg + " key=" + sbn.getKey()
@@ -352,8 +390,7 @@ public final class NotifCollectionHook {
         // v522 (user 2026-11-25): Meituan live pass-through —
         // the system renders its native Flyme live window from
         // this notification; do not convert it into a capsule.
-        if (isLive && ("com.sankuai.meituan".equals(liveDelegatedPkg)
-                || "com.sankuai.meituan".equals(pkg))) {
+        if (isMeituanLiveSbn(sbn)) {
             log("HookLivePass meituan key=" + sbn.getKey());
             return;
         }
@@ -433,64 +470,10 @@ public final class NotifCollectionHook {
                 downloadPct = textDlPct;
             }
         }
-        // v313: Amap navigation starts (user 2026-11-21 "启动了之后就
-        // 应该弹出弹窗啊") — the Ajx engine does not push
-        // notifyNaviInfo on start (only on turn/distance changes,
-        // if at all), so a nav capsule must pop as soon as the
-        // navigation notification posts (99910002 foot / 99910003
-        // ride). The notification carries no turn data, so pop with
-        // the static status text; the first real NaviInfo push
-        // updates it in place (same key, isLive). The ongoing
-        // filter below would drop this notification, so intercept
-        // it here. requestNaviInfo is car-page only — no pull for
-        // foot/ride, pop-on-notification is the only start signal.
-        if ("com.autonavi.minimap".equals(pkg)) {
-            int nid = 0;
-            try {
-                nid = sbn.getId();
-            } catch (Throwable ignored) {
-            }
-            String naviBiz = null;
-            String naviTitle = null;
-            if (nid == 99910002) {
-                naviBiz = "footnavi";
-                naviTitle = "步行导航";
-            } else if (nid == 99910003) {
-                naviBiz = "ridenavi";
-                naviTitle = "骑行导航";
-            }
-            if (naviBiz != null) {
-                // v315: the turn instruction rides in android.title
-                // (e.g. "左转,随后四十米右转,进入三钢二路"), NOT in
-                // android.text (which is just "高德地图" after the
-                // first post). The title is only the generic label
-                // ("高德地图持续为您导航" / "高德地图") on the very
-                // first post — then fall back to the text.
-                String naviContent = getText(extras, "android.title");
-                if (naviContent == null || naviContent.isEmpty()
-                        || "高德地图持续为您导航".equals(naviContent)
-                        || "高德地图".equals(naviContent)) {
-                    naviContent = getText(extras, "android.text");
-                }
-                if (naviContent == null || naviContent.isEmpty()) {
-                    naviContent = "正在导航";
-                }
-                try {
-                    // v317: placeholder status 1 (was 0) — the
-                    // notification-triggered pop is a live navigation,
-                    // not an idle state; the icon stays 0 because the
-                    // notification carries no turn-action code.
-                    BubbleWindow.getInstance().onNaviInfo(naviBiz,
-                            naviTitle, naviContent, 1, 0);
-                } catch (Throwable ignored) {
-                }
-                return;
-            }
-        }
-        // v222: a live activity is ongoing by flags (the timer),
-        // but it is not a background-service notification — it must
-        // pop, so it is exempt from the ongoing filter.
-        if (ongoing && !hasProgress && !isMusic && !isLive
+        // Ongoing filter: background-service notifications
+        // stay out; music and downloads are exempt (their cards
+        // live in the light panel).
+        if (ongoing && !hasProgress && !isMusic
                 && !isDownload) {
             log("HookDrop ongoing-filter pkg=" + pkg
                     + " key=" + sbn.getKey());
@@ -725,66 +708,17 @@ public final class NotifCollectionHook {
                 lyrics = rawTitle;
             }
         }
-        // v222: live-activity text. The normal chain already covers
-        // the timer (title = countdown "04:44", text = status).
-        // Meituan has NO title/text — fill from the live overlays,
-        // then from the capsule RemoteViews text (ReflectionAction
-        // setText). Title becomes the (delegated) app label so the
-        // capsule reads "美团" + the delivery status.
         String displayPkg = pkg;
-        if (isLive) {
-            if (liveDelegatedPkg != null && !liveDelegatedPkg.isEmpty()) {
-                displayPkg = liveDelegatedPkg;
-            }
-            if (title == null || title.isEmpty()) {
-                String to = getText(extras, "notification.live.titleOverlay");
-                if (to != null && !to.isEmpty()) {
-                    title = to;
-                }
-            }
-            if (text == null || text.isEmpty()) {
-                String co = getText(extras, "notification.live.contentOverlay");
-                if (co != null && !co.isEmpty()) {
-                    text = co;
-                }
-            }
-            if ((title == null || title.isEmpty()
-                    || text == null || text.isEmpty())
-                    && liveCapsule != null) {
-                String liveText = null;
-                try {
-                    android.widget.RemoteViews rv = liveCapsule.getParcelable(
-                            "notification.live.capsule.content.remote.view");
-                    liveText = extractLiveText(rv);
-                } catch (Throwable ignored) {
-                }
-                if (liveText != null && !liveText.isEmpty()) {
-                    if (text == null || text.isEmpty()) {
-                        text = liveText;
-                    }
-                    if (title == null || title.isEmpty()) {
-                        title = appLabel(displayPkg);
-                    }
-                }
-            }
-            if (title == null || title.isEmpty()) {
-                title = appLabel(displayPkg);
-            }
-            log("HookLive pkg=" + pkg + " delegated=" + liveDelegatedPkg
-                    + " type=" + liveType + " title=" + title
-                    + " text=" + text);
-        }
         // v328: push-service delegation — when a notification is
         // posted by a push service (e.g. com.meizu.cloud) on behalf
         // of another app, the key's 2nd field is the real app
         // package (e.g. com.hpbr.bosszhipin for BOSS). Use it for
         // display so the capsule shows the real app (BOSS直聘)
-        // instead of "推送服务". Live activities keep their
-        // delegated pkg (set above). Only when the key package
+        // instead of "推送服务". Only when the key package
         // differs from the posting pkg and is an installed app
         // (appLabel resolves) — normal notifications have
         // keyPkg == pkg, so nothing changes for them.
-        if (!isLive && displayPkg.equals(pkg)) {
+        if (displayPkg.equals(pkg)) {
             String keyPkg = keyPackage(sbn.getKey());
             if (keyPkg != null && !keyPkg.isEmpty()
                     && !keyPkg.equals(pkg)
@@ -873,28 +807,42 @@ public final class NotifCollectionHook {
             data.channelId = n.getChannelId();
         } catch (Throwable ignored) {
         }
-        data.isLive = isLive;
         try {
             data.contentIntent = n.contentIntent;
         } catch (Throwable ignored) {
         }
         // v723: 原声 + 撤除标记（与 NS 广播路径同口径，供
         // OrigSound 回放）：声音从 notification.sound /
-        // Ranking 解析；撤除标记按 FeatureFlags 同公式算
-        // （NS 对同一条通知做实际撤除，两边必须同值——
-        // keepOriginal 开 / 轻气泡放行 / 总开关关时为
-        // false，音乐/下载 NS 本来就不撤）。
+        // Ranking 解析。
+        // v830: 补播只在原通知真被撤时发生（保留时系统
+        // 自己会响，补播再叠一声 = 双响）。
+        // v841: 撤除标记不再在这里自算第二份公式——
+        // 输入现读镜像文件、公式走 KeepDecision，与 NS
+        // 裁决（随 ACTION_NOTIFY 广播带出的权威
+        // origCancelled）同代码同输入，两路构造上一致；
+        // FeatureFlags 的 notif / keepOriginal 静态退出
+        // 裁决。裁决打一行 KeepDecide（src=hook），与
+        // NS 的 src=ns 行同 key 对照——下次再坏，一眼
+        // 看出哪层读到了什么。
         try {
             android.net.Uri snd = OrigSound.resolveSound(rm,
                     sbn.getKey(), n);
             if (snd != null) {
                 data.soundUri = snd.toString();
             }
+            boolean masterLive = liveMasterOn();
+            boolean koLive = liveKeepOriginal();
             boolean released = FeatureFlags.lightMode
                     && AppRules.modeFor(pkg) == 3;
-            data.origCancelled = FeatureFlags.notif
-                    && !isMusic && !isDownload
-                    && !FeatureFlags.keepOriginal && !released;
+            data.origCancelled = KeepDecision.origCancelled(
+                    masterLive, koLive, released,
+                    isMusic, isDownload);
+            FileLog.i("KeepDecide src=hook key=" + sbn.getKey()
+                    + " pkg=" + pkg
+                    + " keep=" + (!data.origCancelled)
+                    + " ko=" + koLive
+                    + " rel=" + released
+                    + " master=" + masterLive);
         } catch (Throwable ignored) {
         }
         // v564: 推送来源还原补强——v328 已用 key 第 2 段把
@@ -1151,68 +1099,6 @@ public final class NotifCollectionHook {
             d.setBounds(0, 0, w, h);
             d.draw(c);
             return bm;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    // v222: pull the visible text out of a live-activity capsule
-    // RemoteViews (Meituan via com.meizu.suggestion). The
-    // notification has no title/text — the status lives only in
-    // the RemoteViews (notification.live.capsule.content.remote
-    // .view). Reflect into RemoteViews.mActions and collect every
-    // setText CharSequence, in order. Any failure returns null
-    // (never crash SystemUI for a live activity).
-    private static String extractLiveText(android.widget.RemoteViews rv) {
-        if (rv == null) {
-            return null;
-        }
-        try {
-            java.lang.reflect.Field f =
-                    android.widget.RemoteViews.class.getDeclaredField("mActions");
-            f.setAccessible(true);
-            Object actions = f.get(rv);
-            if (!(actions instanceof java.util.List)) {
-                return null;
-            }
-            StringBuilder sb = new StringBuilder();
-            for (Object a : (java.util.List<?>) actions) {
-                if (a == null) {
-                    continue;
-                }
-                Class<?> c = a.getClass();
-                if (!"ReflectionAction".equals(c.getSimpleName())) {
-                    continue;
-                }
-                java.lang.reflect.Field mf =
-                        c.getDeclaredField("methodName");
-                mf.setAccessible(true);
-                if (!"setText".equals(mf.get(a))) {
-                    continue;
-                }
-                java.lang.reflect.Field tf =
-                        c.getDeclaredField("type");
-                tf.setAccessible(true);
-                Object t = tf.get(a);
-                if (!(t instanceof Integer)
-                        || ((Integer) t).intValue() != 10) {
-                    continue;
-                }
-                java.lang.reflect.Field vf =
-                        c.getDeclaredField("value");
-                vf.setAccessible(true);
-                Object v = vf.get(a);
-                if (v instanceof CharSequence) {
-                    String s = v.toString().trim();
-                    if (!s.isEmpty()) {
-                        if (sb.length() > 0) {
-                            sb.append(" · ");
-                        }
-                        sb.append(s);
-                    }
-                }
-            }
-            return sb.length() > 0 ? sb.toString() : null;
         } catch (Throwable ignored) {
             return null;
         }
@@ -1928,39 +1814,6 @@ public final class NotifCollectionHook {
             return metadata.getString(
                     android.media.MediaMetadata
                             .METADATA_KEY_DISPLAY_SUBTITLE);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    // v206: the session ALBUM as a plain string, or null when
-    // there is no session / no album.
-    private String readSessionAlbum(Notification n) {
-        if (n == null || app == null) {
-            return null;
-        }
-        try {
-            Bundle ex = n.extras;
-            if (ex == null) {
-                return null;
-            }
-            Object tokenObj = ex.getParcelable(
-                    Notification.EXTRA_MEDIA_SESSION);
-            if (!(tokenObj
-                    instanceof android.media.session.MediaSession.Token)) {
-                return null;
-            }
-            android.media.session.MediaSession.Token token =
-                    (android.media.session.MediaSession.Token) tokenObj;
-            android.media.session.MediaController controller =
-                    new android.media.session.MediaController(app, token);
-            android.media.MediaMetadata metadata =
-                    controller.getMetadata();
-            if (metadata == null) {
-                return null;
-            }
-            return metadata.getString(
-                    android.media.MediaMetadata.METADATA_KEY_ALBUM);
         } catch (Throwable ignored) {
             return null;
         }

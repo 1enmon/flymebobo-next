@@ -32,47 +32,8 @@ public class FeatureFlags {
     public static volatile boolean manualRecognizeImage = true;
     public static volatile boolean manualTextFast = true;
     public static volatile boolean manualImageFast = true;
-    public static volatile boolean live = true;
-    public static volatile boolean card = true;
     public static volatile boolean scroll = true;
     public static volatile boolean miniwindow = true;
-    public static volatile boolean blankDissipate = true;
-    // v457: 自动销毁——“自动消散”的子开关。默认关。开着时，点
-    // 空白处胶囊消散，系统通知也一起撤销（从通知栏消失）；关
-    // 着时只消散胶囊，通知还留在通知栏里。音乐通知不撤销——
-    // 撤销会停掉音乐（v276 同款）。
-    public static volatile boolean autoDestroy = false;
-    public static volatile boolean musicCard = true;
-    // v334: QQ音乐 Flyme 版免费听（自动补时长到 4 小时）。
-    // v345: 开关已去掉，永远打开。
-    public static volatile boolean qqFree = true;
-    // v357: 大卡片模式——通知直接弹卡片，不经过小胶囊。
-    // 默认关（保持原来的胶囊行为）；开着时 popCapsule 里直接
-    // 调 openCard。来电不走卡片（openCard 本来就 return）。
-    public static volatile boolean bigCard = false;
-    // v376: 来电胶囊放右边——开着时来电胶囊不在左贴边胶囊堆里，
-    // 而是单独放右手边、屏幕中间偏下一点，滑动方向镜像。
-    // 默认关（和其它胶囊一样在左边）。
-    public static volatile boolean callRight = false;
-    // v443: 模拟来电（测试用）——开着时弹一颗假来电胶囊，
-    // 让用户看着调来电高度。默认关；只响应开关翻动，
-    // SystemUI 启动时不自动弹（BubbleWindow 里 simCallShowing
-    // 默认 false，不读这个值来自动弹）。
-    public static volatile boolean simCall = false;
-    // v459: 模拟音乐（测试用）——和模拟来电一个路子。开着时弹一颗
-    // 假音乐胶囊（晴天 - 周杰伦），让用户看着调音乐胶囊/卡片
-    // 大小；点它展开播放器卡片看卡片大小。默认关；只响应开关翻动。
-    public static volatile boolean simMusic = false;
-    // v459: 扇子自动变淡——扇子出现后 5 秒没点，自动变半透明。
-    // 默认开；只响应开关翻动，SystemUI 启动时不自动变淡（扇子
-    // 出现时才开始计时）。
-    public static volatile boolean fanAutoDim = true;
-    // v465: 胶囊自动取色——开着：胶囊底色取 App 图标的主色
-    // （半透明 80%）；关着：全部用默认白色 + 黑色描边，不跟
-    // 图标走。来电胶囊不受管（本来就是绿/红，不取图标色）。
-    // v467: 用户 2026-11-23 “反了”“默认开启”——v466 改成默认
-    // 关是反了，默认应该是开。
-    public static volatile boolean autoTint = true;
     // v478: 反方向的钟——音乐跑马灯（用户 2026-11-23 定名）。
     // 放音乐时屏幕边缘一圈 LED 灯珠，像 00 年代金立/中天/天语
     // 老按键机机身上的跑马灯：灯珠密密嵌满一圈，追逐、齐闪、
@@ -87,11 +48,11 @@ public class FeatureFlags {
     public static volatile boolean maskLock = true;
     public static volatile boolean maskRecord = true;
     // v526: 普通应用也打码——开启后，敏感场景下普通应用通知
-    // 的内容也隐藏（只显示应用名 +「内容已隐藏」）。默认关
-    // （用户 2026-11-26 定）：影响面比验证码大得多（聊天内容
-    // 也会被藏），得用户自己明确打开才生效。验证码/取件码
-    // 不受这个开关管，走它们自己的逻辑。
-    public static volatile boolean maskApps = false;
+    // 的内容也隐藏（只显示应用名 +「内容已隐藏」）。v845:
+    // 默认改开（wei 令：以他导出的配置为新装默认，导出值
+    // true；v526 的默认关作废）。验证码/取件码不受这个开关
+    // 管，走它们自己的逻辑。
+    public static volatile boolean maskApps = true;
     // v530: 场景模式总开关——游戏/视频全屏时通知排队（场景门）。
     // 默认开（保持一直以来的行为）；关掉后 BubbleWindow 的场景
     // 门整体跳过，全屏里通知照常弹，场景例外名单同时失效。
@@ -100,24 +61,17 @@ public class FeatureFlags {
     // 时的播放器通知要不要收成音乐胶囊。音乐识别链路靠的是
     // CATEGORY_TRANSPORT / MediaSession token 这类通用信号，
     // 不分音频视频，所以视频 App 播放目前也会进音乐胶囊。
-    // 默认开（与现状一致，升级行为不变）；关掉后视频 App 的
-    // 播放不进音乐胶囊，按普通通知走（判别口径见
+    // v845: 默认改关（wei 令：以他导出的配置为新装默认，
+    // 导出值 false）；关掉后视频 App 的播放不进音乐
+    // 胶囊，按普通通知走（判别口径见
     // NotifCollectionHook.isVideoApp / NotificationService
     // .isVideoApp 的内置视频包名集合）。
-    public static volatile boolean musicVideo = true;
+    public static volatile boolean musicVideo = false;
     // v723: 气泡提示音（v534–v722 的模块自有音效）整个取消
-    // （wei 拍板）：bubbleSound / bubbleSoundId /
-    // bubbleCustomPath / bubbleCustomName 四个字段与全部
-    // 读取点已删。通知到达的声音改走 OrigSound 原声回放
+    // （wei 拍板）：相关字段与全部读取点已删。通知到达的
+    // 声音改走 OrigSound 原声回放
     // （原通知自带的声音）。旧 prefs 里残留的同名键无人再
     // 读，无害。
-    // v539: 回看胶囊——手动划掉的普通气泡收进屏幕左边缘的
-    // 回看栈，点边缘把手逐个原样重弹（BubbleWindow 实现）。
-    // 默认关（wei 特别要求：主动开关，用户自己在设置里开启
-    // 才有这功能）；关着时不入栈、不出把手。开→关立即清栈
-    // 收把手（XposedEntry 把拨动转给 BubbleWindow
-    // .onRecallCapsuleDisabled）。
-    public static volatile boolean recallCapsule = false;
     // v540: 自动复制验证码——识别出验证码时自动写剪贴板
     // （v244 起的老行为）。默认开（= 现状）；关掉后验证码
     // 只显示、不复制（BubbleWindow.autoCopyVerifyCode 入口
@@ -130,9 +84,8 @@ public class FeatureFlags {
     // 就无动作）。开关嵌在「通知气泡」卡里（parent=notif）。
     public static volatile boolean longPressMenu = true;
     // v555: 安静规则三件套（wei 定：整合进安静规则卡，不另开
-    // 卡片）——连发突破 / @我突破 / 关键词过滤。三个开关都只
-    // 影响场景/静默两个排队闸门的决定（关键词过滤影响弹出
-    // 前的落点），别的路径一律不碰。
+    // 卡片）——连发突破 / @我突破。两个开关都只
+    // 影响场景/静默两个排队闸门的决定，别的路径一律不碰。
     // 连发突破：同一发送者（pkg + 会话标题）5 分钟内连发到
     // 第 3 条时，本要排队的改为直接弹，并把该发送者已排队
     // 的旧条目一并补弹。默认开。计数在 BubbleWindow（SystemUI
@@ -141,24 +94,12 @@ public class FeatureFlags {
     // @我突破：通知标题+正文命中 @ 模式（@我/有人@我/@了你
     // 等，含全角＠）时，本要排队的直接弹。默认开。
     public static volatile boolean mentionBreak = true;
-    // 关键词过滤：普通通知标题+正文命中词表任一词 → 不弹，
-    // 直接收进扇子（同 AppRules「只贴边」的落点）。默认关
-    // （词表是用户自己的口径，得他自己开）。特殊类型（音乐/
-    // 下载/实况/导航/来电/验证码/取件码）一律不碰。
-    public static volatile boolean keywordFilter = false;
-    // 关键词词表：字符串 prefs "filterWords"，换行分隔（词里
-    // 可能有标点，换行最稳）。与 recallTtlMin 同路：字符串
-    // prefs + 文件镜像通道（fileOrPrefsString，v545 教训），
-    // SettingsStore 恢复按字符串回。改词表走 FEATURE_TOGGLE
-    // 广播带 words extra 即时生效（XposedEntry）。
-    // v564 (2.5.0): 轻气泡设计模式总开关——默认关（= 经典
-    // 模式，行为与 2.4.6 完全一致）；开启后普通通知不弹胶囊、
-    // 静默收进边缘小签（简洁模式形态），音乐进收纳面板置顶卡、
-    // 系统音乐通知隐藏，App 设置页换轻气泡设计。模式值走
-    // flymebobo_features 的布尔键 "lightMode"，文件镜像同
-    // 其他开关（fileOrPrefsBool）。SystemUI 侧即时生效点在
-    // BubbleWindow.onLightModeChanged（XposedEntry 转发）。
-    public static volatile boolean lightMode = false;
+    // 轻气泡是唯一模式（经典模式已整体下线）：此字段恒为
+    // true——字段与全部下游读点保留不动（经典分支自然走
+    // 不到、回滚只需改回这一处），加载/切换路径一律强制
+    // true，旧 prefs / 镜像里的 false 残值不再生效（与
+    // lightSlimDot v784、lightSummonSwipe v786 同款硬接线）。
+    public static volatile boolean lightMode = true;
     // v572: 轻气泡黑 / 白双模式（wei 定）——false = 黑色
     // 模式（深色面板/药丸，现行长相）；true = 白色模式
     // （白底 + 黑色描边，文字转深色）。布尔键
@@ -169,11 +110,10 @@ public class FeatureFlags {
     // 音乐按普通通知收纳。布尔键 "lightMusicCard"，文件
     // 镜像同 lightMode 口径。
     public static volatile boolean lightMusicCard = true;
-    // v591: 呼吸灯边缘发光（wei 点名小功能）——默认开：
-    // 小签呼吸时屏幕边缘泛起同色光晕，放歌时跟签一
-    // 起流转颜色。布尔键 "lightDotGlow"，文件镜像同
-    // lightMode 口径。
-    public static volatile boolean lightDotGlow = true;
+    // v840: lightDotGlow（呼吸灯边缘发光）已随开关审
+    // 计 §5 清理——发光本体 v828 已按 wei 令取消、设
+    // 置行已删，字段/set/load 与唯一读点（细贴边恒
+    // 先 return 的不可达分支）一并摘除，键正式退役。
     // v673: 细贴边呼吸灯——开了小签换成 4dp 宽、56dp
     // 长的贴边细条，光晕同步调淡。布尔键
     // "lightSlimDot"，文件镜像同 lightDotGlow 口径。
@@ -187,36 +127,42 @@ public class FeatureFlags {
     public static volatile boolean lightSlimDot = true;
     // v596: 呼吸灯常亮开关（wei 点名）——v597 定正语
     // 义：常亮 = 一直显示（栈空也不隐藏），不是不呼
-    // 吸；呼吸与发光都照旧。默认关（栈空隐藏，现行口
-    // 径）。布尔键 "lightDotSteady"，文件镜像同
-    // lightDotGlow 口径。
-    public static volatile boolean lightDotSteady = false;
+    // 吸；呼吸与发光都照旧。v845: 默认改开（wei 令：
+    // 以他导出的配置为新装默认，导出值 true）。布尔
+    // 键 "lightDotSteady"，文件镜像同 lightDotGlow
+    // 口径。
+    public static volatile boolean lightDotSteady = true;
     // v631: 消息提醒（wei 定版）——消息类应用到达时形
     // 象药丸报「X 给你发消息了」，取代该应用的到达闪；
     // msgRemindContent 子开关决定带不带内容（默认不带）。
     public static volatile boolean msgRemind = true;
-    public static volatile boolean msgRemindContent = false;
+    // v845: 带内容默认改开（wei 令：以他导出的配置为
+    // 新装默认，导出值 true；v631 的默认关作废。打码
+    // 的消息永不带内容那条红线不变）。
+    public static volatile boolean msgRemindContent = true;
     // v653: 保留原通知（wei 转达用户需求）——开了之后
     // 被收纳的通知在通知栏也留一份，音乐/下载同理；
     // 默认关，保持现行「收进来就藏」的干净口径。
+    // v841: 这个静态（以及 notif / dl）自重写起只剩
+    // UI 显示用途——一切裁决走 KeepDecision + 裁决点
+    // 现读（NS 读 prefs、SystemUI 读镜像文件），禁止
+    // 再拿静态值做裁决（广播维护的静态会与落盘分裂，
+    // 四轮补丁的病根）。
     public static volatile boolean keepOriginal = false;
     // v655: 今日卡（面板顶部常驻）与边缘滑动呼出。
     public static volatile boolean lightTodayCard = true;
-    // v786: 「边缘滑动呼出」开关下线（wei 定：今日
-    // 卡常驻面板，没通知时也有理由开面板，呼出能力
-    // 不该被开关挡着）——呼出带改常开。此字段自
-    // v786 起恒为 true：字段保留、加载/切换路径一
-    // 律强制 true，旧 prefs 残值（false）不再生效；
-    // 唯一读点是 BubbleWindow.showLightSwipeZone，
-    // 其守卫已摘除，此处是防备份恢复翻回的兜底。
-    public static volatile boolean lightSummonSwipe = true;
+    // v840: lightSummonSwipe（边缘滑动呼出）已随开
+    // 关审计 §5 清理——呼出带 v786 改常开后全仓无消
+    // 费点，字段/set/load 一并摘除，键正式退役（呼
+    // 出带常开行为不变，守卫早已摘除）。
     // v772: 「中段分页卡片」开关下线（wei：「不做分离
     // 式了，就保留这一种」）——分页是唯一布局，原开
     // 关的键不再读取，旧 prefs 值忽略。
 
     // v600: 轻气泡 AI 助手（wei 定：收纳摘要 + 语义打
     // 标进轻气泡，DeepSeek 预设、自带 Key）——总开关
-    // 默认关；摘要/打标子开关默认开（依附总开关）。
+    // 默认关（v845 wei 再次确认：不按导出值改，恒默认
+    // 关）；摘要/打标子开关默认开（依附总开关）。
     // Key 只存 App 进程私有 prefs（flymebobo_ai），
     // 不进本类（SystemUI 不碰 Key）。
     public static volatile boolean aiEnabled = false;
@@ -250,9 +196,12 @@ public class FeatureFlags {
     // 短）——细条本体、光带画布（+8）、窗口高（+24）
     // 三处绑同一个数，光晕按层边距收分、跟着等比拉
     // 长，浓度与柔边不变（wei 问过影不影响光效）。
-    public static volatile int lightSlimLen = 72;
+    // v845: 默认长度改 61（wei 令：以他导出的配置为
+    // 新装默认，导出值 "61"）。
+    public static volatile int lightSlimLen = 61;
 
-    /** v706: 细条长度解析：夹在 36–160，坏值回 72。 */
+    /** v706: 细条长度解析：夹在 36–160，坏值回默认
+     * （v845 起 61）。 */
     public static int parseLightSlimLen(String raw) {
         if (raw != null) {
             try {
@@ -267,7 +216,7 @@ public class FeatureFlags {
             } catch (Throwable ignored) {
             }
         }
-        return 72;
+        return 61;
     }
 
     /** v701: 摘要显示档解析：坏值回默认 always。 */
@@ -290,14 +239,31 @@ public class FeatureFlags {
     public static volatile boolean infoRemind = true;
     // v564: 轻气泡小签位置——与已移除的两点同格式同刻度
     // （字符串 prefs + 文件镜像，fileOrPrefsString）：首字
-    // L/R=贴左边/右边，尾数 0/1/2=靠上/中间/靠下，默认
-    // "L1"（左·中间，试验田通知收纳 v0.6 定版值）。改位置
+    // L/R=贴左边/右边，尾数 0/1/2=靠上/中间/靠下。改位置
     // 走 FEATURE_TOGGLE 带 pos extra（设置页）或拖动经
     // NotificationService.ACTION_SET_LIGHT_DOT_POS 落盘回推。
-    public static volatile String lightDotPos = "L1";
+    // v845: 默认改 "L0"（左·靠上）+ 自由高度默认
+    // "0.122"（wei 令：以他导出的配置为新装默认）。
+    public static volatile String lightDotPos = "L0";
     // v666: 拖动自由停放的高度（签顶占屏高比例的文
     // 本，空 = 用档位）——wei 选自由停放、不再吸附。
-    public static volatile String lightDotY = "";
+    // v845: 没存过值时默认 "0.122"（wei 导出值）。
+    public static volatile String lightDotY = "0.122";
+
+    // v815: 横屏呼吸灯高度（签顶占屏高比例的文本，
+    // 与竖屏 lightDotY 同口径同通道：字符串 prefs +
+    // 文件镜像）。横屏细边太细、长按抓不住（wei
+    // 13:13 反馈），不在签上拖，改设置页滑杆调（滑
+    // 杆在竖屏「上下位置」滑杆正下方）。空 = 用默
+    // 认 LIGHT_DOT_Y_LAND_DEFAULT。
+    public static volatile String lightDotYLand = "";
+
+    /** v815: 横屏高度默认值——来历：v749/v812 横屏
+     * 锚点写死「签顶离顶 56dp」；56dp 在约 1080dp
+     * 高的常见横屏屏高下约合 0.052。没设过滑杆时
+     * 回这个值，行为与 v812 写死 56dp 一致或接近。 */
+    public static final float LIGHT_DOT_Y_LAND_DEFAULT =
+            0.052f;
 
     // v567: 收纳面板外观（wei 定：面板要能调整大小——
     // 圆角、长宽、透明度、比例都要能调）。五项打包成一个
@@ -305,8 +271,10 @@ public class FeatureFlags {
     // 不透明%,比例%"，走字符串 prefs + 文件镜像（同
     // lightDotPos 口径）；设置页滑条经 FEATURE_TOGGLE 的
     // style extra 即时同步 SystemUI，下次开面板生效。
+    // v845: 默认改 "292,5,18,79,80"（wei 令：以他导出
+    // 的配置为新装默认——不透明度 79、比例 80）。
     public static volatile String lightPanelStyle =
-            "292,5,18,94,100";
+            "292,5,18,79,80";
 
     // v595: 呼吸灯颜色（wei 点名）——小签签身底色六色可
     // 选，默认 "blue"（现行蓝）。字符串键 "lightDotColor"，
@@ -315,11 +283,17 @@ public class FeatureFlags {
     // 色仍按色相流转（v564 口径），不受此设置影响。
     public static volatile String lightDotColor = "blue";
 
-    /** v595: 呼吸灯颜色解析：坏值回默认蓝。 */
+    /** v595: 呼吸灯颜色解析：坏值回默认蓝。v819: 值
+     * 域扩成两轨——能按十进制解析出整数的（设置页自
+     * 定义色与预设色点新写入的 ARGB 十进制串）原样保
+     * 留；六个预设名（存量用户的值）继续认；其余回蓝。 */
     public static String parseLightDotColor(String raw) {
         if (raw != null) {
-            String s = raw.trim().toLowerCase(
-                    java.util.Locale.US);
+            String s = raw.trim();
+            if (parseDotColorNumber(s) != null) {
+                return s;
+            }
+            s = s.toLowerCase(java.util.Locale.US);
             if ("blue".equals(s) || "green".equals(s)
                     || "purple".equals(s) || "orange".equals(s)
                     || "pink".equals(s) || "cyan".equals(s)) {
@@ -327,6 +301,20 @@ public class FeatureFlags {
             }
         }
         return "blue";
+    }
+
+    /** v819: 把颜色值按 ARGB 十进制串解析（带符号
+     * int 或无符号长整都认）；不是数字返回 null。 */
+    public static Integer parseDotColorNumber(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            long v = Long.parseLong(raw.trim());
+            return Integer.valueOf((int) v);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     /** v595: 颜色 id → 签身底色（App 进程画色点也用）。 */
@@ -349,16 +337,34 @@ public class FeatureFlags {
         return android.graphics.Color.rgb(59, 130, 246);
     }
 
-    /** v595: 当前呼吸灯底色。 */
+    /** v595: 当前呼吸灯底色。v819: 全模块唯一的颜色
+     * 解析口——存量是数字串（自定义/新写入）直接用；
+     * 是预设名（老存量）走名→色映射，老用户颜色不
+     * 变。芯/辉光/软晕/药丸点缀/停歌回落色全从这里取。 */
     public static int lightDotColorInt() {
-        return lightDotColorValue(lightDotColor);
+        return resolveDotColorInt(lightDotColor);
+    }
+
+    /** v819: 任意原始颜色值 → ARGB（App 进程读 prefs
+     * 算当前色也用本函数，纯函数不依赖静态加载）。 */
+    public static int resolveDotColorInt(String raw) {
+        Integer n = parseDotColorNumber(raw);
+        if (n != null) {
+            return n.intValue();
+        }
+        return lightDotColorValue(
+                raw == null ? null : raw.trim());
     }
 
     /** v567: 面板外观解析+钳位，返回 [宽,可见行数,圆角,
      * 不透明%,比例%]；坏值逐项回默认。纯函数，App 进程
      * 读 prefs 时也可直接用。 */
     public static int[] lightPanelStyleValues(String raw) {
-        int[] out = {292, 5, 18, 94, 100};
+        // v843: wei 定新默认——不透明度 75%、比例 80%；
+        // v845: 再按 wei 导出配置改不透明度 79%（比例
+        // 80% 不变）。只管没存过值的新装/重置，已存值
+        // 不动。
+        int[] out = {292, 5, 18, 79, 80};
         int[] min = {240, 3, 0, 30, 80};
         int[] max = {360, 8, 36, 100, 120};
         if (raw != null) {
@@ -410,7 +416,8 @@ public class FeatureFlags {
         return lightPanelStyleValues(lightPanelStyle)[4];
     }
 
-    /** v564: 小签位置解析：坏值回默认 "L1"。 */
+    /** v564: 小签位置解析：坏值回默认（v845 起 "L0"，
+     * wei 导出值）。 */
     public static String parseLightDotPos(String raw) {
         if (raw != null) {
             String s = raw.trim().toUpperCase(
@@ -421,7 +428,7 @@ public class FeatureFlags {
                 return s;
             }
         }
-        return "L1";
+        return "L0";
     }
 
     /** v564: 小签贴右边？ */
@@ -462,63 +469,33 @@ public class FeatureFlags {
         return posYFrac(lightDotBand());
     }
 
-    public static final String DEFAULT_FILTER_WORDS =
-            "促销\n秒杀\n领券\n限时抢购\n返现\n优惠券";
-    public static volatile String filterWords = DEFAULT_FILTER_WORDS;
-
-    /** v555: 词表解析：按换行切，trim、去空、去重，保持顺序。 */
-    public static java.util.List<String> filterWordList() {
-        return parseFilterWords(filterWords);
-    }
-
-    /** v555: 同上，解析任意原始字符串（App 侧读 prefs 用——
-     * App 进程里的静态字段没被 load 过，不能直接调
-     * filterWordList）。 */
-    public static java.util.List<String> parseFilterWords(
-            String raw) {
-        java.util.ArrayList<String> out =
-                new java.util.ArrayList<>();
-        if (raw == null) {
-            return out;
-        }
-        for (String w : raw.split("\n")) {
-            String t = w == null ? "" : w.trim();
-            if (!t.isEmpty() && !out.contains(t)) {
-                out.add(t);
+    /** v815: 横屏签顶占屏高比例。存量优先（0.06–
+     * 0.94 有效，与设置页滑杆量程同口径），空/坏值
+     * 回默认（见 LIGHT_DOT_Y_LAND_DEFAULT 来历）。 */
+    public static float lightDotYLandFrac() {
+        if (lightDotYLand != null
+                && !lightDotYLand.isEmpty()) {
+            try {
+                float f = Float.parseFloat(
+                        lightDotYLand.trim());
+                if (f >= 0.06f && f <= 0.94f) {
+                    return f;
+                }
+            } catch (Throwable ignored) {
             }
         }
-        return out;
-    }
-
-    /** v555: 词表拼回存储格式（换行分隔）。 */
-    public static String joinFilterWords(
-            java.util.List<String> words) {
-        StringBuilder sb = new StringBuilder();
-        if (words != null) {
-            for (String w : words) {
-                if (w == null) {
-                    continue;
-                }
-                String t = w.trim();
-                if (t.isEmpty()) {
-                    continue;
-                }
-                if (sb.length() > 0) {
-                    sb.append('\n');
-                }
-                sb.append(t);
-            }
-        }
-        return sb.toString();
+        return LIGHT_DOT_Y_LAND_DEFAULT;
     }
 
     // v543: 回看保留时长（分钟）——回看栈/边缘把手没人点时
     // 保留多久自动清掉。v539 时写死 3 分钟，wei 要求可自定义。
     // 存 flymebobo_features prefs 的 "recallTtlMin"（字符串，
     // SettingsStore 恢复按字符串回，
-    // 不混布尔恢复防 ClassCast）。默认 3（= v539 现状），
-    // 范围 1–120，所有写入/读入都过 clampRecallTtlMin。
-    public static final int RECALL_TTL_MIN_DEFAULT = 3;
+    // 不混布尔恢复防 ClassCast）。默认 10（v845: wei
+    // 令以他导出的配置为新装默认，导出值 "10"；原
+    // 默认 3 作废），范围 1–120，所有写入/读入都过
+    // clampRecallTtlMin。
+    public static final int RECALL_TTL_MIN_DEFAULT = 10;
     public static final int RECALL_TTL_MIN_FLOOR = 1;
     public static final int RECALL_TTL_MIN_CEIL = 120;
     public static volatile int recallTtlMin = RECALL_TTL_MIN_DEFAULT;
@@ -534,7 +511,8 @@ public class FeatureFlags {
         return minutes;
     }
 
-    /** v543: 解析 prefs 里的回看保留时长字符串；坏值回默认 3。 */
+    /** v543: 解析 prefs 里的回看保留时长字符串；坏值回
+     * 默认（RECALL_TTL_MIN_DEFAULT，v845 起 10）。 */
     public static int parseRecallTtlMin(String raw) {
         if (raw != null) {
             try {
@@ -565,32 +543,10 @@ public class FeatureFlags {
             manualTextFast = enabled;
         } else if ("manualImageFast".equals(key)) {
             manualImageFast = enabled;
-        } else if ("live".equals(key)) {
-            live = enabled;
-        } else if ("card".equals(key)) {
-            card = enabled;
         } else if ("scroll".equals(key)) {
             scroll = enabled;
         } else if ("miniwindow".equals(key)) {
             miniwindow = enabled;
-        } else if ("blankDissipate".equals(key)) {
-            blankDissipate = enabled;
-        } else if ("autoDestroy".equals(key)) {
-            autoDestroy = enabled;
-        } else if ("musicCard".equals(key)) {
-            musicCard = enabled;
-        } else if ("bigCard".equals(key)) {
-            bigCard = enabled;
-        } else if ("callRight".equals(key)) {
-            callRight = enabled;
-        } else if ("simCall".equals(key)) {
-            simCall = enabled;
-        } else if ("simMusic".equals(key)) {
-            simMusic = enabled;
-        } else if ("fanAutoDim".equals(key)) {
-            fanAutoDim = enabled;
-        } else if ("autoTint".equals(key)) {
-            autoTint = enabled;
         } else if ("musicLed".equals(key)) {
             musicLed = enabled;
         } else if ("mask".equals(key)) {
@@ -607,9 +563,6 @@ public class FeatureFlags {
         } else if ("musicVideo".equals(key)) {
             musicVideo = enabled;
             FileLog.i("MusicVideo -> " + (enabled ? "on" : "off"));
-        } else if ("recallCapsule".equals(key)) {
-            recallCapsule = enabled;
-            FileLog.i("RecallCapsule -> " + (enabled ? "on" : "off"));
         } else if ("autoCopyCode".equals(key)) {
             autoCopyCode = enabled;
             FileLog.i("AutoCopyCode -> " + (enabled ? "on" : "off"));
@@ -622,12 +575,11 @@ public class FeatureFlags {
         } else if ("mentionBreak".equals(key)) {
             mentionBreak = enabled;
             FileLog.i("MentionBreak -> " + (enabled ? "on" : "off"));
-        } else if ("keywordFilter".equals(key)) {
-            keywordFilter = enabled;
-            FileLog.i("KeywordFilter -> " + (enabled ? "on" : "off"));
         } else if ("lightMode".equals(key)) {
-            lightMode = enabled;
-            FileLog.i("Light mode -> " + (enabled ? "on" : "off"));
+            // 轻气泡是唯一模式，此键恒真——就算旧备份/旧
+            // 广播把 false 送进来也不许翻回去。
+            lightMode = true;
+            FileLog.i("Light mode -> on (forced)");
         } else if ("lightPanelWhite".equals(key)) {
             lightPanelWhite = enabled;
             FileLog.i("Light panelWhite -> "
@@ -635,10 +587,6 @@ public class FeatureFlags {
         } else if ("lightMusicCard".equals(key)) {
             lightMusicCard = enabled;
             FileLog.i("Light musicCard -> "
-                    + (enabled ? "on" : "off"));
-        } else if ("lightDotGlow".equals(key)) {
-            lightDotGlow = enabled;
-            FileLog.i("Light dotGlow -> "
                     + (enabled ? "on" : "off"));
         } else if ("lightSlimDot".equals(key)) {
             // v784: 小签形态已下线，此键恒真——就算旧
@@ -665,11 +613,6 @@ public class FeatureFlags {
             lightTodayCard = enabled;
             FileLog.i("Light todayCard -> "
                     + (enabled ? "on" : "off"));
-        } else if ("lightSummonSwipe".equals(key)) {
-            // v786: 呼出带已改常开，此键恒真——就算旧
-            // 备份/旧广播把 false 送进来也不许翻回去。
-            lightSummonSwipe = true;
-            FileLog.i("Light summonSwipe -> on (v786 forced)");
         } else if ("aiEnabled".equals(key)) {
             aiEnabled = enabled;
             FileLog.i("Light ai -> "
@@ -699,7 +642,6 @@ public class FeatureFlags {
             FileLog.i("Light infoRemind -> "
                     + (enabled ? "on" : "off"));
         }
-        // v345: qqFree 开关已去掉，永远打开，不再接受拨动。
     }
 
     /** Read the APP's saved switches (best effort; on any failure
@@ -727,81 +669,54 @@ public class FeatureFlags {
                     "manualTextFast", prefs, true);
             manualImageFast = fileOrPrefsBool(
                     "manualImageFast", prefs, true);
-            live = fileOrPrefsBool("live", prefs, true);
-            card = fileOrPrefsBool("card", prefs, true);
             scroll = fileOrPrefsBool("scroll", prefs, true);
             miniwindow = fileOrPrefsBool("miniwindow", prefs, true);
-            blankDissipate = fileOrPrefsBool("blankDissipate", prefs, true);
-            autoDestroy = fileOrPrefsBool("autoDestroy", prefs, false);
-            musicCard = fileOrPrefsBool("musicCard", prefs, true);
-            // v345: qqFree 开关已去掉，永远打开，不读旧的 prefs 值。
-            qqFree = true;
-            bigCard = fileOrPrefsBool("bigCard", prefs, false);
-            callRight = fileOrPrefsBool("callRight", prefs, false);
-            simCall = fileOrPrefsBool("simCall", prefs, false);
-            simMusic = fileOrPrefsBool("simMusic", prefs, false);
-            fanAutoDim = fileOrPrefsBool("fanAutoDim", prefs, true);
-            autoTint = fileOrPrefsBool("autoTint", prefs, true);
             // v478: 反方向的钟——默认关（用户 2026-11-23 “默认关闭”）。
             musicLed = fileOrPrefsBool("musicLed", prefs, false);
             // v524: 敏感打码——总开关 + 锁屏、录屏/投屏分开关，默认全开。
             mask = fileOrPrefsBool("mask", prefs, true);
             maskLock = fileOrPrefsBool("maskLock", prefs, true);
             maskRecord = fileOrPrefsBool("maskRecord", prefs, true);
-            // v526: 普通应用也打码——默认关。
-            maskApps = fileOrPrefsBool("maskApps", prefs, false);
+            // v526: 普通应用也打码——v845 起默认开（wei 导出值）。
+            maskApps = fileOrPrefsBool("maskApps", prefs, true);
             // v530: 场景模式总开关——默认开。
             sceneMode = fileOrPrefsBool("sceneMode", prefs, true);
-            // v532: 视频App进不进音乐胶囊——默认开（与现状一致）。
-            musicVideo = fileOrPrefsBool("musicVideo", prefs, true);
-            // v539: 回看胶囊——默认关（主动开关，wei 定）。
-            recallCapsule = fileOrPrefsBool("recallCapsule", prefs, false);
+            // v532: 视频App进不进音乐胶囊——v845 起默认关（wei 导出值）。
+            musicVideo = fileOrPrefsBool("musicVideo", prefs, false);
             // v540: 自动复制验证码——默认开（= v244 起的老行为）。
             autoCopyCode = fileOrPrefsBool("autoCopyCode", prefs, true);
             // v546: 长按菜单——默认开。
             longPressMenu = fileOrPrefsBool("longPressMenu", prefs, true);
-            // v555: 安静规则三件套——连发/@我突破默认开，
-            // 关键词过滤默认关。
+            // v555: 安静规则——连发/@我突破默认开。
             burstBreak = fileOrPrefsBool("burstBreak", prefs, true);
             mentionBreak = fileOrPrefsBool("mentionBreak", prefs, true);
-            keywordFilter = fileOrPrefsBool("keywordFilter", prefs, false);
-            // v555: 关键词词表（字符串，默认六个促销词）——
-            // 与 recallTtlMin 同路走文件优先（v545 教训）。
-            filterWords = fileOrPrefsString("filterWords", prefs,
-                    DEFAULT_FILTER_WORDS);
-            FileLog.i("FilterWords load -> "
-                    + filterWordList().size() + " words");
-            // v543: 回看保留时长（字符串 prefs，默认 "3" 分钟）。
+            // v543: 回看保留时长（字符串 prefs，默认
+            // "10" 分钟，v845 按 wei 导出值）。
             // v545: 跟布尔开关同路改走文件优先——只读 prefs 时
             // SystemUI 重启后读到的是旧快照（wei 实测：界面显
-            // 示 1 分钟、实际按默认 3 分钟过期）。
+            // 示 1 分钟、实际按默认过期）。
             recallTtlMin = parseRecallTtlMin(
-                    fileOrPrefsString("recallTtlMin", prefs, "3"));
-            // v564: 轻气泡设计模式——默认关（经典）；小签位置
-            // 是字符串键，走文件优先（同 recallTtlMin 口径）。
-            lightMode = fileOrPrefsBool("lightMode", prefs, false);
+                    fileOrPrefsString("recallTtlMin", prefs, "10"));
+            // 轻气泡是唯一模式：不读存量值（旧用户 false
+            // 残值直接越过），恒为 true。
+            lightMode = true;
             lightPanelWhite = fileOrPrefsBool(
                     "lightPanelWhite", prefs, false);
             lightMusicCard = fileOrPrefsBool(
                     "lightMusicCard", prefs, true);
-            lightDotGlow = fileOrPrefsBool(
-                    "lightDotGlow", prefs, true);
             // v784: 小签已下线、细贴边是唯一形态，
             // 不读存量值（旧用户 false 残值直接越过）。
             lightSlimDot = true;
             lightDotSteady = fileOrPrefsBool(
-                    "lightDotSteady", prefs, false);
+                    "lightDotSteady", prefs, true);
             msgRemind = fileOrPrefsBool(
                     "msgRemind", prefs, true);
             msgRemindContent = fileOrPrefsBool(
-                    "msgRemindContent", prefs, false);
+                    "msgRemindContent", prefs, true);
             keepOriginal = fileOrPrefsBool(
                     "keepOriginal", prefs, false);
             lightTodayCard = fileOrPrefsBool(
                     "lightTodayCard", prefs, true);
-            // v786: 呼出带常开，不读存量值（旧用户
-            // false 残值直接越过）。
-            lightSummonSwipe = true;
             aiEnabled = fileOrPrefsBool(
                     "aiEnabled", prefs, false);
             aiSummary = fileOrPrefsBool(
@@ -812,7 +727,7 @@ public class FeatureFlags {
                     "aiFlashSceneFollow", prefs, true);
             lightSlimLen = parseLightSlimLen(
                     fileOrPrefsString("lightSlimLen",
-                            prefs, "72"));
+                            prefs, "61"));
             aiSummaryShow = parseAiSummaryShow(
                     fileOrPrefsString("aiSummaryShow",
                             prefs, "always"));
@@ -822,12 +737,14 @@ public class FeatureFlags {
             infoRemind = fileOrPrefsBool(
                     "infoRemind", prefs, true);
             lightDotPos = parseLightDotPos(
-                    fileOrPrefsString("lightDotPos", prefs, "L1"));
+                    fileOrPrefsString("lightDotPos", prefs, "L0"));
             lightDotY = fileOrPrefsString(
-                    "lightDotY", prefs, "");
+                    "lightDotY", prefs, "0.122");
+            lightDotYLand = fileOrPrefsString(
+                    "lightDotYLand", prefs, "");
             lightPanelStyle = parseLightPanelStyle(
                     fileOrPrefsString("lightPanelStyle", prefs,
-                            "292,5,18,94,100"));
+                            "292,5,18,79,80"));
             lightDotColor = parseLightDotColor(
                     fileOrPrefsString("lightDotColor", prefs,
                             "blue"));

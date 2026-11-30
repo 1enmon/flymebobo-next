@@ -12,7 +12,7 @@
             <category android:name="android.intent.category.LAUNCHER"/>
         </intent>
     </queries>
-    <application android:allowBackup="true" android:icon="@mipmap/ic_launcher" android:label="煤气泡">
+    <application android:allowBackup="true" android:icon="@mipmap/ic_launcher" android:label="轻气泡">
         <meta-data android:name="xposedmodule" android:value="true"/>
         <meta-data android:name="xposeddescription" android:value="flymebobo 2.0 首版：通知气泡、贴边锚点、3 秒自动贴合。"/>
         <meta-data android:name="xposedminversion" android:value="102"/>
