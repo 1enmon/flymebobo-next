@@ -13,13 +13,16 @@ import java.io.FileOutputStream;
  * 机 App 私有目录 ai_memory.json，四组：pending 没
  * 了结的事 / habits 习惯 / places 位置（家、常去的
  * 地方）/ daily 日常。NS 在早报 prep 时更新，设置
- * 页 MemoryActivity 可看、可删、可手动加、可清空。 */
+ * 页 MemoryActivity 可看、可删、可手动加、可清空。
+ * v909: 五组——pending 之后加 people 记住的人；老
+ * 文件缺该键由 load() 按 KEYS 补空数组，容错不崩。 */
 public class AiMemory {
 
     public static final String[] KEYS = {
-            "pending", "habits", "places", "daily"};
+            "pending", "people", "habits", "places",
+            "daily"};
     public static final String[] LABELS = {
-            "还没了结的事", "记住的习惯",
+            "还没了结的事", "记住的人", "记住的习惯",
             "记住的位置", "记住的日常"};
 
     public static File file(Context ctx) {

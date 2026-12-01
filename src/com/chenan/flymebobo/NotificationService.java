@@ -81,6 +81,10 @@ public class NotificationService extends NotificationListenerService {
     // 兜底，结果回 SystemUI 弹悬浮卡。
     public static final String ACTION_MANUAL_RECOGNIZE = "com.chenan.flymebobo.MANUAL_RECOGNIZE";
     public static final String ACTION_MANUAL_RESULT = "com.chenan.flymebobo.MANUAL_RESULT";
+    // v914: 手动识别「当前在跑哪条腿」信号（来源标
+    // 签用）——借道腿开始发 leg=free、付费腿开始发
+    // leg=paid，SystemUI 侧忙碌药丸据此即时换标。
+    public static final String ACTION_MANUAL_LEG = "com.chenan.flymebobo.MANUAL_LEG";
     // v733: 识屏 OCR 专线——SystemUI 拿到 OCR 全文
     // 后直托 NS 组 AI 识别（不做本地规则前置解
     // 析），结果回 SystemUI 自动落卡 / 出悬浮卡；
@@ -110,6 +114,9 @@ public class NotificationService extends NotificationListenerService {
     public static final String ACTION_PICK_IMAGE_RESULT = "com.chenan.flymebobo.PICK_IMAGE_RESULT";
     public static final String ACTION_MANUAL_SHOW_INPUT = "com.chenan.flymebobo.MANUAL_SHOW_INPUT";
     public static final String ACTION_INFO_REMIND = "com.chenan.flymebobo.INFO_REMIND";
+    // v909: 信息卡落卡知会（SystemUI → NS）——记忆
+    // 本落地即记（沉淀 + pending 即时记）。
+    public static final String ACTION_INFO_LANDED = "com.chenan.flymebobo.INFO_LANDED";
     public static final String ACTION_INFO_REMIND_CANCEL = "com.chenan.flymebobo.INFO_REMIND_CANCEL";
     public static final String ACTION_MUSIC_CONTROL = "com.chenan.flymebobo.MUSIC_CONTROL";
     public static final String ACTION_MUSIC_PROGRESS = "com.chenan.flymebobo.MUSIC_PROGRESS";
@@ -117,6 +124,10 @@ public class NotificationService extends NotificationListenerService {
     public static final String ACTION_APP_RULES = "com.chenan.flymebobo.APP_RULES";
     public static final String ACTION_SET_APP_RULE = "com.chenan.flymebobo.SET_APP_RULE";
     public static final String ACTION_SET_LIGHT_DOT_POS = "com.chenan.flymebobo.SET_LIGHT_DOT_POS";
+    // v865: 光幕音乐卡「词」键的显隐选择落盘（同
+    // SET_LIGHT_DOT_POS 通道：SystemUI 发广播、NS
+    // 写 prefs + 镜像）。
+    public static final String ACTION_SET_MUSIC_SCREEN_LYRIC = "com.chenan.flymebobo.SET_MUSIC_SCREEN_LYRIC";
     public static final String ACTION_LIGHT_OPEN = "com.chenan.flymebobo.LIGHT_OPEN";
     public static final String ACTION_LIGHT_RECALL_OPEN = "com.chenan.flymebobo.LIGHT_RECALL_OPEN";
     public static final String ACTION_MUSIC_GONE = "com.chenan.flymebobo.MUSIC_GONE";
@@ -264,6 +275,13 @@ public class NotificationService extends NotificationListenerService {
                 }
                 context.sendBroadcast(intent2);
                 FileLog.i("SetLightDotPos pos=" + parseLightDotPos);
+                return;
+            }
+            if (NotificationService.ACTION_SET_MUSIC_SCREEN_LYRIC.equals(intent.getAction())) {
+                boolean lyricOn = intent.getBooleanExtra("lyric", true);
+                context.getSharedPreferences("flymebobo_features", 0).edit().putBoolean("lightMusicScreenLyric", lyricOn).commit();
+                SettingsStore.saveAll(context);
+                FileLog.i("SetMusicScreenLyric -> " + lyricOn);
                 return;
             }
             if (NotificationService.ACTION_MUSIC_CONTROL.equals(intent.getAction())) {
@@ -1016,9 +1034,31 @@ public class NotificationService extends NotificationListenerService {
         }
     }
 
+    /** v888: 歌词跟随的落盘值（默认开）——NS 侧自
+     * 愈重武装的判据。v891 起写入口是 SystemUI 两
+     * 卡共用的「词」键（onLightLyricToggle 翻
+     * lightLyricFollow 时顺带经
+     * ACTION_SET_MUSIC_SCREEN_LYRIC 落盘到
+     * flymebobo_features；落盘键名沿用旧名，语义已
+     * 是「跟随想要」）。SystemUI 侧不读此值、不受
+     * 它门控。 */
+    private boolean screenLyricWanted() {
+        try {
+            return getSharedPreferences("flymebobo_features", 0)
+                    .getBoolean("lightMusicScreenLyric", true);
+        } catch (Throwable th) {
+            return true;
+        }
+    }
+
     private void setupMusicListener() {
         teardownMusicListener();
         if (this.musicToken == null || this.musicKey == null) {
+            // v888: 没武装成要留痕——token/key 缺哪个
+            // 一行看清，免得歌词链断了无从对账。
+            FileLog.i("Lyric listener setup skip token="
+                    + (this.musicToken != null)
+                    + " key=" + (this.musicKey != null));
             return;
         }
         try {
@@ -1036,6 +1076,7 @@ public class NotificationService extends NotificationListenerService {
                     NotificationService.this.refreshLyricFromActive();
                     NotificationService.this.broadcastMusicProgress();
                 }
+
             };
             this.musicCallback = callback;
             this.musicController.registerCallback(callback);
@@ -1229,6 +1270,15 @@ public class NotificationService extends NotificationListenerService {
             } catch (Throwable th) {
             }
             refreshLyricCandidatesFromActive();
+            // v909: 记忆本音乐沉淀——当前曲目（歌名·
+            // 歌手）记一笔进本机播放记录，prep 时汇
+            // 总常听歌手/歌曲。helper 内部同曲守卫 +
+            // 按日去重，轮询反复进来不重复落盘。
+            MemoryFacts.notePlayed(this,
+                    title != null && !title.isEmpty()
+                            ? title : notifTitle,
+                    artist != null && !artist.isEmpty()
+                            ? artist : albumArtist);
             String lyric = resolveMusicLyric(title, subtitle,
                     artist, albumArtist, notifTitle);
             String lyricSrc = "player";
@@ -2784,6 +2834,10 @@ public class NotificationService extends NotificationListenerService {
                 } else {
                     transportControls.play();
                 }
+            } else if ("pause".equals(str)) {
+                // v865: 音乐卡关机专用——只暂停、不切
+                // 换（toggle 在状态漂移时会误成播放）。
+                transportControls.pause();
             } else if ("next".equals(str)) {
                 transportControls.skipToNext();
             } else if ("prev".equals(str)) {
@@ -3082,6 +3136,7 @@ public class NotificationService extends NotificationListenerService {
             intentFilter.addAction(ACTION_MUSIC_CONTROL);
             intentFilter.addAction(ACTION_SET_APP_RULE);
             intentFilter.addAction(ACTION_SET_LIGHT_DOT_POS);
+            intentFilter.addAction(ACTION_SET_MUSIC_SCREEN_LYRIC);
             method.invoke(this, this.callControlReceiver, intentFilter, 2);
         } catch (Throwable th) {
             try {
@@ -3090,6 +3145,7 @@ public class NotificationService extends NotificationListenerService {
                 intentFilter2.addAction(ACTION_MUSIC_CONTROL);
                 intentFilter2.addAction(ACTION_SET_APP_RULE);
                 intentFilter2.addAction(ACTION_SET_LIGHT_DOT_POS);
+                intentFilter2.addAction(ACTION_SET_MUSIC_SCREEN_LYRIC);
                 registerReceiver(this.callControlReceiver, intentFilter2);
             } catch (Throwable th2) {
             }
@@ -3173,12 +3229,17 @@ public class NotificationService extends NotificationListenerService {
                     if (!booleanExtra) {
                         NotificationService.this.musicListening = false;
                         NotificationService.this.teardownMusicListener();
+                        // v888: 武装/撤武装都落一行——光幕
+                        // 歌词链断没断，日志里要对得上账。
+                        FileLog.i("Lyric listen -> off");
                     } else {
                         NotificationService.this.musicListening = true;
                         if (stringExtra != null) {
                             NotificationService.this.musicKey = stringExtra;
                         }
                         NotificationService.this.setupMusicListener();
+                        FileLog.i("Lyric listen -> on key="
+                                + (stringExtra != null));
                     }
                 }
             };
@@ -3244,6 +3305,144 @@ public class NotificationService extends NotificationListenerService {
             }
         } catch (Throwable th15) {
         }
+        // v909: 信息卡落卡接收——记忆本落地即记。
+        try {
+            IntentFilter intentFilter6 = new IntentFilter();
+            intentFilter6.addAction(ACTION_INFO_LANDED);
+            BroadcastReceiver broadcastReceiver4 = new BroadcastReceiver() { // from class: com.chenan.flymebobo.NotificationService.17
+                @Override // android.content.BroadcastReceiver
+                public void onReceive(Context context, Intent intent) {
+                    if (intent != null) {
+                        NotificationService.this.handleInfoLanded(intent);
+                    }
+                }
+            };
+            try {
+                Context.class.getMethod("registerReceiver", BroadcastReceiver.class, IntentFilter.class, Integer.TYPE).invoke(this, broadcastReceiver4, intentFilter6, 2);
+            } catch (Throwable th16) {
+                try {
+                    registerReceiver(broadcastReceiver4, intentFilter6);
+                } catch (Throwable th17) {
+                }
+            }
+        } catch (Throwable th18) {
+        }
+    }
+
+    /** v909: 信息卡落地即记——记忆本开着（且 AI 总
+     * 开关开着）才记：① 地点类事实原文沉淀进 info_
+     * facts（prep 时给 AI 归纳进 places/habits）；
+     * ② 新落的待取快递、将到的行程当下并进记忆本
+     * pending（复用 mergeTodos 的归一去重 + 8 条上
+     * 限，与次日 prep 的 AI 整理不会重复记两份——
+     * prep 是整本重写、即时记的条目在流水里也有原
+     * 卡信息，AI 按同一件事归一）。 */
+    private void handleInfoLanded(Intent intent) {
+        try {
+            android.content.SharedPreferences feats =
+                    getSharedPreferences(
+                            "flymebobo_features",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            if (!feats.getBoolean("aiEnabled", false)
+                    || !feats.getBoolean("aiMemory",
+                            true)) {
+                return;
+            }
+            String kind = intent.getStringExtra("kind");
+            String title = intent.getStringExtra(
+                    "title");
+            String sub = intent.getStringExtra("sub");
+            String extra = intent.getStringExtra(
+                    "extra");
+            String cabinet = intent.getStringExtra(
+                    "cabinet");
+            long event = intent.getLongExtra("event",
+                    0L);
+            boolean isNew = intent.getBooleanExtra(
+                    "isNew", false);
+            if (kind == null || title == null
+                    || title.isEmpty()) {
+                return;
+            }
+            // ① 沉淀：种类 + 标题 + 副行/柜号原文。
+            StringBuilder fact = new StringBuilder();
+            fact.append(kindLabel(kind)).append("：")
+                    .append(title);
+            if (cabinet != null && !cabinet.isEmpty()) {
+                fact.append(" · ").append(cabinet);
+            } else if (sub != null && !sub.isEmpty()) {
+                fact.append(" · ").append(sub);
+            }
+            if (extra != null && !extra.isEmpty()) {
+                fact.append(" · ").append(extra);
+            }
+            MemoryFacts.depositInfoFact(this,
+                    fact.toString());
+            // ② 即时记 pending（只记新卡）。
+            if (!isNew) {
+                return;
+            }
+            String pendingText = null;
+            if ("courier".equals(kind)) {
+                String t = title;
+                if (cabinet != null
+                        && !cabinet.isEmpty()) {
+                    t = t + " " + cabinet;
+                }
+                pendingText = "快递待取 · " + t;
+            } else if (("train".equals(kind)
+                    || "flight".equals(kind)
+                    || "bus".equals(kind)
+                    || "movie".equals(kind)
+                    || "show".equals(kind)
+                    || "ticket".equals(kind))
+                    && event > System
+                            .currentTimeMillis()) {
+                String when = new java.text
+                        .SimpleDateFormat("M月d日 HH:mm",
+                                java.util.Locale.CHINA)
+                                        .format(new java
+                                                .util.Date(
+                                                        event));
+                pendingText = "行程 · " + title + " "
+                        + when;
+            }
+            if (pendingText != null) {
+                if (pendingText.length() > 40) {
+                    pendingText = pendingText
+                            .substring(0, 40);
+                }
+                org.json.JSONArray one =
+                        new org.json.JSONArray();
+                org.json.JSONObject o =
+                        new org.json.JSONObject();
+                o.put("text", pendingText);
+                one.put(o);
+                String todayStr = new java.text
+                        .SimpleDateFormat("yyyy-MM-dd",
+                                java.util.Locale.US)
+                                        .format(new java
+                                                .util.Date());
+                mergeTodos(one, todayStr);
+                FileLog.i("Memory instant note kind="
+                        + kind + " text=" + pendingText);
+            }
+        } catch (Throwable t) {
+            FileLog.i("Info landed note fail " + t);
+        }
+    }
+
+    private static String kindLabel(String kind) {
+        if ("train".equals(kind)) return "火车票";
+        if ("flight".equals(kind)) return "机票";
+        if ("bus".equals(kind)) return "汽车票";
+        if ("movie".equals(kind)) return "电影票";
+        if ("show".equals(kind)) return "演出票";
+        if ("ticket".equals(kind)) return "门票";
+        if ("courier".equals(kind)) return "快递";
+        if ("bill".equals(kind)) return "账单";
+        return "信息卡";
     }
 
     /** v600: 轻气泡 AI 分析（App 进程执行）——读自带
@@ -3269,6 +3468,19 @@ public class NotificationService extends NotificationListenerService {
     // 靠它把 15 秒超时与其它空回分开归因。
     private final ThreadLocal<Boolean> aicyAwaitTimedOut =
             new ThreadLocal<>();
+    // v854: aiChatOnceTimed 本次等待是否以超时
+    // 收场（调用线程内对账）——手动识别文字链
+    // 靠它把付费腿 15 秒超时单独归因记账。
+    private final ThreadLocal<Boolean> manualPaidTimedOut =
+            new ThreadLocal<>();
+    // v914: 来源标签的 provenance——aiChatOnce 在
+    // 本线程内记下本次实际生成者（"free"=借道出、
+    // "paid"=自带 Key 出，含借道失败回退 Key 的记
+    // paid），调用方在同线程紧接着读取、随回程广
+    // 播带给 SystemUI。不许拿「当前设置选的通道」
+    // 冒充（回退情形会对不上）。
+    private final ThreadLocal<String> aiProvTl =
+            new ThreadLocal<>();
     // v805: 手动识别链关思考标记：aiChatOnce
     // 的 BYOK 段见此标记在请求体带 enable_
     // thinking=false（硅基流动 Qwen3 系口
@@ -3278,6 +3490,54 @@ public class NotificationService extends NotificationListenerService {
     // 随摘要侧现状）；机制保留，当前无置位方。
     private final ThreadLocal<Boolean> aiNoThinking =
             new ThreadLocal<>();
+    // v863: 手动识别请求级结算账——一个 reqId 只准
+    // 第一个终局结果过 send*Result；任一腿超时被弃、
+    // 请求已完成或已被 SystemUI 看门狗收尾后，迟到
+    // 回包只能落日志，永不再广播出结果。
+    private final java.util.Set<String>
+            manualSettledRequests =
+            java.util.Collections.newSetFromMap(
+                    new java.util.concurrent
+                            .ConcurrentHashMap<String, Boolean>());
+    private final java.util.Map<String, String[]>
+            aicyManualDiscarded =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private final ThreadLocal<String[]> aicyManualOwner =
+            new ThreadLocal<>();
+
+    private String manualRequestId(Intent intent) {
+        String id = intent == null
+                ? null : intent.getStringExtra("reqId");
+        return id == null || id.trim().isEmpty()
+                ? java.util.UUID.randomUUID().toString()
+                : id;
+    }
+
+    private boolean manualRequestSettled(String reqId) {
+        return reqId != null
+                && manualSettledRequests.contains(reqId);
+    }
+
+    private boolean claimManualSend(String reqId,
+            String chain) {
+        if (reqId == null || reqId.isEmpty()) {
+            return true;
+        }
+        if (!manualSettledRequests.add(reqId)) {
+            FileLog.i("Manual late reply dropped chain="
+                    + chain);
+            return false;
+        }
+        return true;
+    }
+
+    private boolean aicyManualOwnerMatches(String reqId,
+            String chain) {
+        String[] owner = aicyManualOwner.get();
+        return owner != null && owner.length >= 2
+                && reqId.equals(owner[0])
+                && chain.equals(owner[1]);
+    }
 
     private boolean aiUseAicy() {
         try {
@@ -3316,6 +3576,22 @@ public class NotificationService extends NotificationListenerService {
                         }
                         Object[] slot = aicyPending.get(id);
                         if (slot == null) {
+                            // v863: 手动腿超时摘槽时留下
+                            // askId→请求身份，迟到真回包
+                            // 到这里必须留可对账的丢弃行。
+                            if (AicyBorrow.ACTION_AICY_REPLY
+                                    .equals(intent
+                                            .getAction())) {
+                                String[] owner =
+                                        aicyManualDiscarded
+                                                .remove(id);
+                                if (owner != null
+                                        && owner.length >= 2) {
+                                    FileLog.i("Manual late reply"
+                                            + " dropped chain="
+                                            + owner[1]);
+                                }
+                            }
                             return;
                         }
                         // v809: 借道在 Aicy 每个进程各装
@@ -3888,6 +4164,26 @@ public class NotificationService extends NotificationListenerService {
             appendTodayPart(blob,
                     "手头通知的摘要（为主）",
                     in.getStringExtra("summary"));
+            // v909: 心语也读记忆本（wei 定）——带上记
+            // 忆本全文，让心语能结合他的习惯、还没了
+            // 结的事和记住的人说话。记忆本关着或本子
+            // 是空的就不带（promptText 空串自动跳过，
+            // appendTodayPart 同口径）；心语原有规矩
+            // 不动（下面仍强制关快速思考）。
+            try {
+                android.content.SharedPreferences
+                        lineFeats = getSharedPreferences(
+                                "flymebobo_features",
+                                android.content.Context
+                                        .MODE_PRIVATE);
+                if (lineFeats.getBoolean("aiMemory",
+                        true)) {
+                    appendTodayPart(blob, "你的记忆本",
+                            AiMemory.promptText(
+                                    AiMemory.load(this)));
+                }
+            } catch (Throwable ignored) {
+            }
             // v788: 心语禁用快速思考（wei 定）——这一
             // 次调用强制 fast=false 走云端思考，不受
             // aiSummaryFast 影响（摘要/打标照旧各走
@@ -3911,6 +4207,13 @@ public class NotificationService extends NotificationListenerService {
             if (t != null) {
                 out.putExtra("ok", true);
                 out.putExtra("text", t);
+                // v914: 心语的实际生成通道——直走
+                // aicyAsk 的成功即借道（free）；走
+                // aiChatOnce 的读同线程 provenance。
+                String lineSrc = useAicy ? "free"
+                        : aiProvTl.get();
+                out.putExtra("src",
+                        lineSrc == null ? "" : lineSrc);
                 sendBroadcast(out);
                 FileLog.i("Today line ai ok len="
                         + t.length());
@@ -4412,6 +4715,19 @@ public class NotificationService extends NotificationListenerService {
                 boolean digestDone = false;
                 org.json.JSONObject memObj = wantMem
                         ? AiMemory.load(this) : null;
+                // v909: 本机事实补充（使用情况/日历/
+                // 音乐/信息卡沉淀，全在本机统计成文字）
+                // ——记忆更新、回顾、早报共用一段，与
+                // placeFacts 并列拼进提示词。
+                String memExtraFacts = "";
+                if (wantMem || wantDAi || wantMAi
+                        || in.getBooleanExtra(
+                                "wantWeekly", false)) {
+                    memExtraFacts = MemoryFacts
+                            .extraFacts(this,
+                                    in.getStringExtra(
+                                            "yday"));
+                }
                 // 1) 记忆更新：开了回顾 AI 就合并成一次
                 // 调用（记忆+回顾一起出），否则单独更。
                 if (wantMem && blob != null
@@ -4445,6 +4761,7 @@ public class NotificationService extends NotificationListenerService {
                             + "（JSON）："
                             + memObj.toString()
                             + placeFacts
+                            + memExtraFacts
                             + "\n昨天（" + yday
                             + "）的通知流水（应用｜标题｜"
                             + "正文）：\n" + blob
@@ -4452,6 +4769,7 @@ public class NotificationService extends NotificationListenerService {
                             + "{\"memory\":{\"pending\":"
                             + "[{\"text\":\"\",\"since\":"
                             + "\"yyyy-MM-dd\"}],"
+                            + "\"people\":[],"
                             + "\"habits\":[],\"places\":[],"
                             + "\"daily\":[]}"
                             + (combined
@@ -4655,6 +4973,7 @@ public class NotificationService extends NotificationListenerService {
                             + (memText.isEmpty() ? ""
                                     : "\n你的记忆本：\n"
                                             + memText + "\n")
+                            + memExtraFacts
                             + "\n请以" + who
                             + "的身份输出 JSON："
                             + "{\"digest\":\"昨日回顾\","
@@ -4730,6 +5049,7 @@ public class NotificationService extends NotificationListenerService {
                                         : "\n你的记忆本：\n"
                                                 + memText
                                                 + "\n")
+                                + memExtraFacts
                                 + "\n请以" + who
                                 + "的身份输出 JSON："
                                 + "{\"weekly\":\"上周小结\"}"
@@ -4797,6 +5117,7 @@ public class NotificationService extends NotificationListenerService {
                                             + "\n如果里面有今天要"
                                             + "紧的事，在正文里顺"
                                             + "带一句提醒。")
+                            + memExtraFacts
                             + "只输出正文。";
                     String r = useAicy
                             ? aicyAsk("你是" + who
@@ -4896,6 +5217,101 @@ public class NotificationService extends NotificationListenerService {
                 awaitSec);
     }
 
+    /** v863: 手动链借道腿的请求归属版——超时摘槽
+     * 后接收器靠归属把迟到回包记成该请求的 late
+     * drop，而不是无主孤儿。 */
+    private String aicyAskDirectTimed(String system,
+            String user, long awaitSec, String reqId,
+            String chain) {
+        aicyManualOwner.set(new String[]{reqId, chain});
+        try {
+            return aicyAskInternal(system, user, false,
+                    awaitSec);
+        } finally {
+            aicyManualOwner.remove();
+        }
+    }
+
+    /** v854: 手动识别文字链付费腿专用带上限版
+     * ——wei 定「转付费之后再 15 秒没识别成功就
+     * 直接返回未识别」：aiChatOnce（摘要路线）
+     * 挪到工作线程跑，本腿只等 awaitSec 秒；超
+     * 时即摘槽返回 null，调用方照常解析成 none
+     * （未识别），迟到回包只写已摘除的槽、无人
+     * 读取，不二次落卡（与 v846 借道腿摘槽同
+     * 理）。摘要/打标等其他调用方的 aiChatOnce
+     * 原口径（借道等待 90 秒、HTTP 读超时 30
+     * 秒）一律不动。 */
+    private String aiChatOnceTimed(final String base,
+            final String key, final String model,
+            final String prompt, long awaitSec) {
+        return aiChatOnceTimed(base, key, model, prompt,
+                awaitSec, null, null);
+    }
+
+    /** v863: 付费腿把手动请求归属带进工作线程——
+     * aiChatOnce 若内部转借道，迟到回包同样认请求。 */
+    private String aiChatOnceTimed(final String base,
+            final String key, final String model,
+            final String prompt, long awaitSec,
+            final String reqId, final String chain) {
+        manualPaidTimedOut.set(Boolean.FALSE);
+        // v856: fast 覆盖是 ThreadLocal、不跨线
+        // 程——在调用线程先摘下、带进工作线程
+        // 重置，手动付费腿的 manualTextFast 才
+        // 在摘要路线里也算数（借道腿同款口径；
+        // v854 时工作线程读到的是空覆盖）。
+        final Boolean fastOv = aiFastOverride.get();
+        final Object[] slot = new Object[]{
+                new java.util.concurrent.CountDownLatch(1),
+                null};
+        final java.util.concurrent.atomic.AtomicBoolean
+                detached = new java.util.concurrent
+                        .atomic.AtomicBoolean(false);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String r = null;
+                try {
+                    if (fastOv != null) {
+                        aiFastOverride.set(fastOv);
+                    }
+                    if (reqId != null && chain != null) {
+                        aicyManualOwner.set(new String[]{
+                                reqId, chain});
+                    }
+                    r = aiChatOnce(base, key, model,
+                            prompt);
+                } catch (Throwable ignored) {
+                } finally {
+                    aiFastOverride.remove();
+                    aicyManualOwner.remove();
+                }
+                if (!detached.get()) {
+                    slot[1] = r;
+                }
+                ((java.util.concurrent.CountDownLatch)
+                        slot[0]).countDown();
+            }
+        }, "manual-ai-paid").start();
+        try {
+            boolean done =
+                    ((java.util.concurrent.CountDownLatch)
+                            slot[0]).await(awaitSec,
+                            java.util.concurrent.TimeUnit
+                                    .SECONDS);
+            if (!done) {
+                detached.set(true);
+                manualPaidTimedOut.set(Boolean.TRUE);
+                return null;
+            }
+        } catch (Throwable t) {
+            detached.set(true);
+            return null;
+        }
+        return (String) slot[1];
+    }
+
     private String aicyAskInternal(String system, String user,
             boolean withPing) {
         return aicyAskInternal(system, user, withPing,
@@ -4905,6 +5321,10 @@ public class NotificationService extends NotificationListenerService {
     private String aicyAskInternal(String system, String user,
             boolean withPing, long awaitSec) {
         aicyAwaitTimedOut.set(Boolean.FALSE);
+        // v863: 归属只认紧接着的这一次 ask，消费后即
+        // 摘，免得串到同线程后续无关调用。
+        final String[] manualOwner = aicyManualOwner.get();
+        aicyManualOwner.remove();
         if (withPing && !aicyPing()) {
             FileLog.i("Light ai aicy: no pong");
             return null;
@@ -4912,7 +5332,9 @@ public class NotificationService extends NotificationListenerService {
         String id = java.util.UUID.randomUUID().toString();
         Object[] slot = new Object[]{
                 new java.util.concurrent.CountDownLatch(1),
-                null, null, null, null};
+                null, null, null, null,
+                manualOwner == null ? null : manualOwner[0],
+                manualOwner == null ? null : manualOwner[1]};
         aicyPending.put(id, slot);
         try {
             android.content.Intent it =
@@ -4953,10 +5375,16 @@ public class NotificationService extends NotificationListenerService {
                                 + " replies"
                         : "Light ai aicy: ask timeout");
                 aicyPending.remove(id);
+                if (manualOwner != null) {
+                    aicyManualDiscarded.put(id, manualOwner);
+                }
                 return null;
             }
         } catch (Throwable t) {
             aicyPending.remove(id);
+            if (manualOwner != null) {
+                aicyManualDiscarded.put(id, manualOwner);
+            }
             return null;
         }
         aicyPending.remove(id);
@@ -5163,6 +5591,12 @@ public class NotificationService extends NotificationListenerService {
                         result.putExtra("sig", sig);
                         result.putExtra("seq", seq);
                         result.putExtra("summaryText", summary);
+                        // v914: 本份摘要的实际生成通道
+                        // （aiChatOnce 同线程落账的
+                        // provenance），共享槽打标用。
+                        String sumSrc = aiProvTl.get();
+                        result.putExtra("summarySrc",
+                                sumSrc == null ? "" : sumSrc);
                         sendBroadcast(result);
                         FileLog.i("Light ai summary sig=" + sig
                                 + " model=" + apiModel);
@@ -5488,8 +5922,14 @@ public class NotificationService extends NotificationListenerService {
      * ACTION_MANUAL_RESULT 回 SystemUI。 */
     private void handleManualRecognize(Intent intent) {
         final String text = intent.getStringExtra("text");
+        final String reqId = manualRequestId(intent);
+        if (manualRequestSettled(reqId)) {
+            FileLog.i("Manual late reply dropped chain=manual");
+            return;
+        }
         if (text == null || text.trim().isEmpty()) {
-            sendManualResult("none", text, null, null);
+            sendManualResult("none", text, null, null,
+                    reqId);
             return;
         }
         SharedPreferences features =
@@ -5501,7 +5941,8 @@ public class NotificationService extends NotificationListenerService {
                 "manualRecognize", true)) {
             FileLog.i("Manual recognize skipped"
                     + " (text entry off)");
-            sendManualResult("none", text, null, null);
+            sendManualResult("none", text, null, null,
+                    reqId);
             return;
         }
         // v840: 验证码红线补门（全盘审计高-1）——
@@ -5513,11 +5954,13 @@ public class NotificationService extends NotificationListenerService {
         if (looksLikeOcrVcode(text)) {
             FileLog.i("Manual recognize blocked"
                     + " vcode-like len=" + text.length());
-            sendManualResult("vcode", text, null, null);
+            sendManualResult("vcode", text, null, null,
+                    reqId);
             return;
         }
         if (!features.getBoolean("aiEnabled", false)) {
-            sendManualResult("none", text, null, null);
+            sendManualResult("none", text, null, null,
+                    reqId);
             return;
         }
         SharedPreferences aiPrefs =
@@ -5616,6 +6059,8 @@ public class NotificationService extends NotificationListenerService {
                     String bOut = null;
                     boolean borrowTimedOut = false;
                     if (useBorrow) {
+                        // v914: 借道腿开跑——药丸标=免费。
+                        sendManualLeg(reqId, "free");
                         aiFastOverride.set(
                                 Boolean.valueOf(textFast));
                         try {
@@ -5631,7 +6076,8 @@ public class NotificationService extends NotificationListenerService {
                             // 弃，不二次落卡。
                             bOut = aicyAskDirectTimed(
                                     "你是通知整理助手，只输出 JSON。",
-                                    prompt, 15L);
+                                    prompt, 15L, reqId,
+                                    "manual");
                             borrowTimedOut = Boolean.TRUE
                                     .equals(
                                             aicyAwaitTimedOut
@@ -5685,8 +6131,41 @@ public class NotificationService extends NotificationListenerService {
                                 + " -> summary route ("
                                 + aiMiss + ")");
                         if (hasKey) {
-                            out = aiChatOnce(base, key,
-                                    model, prompt);
+                            // v914: 付费腿开跑——药丸标
+                            // 即时从免费换成付费。
+                            sendManualLeg(reqId, "paid");
+                            // v854: 付费腿加 15 秒上
+                            // 限（aiChatOnceTimed，
+                            // 手动文字链专用）——超
+                            // 时摘槽回 null、结果直
+                            // 接定 none（未识别），
+                            // 不再挂着等满程。
+                            // v856: 付费腿同样认
+                            // manualTextFast——借道腿
+                            // 同款 aiFastOverride 置
+                            // 位，Timed 版会把覆盖带
+                            // 进工作线程（此前付费腿
+                            // 不认这个开关、思考模型
+                            // 能拖到 80 秒以上）。
+                            aiFastOverride.set(
+                                    Boolean.valueOf(
+                                            textFast));
+                            try {
+                                out = aiChatOnceTimed(
+                                        base, key, model,
+                                        prompt, 15L, reqId,
+                                        "manual");
+                            } finally {
+                                aiFastOverride.remove();
+                            }
+                            if (Boolean.TRUE.equals(
+                                    manualPaidTimedOut
+                                            .get())) {
+                                FileLog.i("Manual recog"
+                                        + " paid timeout15s"
+                                        + " -> none");
+                            }
+                            manualPaidTimedOut.remove();
                             ManualAiOutcome sOc =
                                     parseManualAiReply(
                                             out, text,
@@ -5737,16 +6216,36 @@ public class NotificationService extends NotificationListenerService {
                         codeArr, aiKind, aiFields,
                         aiCores, usedModel, rawFlat,
                         aiFv, aiMs, aiFast, aiVia,
-                        aiMiss);
+                        aiMiss, reqId);
             }
         }, "manual-ai").start();
     }
 
+    /** v914: 来源标签——手动识别每条腿开跑前喊一
+     * 声当前腿的通道（借道=free / 自带 Key=paid），
+     * SystemUI 忙碌药丸据此挂标、转腿时即时换标。
+     * 只报腿、不带结果；reqId 对不上在飞请求的在
+     * SystemUI 侧丢弃。 */
+    private void sendManualLeg(String reqId, String leg) {
+        if (reqId == null || reqId.isEmpty()) {
+            return;
+        }
+        try {
+            Intent it = new Intent(ACTION_MANUAL_LEG);
+            it.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
+            it.putExtra("reqId", reqId);
+            it.putExtra("leg", leg);
+            sendBroadcast(it);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void sendManualResult(String kind, String text,
-            InfoParse.Card card, String[] codeArr) {
+            InfoParse.Card card, String[] codeArr,
+            String reqId) {
         sendManualResult(kind, text, card, codeArr,
                 "none", 0, 0, "", "", "", -1L,
-                false, "", "");
+                false, "", "", reqId);
     }
 
     /** v805: 带 AI 记账 extras 的全量版——aiKind/
@@ -5759,9 +6258,15 @@ public class NotificationService extends NotificationListenerService {
             int aiCores, String aiModel,
             String aiRaw, String aiFv,
             long aiMs, boolean aiFast,
-            String aiVia, String aiMiss) {
+            String aiVia, String aiMiss,
+            String reqId) {
+        if (!claimManualSend(reqId, "manual")) {
+            return;
+        }
         try {
             Intent it = new Intent(ACTION_MANUAL_RESULT);
+            it.putExtra("reqId", reqId);
+            it.putExtra("manualChain", "manual");
             it.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             it.putExtra("kind", kind);
             it.putExtra("text", text == null ? "" : text);
@@ -5839,16 +6344,26 @@ public class NotificationService extends NotificationListenerService {
         // 与普通识别完全一致，只多这个标记）。
         final boolean review =
                 intent.getBooleanExtra("review", false);
+        final String reqId = manualRequestId(intent);
+        final String reqChain = review
+                ? "ocr-review" : "ocr";
+        if (manualRequestSettled(reqId)) {
+            FileLog.i("Manual late reply dropped chain="
+                    + reqChain);
+            return;
+        }
         if (text == null || text.trim().isEmpty()) {
             sendOcrAiResult("none", text, "", null,
-                    null, false, false, review);
+                    null, false, false, review, reqId,
+                    reqChain);
             return;
         }
         if (looksLikeOcrVcode(text)) {
             FileLog.i("OCR ai blocked vcode-like len="
                     + text.length());
             sendOcrAiResult("vcode", text, "", null,
-                    null, false, false, review);
+                    null, false, false, review, reqId,
+                    reqChain);
             return;
         }
         SharedPreferences features =
@@ -5860,12 +6375,14 @@ public class NotificationService extends NotificationListenerService {
             FileLog.i("OCR ai recognize skipped"
                     + " (text entry off)");
             sendOcrAiResult("none", text, "", null,
-                    null, false, false, review);
+                    null, false, false, review, reqId,
+                    reqChain);
             return;
         }
         if (!features.getBoolean("aiEnabled", false)) {
             sendOcrAiResult("none", text, "", null,
-                    null, true, false, review);
+                    null, true, false, review, reqId,
+                    reqChain);
             return;
         }
         SharedPreferences aiPrefs =
@@ -5931,7 +6448,12 @@ public class NotificationService extends NotificationListenerService {
                     // 摘要路线（aiChatOnce 常规口
                     // 径 + 摘要模型 aiModel，思考
                     // 口径随摘要侧现状）。复核腿
-                    // （review）共用同一路由。两腿
+                    // （review）共用同一路由。
+                    // v856 更正：第二腿自 v856 起
+                    // 不再随摘要侧现状——改走
+                    // aiChatOnceTimed 15 秒上限、
+                    // fast 同样随 manualTextFast
+                    // （见下方付费腿注释）。两腿
                     // 回包都走 parseManualAiReply
                     // 同一套解析/验真/组卡。
                     // v807 更正：借道腿跟随全局通
@@ -5956,16 +6478,31 @@ public class NotificationService extends NotificationListenerService {
                             NotificationService.this
                                     .aiUseAicy();
                     String bOut = null;
+                    boolean borrowTimedOut = false;
                     if (useBorrow) {
+                        // v914: 借道腿开跑——药丸标=免费。
+                        sendManualLeg(reqId, "free");
                         aiFastOverride.set(
                                 Boolean.valueOf(textFast));
                         try {
                             // v809: 直问不带 ping 门
                             // （识屏场景 ping 必被短命
                             // 进程抢答毒掉，深查实证）。
-                            bOut = aicyAskDirect(
+                            // v863: 与分享链同口径改
+                            // 15 秒定时直问——此前这里
+                            // 仍是无上限 aicyAskDirect，
+                            // 借道一腿能独占整条请求；
+                            // 超时摘槽并登记请求归属，
+                            // 迟到回包按 reqId 丢弃。
+                            bOut = aicyAskDirectTimed(
                                     "你是通知整理助手，只输出 JSON。",
-                                    prompt);
+                                    prompt, 15L, reqId,
+                                    reqChain);
+                            borrowTimedOut = Boolean.TRUE
+                                    .equals(
+                                            aicyAwaitTimedOut
+                                                    .get());
+                            aicyAwaitTimedOut.remove();
                         } finally {
                             aiFastOverride.remove();
                         }
@@ -5995,6 +6532,8 @@ public class NotificationService extends NotificationListenerService {
                             // v807: 通道=byok，借道
                             // 腿未启用，直走摘要路线。
                             aiMiss = "channel-byok";
+                        } else if (borrowTimedOut) {
+                            aiMiss = "borrow-timeout15s";
                         } else if (bOut == null) {
                             aiMiss = "borrow-null";
                         } else if (bOc.aiFail) {
@@ -6011,8 +6550,38 @@ public class NotificationService extends NotificationListenerService {
                                 + " -> summary route ("
                                 + aiMiss + ")");
                         if (hasKey) {
-                            out = aiChatOnce(base, key,
-                                    model, prompt);
+                            // v914: 付费腿开跑——药丸标
+                            // 即时从免费换成付费。
+                            sendManualLeg(reqId, "paid");
+                            // v856: 本腿与 handleManual
+                            // Recognize 付费腿同口径
+                            // ——15 秒上限（aiChatOnce
+                            // Timed）+ fast 随 manual
+                            // TextFast。此前这里是裸
+                            // aiChatOnce：v854 的上限
+                            // 没盖住识屏/选字链，真机
+                            // 实测一单拖到 96 秒（付
+                            // 费腿 fast=false 思考模
+                            // 型约 81 秒）。
+                            aiFastOverride.set(
+                                    Boolean.valueOf(
+                                            textFast));
+                            try {
+                                out = aiChatOnceTimed(
+                                        base, key, model,
+                                        prompt, 15L, reqId,
+                                        reqChain);
+                            } finally {
+                                aiFastOverride.remove();
+                            }
+                            if (Boolean.TRUE.equals(
+                                    manualPaidTimedOut
+                                            .get())) {
+                                FileLog.i("Pick text paid"
+                                        + " timeout15s"
+                                        + " -> none");
+                            }
+                            manualPaidTimedOut.remove();
                             ManualAiOutcome sOc =
                                     parseManualAiReply(
                                             out, text,
@@ -6073,7 +6642,7 @@ public class NotificationService extends NotificationListenerService {
                         review, aiKind, aiFields,
                         aiCores, usedModel, rawFlat,
                         aiFv, aiMs, aiFast, aiVia,
-                        aiMiss);
+                        aiMiss, reqId, reqChain);
             }
         }, "ocr-ai").start();
     }
@@ -6081,11 +6650,12 @@ public class NotificationService extends NotificationListenerService {
     private void sendOcrAiResult(String kind, String text,
             String reply, InfoParse.Card card,
             String[] codeArr, boolean aiOff,
-            boolean aiFail, boolean review) {
+            boolean aiFail, boolean review,
+            String reqId, String reqChain) {
         sendOcrAiResult(kind, text, reply, card,
                 codeArr, aiOff, aiFail, review,
                 "none", 0, 0, "", "", "", -1L,
-                false, "", "");
+                false, "", "", reqId, reqChain);
     }
 
     /** v805: 带 AI 记账 extras 的全量版（同
@@ -6098,9 +6668,15 @@ public class NotificationService extends NotificationListenerService {
             int aiCores, String aiModel,
             String aiRaw, String aiFv,
             long aiMs, boolean aiFast,
-            String aiVia, String aiMiss) {
+            String aiVia, String aiMiss,
+            String reqId, String reqChain) {
+        if (!claimManualSend(reqId, reqChain)) {
+            return;
+        }
         try {
             Intent it = new Intent(ACTION_OCR_AI_RESULT);
+            it.putExtra("reqId", reqId);
+            it.putExtra("manualChain", reqChain);
             it.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             it.putExtra("kind", kind);
             it.putExtra("text", text == null ? "" : text);
@@ -6184,6 +6760,11 @@ public class NotificationService extends NotificationListenerService {
      * SystemUI 展示、不落卡。没 Key 直接回
      * noKey 让 SystemUI 给明确提示，不静默。 */
     private void handlePickImage(Intent intent) {
+        final String reqId = manualRequestId(intent);
+        if (manualRequestSettled(reqId)) {
+            FileLog.i("Manual late reply dropped chain=image");
+            return;
+        }
         final byte[] imgBytes =
                 intent.getByteArrayExtra("img");
         FileLog.i("Pick image recv bytes="
@@ -6194,16 +6775,16 @@ public class NotificationService extends NotificationListenerService {
         // ok——广播到底有没有到 NS，下次
         // 导出日志一眼可判（NS 本地日志不
         // 进导出）。
-        sendPickImageRecv();
+        sendPickImageRecv(reqId);
         // 先给 SystemUI 一个「开始」信号亮识别
         // 中药丸（本链的点按发生在 Aicy 进程，
         // SystemUI 看不到点按，只能靠这条回执）。
-        sendPickImageStart();
+        sendPickImageStart(reqId);
         if (imgBytes == null
                 || imgBytes.length == 0) {
             sendPickImageResult("none", "", null,
                     null, false, true, false,
-                    "no bytes", -1L, false);
+                    "no bytes", -1L, false, reqId);
             return;
         }
         SharedPreferences features =
@@ -6213,7 +6794,7 @@ public class NotificationService extends NotificationListenerService {
                 false)) {
             sendPickImageResult("none", "", null,
                     null, true, false, false, "",
-                    -1L, false);
+                    -1L, false, reqId);
             return;
         }
         // v805: NS 侧再判一道图片入口开关（防
@@ -6225,7 +6806,7 @@ public class NotificationService extends NotificationListenerService {
                     + " (image entry off)");
             sendPickImageResult("none", "", null,
                     null, false, false, false,
-                    "entry off", -1L, false);
+                    "entry off", -1L, false, reqId);
             return;
         }
         SharedPreferences aiPrefs =
@@ -6240,7 +6821,7 @@ public class NotificationService extends NotificationListenerService {
             FileLog.i("Pick image no key (byok only)");
             sendPickImageResult("none", "", null,
                     null, false, false, true, "",
-                    -1L, false);
+                    -1L, false, reqId);
             return;
         }
         final String base = aiPrefs.getString(
@@ -6298,6 +6879,9 @@ public class NotificationService extends NotificationListenerService {
                             + " fast=" + imageFast);
                     long aiT0 = System
                             .currentTimeMillis();
+                    // v914: 图片链恒走自带 Key——药丸
+                    // 标=付费（本链唯一的腿）。
+                    sendManualLeg(reqId, "paid");
                     out = aiChatOnceVision(base, key,
                             model, prompt, fDataUri,
                             imageFast);
@@ -6411,7 +6995,7 @@ public class NotificationService extends NotificationListenerService {
                         + rawHead);
                 sendPickImageResult(kind, reply, card,
                         codeArr, false, aiFail, false,
-                        errDetail, aiMs, imageFast);
+                        errDetail, aiMs, imageFast, reqId);
             }
         }, "pick-image-ai").start();
     }
@@ -6420,12 +7004,14 @@ public class NotificationService extends NotificationListenerService {
      * 收到只落一行 Pick image recv ok，不
      * 动药丸（识别中药丸仍由 stage=start
      * 亮）。 */
-    private void sendPickImageRecv() {
+    private void sendPickImageRecv(String reqId) {
         try {
             Intent it = new Intent(
                     ACTION_PICK_IMAGE_RESULT);
             it.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             it.putExtra("stage", "recv");
+            it.putExtra("reqId", reqId);
+            it.putExtra("manualChain", "image");
             sendBroadcast(it);
         } catch (Throwable t) {
             FileLog.i("Pick image recv send fail "
@@ -6435,12 +7021,14 @@ public class NotificationService extends NotificationListenerService {
 
     /** v802: 「识别中」回执——SystemUI 收到亮
      * 识别中药丸（stage=start，无结果内容）。 */
-    private void sendPickImageStart() {
+    private void sendPickImageStart(String reqId) {
         try {
             Intent it = new Intent(
                     ACTION_PICK_IMAGE_RESULT);
             it.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             it.putExtra("stage", "start");
+            it.putExtra("reqId", reqId);
+            it.putExtra("manualChain", "image");
             sendBroadcast(it);
         } catch (Throwable t) {
             FileLog.i("Pick image start send fail "
@@ -6453,10 +7041,15 @@ public class NotificationService extends NotificationListenerService {
             String[] codeArr, boolean aiOff,
             boolean aiFail, boolean noKey,
             String err, long aiMs,
-            boolean aiFast) {
+            boolean aiFast, String reqId) {
+        if (!claimManualSend(reqId, "image")) {
+            return;
+        }
         try {
             Intent it = new Intent(
                     ACTION_PICK_IMAGE_RESULT);
+            it.putExtra("reqId", reqId);
+            it.putExtra("manualChain", "image");
             it.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             it.putExtra("stage", "result");
             it.putExtra("kind", kind);
@@ -6623,10 +7216,13 @@ public class NotificationService extends NotificationListenerService {
             }
             org.json.JSONObject resp =
                     new org.json.JSONObject(sb.toString());
-            return resp.getJSONArray("choices")
+            String byokOut = resp.getJSONArray("choices")
                     .getJSONObject(0)
                     .getJSONObject("message")
                     .getString("content");
+            // v914: BYOK 出口 = 付费通道实际生成。
+            aiProvTl.set("paid");
+            return byokOut;
             }
         } catch (Throwable t) {
             FileLog.i("Pick image call fail: "
@@ -6793,6 +7389,9 @@ public class NotificationService extends NotificationListenerService {
 
     private String aiChatOnce(String apiBase, String apiKey,
             String model, String userText) {
+        // v914: provenance 先清零，本次实际生成者由
+        // 下面两条成功出口各自落账（aiProvTl）。
+        aiProvTl.remove();
         // v626: 系统 AI 通道优先借道 Aicy；借道失败且填过
         // Key 时静默回退自带 Key（预览定版行为）。
         // v726: wei 拍板恢复——v724 测试期曾摘掉回退（验
@@ -6801,6 +7400,7 @@ public class NotificationService extends NotificationListenerService {
             String aicyOut = aicyAsk(
                     "你是通知整理助手，只输出 JSON。", userText);
             if (aicyOut != null) {
+                aiProvTl.set("free");
                 return aicyOut;
             }
             if (apiKey == null || apiKey.isEmpty()) {
@@ -6891,10 +7491,13 @@ public class NotificationService extends NotificationListenerService {
             }
             org.json.JSONObject resp =
                     new org.json.JSONObject(sb.toString());
-            return resp.getJSONArray("choices")
+            String byokOut = resp.getJSONArray("choices")
                     .getJSONObject(0)
                     .getJSONObject("message")
                     .getString("content");
+            // v914: BYOK 出口 = 付费通道实际生成。
+            aiProvTl.set("paid");
+            return byokOut;
             }
         } catch (Throwable t) {
             FileLog.i("Light ai call fail: "
@@ -7255,6 +7858,25 @@ public class NotificationService extends NotificationListenerService {
                             ensureMusicController();
                             if (this.musicListening) {
                                 setupMusicListener();
+                            } else if (FeatureFlags.lightMusicScreen
+                                    && NotificationService.this
+                                            .screenLyricWanted()) {
+                                // v888: 自愈重武装——NS 进程
+                                // 重绑、音乐通知移除都会把
+                                // musicListening 打回 false，
+                                // 此前只能等 SystemUI 侧再发
+                                // 一次武装广播；两次安装/重绑
+                                // 之间面板先开就永远等不到
+                                // 歌词行。光幕形态且歌词跟
+                                // 随想要开着时（v891：判据值
+                                // 由两卡共用的「词」键落
+                                // 盘），音乐一到 NS 自己把
+                                // 监听接回来（判据口径同
+                                // SystemUI 的 lightMusicIn
+                                // 重武装）。
+                                this.musicListening = true;
+                                setupMusicListener();
+                                FileLog.i("Lyric listen auto-arm (screen lyric on)");
                             }
                             MediaMetadata metadata = new MediaController(this, token2).getMetadata();
                             if (metadata != null) {
@@ -7708,7 +8330,6 @@ public class NotificationService extends NotificationListenerService {
                     } catch (Throwable th26) {
                     }
                 }
-
             }
         } catch (Throwable th27) {
         }

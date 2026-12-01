@@ -504,6 +504,14 @@ public class XposedEntry extends XposedModule {
         } catch (Throwable t) {
             log(6, TAG, "NotifCollectionHook install failed", t);
         }
+        // v909: 记忆本数据源——应用使用情况在本进程
+        // 以 SystemUI 特权身份采集（绕开 App 侧的使
+        // 用情况访问授权），结果落 /sdcard 文件供 NS
+        // prep 读取。失败静默，不影响气泡主链。
+        try {
+            UsageFacts.kick(app);
+        } catch (Throwable ignored) {
+        }
         IntentFilter filter = new IntentFilter(NotificationService.ACTION_NOTIFY);
         filter.addAction(NotificationService.ACTION_LYRIC);
         filter.addAction(NotificationService.ACTION_DOWNLOAD);
@@ -517,6 +525,9 @@ public class XposedEntry extends XposedModule {
                 NotificationService.ACTION_AI_INFO_RESULT);
         filter.addAction(
                 NotificationService.ACTION_MANUAL_RESULT);
+        // v914: 手动识别腿信号（来源标换标用）。
+        filter.addAction(
+                NotificationService.ACTION_MANUAL_LEG);
         filter.addAction(
                 NotificationService.ACTION_MANUAL_TEXT);
         filter.addAction(
@@ -620,6 +631,19 @@ public class XposedEntry extends XposedModule {
                             BubbleWindow.getInstance();
                     if (bw != null) {
                         bw.onManualResult(intent);
+                    }
+                    return;
+                }
+                // v914: 手动识别腿信号——忙碌药丸来源
+                // 标即时挂/换（借道转付费时换标）。
+                if (NotificationService.ACTION_MANUAL_LEG
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw =
+                            BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onManualLeg(
+                                intent.getStringExtra("reqId"),
+                                intent.getStringExtra("leg"));
                     }
                     return;
                 }
@@ -878,6 +902,29 @@ public class XposedEntry extends XposedModule {
                             bw.refreshLightDot();
                         }
                     }
+                    // v876: 呼吸灯形态翻动（细边 ⇄ 小签）
+                    // ——FeatureFlags.set 已在上面统一置
+                    // 位，这里喊 BubbleWindow 当场重排：
+                    // 签尺寸/圆角/药丸间距/触摸扩区在
+                    // applyLightDotPos 里按 lightSlimDot
+                    // 分流、光晕在 syncLightGlow 里同口
+                    // 径，refresh 一把全换，不用重启。
+                    if ("lightSlimDot".equals(fkey)) {
+                        BubbleWindow bw = BubbleWindow.getInstance();
+                        if (bw != null) {
+                            bw.refreshLightDot();
+                        }
+                    }
+                    // v883: 呼吸灯光效开关翻动——
+                    // FeatureFlags.set 已置位 lightTabGlow，
+                    // refresh 里 syncLightGlow 按它重判小
+                    // 签光晕窗口的去留，当场生效。
+                    if ("lightTabGlow".equals(fkey)) {
+                        BubbleWindow bw = BubbleWindow.getInstance();
+                        if (bw != null) {
+                            bw.refreshLightDot();
+                        }
+                    }
                     // v600: AI 三个开关翻动——开则立即按当前
                     // 收纳栈请求一次分析，关总开关则清掉摘
                     // 要与标签。
@@ -950,6 +997,39 @@ public class XposedEntry extends XposedModule {
                             }
                         }
                     }
+                    // v873: 弹出通知跟随呼吸灯翻动——Feature
+                    // Flags.set 已在上面统一置位，这里只喊
+                    // BubbleWindow 当场按新口径重落位（药
+                    // 丸正亮着也立即换锚：跟随开贴回呼吸
+                    // 灯、关回独立位置）。
+                    if ("pillFollowDot".equals(fkey)) {
+                        BubbleWindow bw =
+                                BubbleWindow.getInstance();
+                        if (bw != null) {
+                            bw.applyLightDotPosLive(
+                                    "pill-follow");
+                        }
+                    }
+                    // v873: 弹出通知独立位置是字符串——设
+                    // 置页滑杆借这条广播带 yfrac extra，
+                    // SystemUI 当场换位（镜像文件已由设
+                    // 置页 saveAll 落盘，重启后 Feature
+                    // Flags 照常读到；同 lightDotYLand 口径）。
+                    if ("lightPillY".equals(fkey)) {
+                        String yf = intent
+                                .getStringExtra("yfrac");
+                        if (yf != null) {
+                            FeatureFlags.lightPillY = yf;
+                            FileLog.i("Light pillY -> "
+                                    + yf);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.applyLightDotPosLive(
+                                        "pill-slider");
+                            }
+                        }
+                    }
                     // v701: 摘要显示三档是字符串——设置页
                     // chips 借这条广播带 show extra，
                     // SystemUI 即时换档（切到 never 时正
@@ -971,6 +1051,97 @@ public class XposedEntry extends XposedModule {
                             if (bw != null) {
                                 bw.onAiSettingsChanged();
                             }
+                        }
+                    }
+                    // v877: 到达药丸「气泡显示」三档——与
+                    // aiSummaryShow 同通道（字符串走 show
+                    // extra），SystemUI 即时换档：切走一
+                    // 直显示停续闪、切到不显示当场收到达
+                    // 闪（见 BubbleWindow.onPillShow
+                    // Changed）。
+                    if ("pillShow".equals(fkey)) {
+                        String show = intent.getStringExtra(
+                                "show");
+                        if (show != null) {
+                            FeatureFlags.pillShow =
+                                    FeatureFlags
+                                            .parsePillShow(
+                                                    show);
+                            FileLog.i("Light pillShow -> "
+                                    + FeatureFlags.pillShow);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.onPillShowChanged();
+                            }
+                        }
+                    }
+                    // v911: 角标样式二选一——与 pillShow
+                    // 同通道（字符串走 show extra），
+                    // SystemUI 即时换样式：数字（原版小
+                    // 一号）/ 红点（v869），当场重画角标
+                    // （见 BubbleWindow.onBadgeStyle
+                    // Changed）。
+                    if ("badgeStyle".equals(fkey)) {
+                        String show = intent.getStringExtra(
+                                "show");
+                        if (show != null) {
+                            FeatureFlags.badgeStyle =
+                                    FeatureFlags
+                                            .parseBadgeStyle(
+                                                    show);
+                            FileLog.i("Light badgeStyle -> "
+                                    + FeatureFlags
+                                            .badgeStyle);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.onBadgeStyleChanged();
+                            }
+                        }
+                    }
+                    // v877: 通知叠加翻动——FeatureFlags
+                    // .set 已在上面统一置位，这里只喊
+                    // BubbleWindow：关掉时槽与排队当场
+                    // 全收。
+                    if ("pillStack".equals(fkey)) {
+                        BubbleWindow bw =
+                                BubbleWindow.getInstance();
+                        if (bw != null) {
+                            bw.onPillStackChanged(fenabled);
+                        }
+                    }
+                    // v900: 通知卡大卡模式翻动——
+                    // FeatureFlags.set 已统一置位，这里
+                    // 只喊 BubbleWindow：面板开着就当场
+                    // 按新模式重建通知行（关掉同理回普通
+                    // 行），不用等下次开面板。
+                    if ("lightNotifBigCard".equals(fkey)) {
+                        BubbleWindow bw =
+                                BubbleWindow.getInstance();
+                        if (bw != null) {
+                            bw.onNotifBigCardChanged(fenabled);
+                        }
+                    }
+                    // v879: 飘音符两开关翻动——
+                    // FeatureFlags.set 已统一置位，这里
+                    // 只喊 BubbleWindow 当场启停飘层。
+                    if ("musicFloatCard".equals(fkey)
+                            || "musicFloatAll".equals(fkey)) {
+                        BubbleWindow bw =
+                                BubbleWindow.getInstance();
+                        if (bw != null) {
+                            bw.onMusicFloatChanged();
+                        }
+                    }
+                    // v886: 歌词药丸飘音符翻动——
+                    // FeatureFlags.set 已统一置位，这里
+                    // 只喊 BubbleWindow 当场启停药丸飘层。
+                    if ("lyricPillFloat".equals(fkey)) {
+                        BubbleWindow bw =
+                                BubbleWindow.getInstance();
+                        if (bw != null) {
+                            bw.onLyricPillFloatChanged();
                         }
                     }
                     // v706: 细条长度是数字字符串——设置页
@@ -1283,7 +1454,9 @@ public class XposedEntry extends XposedModule {
                                 intent.getStringExtra(
                                         "summaryText"),
                                 intent.getStringExtra("tagsBlob"),
-                                intent.getIntExtra("seq", 0));
+                                intent.getIntExtra("seq", 0),
+                                intent.getStringExtra(
+                                        "summarySrc"));
                     }
                     return;
                 }
@@ -1366,7 +1539,8 @@ public class XposedEntry extends XposedModule {
                                         false),
                                 intent.getStringExtra("text"),
                                 intent.getBooleanExtra(
-                                        "fromSummary", false));
+                                        "fromSummary", false),
+                                intent.getStringExtra("src"));
                     }
                     return;
                 }

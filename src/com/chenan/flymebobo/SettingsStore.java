@@ -645,11 +645,17 @@ public class SettingsStore {
                     // 是字符串存的，必须按字符串恢复——混进布尔
                     // 恢复的话，下次 getString 直接
                     // ClassCastException（v482 同款坑）。
+                    // v920: badgeStyle（v911 角标样式，num/dot）
+                    // 同为字符串键，漏列曾把 f.badgeStyle=num 写
+                    // 成布尔毒值，MainActivity 打开必闪退，补列。
                     if ("recallTtlMin".equals(key)
                             || "lightDotPos".equals(key)
                             || "lightDotY".equals(key)
                             || "lightDotYLand".equals(key)
+                            || "lightPillY".equals(key)
+                            || "pillShow".equals(key)
                             || "aiSummaryShow".equals(key)
+                            || "badgeStyle".equals(key)
                             || "lightSlimLen".equals(key)
                             || "lightDotColor".equals(key)
                             || "lightPanelStyle".equals(key)) {

@@ -86,9 +86,51 @@ public class BubbleWindow {
     // v647: 手动识别悬浮卡 / 提示药丸 / 输入小窗。
     private View manualOverlay;
     private View manualInputOverlay;
-    private android.widget.TextView manualPill;
+    // v854: 忙碌药丸内容可是横排（头像+文字），
+    // 类型放宽到 View；普通药丸仍塞 TextView。
+    private android.view.View manualPill;
     private NotifData manualPending;
     private int manualPillSeq;
+    // v856: 忙碌药丸的脉冲动画（药丸收掉时在
+    // hideManualPill 里停干净，不留尾巴）。
+    private android.animation.ValueAnimator manualPillPulse;
+    // v856: 识别看门狗——文字链忙碌药丸升起时
+    // 把在飞原文条目快照存在这里（图片链无原文
+    // 则置空、不设防）；35 秒无结果/无收尾就
+    // 本地落未识别便签。序号一变即作废。
+    private NotifData manualBusyPending;
+    private int manualBusySeq;
+    // v863: 手动识别请求身份与结算账（与 NS 同口
+    // 径）——当前在飞 reqId、已结算 reqId 集。看
+    // 门狗/药丸被其它结果收尾时先结算，迟到结果
+    // 广播进门即丢，不再出第二张卡/便签、不自动
+    // 开面板。再试一次新建 reqId，不算迟到。
+    private String manualActiveReqId;
+    private String manualActiveChain;
+    private String manualReviewReqId;
+    private boolean manualPillStarting;
+    // v899: 识别气泡（忙碌药丸）改挂边缘药丸列
+    // （manualBusyEdgeUp=正以边缘形态亮着）；识别
+    // 结果便签在场标记（manualNoteUp）。两者任一
+    // 在场 = manualUiBlocking()，其余气泡一律让
+    // 路（wei 定：识别高于全部气泡、任何气泡不得
+    // 覆盖，包括新通知）。被让路的到达先存
+    // manualDeferredArrival，识别侧收尾后顺延重闪。
+    private boolean manualBusyEdgeUp;
+    private android.view.View manualBusyEdgeView;
+    // v914: 忙碌药丸的来源标——NS 每条腿开跑前广
+    // 播 MANUAL_LEG，manualLegSrc 记当前腿通道
+    // （"free"/"paid"，null=还没收到腿信号、不挂
+    // 标）；manualBusyTagView 是药丸行里那颗标的
+    // 引用，转腿时原地换字换色。
+    private String manualLegSrc;
+    private android.widget.TextView manualBusyTagView;
+    private boolean manualNoteUp;
+    private NotifData manualDeferredArrival;
+    private boolean manualDeferredMsg;
+    private final java.util.Set<String>
+            manualSettledReqIds =
+            new java.util.LinkedHashSet<>();
     private View scanOverlay;
     private volatile boolean scanRunning;
     private int scanSeq;
@@ -1051,7 +1093,57 @@ public class BubbleWindow {
         }
     };
     private android.widget.TextView lightBadge;
+    // v911: 角标当前已套用的样式（num/dot）——
+    // applyLightBadgeStyle 靠它判变，没变不重配。
+    private String lightBadgeStyleApplied = "";
+    // v893: 通知叠加改并入主药丸（wei 定版，推翻
+    // v877 的多槽位）——叠加开时几条到达并进同一
+    // 颗主药丸：图标位是牌堆（最新在正面全露、其
+    // 余每张往后露 1/3），文字显最新一条。集合按
+    // 新→旧存、最多 3 条，各自带到期时刻（常显档
+    // 不设到期）；最新条被打开/移除时脸落到下一
+    // 条最新，集合空了药丸走正常收尾链。主药丸通
+    // 道的优先级链（到达 > 歌词 > 摘要 > 主动提
+    // 醒 > 早报）一字不动。
+    private final java.util.ArrayList<NotifData>
+            lightMergedArrivals =
+                    new java.util.ArrayList<>();
+    private final java.util.ArrayList<Long>
+            lightMergedExpiry =
+                    new java.util.ArrayList<>();
+    private final java.util.ArrayList<Boolean>
+            lightMergedIsMsg =
+                    new java.util.ArrayList<>();
+    private final Runnable lightMergedTick =
+            new Runnable() {
+                @Override
+                public void run() {
+                    onLightMergedTick();
+                }
+            };
+    // 主药丸图标位的牌堆容器与两张背牌（正面仍是
+    // lightPillIcon 本人，其余药丸形态照旧用它）。
+    private FrameLayout lightPillDeck;
+    private android.widget.ImageView[]
+            lightPillDeckBack;
+    // v877: 气泡显示 = 一直显示（always）时挂着的
+    // 待续闪到达（最新一条，含是否消息提醒式）——
+    // 一轮闪完由收尾链最先续上（到达本就排第
+    // 一），打开面板 / 该条被打开或被移除 / 切走
+    // always 档时清。
+    private NotifData lightPillLoopData;
+    private boolean lightPillLoopMsg;
     private WindowManager.LayoutParams lightDotParams;
+    // v873: 弹出通知独立锚点（跟随关时）给呼吸灯窗
+    // 口带来的纵向平移量——药丸在呼吸灯上方时窗口
+    // 顶要上移这截（恒 ≤ 0），lightDotParams.y 是
+    // 平移后的窗口顶；读「呼吸灯真实窗口 y」的地
+    // 方（面板锚点/光晕中心）要减掉它还原。跟随开
+    // 或药丸不在场时恒 0。
+    private int lightPillWinShiftY;
+    // v873: 药丸锚点对账日志去重签名（follow/呼吸
+    // 灯顶/药丸顶拼串，变了才打一行）。
+    private String lastPillAnchorLogSig;
     // v815: 横屏落位日志去重（applyLightDotPos 会被
     // 反复调，只在 y 真变了时打一行对账日志）。
     private int lastLandDotLogY = Integer.MIN_VALUE;
@@ -1188,6 +1280,15 @@ public class BubbleWindow {
     private View lightSwipeZone;
     private boolean lightSwipeZoneAdded;
     private WindowManager.LayoutParams lightSwipeParams;
+    // v915: 细边呼出带穿透化——手势监听（注册后常
+    // 驻、靠武装标记自守卫）+ 判定区快照（主线程算
+    // 好、监听线程只读）。小签形态不走这条，仍用上
+    // 面的实体带窗口原样。
+    private BandSwipeMonitor bandMonitor;
+    private boolean bandMonitorTried;
+    private volatile boolean lightBandArmed;
+    private volatile int[] lightBandRect;
+    private volatile boolean lightBandRight;
     private boolean lightPanelSummoned;
     private android.animation.ValueAnimator lightBreath;
     private boolean lightPulsing;
@@ -1215,6 +1316,18 @@ public class BubbleWindow {
         public void run() {
             // v719: 正常收尾——药丸看门狗一并撤掉。
             handler.removeCallbacks(lightPillWatchdog);
+            // v893: 并入集合随药丸收尾一并清（图标堆
+            // 复位）——唯一例外是「一直显示」续闪轮
+            // 次：收尾链紧接着会把最新条重新 offer
+            // 进来，集合留着才能把整堆续渲出来；那
+            // 一轮的清理由打开面板/被处理/切档承担
+            // （stopLightArrivalFlash 等都会清）。
+            if (!lightMergedArrivals.isEmpty()
+                    && !("always".equals(
+                            FeatureFlags.pillShow)
+                            && lightPillLoopData != null)) {
+                clearLightMergedPill();
+            }
             boolean wasArrival = lightFlashKey != null;
             lightPulsing = false;
             lightFlashKey = null;
@@ -1231,6 +1344,23 @@ public class BubbleWindow {
             // v630: 摘要闪的这一轮结束了：先恢复角标，
             // 下面若续闪会再藏回去。
             updateLightBadge();
+            // v877: 气泡显示 = 一直显示——挂着的到达
+            // 还没被看过（打开面板会清记名），续闪排
+            // 在链条最前（到达优先级第一，优先于下面
+            // 的歌词/摘要/主动提醒/早报）；续上了本
+            // 轮收尾到此为止。
+            // v899: 识别药丸/结果便签在场——收尾的
+            // 清场照走（药丸该收的收），但续闪链到
+            // 此为止：其余气泡让路，等识别侧收尾后
+            // 由 resumeAfterManualUi 统一续上。
+            if (manualUiBlocking()) {
+                FileLog.i("Light pill chain yields"
+                        + " to manual ui (v899)");
+                return;
+            }
+            if (maybeFlashLightPillLoop()) {
+                return;
+            }
             // v577: 刚才是通知在闪——它闪完收纳了，歌词
             // 回来把当前行再亮出来，接着跟随（歌词自己的
             // 闪结束时 wasArrival=false，不会自循环）。
@@ -1249,6 +1379,10 @@ public class BubbleWindow {
             // v631: 早报续闪排最后（到达/歌词/摘要优先，
             // 都空了才轮到它，最多 4 轮）。
             maybeFlashMorning();
+            // v886: 药丸收尾后的最终占用者已定（歌词
+            // 续亮会在上面 flash 里自己喊）——药丸飘层
+            // 按最终状态对齐（不再是歌词就转淡出）。
+            syncLyricPillFloat();
         }
     };
     // 收纳面板（根=全屏透明层，盒在小签同侧）。
@@ -1265,8 +1399,34 @@ public class BubbleWindow {
     // v574: 面板滚动区与行容器的活引用——内嵌菜单展开时
     // 把面板可视高撑开（applyLightScrollCap）要原地改它。
     private android.widget.ScrollView lightPanelScroll;
+    // v905: 整表重建拆表前记下的旧滚动层落定高——新
+    // 滚动层建层时先按它占位，免得 WRAP_CONTENT 的
+    // 全内容高先过一帧、cap 的 post 再压回来（面板
+    // 开着刷新时下方连弹的根因之一，见
+    // rebuildLightPanelRows 内注）。-2 = 无旧值。
+    private int lightRebuildPrevScrollH = -2;
+    // v905: 通知卡透明度探针去重（见 buildLightRow
+    // 内注）——上次打过日志的 raw 值与大卡形态。
+    private int lightLastRowAlphaLogged = -1;
+    private boolean lightLastRowAlphaBigLogged;
     private android.widget.LinearLayout lightPanelRows;
     private android.animation.ValueAnimator lightCapAnim;
+    // v884: 面板固定行（全部清除行/底部计数行）的活
+    // 引用与钉死高——固定行以显式参数入列后还要把
+    // 高度钉成实测值，免得在盒子的 AT_MOST 逐个量
+    // 子里被前面的兄弟把剩余高吃光、量成 0 高（子
+    // 视图照旧溢出绘制、压进列表第一行，见
+    // pinFixedRowHeight）。几何日志签名去重。
+    private View lightClearAllRowView;
+    private View lightCountsStripView;
+    private int lightClearAllPinnedH;
+    // v889: 列表区容器——全部清除行与通知卡滚动层
+    // 同住一个纵向 LinearLayout（盒的直子），区内
+    // 只有这两个显式定高的孩子，滚动层顶由结构恒
+    // 等于全部清除行底（见 rebuildLightPanelRows）。
+    private android.widget.LinearLayout lightListZone;
+    private String lightStackSig;
+    private String lightGeomSig;
     // v773: 内嵌菜单展开/收起前钉住的滚动位置——菜单改
     // 高时 applyLightScrollCap 全程把 scrollY 钉回这个
     // 值，被长按行与其上方内容纹丝不动（-1 = 不钉，回复
@@ -1279,6 +1439,33 @@ public class BubbleWindow {
     private LightMusicBtn lightMusicFavBtn;
     private LightMusicBtn lightMusicLyricBtn;
     private android.widget.TextView lightMusicLyricView;
+    // v865: 光幕音乐卡（预览定版）的视图引用与关机
+    // 状态——CRT 关机后 lightMusicCrtOff 拦住重建再
+    // 把卡画回来，播放恢复/切歌时清（见 onMusic-
+    // Progress / lightMusicIn）。v868: 关机后的 5
+    // 秒撤销浮条按 wei 令撤销（「音乐卡关闭的那个
+    // 提示，撤销吧」）——关了就关了，不再弹提示。
+    private HudTrackView lightScreenTrack;
+    private android.widget.ImageView lightScreenCover;
+    private View lightScreenHalo;
+    private LightMusicBtn lightScreenLyricBtn;
+    private android.animation.ObjectAnimator
+            lightScreenCoverAnim;
+    private android.animation.ObjectAnimator
+            lightScreenHaloAnim;
+    private View lightMusicCardView;
+    // v879: 飘音符/飘歌词的飘层（挂面板根、盖在盒之
+    // 上绘制）。v885: 改画在卡面之上、不再挖洞。
+    private MusicFloatView lightMusicFloatView;
+    // v885: 飘层在场自检日志的去重签名（同状态只记
+    // 一行，下份日志能直接看出卡在哪个条件）。
+    private String musicFloatCheckSig;
+    // v886: 歌词药丸飘层（盖在小签窗口最上层，歌词
+    // 药丸亮着时小音符在药丸边飘；生命周期与面板飘
+    // 层同口径：播=飘、停=冻、没了=淡出）。
+    private PillNoteFloatView lyricPillFloatView;
+    private boolean lightMusicCrtOff;
+    private String lightMusicCrtOffKey;
     private final Runnable lightMusicTickRunnable = new Runnable() {
         @Override
         public void run() {
@@ -1380,6 +1567,45 @@ public class BubbleWindow {
     private long lightDlLatestAt;
     private String lightPagerCurKind;
     private boolean lightPagerMorningBuilt;
+    // v868: 行数预算（wei：「这个卡一张就算2行」
+    // +「包括行程卡那些」）——lightPagerPageCards
+    // 与最近一次构建的分页页表平行（每页在屏卡
+    // 数），lightPagerCurPageCards 是当前停留页的
+    // 值；翻页时 LightPagerView.goTo 按下标更新它
+    // 并重套普通通知列表高。lightRowsBudgetSig 是
+    // 预算日志的去重签名（变化才打一行）。
+    private final java.util.List<Integer>
+            lightPagerPageCards =
+                    new java.util.ArrayList<>();
+    private int lightPagerCurPageCards;
+    private String lightRowsBudgetSig;
+    // v881: 预算日志补 rowH/viewH——lightRowUnitH
+    // 是实测的单行高（见 lightRowUnitHeight），
+    // lightRowsViewH 是最终落到滚动层上的视口高；
+    // 四个计数缓存供高度侧（cap 函数）在行高变化
+    // 时用同一签名口径补打预算行。
+    private int lightRowUnitH;
+    private int lightRowsViewH;
+    private int lightBudgetSet, lightBudgetMusic,
+            lightBudgetNotes, lightBudgetPageCards,
+            lightBudgetCap;
+    // v887: 通知卡最终行数（lightNotifCardRows 落
+    // 值——实扣后过下限 1 行/上限 5 行的口径），与
+    // lightBudgetCap（纯账面实扣值）分开记，日志同
+    // 行对账。
+    private int lightBudgetCardRows;
+    // v900: 大卡模式——lightBigCardH 是本轮重建里大
+    // 卡的显式高（= 普通行实测单位高 ×2，建行前由
+    // 探针行量出，见 rebuildLightPanelRows 的探针
+    // 段）；lightRowProbeNormal 是探针标志：置位时
+    // buildLightRow 强制走普通形态（量单位用），不
+    // 入列。lightBigBodyAnims 登记在播的正文纵滚
+    // 动画，行回收/面板关时统一停（见 BigBodyView）。
+    private int lightBigCardH;
+    private boolean lightRowProbeNormal;
+    private final java.util.Set<android.animation
+            .ValueAnimator> lightBigBodyAnims =
+            new java.util.HashSet<>();
     // v751: v748 的票组停留页 lightTicketPageIdx 随
     // 嵌套票组一并下线——票已是外层分页的页，停留
     // 页身份走 PagerSpec.key（带卡 id）。
@@ -1387,6 +1613,11 @@ public class BubbleWindow {
     // 的（主料是真摘要）为高，随机闲时句为低；卡
     // 上是未看过的高等句时闲时句让路（摘要优先）。
     private boolean lightTodayLineFromSummary;
+    // v914: 共享槽当前这句的实际生成通道（"free"
+    // 借道 / "paid" 自带 Key / "" 未知或非 AI），
+    // 随句落盘（today_line.txt 第 4 段），槽右上角
+    // 来源标签据此画（开关 FeatureFlags.aiSrcTag）。
+    private String lightTodayLineSrc = "";
     private boolean lightTodayLineSeen = true;
     private String lightHandledDay = "";
     private int lightHandledCount;
@@ -1505,6 +1736,55 @@ public class BubbleWindow {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    // v851: 今日卡共享槽的通用 AI 图标——图、名都没
+    // 设时顶替「姐姐说」文字前缀（wei：「我是啥都没
+    // 有的，你设计一个 Ai 图标塞进去」）。图在模块
+    // assets/ai_slot_icon.png（青绿气泡本体 + Ai 字
+    // + 角上星芒，气泡外全透明、含尾巴，不圆裁——
+    // wei 定「气泡背景这些别带上」）；SystemUI 进
+    // 程里读模块 assets 走 SilenceAnim 同款
+    // createPackageContext 兜底。读不到返回 null，
+    // 调用方回落文字前缀。
+    private android.graphics.Bitmap lightAiSlotBmp;
+    private boolean lightAiSlotTried;
+
+    private android.graphics.Bitmap aiSlotIcon() {
+        if (lightAiSlotTried) {
+            return lightAiSlotBmp;
+        }
+        lightAiSlotTried = true;
+        try {
+            java.io.InputStream in = null;
+            try {
+                in = app.getAssets()
+                        .open("ai_slot_icon.png");
+            } catch (Throwable ignored) {
+            }
+            if (in == null) {
+                android.content.Context mc =
+                        app.createPackageContext(
+                                "com.chenan.flymebobo",
+                                android.content.Context
+                                        .CONTEXT_IGNORE_SECURITY);
+                in = mc.getAssets()
+                        .open("ai_slot_icon.png");
+            }
+            android.graphics.Bitmap raw =
+                    android.graphics.BitmapFactory
+                            .decodeStream(in);
+            try {
+                in.close();
+            } catch (Throwable ignored) {
+            }
+            if (raw != null) {
+                // 气泡图自带透明与尾巴，不走 circleBitmap。
+                lightAiSlotBmp = raw;
+            }
+        } catch (Throwable ignored) {
+        }
+        return lightAiSlotBmp;
     }
 
     private static android.graphics.Bitmap circleBitmap(
@@ -1722,6 +2002,32 @@ public class BubbleWindow {
     // 翻转兜底）与歌词跟随开关、封面取色缓存。
     private boolean lightMusicFavorite;
     private boolean lightMusicHasFavorite;
+    // v865: 收藏的本地视觉状态按歌目身份（歌名|歌手）
+    // 存一份——会话没暴露收藏真值（hasFavorite=false）
+    // 时以本地为准，会话报了真值就以会话为准并回写本
+    // 地，切歌回来爱心不丢不错。
+    private final java.util.HashMap<String, Boolean>
+            lightMusicFavLocal =
+                    new java.util.HashMap<>();
+    // v891: 光幕「词」与经典「词」合一——不再有独立
+    // 的光幕歌词状态：两卡「词」键共用 lightLyricFollow
+    // 一个进程内字段（经典口径：不落盘、不回读），光
+    // 幕键直接走 onLightLyricToggle，胶囊歌词（边缘
+    // 歌词药丸）与卡上歌词行一起开关。旧字段
+    // lightMusicScreenLyric 与 screenLyricOn() 一并
+    // 删除；同名落盘键只剩 NS 自愈判据一个用途（由
+    // onLightLyricToggle 顺带广播写新值），SystemUI
+    // 侧不再读它、不受它门控。
+    // v874: 「词」已开但当前歌词行还没到——歌词
+    // 行先挂占位文案等行到（见 refreshScreenLyricRow）。
+    private boolean lightScreenLyricPending;
+    // v888: 歌词监听的「想要」状态（歌词跟随要听即
+    // 真，sendLightLyricListen 落账）——
+    // 诊断行 armed= 用。NS 侧监听会被重绑/音乐通
+    // 知移除打回未武装，靠建卡/音乐到达的重武装接
+    // 回来，光靠这个标志对账才看得出断在哪。
+    private boolean lightLyricArmWanted;
+    private String lightScreenLyricLogSig;
     private boolean lightLyricFollow;
     private int lightMusicTint;
     private android.graphics.Bitmap lightMusicTintSrc;
@@ -3172,6 +3478,14 @@ public class BubbleWindow {
         if (d == null || d.key == null) {
             return;
         }
+        // v877: 打开的正是「一直显示」挂着的那条 →
+        // 先清续闪记名，免得下面 run 收尾链时又把它
+        // 续上；v893: 并入集合里的同一条一并摘掉。
+        if (lightPillLoopData != null
+                && d.key.equals(lightPillLoopData.key)) {
+            lightPillLoopData = null;
+        }
+        removeLightMergedForKey(d.key);
         if (d.key.equals(lightFlashKey)) {
             handler.removeCallbacks(lightPulseEndRunnable);
             lightPulseEndRunnable.run();
@@ -3273,22 +3587,55 @@ public class BubbleWindow {
         }
     }
 
-    /** v564: 全部清除——逐条进时光机（栈序），再清栈。 */
+    /** v564: 全部清除——逐条进时光机（栈序），再清栈。
+     * 本无参版是全清口径，仅剩总开关关
+     * （onNotifMasterDisabled，v840）一个调用方。 */
     private void lightClearAll() {
+        lightClearAll(false);
+    }
+
+    /** v864: wei 定——面板「全部清除」不带走便签和
+     * 音乐卡。keepNotes=true（仅面板两个入口：独立
+     * 行 buildLightClearAllRow 与收纳标题行回落）
+     * 时，栈里的便签条目（manualNote != 0）不进时光
+     * 机、不出栈，按原相对序留在栈里，清除后的重建
+     * 里继续在音乐卡下方固定区渲染（见
+     * rebuildLightPanelRows 的便签区）；音乐卡走
+     * lightMusicData 独立状态、本就不进栈，本函数
+     * 全程不碰，清除后照旧渲染。总开关关仍走
+     * keepNotes=false 的全清口径——便签照旧逐条进
+     * 时光机、重开可找回（v840 不变）。
+     * 计数口径：「今日已处理」只记实际清掉的条数
+     * （留下的便签没被处理，不计）；「收纳 N 条」
+     * 两处显示都是 lightStack.size()，便签本就是栈
+     * 成员、留下后照旧计入（与音乐卡从不计入栈数
+     * 的既有口径一致，不动）。 */
+    private void lightClearAll(boolean keepNotes) {
         if (lightStack.isEmpty()) {
             return;
         }
         java.util.ArrayList<NotifData> copy =
                 new java.util.ArrayList<>(lightStack);
         lightStack.clear();
+        int cleared = 0;
         for (NotifData d : copy) {
+            if (keepNotes && d != null
+                    && d.manualNote != 0) {
+                // 栈已清空，copy 是栈序快照，按序
+                // addLast 回填即保住便签间相对序。
+                lightStack.addLast(d);
+                continue;
+            }
+            cleared++;
             boolean hasInfo = d.key != null
                     && lightInfoKeyToId.containsKey(d.key);
             lightPushRecall(d, hasInfo);
         }
-        noteTodayHandled(copy.size());
+        noteTodayHandled(cleared);
         FileLog.i("Light clearAll -> recall n="
-                + recallStack.size());
+                + recallStack.size() + " cleared="
+                + cleared + " kept="
+                + (copy.size() - cleared));
         refreshLightDot();
         if (lightPanelAdded) {
             rebuildLightPanelRows();
@@ -3773,7 +4120,7 @@ public class BubbleWindow {
      * 签名对得上当前栈才收；标签只留栈里还存在的
      * key。面板开着就重建行。 */
     public void onAiResult(String sig, String summary,
-            String tagsBlob, int seq) {
+            String tagsBlob, int seq, String summarySrc) {
         if (sig == null) {
             return;
         }
@@ -3870,7 +4217,7 @@ public class BubbleWindow {
         // 槽、心语作罢（判定在 onTodayLine）。
         if (summary != null && !summary.isEmpty()
                 && !summary.equals(prevSummary)) {
-            putSummaryIntoTodayLine(summary);
+            putSummaryIntoTodayLine(summary, summarySrc);
         }
         if (!adoptedStale && tagsBlob != null
                 && !tagsBlob.isEmpty()) {
@@ -4155,6 +4502,7 @@ public class BubbleWindow {
         FileLog.i("Light info card kind=" + ic.kind
                 + " new=" + isNew);
         saveLightInfoCards();
+        noteInfoCardLanded(ic, isNew);
         if (isNew && ic.eventTime > 0
                 && FeatureFlags.infoRemind) {
             sendInfoRemind(true, ic);
@@ -4647,8 +4995,11 @@ public class BubbleWindow {
                             + " (deleted) kind=" + kind);
                     continue;
                 }
+                boolean aiIsNew = !lightInfoCards
+                        .containsKey(ic.id);
                 lightInfoCards.put(ic.id, ic);
                 lightInfoKeyToId.put(key, ic.id);
+                noteInfoCardLanded(ic, aiIsNew);
                 // v738: AI 补出的快递卡同样并码。
                 mergeStackCodesIntoCard(ic);
                 FileLog.i("Light info ai card kind=" + kind
@@ -4738,6 +5089,32 @@ public class BubbleWindow {
 
     /** v601: 提醒排期/取消广播给 App 进程（NS 转
      * InfoRemindReceiver 排精确闹钟）。 */
+    /** v909: 信息卡落卡知会 NS（App 进程）——记忆
+     * 本「落地即记」：NS 侧把地点类事实沉淀、待取快
+     * 递与将到的行程当下并进记忆本 pending。记不记
+     * 由 NS 按记忆本开关裁决，这里只报事实。 */
+    private void noteInfoCardLanded(InfoParse.Card ic,
+            boolean isNew) {
+        if (app == null || ic == null) {
+            return;
+        }
+        try {
+            android.content.Intent intent =
+                    new android.content.Intent(
+                            NotificationService
+                                    .ACTION_INFO_LANDED);
+            intent.putExtra("kind", ic.kind);
+            intent.putExtra("title", ic.title);
+            intent.putExtra("sub", ic.sub);
+            intent.putExtra("extra", ic.extra);
+            intent.putExtra("cabinet", ic.cabinet);
+            intent.putExtra("event", ic.eventTime);
+            intent.putExtra("isNew", isNew);
+            app.sendBroadcast(intent);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void sendInfoRemind(boolean schedule,
             InfoParse.Card ic) {
         if (app == null || ic == null) {
@@ -5612,7 +5989,11 @@ public class BubbleWindow {
         // 签下方了。改法：窗口 y 钳在屏内，改为移动
         // 渐变中心在窗内的相对位置，让光团中心始终
         // 钉在签中心上，顶/底都跟得住。
-        int centerAbs = lightDotParams.y + dp(12)
+        // v873: lightDotParams.y 在药丸独立锚点（跟
+        // 随关、药丸在呼吸灯上方）时被窗口上移平移
+        // 过，签中心要先减掉平移量还原。
+        int centerAbs = lightDotParams.y
+                - lightPillWinShiftY + dp(12)
                 + dp(19);
         int sh = app.getResources().getDisplayMetrics()
                 .heightPixels;
@@ -5655,6 +6036,13 @@ public class BubbleWindow {
         if (FeatureFlags.lightSlimDot) {
             // v828: 细贴边无边缘发光（wei 令取消）——
             // 独立光晕窗口恒撤，细条本体单独渲染。
+            removeLightGlow();
+            return;
+        }
+        if (!FeatureFlags.lightTabGlow) {
+            // v883: 光效开关关（wei 令给小签光晕加开
+            // 关）——小签只剩本体，独立光晕窗口撤掉；
+            // 开关行只在小签形态下出现在设置里。
             removeLightGlow();
             return;
         }
@@ -5778,6 +6166,34 @@ public class BubbleWindow {
                 || !lightInfoCards.isEmpty()) {
             return;
         }
+        // v915: 细边形态优先走穿透监听（判定区跟随
+        // 细条本体，见 computeLightBandRect）——监听
+        // 注册失败才回落实体带窗口。小签形态恒走实
+        // 体带窗口，逻辑原样不动；形态刚切到小签时
+        // 先把监听武装解掉，免得旧判定区还在暗处呼。
+        if (!FeatureFlags.lightSlimDot && lightBandArmed) {
+            lightBandArmed = false;
+            lightBandRect = null;
+        }
+        if (FeatureFlags.lightSlimDot && ensureBandMonitor()) {
+            // 实体带窗口若还挂着（形态刚从小签切来
+            // 等）先摘掉，免得双路并存、窗口继续吃
+            // 触摸把穿透架空。
+            if (lightSwipeZoneAdded
+                    && lightSwipeZone != null && wm != null) {
+                try {
+                    wm.removeViewImmediate(lightSwipeZone);
+                } catch (Throwable ignored) {
+                }
+                lightSwipeZoneAdded = false;
+            }
+            lightBandRect = computeLightBandRect();
+            if (!lightBandArmed) {
+                lightBandArmed = true;
+                FileLog.i("Light band monitor armed");
+            }
+            return;
+        }
         ensureLightSwipeZone();
         if (lightSwipeZone == null || lightSwipeZoneAdded) {
             return;
@@ -5789,19 +6205,12 @@ public class BubbleWindow {
                 : Gravity.START) | Gravity.TOP;
         lightSwipeParams.y = Math.max(0, Math.round(
                 h * FeatureFlags.lightDotYFrac()) - dp(75));
-        // v816: 横屏且手势监听就绪——呼出带同样改不
-        // 吃手势，呼出由监听的 band 分支接管（横划才
-        // pilfer、竖划整串穿透）；竖屏/监听不可用时
-        // 清旗照旧（本函数每次 show 都重评，旗不会
-        // 残留到不该在的场合）。
-        if (lightLandscapeNow() && landMonitor != null
-                && landMonitor.isOk()) {
-            lightSwipeParams.flags |= WindowManager
-                    .LayoutParams.FLAG_NOT_TOUCHABLE;
-        } else {
-            lightSwipeParams.flags &= ~WindowManager
-                    .LayoutParams.FLAG_NOT_TOUCHABLE;
-        }
+        // v850 (wei 令): 同 applyLightDotPos——呼出带横
+        // 屏也自己吃手势（与竖屏一样），不再 NOT_
+        // TOUCHABLE 让 v816 手势监听接管。旗恒清（本
+        // 函数每次 show 都重评，不会残留旧旗）。
+        lightSwipeParams.flags &= ~WindowManager
+                .LayoutParams.FLAG_NOT_TOUCHABLE;
         try {
             wm.addView(lightSwipeZone, lightSwipeParams);
             lightSwipeZoneAdded = true;
@@ -5811,6 +6220,10 @@ public class BubbleWindow {
     }
 
     private void hideLightSwipeZone() {
+        // v915: 穿透带同步解除武装（监听常驻不注销，
+        // 靠 gate 自守卫；实体带窗口在场时照旧摘窗）。
+        lightBandArmed = false;
+        lightBandRect = null;
         if (lightSwipeZoneAdded && lightSwipeZone != null
                 && wm != null) {
             try {
@@ -5819,6 +6232,120 @@ public class BubbleWindow {
             }
         }
         lightSwipeZoneAdded = false;
+    }
+
+    /** v915: 细边带判定区（wei 定：宽 40dp、高跟
+     * 随细条本体）——贴呼吸灯所在边，顶与签顶对齐
+     * （签顶 = round(屏高 × 比例)，与 applyLight-
+     * DotPos 的落位同口径：窗口 y + 上触摸扩区
+     * 12dp = round(h × frac)；横屏钉左、用横屏比
+     * 例）。只在主线程调用，算完存快照给监听读。 */
+    private int[] computeLightBandRect() {
+        if (app == null) {
+            return null;
+        }
+        int w = 0;
+        int h;
+        if (android.os.Build.VERSION.SDK_INT >= 30
+                && wm != null) {
+            try {
+                android.graphics.Rect b = wm
+                        .getCurrentWindowMetrics()
+                        .getBounds();
+                w = b.width();
+                h = b.height();
+            } catch (Throwable e) {
+                h = app.getResources().getDisplayMetrics()
+                        .heightPixels;
+            }
+        } else {
+            h = app.getResources().getDisplayMetrics()
+                    .heightPixels;
+        }
+        if (w <= 0) {
+            w = app.getResources().getDisplayMetrics()
+                    .widthPixels;
+        }
+        boolean land = w > h;
+        boolean right = !land
+                && FeatureFlags.lightDotRight();
+        float frac = land
+                ? FeatureFlags.lightDotYLandFrac()
+                : FeatureFlags.lightDotYFrac();
+        int bw = dp(40);
+        int bh = dp(FeatureFlags.lightSlimLen);
+        int x = right ? w - bw : 0;
+        int y = Math.max(0, Math.round(h * frac));
+        if (y + bh > h) {
+            y = Math.max(0, h - bh);
+        }
+        lightBandRight = right;
+        return new int[]{x, y, x + bw, y + bh};
+    }
+
+    /** v915: 呼吸灯落位/样式刷新后同步判定区（挂
+     * 在 applyLightDotPos 末尾：自由拖动、档位/滑
+     * 杆改位置、细条改长、旋转都在它上游收口）。 */
+    private void syncLightBandRect() {
+        if (lightBandArmed) {
+            lightBandRect = computeLightBandRect();
+        }
+    }
+
+    /** v915: 懒注册细边带手势监听（只试一次）；成
+     * 功返回 true。失败记一行、恒回 false，宿主回
+     * 落实体带窗口（与小签同路）。 */
+    private boolean ensureBandMonitor() {
+        if (bandMonitor != null) {
+            return bandMonitor.isOk();
+        }
+        if (bandMonitorTried || app == null) {
+            return false;
+        }
+        bandMonitorTried = true;
+        BandSwipeMonitor mon = new BandSwipeMonitor(
+                new BandSwipeMonitor.Host() {
+                    @Override
+                    public boolean gateOpen() {
+                        return lightBandArmed
+                                && !lightPanelAdded;
+                    }
+
+                    @Override
+                    public int[] bandRect() {
+                        return lightBandArmed
+                                ? lightBandRect : null;
+                    }
+
+                    @Override
+                    public boolean bandRight() {
+                        return lightBandRight;
+                    }
+
+                    @Override
+                    public void summonFromBand() {
+                        handler.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                // 与实体带触摸判定成立
+                                // 时逐字同效。
+                                FileLog.i("Light summon swipe");
+                                hideLightSwipeZone();
+                                showLightPanelSummoned();
+                            }
+                        });
+                    }
+
+                    @Override
+                    public int dp(int v) {
+                        return BubbleWindow.this.dp(v);
+                    }
+                });
+        if (!mon.start(app)) {
+            return false;
+        }
+        bandMonitor = mon;
+        return true;
     }
 
     /** v691: 概览（最近任务）显示——呼吸灯全家让位：
@@ -5907,6 +6434,10 @@ public class BubbleWindow {
         // refreshLightDot 的重显同步会重新挂上）。
         handler.removeCallbacks(lightPillWatchdog);
         dismissLightSubPill();
+        // v877: 整窗撤下——续闪记名与叠加一并清
+        // （窗口重挂时不许有孤儿叠加药丸）。
+        lightPillLoopData = null;
+        clearLightMergedPill();
         lightPulsing = false;
         lightFlashKey = null;
         if (lightBreath != null) {
@@ -6084,6 +6615,8 @@ public class BubbleWindow {
             unionLightTouchRect(region, lightDotTab);
             unionLightTouchRect(region, lightPill);
             unionLightTouchRect(region, lightSubPill);
+            // v893: 叠加并入主药丸一颗——可触区就是
+            // 主药丸本体（上面已收），不再有槽位。
             unionLightTouchRect(region, lightBadge);
             lightInfoSetInsets.invoke(info,
                     region.isEmpty() ? lightInsetsFrameVal
@@ -6100,8 +6633,16 @@ public class BubbleWindow {
     /** v816: 注册横屏手势监听（幂等）：呼吸灯窗口
      * 与呼出带任一建好时调一次。注册成功后立刻重跑
      * 一次落位，让横屏的 NOT_TOUCHABLE 旗马上生效
-     * （呼出带若已在场，下次 show 时按新旗重挂）。 */
+     * （呼出带若已在场，下次 show 时按新旗重挂）。
+     * v850 (wei 令): 整体停用——横屏改由呼吸灯/呼出
+     * 带窗口自己吃手势（与竖屏一样），本函数恒空转，
+     * landMonitor 永不创建，无从 pilfer / 回灌，不会
+     * 与窗口双路处理同一串手势。LandGestureMonitor
+     * 类文件保留、未被使用。函数体保留原样、不可达。 */
     private void ensureLandMonitor() {
+        if (true) {
+            return;
+        }
         if (landMonitor != null || app == null) {
             return;
         }
@@ -6287,12 +6828,37 @@ public class BubbleWindow {
         lightPill.setBackground(pillBg);
         lightPill.setPadding(dp(8), dp(5), dp(10), dp(5));
         lightPill.setVisibility(View.GONE);
-        lightPillIcon = new android.widget.ImageView(app);
-        android.widget.LinearLayout.LayoutParams icLp =
+        // v893: 图标位改牌堆容器——正面仍是
+        // lightPillIcon 本人（歌词/摘要/提醒等形态
+        // 照旧只用它），身后预置两张背牌（默认
+        // GONE、各自往后错 1/3 个图标宽），通知叠
+        // 加并入时才亮（见 renderLightMergedPill）。
+        lightPillDeck = new FrameLayout(app);
+        android.widget.LinearLayout.LayoutParams deckLp =
                 new android.widget.LinearLayout.LayoutParams(
                         dp(18), dp(18));
-        lightPillIcon.setLayoutParams(icLp);
-        lightPill.addView(lightPillIcon);
+        lightPillDeck.setLayoutParams(deckLp);
+        lightPillDeckBack =
+                new android.widget.ImageView[2];
+        for (int bi = lightPillDeckBack.length - 1;
+                bi >= 0; bi--) {
+            android.widget.ImageView biv =
+                    new android.widget.ImageView(app);
+            FrameLayout.LayoutParams bivLp =
+                    new FrameLayout.LayoutParams(
+                            dp(18), dp(18));
+            bivLp.leftMargin = dp(6 * (bi + 1));
+            biv.setLayoutParams(bivLp);
+            biv.setVisibility(View.GONE);
+            lightPillDeck.addView(biv);
+            lightPillDeckBack[bi] = biv;
+        }
+        lightPillIcon = new android.widget.ImageView(app);
+        lightPillIcon.setLayoutParams(
+                new FrameLayout.LayoutParams(
+                        dp(18), dp(18)));
+        lightPillDeck.addView(lightPillIcon);
+        lightPill.addView(lightPillDeck);
         lightPillLabel = new android.widget.TextView(app);
         lightPillLabel.setTextColor(lpWhite()
                 ? Color.rgb(15, 23, 42) : Color.WHITE);
@@ -6362,27 +6928,34 @@ public class BubbleWindow {
         lightSubPillLabel.setLayoutParams(subLbLp);
         lightSubPill.addView(lightSubPillLabel);
         lightPillCol.addView(lightSubPill);
+        // v893: v877 的两颗叠加槽药丸已删——通知叠加
+        // 改并入主药丸一颗（牌堆图标 + 最新文字，见
+        // offerLightMergedPill），药丸列里不再有槽位。
         lightDotBody.addView(lightPillCol);
-        // 角标：恒红，白字加粗（与收纳点同款）。
+        // 角标：v911 改二选一（wei 定：原版数字角标
+        // 加回来、默认数字，v869 红点留作设置里的另
+        // 一档）——本体恒 TextView，样式由
+        // applyLightBadgeStyle 按 FeatureFlags
+        // .badgeStyle 切换：num = 原版（基线 a8da0d0
+        // 的 TextView 角标）小一号（高 15dp→13dp、
+        // 最小宽 15dp→13dp、字 9sp→8sp，计数照原
+        // 版）；v916 再小一号（高/最小宽 11dp、字
+        // 7sp）；dot = v869 的 5dp 纯红点、一字不变。
+        // 位置/显隐口径不变（走 positionLightBadge /
+        // updateLightBadge）。
         lightBadge = new android.widget.TextView(app);
-        GradientDrawable badgeBg = new GradientDrawable();
-        badgeBg.setColor(Color.rgb(239, 68, 68));
-        badgeBg.setCornerRadius(dp(999));
-        lightBadge.setBackground(badgeBg);
-        lightBadge.setTextColor(Color.WHITE);
-        lightBadge.setTextSize(9);
-        lightBadge.setTypeface(android.graphics.Typeface
-                .DEFAULT_BOLD);
-        lightBadge.setGravity(Gravity.CENTER);
-        lightBadge.setMinWidth(dp(15));
-        lightBadge.setPadding(dp(3), 0, dp(3), 0);
-        FrameLayout.LayoutParams badgeLp = new FrameLayout
-                .LayoutParams(
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                        dp(15));
-        lightBadge.setLayoutParams(badgeLp);
         lightBadge.setVisibility(View.GONE);
         lightDotRoot.addView(lightBadge);
+        applyLightBadgeStyle();
+        // v886: 歌词药丸飘层——盖在本窗口最上层（不
+        // 接手势、事件穿透到根），歌词药丸亮着时小音
+        // 符在药丸边飘，启停走 syncLyricPillFloat。
+        lyricPillFloatView = new PillNoteFloatView(app);
+        lyricPillFloatView.setVisibility(View.GONE);
+        lightDotRoot.addView(lyricPillFloatView,
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT));
         // 触摸：轻点开面板、按住竖拖改档位（95b7303 两点同款）。
         lightDotRoot.setOnTouchListener(
                 new View.OnTouchListener() {
@@ -6418,6 +6991,12 @@ public class BubbleWindow {
                                             && lightSubPill
                                                     .getVisibility()
                                                     == View.VISIBLE) {
+                                        return;
+                                    }
+                                    // v877: 叠加药丸亮着同
+                                    // 样不解锁拖动（v677 口
+                                    // 径：药丸显示中不拖）。
+                                    if (lightMergedShowing()) {
                                         return;
                                     }
                                     // v749: 横屏位置钉死左
@@ -6554,6 +7133,11 @@ public class BubbleWindow {
                                     lightDotTab.setScaleX(1f);
                                     lightDotTab.setScaleY(1f);
                                 }
+                                // v893: v877 的槽药丸横划划
+                                // 掉随多槽位一并删除——叠加
+                                // 并入主药丸一颗后，点按开面
+                                // 板（下面统一路）、到期自
+                                // 动摘条，不设单颗横划。
                                 // v632: 早报闪着时朝屏幕外
                                 // 横划一下 = 划掉（wei 定）。
                                 if (e.getAction()
@@ -6848,19 +7432,16 @@ public class BubbleWindow {
                 && FeatureFlags.lightDotRight();
         lightDotParams.gravity = (right ? Gravity.END
                 : Gravity.START) | Gravity.TOP;
-        // v816: 横屏且手势监听就绪——窗口改只显示不
-        // 吃手势，竖划（调亮度等）整串穿透给应用，
-        // 咱们的手势由监听 pilfer 回灌；竖屏或监听
-        // 不可用时把旗清掉、逐字照旧。params 是同一
-        // 对象，本函数末尾的 updateViewLayout 会带上。
-        if (land && landMonitor != null
-                && landMonitor.isOk()) {
-            lightDotParams.flags |= WindowManager
-                    .LayoutParams.FLAG_NOT_TOUCHABLE;
-        } else {
-            lightDotParams.flags &= ~WindowManager
-                    .LayoutParams.FLAG_NOT_TOUCHABLE;
-        }
+        // v850 (wei 令): 横屏与竖屏一视同仁——窗口自己
+        // 吃手势（点按/横划呼出/长按拖动走窗口既有判
+        // 定），v816 的横屏 NOT_TOUCHABLE + 手势监听
+        // pilfer 那套整体停用（见 ensureLandMonitor）。
+        // 代价（横屏视频里恰从细条矩形内起手的竖划亮
+        // 度会被窗口吃掉）wei 已认。旗恒清、与竖屏逐字
+        // 一致；params 是同一对象，本函数末尾的
+        // updateViewLayout 会带上。
+        lightDotParams.flags &= ~WindowManager
+                .LayoutParams.FLAG_NOT_TOUCHABLE;
         // v588: body 与角标在根里的水平贴边方向跟随左右
         // ——根宽由最宽子view 定：药丸藏着时角标（约
         // 21dp）比竖签（13dp）宽，body 默认靠左停放，
@@ -6888,7 +7469,15 @@ public class BubbleWindow {
         // 吸灯不能挡他点后面的应用）——窗口横向只剩光
         // 带本身的 12dp，点/划只有落在光带上才归呼吸
         // 灯，其余全部透给后面的应用。小签形态照旧。
-        int innerExt = FeatureFlags.lightSlimDot
+        // v876: 小签形态横屏内侧扩区也归零——当年小
+        // 签被摘的动因之一就是横屏视频里约 25dp 宽
+        // （13 签 + 12 扩区）的窗口吃掉从它起手的亮
+        // 度竖划；横屏窗口只剩签本体 13dp，与细边的
+        // 12dp 定宽窗口同量级，v851 的横屏自吃手势
+        // 口径不变。竖屏小签照旧 12dp（点开面板/长
+        // 按拖动/横划呼出都靠这片抓手，竖屏没有亮度
+        // 边缘手势冲突）。
+        int innerExt = (FeatureFlags.lightSlimDot || land)
                 ? 0 : touchExt;
         lightDotRoot.setPadding(right ? innerExt : 0,
                 touchExt, right ? 0 : innerExt, touchExt);
@@ -6985,9 +7574,16 @@ public class BubbleWindow {
                 ? dp(FeatureFlags.lightSlimLen + 24)
                 : dp(64);
         int pillNeedH = 0;
+        // v877: 药丸在场时同样要实测列高撑窗口
+        // （列测本身含全部可见子 view；v893 并入
+        // 形态也在主药丸里、同账）。
         if (lightPillCol != null && lightPill != null
-                && lightPill.getVisibility()
-                        == View.VISIBLE) {
+                && (lightPill.getVisibility()
+                        == View.VISIBLE
+                    || lightMergedShowing()
+                    // v899: 边缘识别药丸在列里亮着时
+                    // 同样实测列高撑窗口（列测含它）。
+                    || manualBusyEdgeUp)) {
             try {
                 int scrW = app.getResources()
                         .getDisplayMetrics().widthPixels;
@@ -7065,6 +7661,95 @@ public class BubbleWindow {
         }
         lightDotParams.height = Math.max(dotBaseH,
                 pillNeedH);
+        // v873: 弹出通知纵向锚点（wei 定）——药丸列
+        // 与呼吸灯本是同窗：药丸在列里对呼吸灯竖向
+        // 居中、窗口顶按呼吸灯比例落位，所以「跟随」
+        // 是原生状态；跟随关（pillFollowDot=false）
+        // 时按 lightPillY 给药丸列一个独立纵向锚：
+        // 算出药丸顶的目标屏高与自然顶（对呼吸灯居
+        // 中时）的差 delta，列本体平移 delta、窗口
+        // 按 |delta| 纵向长高（药丸在上方时窗口顶上
+        // 移、body 反向平移保呼吸灯原地不动）。左
+        // 右（贴边侧）恒跟呼吸灯同边——同窗同
+        // gravity，本就不分家，开关只管上下。射程
+        // = 全部边缘药丸：到达/摘要/心语/主动提醒/
+        // 早报/歌词/消息提醒/副药丸共用 lightPill
+        // 一条通道，都在这列里亮，统一吃这段门。
+        int pillDelta = 0;
+        boolean pillUp = lightPillCol != null
+                && ((lightPill != null
+                        && lightPill.getVisibility()
+                                == View.VISIBLE)
+                    || (lightSubPill != null
+                        && lightSubPill.getVisibility()
+                                == View.VISIBLE)
+                    // v877: 并入形态同在主药丸里，锚
+                    // 点数学（居中/独立平移）整列吃。
+                    || lightMergedShowing()
+                    // v899: 边缘识别药丸同吃独立锚点
+                    // 平移（跟随关时跟药丸列一起走）。
+                    || manualBusyEdgeUp);
+        float stripFrac = land
+                ? FeatureFlags.lightDotYLandFrac()
+                : FeatureFlags.lightDotYFrac();
+        int stripTop = Math.round(h * stripFrac);
+        // 药丸列的自然顶（对呼吸灯竖向居中时）——跟
+        // 随开时药丸就停在这；跟随关时以它为基准平移。
+        int naturalPillTop = stripTop;
+        if (pillUp) {
+            try {
+                int scrW2 = app.getResources()
+                        .getDisplayMetrics().widthPixels;
+                lightPillCol.measure(
+                        View.MeasureSpec.makeMeasureSpec(
+                                scrW2,
+                                View.MeasureSpec.AT_MOST),
+                        View.MeasureSpec.makeMeasureSpec(
+                                0,
+                                View.MeasureSpec
+                                        .UNSPECIFIED));
+                int colH = lightPillCol
+                        .getMeasuredHeight();
+                int tabH = slim
+                        ? dp(FeatureFlags.lightSlimLen)
+                        : dp(38);
+                int bodyH = Math.max(tabH, colH);
+                naturalPillTop = stripTop
+                        + (bodyH - colH) / 2;
+            } catch (Throwable ignored) {
+            }
+            if (!FeatureFlags.pillFollowDot) {
+                int pillTop = Math.round(h
+                        * FeatureFlags.lightPillYFrac());
+                pillDelta = pillTop - naturalPillTop;
+            }
+        }
+        int pillWinShift = Math.min(0, pillDelta);
+        lightPillWinShiftY = pillWinShift;
+        if (pillDelta != 0) {
+            lightDotParams.y += pillWinShift;
+            lightDotParams.height += Math.abs(pillDelta);
+        }
+        if (lightDotBody != null) {
+            lightDotBody.setTranslationY(-pillWinShift);
+        }
+        if (lightPillCol != null) {
+            lightPillCol.setTranslationY(pillDelta);
+        }
+        if (pillUp) {
+            // 对账日志（签名去重）：药丸亮起时呼吸灯
+            // 顶 / 药丸顶 / 跟随开关三值可验。
+            int pillTopNow = naturalPillTop + pillDelta;
+            String sig = FeatureFlags.pillFollowDot
+                    + "|" + stripTop + "|" + pillTopNow;
+            if (!sig.equals(lastPillAnchorLogSig)) {
+                lastPillAnchorLogSig = sig;
+                FileLog.i("Light pill anchor follow="
+                        + FeatureFlags.pillFollowDot
+                        + " stripY=" + stripTop
+                        + " pillY=" + pillTopNow);
+            }
+        }
         // v688: 窗口横向钉在 12dp（细条画布本身的宽
         // 度）：落在光带上的划动归呼吸灯接住，12dp 之
         // 外的点击全部透给后面的应用，呼吸灯不再挡人
@@ -7131,6 +7816,9 @@ public class BubbleWindow {
         // v629: 角标位置统一走 positionLightBadge
         // （药丸展开时挪到外侧那头，不压头像）。
         positionLightBadge();
+        // v915: 落位/样式收口后同步穿透带判定区
+        // （细条位置/长度变了判定区跟着走）。
+        syncLightBandRect();
         if (lightDotAdded) {
             try {
                 wm.updateViewLayout(lightDotRoot, lightDotParams);
@@ -7150,6 +7838,9 @@ public class BubbleWindow {
         if (lightGlowAdded) {
             applyLightGlowPos();
         }
+        // v876: 小签形态面板开着时签保持藏——闪收
+        // 尾刚把签设回 VISIBLE 也在这里按回去。
+        syncLightTabPanelHide();
         updateLightGestureExclusion();
     }
 
@@ -7242,6 +7933,24 @@ public class BubbleWindow {
      * 挪到药丸外侧那一头的上角，不压图标/头像。药丸
      * 显隐的必经之路（updateLightBadge / refreshLightDot）
      * 都过这里，位置始终跟得上。 */
+    /** v876: 小签形态下面板开着时签自动藏（wei 定：
+     * 「小签是打开面板之后自动隐藏」）——开面板由
+     * showLightPanelInternal 调、关面板由
+     * dismissLightPanel 调回；闪收尾路径刚把签设回
+     * VISIBLE 时，applyLightDotPos 末尾也过一遍本
+     * 守卫按回去（收尾都同栈顺路走 refresh →
+     * applyLightDotPos，不闪烁）。细边形态恒不走：
+     * 面板开合时细条行为一字不变。签回来之后，窗
+     * 口显隐仍归 refreshLightDot 的栈空/常亮总闸。 */
+    private void syncLightTabPanelHide() {
+        if (lightDotTab == null
+                || FeatureFlags.lightSlimDot) {
+            return;
+        }
+        lightDotTab.setVisibility(lightPanelAdded
+                ? View.GONE : View.VISIBLE);
+    }
+
     private void positionLightBadge() {
         if (lightBadge == null) {
             return;
@@ -7275,7 +7984,10 @@ public class BubbleWindow {
                 && lightPill.getVisibility() == View.VISIBLE)
                 || (lightSubPill != null
                 && lightSubPill.getVisibility()
-                        == View.VISIBLE);
+                        == View.VISIBLE)
+                // v877: 叠加药丸展开时角标同样不出现
+                // （v632 口径：任何药丸展开都不带角标）。
+                || lightMergedShowing();
         if (pillShowing) {
             lightBadge.setVisibility(View.GONE);
             return;
@@ -7285,9 +7997,80 @@ public class BubbleWindow {
             lightBadge.setVisibility(View.GONE);
             return;
         }
-        lightBadge.setText(n > 9 ? "9+" : String.valueOf(n));
+        // v911: 数字样式照原版写计数（收纳栈条数、
+        // >9 显 9+）；红点样式不写字、只判显隐
+        // （v869 口径）。
+        applyLightBadgeStyle();
+        if (!"dot".equals(lightBadgeStyleApplied)) {
+            lightBadge.setText(n > 9 ? "9+"
+                    : String.valueOf(n));
+        }
         lightBadge.setVisibility(View.VISIBLE);
         positionLightBadge();
+    }
+
+    /** v911: 按当前角标样式重配角标本体——样式没变
+     * 直接返回（updateLightBadge 每次调用顺路过一
+     * 遍，设置翻动时由 onBadgeStyleChanged 当场生
+     * 效、无需重启）。num = 原版数字角标小一号：
+     * 高 13dp、最小宽 13dp、左右内距 2dp、白字加粗
+     * 8sp（wei 定：比原版小一号、但比 5dp 红点大、
+     * 数字要看得清）；v916 再小一号（wei 定）：
+     * 高/最小宽 11dp、字 7sp、内距按 11/13 等比
+     * 微收、关字体内距防裁字，圆角 pill 与白字粗
+     * 体不变；dot = v869 的 5dp 纯红点、一字不变
+     * （须把 num 档设过的最小宽/内距清零）。 */
+    private void applyLightBadgeStyle() {
+        if (lightBadge == null) {
+            return;
+        }
+        String style = FeatureFlags.badgeStyle;
+        if (style == null) {
+            style = "num";
+        }
+        if (style.equals(lightBadgeStyleApplied)) {
+            return;
+        }
+        lightBadgeStyleApplied = style;
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setColor(Color.rgb(239, 68, 68));
+        if ("dot".equals(style)) {
+            badgeBg.setShape(GradientDrawable.OVAL);
+            lightBadge.setBackground(badgeBg);
+            lightBadge.setText("");
+            lightBadge.setMinWidth(0);
+            lightBadge.setPadding(0, 0, 0, 0);
+            lightBadge.setLayoutParams(new FrameLayout
+                    .LayoutParams(dp(5), dp(5)));
+        } else {
+            badgeBg.setCornerRadius(dp(999));
+            lightBadge.setBackground(badgeBg);
+            lightBadge.setTextColor(Color.WHITE);
+            lightBadge.setTextSize(7);
+            lightBadge.setTypeface(android.graphics
+                    .Typeface.DEFAULT_BOLD);
+            lightBadge.setGravity(Gravity.CENTER);
+            // v916: 11dp 高比字面（7sp 字升降部
+            // 合计约 8dp）留有余量；再关字体内距，
+            // 防默认 font padding 把字顶出框外裁掉。
+            lightBadge.setIncludeFontPadding(false);
+            lightBadge.setMinWidth(dp(11));
+            int badgePad = Math.max(1,
+                    Math.round(dp(2) * 11f / 13f));
+            lightBadge.setPadding(badgePad, 0,
+                    badgePad, 0);
+            lightBadge.setLayoutParams(new FrameLayout
+                    .LayoutParams(FrameLayout.LayoutParams
+                            .WRAP_CONTENT, dp(11)));
+        }
+        positionLightBadge();
+    }
+
+    /** v911: 角标样式被设置页翻动（FEATURE_TOGGLE 分
+     * 发调用）——当场换样式并按当前栈数重画。 */
+    public void onBadgeStyleChanged() {
+        applyLightBadgeStyle();
+        updateLightBadge();
     }
 
     /** v564: 呼吸（约 3.2 秒一周期）；音乐播放时签底色随
@@ -7394,6 +8177,27 @@ public class BubbleWindow {
         if (d == null) {
             return;
         }
+        // v877: 气泡显示 = 不显示——到达只收纳 +
+        // 角标，边缘不闪（收纳路的 refreshLightDot
+        // 已刷角标，这里直接回）。
+        if ("never".equals(FeatureFlags.pillShow)) {
+            return;
+        }
+        // v893: 通知叠加开——到达一律进并入集合，
+        // 由并入渲染管脸（图标牌堆 + 最新条文字，
+        // 见 offerLightMergedPill）；主药丸空着时集
+        // 合就一条、与单闪同脸，占着的是歌词/摘要
+        // 等时照旧抢位（到达优先级最高）。叠加关走
+        // 下面原路。
+        // v899: 识别侧在场——到达不许抢/盖，顺延。
+        if (manualUiBlocking()) {
+            deferArrivalForManual(d, false);
+            return;
+        }
+        if (FeatureFlags.pillStack) {
+            offerLightMergedPill(d, false);
+            return;
+        }
         // v577: wei 改规矩——不再歌词/通知同时显示（原
         // v569 副药丸方案作废）：新通知直接上主药丸闪，
         // 歌词给通知让路，通知闪完收纳后歌词再回来（见
@@ -7435,6 +8239,12 @@ public class BubbleWindow {
         handler.removeCallbacks(lightPulseEndRunnable);
         handler.postDelayed(lightPulseEndRunnable, 11200);
         armLightPillWatchdog();
+        // v877: 气泡显示 = 一直显示——记下这条，一
+        // 轮闪完由收尾链最先续上，直到打开面板。
+        if ("always".equals(FeatureFlags.pillShow)) {
+            lightPillLoopData = d;
+            lightPillLoopMsg = false;
+        }
         FileLog.i("Light pill pkg=" + d.pkg
                 + (d.srcPkg != null ? " src=" + d.srcPkg : ""));
     }
@@ -7526,6 +8336,538 @@ public class BubbleWindow {
             lightSubPill.setVisibility(View.GONE);
         }
     }
+
+    // ============================================================
+    // v893: 通知叠加并入主药丸（wei 定版，推翻 v877
+    // 多槽位）+ 气泡显示「一直显示」续闪（续闪入口
+    // 在下方 maybeFlashLightPillLoop，v877 起未动）。
+    // 并入集合最多 3 条（新→旧），脸 = 最新条：图
+    // 标位牌堆（最新全露、其余每张往后露 1/3）、文
+    // 字显最新条内容（带码闪码/打码只闪来源/消息
+    // 提醒按提醒口径）。每条各自 11.2 秒到期（常
+    // 显档不设到期）；到期恒从最旧条开始摘、脸到
+    // 期最晚，一般不用换脸；被打开/移除摘掉的若
+    // 是脸，脸落到下一条最新。集合空 → 药丸走
+    // lightPulseEndRunnable 正常收尾链。
+    // ============================================================
+
+    /** 并入形态在场：集合非空且主药丸亮着。 */
+    private boolean lightMergedShowing() {
+        return !lightMergedArrivals.isEmpty()
+                && lightPill != null
+                && lightPill.getVisibility() == View.VISIBLE;
+    }
+
+    /** 牌堆复位：背牌全收、图标位宽回单张。 */
+    private void resetLightPillDeck() {
+        if (lightPillDeckBack != null) {
+            for (int i = 0; i < lightPillDeckBack.length;
+                    i++) {
+                if (lightPillDeckBack[i] != null) {
+                    lightPillDeckBack[i].setVisibility(
+                            View.GONE);
+                }
+            }
+        }
+        if (lightPillDeck != null) {
+            android.view.ViewGroup.LayoutParams lp =
+                    lightPillDeck.getLayoutParams();
+            if (lp != null && lp.width != dp(18)) {
+                lp.width = dp(18);
+                lightPillDeck.setLayoutParams(lp);
+            }
+        }
+    }
+
+    /** 并入集合全清（打开面板/整窗撤下/关叠加/切
+     * 不显示档共用）——数据、到期 tick、牌堆一并收。 */
+    private void clearLightMergedPill() {
+        lightMergedArrivals.clear();
+        lightMergedExpiry.clear();
+        lightMergedIsMsg.clear();
+        handler.removeCallbacks(lightMergedTick);
+        resetLightPillDeck();
+    }
+
+    /** 并入脸渲染：脸 = 集合最新条。图标堆按新→旧
+     * 排（正面全露、背后每张错 6dp = 18dp 图标的
+     * 1/3），没图标的条不占堆位；文字口径与到达/
+     * 消息提醒各自的单闪一致。 */
+    private void renderLightMergedPill() {
+        if (lightPill == null || lightDotTab == null
+                || lightMergedArrivals.isEmpty()) {
+            return;
+        }
+        NotifData top = lightMergedArrivals.get(0);
+        boolean topMsg = Boolean.TRUE.equals(
+                lightMergedIsMsg.get(0));
+        String dpkg = lightDisplayPkg(top);
+        android.graphics.drawable.Drawable icon =
+                lightAppIcon(dpkg, top);
+        if (icon != null) {
+            lightPillIcon.setImageDrawable(icon);
+            lightPillIcon.setVisibility(View.VISIBLE);
+        } else {
+            lightPillIcon.setVisibility(View.GONE);
+        }
+        int backs = 0;
+        if (lightPillDeckBack != null) {
+            for (int i = 1;
+                    i < lightMergedArrivals.size()
+                            && backs
+                                    < lightPillDeckBack
+                                            .length;
+                    i++) {
+                NotifData bd = lightMergedArrivals.get(i);
+                android.graphics.drawable.Drawable
+                        bicon = lightAppIcon(
+                                lightDisplayPkg(bd), bd);
+                if (bicon == null) {
+                    continue;
+                }
+                lightPillDeckBack[backs]
+                        .setImageDrawable(bicon);
+                lightPillDeckBack[backs].setVisibility(
+                        View.VISIBLE);
+                backs++;
+            }
+            for (int i = backs;
+                    i < lightPillDeckBack.length; i++) {
+                lightPillDeckBack[i].setVisibility(
+                        View.GONE);
+            }
+        }
+        if (lightPillDeck != null) {
+            android.view.ViewGroup.LayoutParams lp =
+                    lightPillDeck.getLayoutParams();
+            int w = dp(18 + 6 * backs);
+            if (lp != null && lp.width != w) {
+                lp.width = w;
+                lightPillDeck.setLayoutParams(lp);
+            }
+        }
+        String label;
+        if (top.code != null
+                && !PrivacyMask.shouldMask(app)) {
+            label = (top.codeLabel != null
+                    ? top.codeLabel : "验证码")
+                    + " " + top.code;
+        } else if (topMsg) {
+            String[] parts = msgSenderParts(top);
+            if (FeatureFlags.msgRemindContent
+                    && !PrivacyMask.shouldMask(app)
+                    && parts[1] != null
+                    && !parts[1].isEmpty()) {
+                String c = parts[1].length() > 18
+                        ? parts[1].substring(0, 18) + "…"
+                        : parts[1];
+                label = parts[0] + "：" + c;
+            } else {
+                label = parts[0] + " 给你发消息了";
+            }
+        } else {
+            label = lightAppLabel(dpkg, top);
+        }
+        setLightPillLyricMode(topMsg);
+        lightPillLabel.setText(label);
+        lightPill.setVisibility(View.VISIBLE);
+        applyLightDotPos();
+        // v679: 呼吸灯不消失（同单闪口径）。
+        updateLightBadge();
+        lightPulsing = true;
+        lightFlashKey = top.key;
+        // 常显档续闪记名跟脸走（收尾链重演时按最新
+        // 条的形态重演）。
+        if ("always".equals(FeatureFlags.pillShow)) {
+            lightPillLoopData = top;
+            lightPillLoopMsg = topMsg;
+        }
+        armLightPillWatchdog();
+    }
+
+    /** 到期 tick 挂到集合里最早的到期时刻；常显档
+     * 不设到期（靠打开/处理/开面板清）。 */
+    private void armLightMergedTick() {
+        handler.removeCallbacks(lightMergedTick);
+        if (lightMergedArrivals.isEmpty()
+                || "always".equals(
+                        FeatureFlags.pillShow)) {
+            return;
+        }
+        long earliest = Long.MAX_VALUE;
+        for (int i = 0; i < lightMergedExpiry.size();
+                i++) {
+            earliest = Math.min(earliest,
+                    lightMergedExpiry.get(i));
+        }
+        long delay = earliest
+                - android.os.SystemClock.uptimeMillis();
+        handler.postDelayed(lightMergedTick,
+                Math.max(0L, delay));
+    }
+
+    /** 到期摘条：到期的从集合摘掉（恒从最旧开始，
+     * 脸一般不动）；摘空了药丸走正常收尾链，还剩
+     * 就重渲脸（图标堆跟着变）并续挂 tick。 */
+    private void onLightMergedTick() {
+        if (lightMergedArrivals.isEmpty()) {
+            return;
+        }
+        long now = android.os.SystemClock
+                .uptimeMillis();
+        boolean changed = false;
+        for (int i = lightMergedArrivals.size() - 1;
+                i >= 0; i--) {
+            if (lightMergedExpiry.get(i) <= now) {
+                FileLog.i("Light merged expire pkg="
+                        + lightMergedArrivals.get(i).pkg);
+                lightMergedArrivals.remove(i);
+                lightMergedExpiry.remove(i);
+                lightMergedIsMsg.remove(i);
+                changed = true;
+            }
+        }
+        if (!changed) {
+            armLightMergedTick();
+            return;
+        }
+        if (lightMergedArrivals.isEmpty()) {
+            lightPulseEndRunnable.run();
+            return;
+        }
+        renderLightMergedPill();
+        armLightMergedTick();
+    }
+
+    /** 到达/消息提醒在叠加开时的统一去处：进并入
+     * 集合（同 key 原地刷新并提到最新、重置到期；
+     * 超 3 条摘最旧——被摘的只是并入展示，通知本
+     * 体仍在收纳栈里），脸由 renderLightMergedPill
+     * 渲。并入形态自己管生命周期：单闪的收尾计时
+     * 先撤，到期走本集合的 tick。 */
+    private void offerLightMergedPill(NotifData d,
+            boolean isMsg) {
+        if (d == null || d.key == null) {
+            return;
+        }
+        // v899: 并入渲染同样不许盖识别侧（入口已
+        // 拦，这里是兜底直达防线）。
+        if (manualUiBlocking()) {
+            deferArrivalForManual(d, isMsg);
+            return;
+        }
+        if (!lightDotAdded) {
+            refreshLightDot();
+        }
+        if (lightPill == null || lightDotTab == null) {
+            return;
+        }
+        for (int i = 0; i < lightMergedArrivals.size();
+                i++) {
+            if (d.key.equals(
+                    lightMergedArrivals.get(i).key)) {
+                lightMergedArrivals.remove(i);
+                lightMergedExpiry.remove(i);
+                lightMergedIsMsg.remove(i);
+                break;
+            }
+        }
+        lightMergedArrivals.add(0, d);
+        lightMergedExpiry.add(0,
+                android.os.SystemClock.uptimeMillis()
+                        + 11200L);
+        lightMergedIsMsg.add(0, isMsg);
+        while (lightMergedArrivals.size() > 3) {
+            int last = lightMergedArrivals.size() - 1;
+            FileLog.i("Light merged drop oldest pkg="
+                    + lightMergedArrivals.get(last).pkg);
+            lightMergedArrivals.remove(last);
+            lightMergedExpiry.remove(last);
+            lightMergedIsMsg.remove(last);
+        }
+        handler.removeCallbacks(lightPulseEndRunnable);
+        renderLightMergedPill();
+        armLightMergedTick();
+        FileLog.i("Light merged pill n="
+                + lightMergedArrivals.size()
+                + " pkg=" + d.pkg);
+    }
+
+    /** 某条被打开/被移除：从并入集合摘掉。摘的是
+     * 脸且还剩 → 脸落到下一条最新续显；摘空且药
+     * 丸正以这条为脸亮着 → 走正常收尾链收掉。集
+     * 合里没有这条时什么都不动。 */
+    private void removeLightMergedForKey(String key) {
+        if (key == null) {
+            return;
+        }
+        boolean removed = false;
+        for (int i = 0; i < lightMergedArrivals.size();
+                i++) {
+            if (key.equals(
+                    lightMergedArrivals.get(i).key)) {
+                lightMergedArrivals.remove(i);
+                lightMergedExpiry.remove(i);
+                lightMergedIsMsg.remove(i);
+                removed = true;
+                break;
+            }
+        }
+        if (!removed) {
+            return;
+        }
+        FileLog.i("Light merged remove left="
+                + lightMergedArrivals.size());
+        if (lightMergedArrivals.isEmpty()) {
+            handler.removeCallbacks(lightMergedTick);
+            resetLightPillDeck();
+            if (key.equals(lightFlashKey)) {
+                handler.removeCallbacks(
+                        lightPulseEndRunnable);
+                lightPulseEndRunnable.run();
+            }
+            return;
+        }
+        renderLightMergedPill();
+        armLightMergedTick();
+    }
+
+    /** v877: 气泡显示 = 一直显示的续闪入口——挂着
+     * 的到达在每一轮收尾链的最前面续上（到达优先
+     * 级本就第一，歌词/摘要/提醒/早报都在它之
+     * 后）。续上了返回 true，收尾链到此为止。 */
+    private boolean maybeFlashLightPillLoop() {
+        if (lightPillLoopData == null
+                || !"always".equals(FeatureFlags.pillShow)
+                || lightPanelAdded) {
+            return false;
+        }
+        NotifData d = lightPillLoopData;
+        if (lightPillLoopMsg) {
+            flashLightMsgRemind(d);
+        } else {
+            flashLightPill(d);
+        }
+        return lightFlashKey != null;
+    }
+
+    /** v877: 气泡显示档切换即时生效（XposedEntry
+     * 转发）——切走一直显示：停续闪；切到不显示：
+     * 正在闪的到达当场收、叠加全收（摘要/歌词/
+     * 提醒/早报不归本档管，不动）。 */
+    public void onPillShowChanged() {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                FileLog.i("Light pillShow -> "
+                        + FeatureFlags.pillShow);
+                if (!"always".equals(
+                        FeatureFlags.pillShow)) {
+                    lightPillLoopData = null;
+                }
+                if ("never".equals(FeatureFlags.pillShow)) {
+                    if (lightFlashKey != null) {
+                        stopLightArrivalFlash();
+                    }
+                    clearLightMergedPill();
+                    applyLightDotPos();
+                    updateLightBadge();
+                }
+            }
+        });
+    }
+
+    /** v877: 通知叠加关掉即时收（XposedEntry 转
+     * 发）。v893: 并入集合全清、牌堆复位；脸若正以
+     * 并入形态亮着，它的收尾此前由并入 tick 管
+     * （单闪计时被撤过），清 tick 后把单闪收尾计
+     * 时补挂回去，免得药丸赖着不走（看门狗在
+     * lightFlashKey 在场时不接管）。打开不预置，
+     * 下条到达自然进并入集合。 */
+    public void onPillStackChanged(final boolean on) {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                FileLog.i("Light pillStack changed -> "
+                        + on);
+                if (!on) {
+                    boolean mergedFaceUp =
+                            lightFlashKey != null
+                                    && !lightMergedArrivals
+                                            .isEmpty();
+                    clearLightMergedPill();
+                    if (mergedFaceUp) {
+                        handler.removeCallbacks(
+                                lightPulseEndRunnable);
+                        handler.postDelayed(
+                                lightPulseEndRunnable,
+                                11200);
+                    }
+                    applyLightDotPos();
+                    updateLightBadge();
+                }
+            }
+        });
+    }
+    /** v900: 通知卡大卡模式翻动（XposedEntry 转
+     * 发）——面板开着（且不在时光机）就当场重建通
+     * 知行换形态；面板没开不用动，下次开面板自然
+     * 按新值建行。 */
+    public void onNotifBigCardChanged(final boolean on) {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                FileLog.i("Light notifBigCard changed -> "
+                        + on);
+                if (lightPanelAdded
+                        && !lightPanelRecallMode) {
+                    rebuildLightPanelRows();
+                }
+            }
+        });
+    }
+
+    /** v879: 飘层该不该在场——面板开着、音乐在场、
+     * 飘音符两开关任一开（v891: 飘歌词已删）。v886
+     * 生命周期三态（wei 定版）：播放 = 飘；暂停 =
+     * 冻在原地保持可见；音乐没了 = 才淡出消散——在
+     * 场口径不再要求在播，播/停/没了由
+     * syncMusicFloatLayer 与绘制循环分别按
+     * lightMusicPlaying / lightMusicData 判。 */
+    private boolean musicFloatWanted() {
+        return lightPanelAdded && lightPanelRoot != null
+                && lightMusicData != null
+                && (FeatureFlags.musicFloatCard
+                        || FeatureFlags.musicFloatAll);
+    }
+
+    /** v879: 按当前状态启停飘层（开面板/播放态变/
+     * 开关翻动都喊这里）。v885: 每次喊到都按同一口
+     * 径自检一遍并落一行去重诊断（Music float
+     * check … -> start|skip:<reason>），下份日志直
+     * 接能看出是哪个条件没满足。v886: 结局改三态——
+     * start（在播）/ freeze:paused（暂停冻住）/
+     * fade:no-music（音乐没了淡出）/ stop（面板关、
+     * 两开关全关、无层）。 */
+    private void syncMusicFloatLayer() {
+        boolean card = FeatureFlags.musicFloatCard;
+        boolean all = FeatureFlags.musicFloatAll;
+        boolean music = lightMusicData != null;
+        String outcome;
+        if (lightMusicFloatView == null) {
+            outcome = "skip:no-view";
+        } else if (!lightPanelAdded
+                || lightPanelRoot == null) {
+            outcome = "stop:panel-closed";
+        } else if (!card && !all) {
+            outcome = "stop:all-off";
+        } else if (!music) {
+            outcome = "fade:no-music";
+        } else if (!lightMusicPlaying) {
+            outcome = "freeze:paused";
+        } else {
+            outcome = "start";
+        }
+        String sig = "card=" + card + " all=" + all
+                + " playing=" + lightMusicPlaying
+                + " music=" + music + " -> " + outcome;
+        if (!sig.equals(musicFloatCheckSig)) {
+            musicFloatCheckSig = sig;
+            FileLog.i("Music float check " + sig);
+        }
+        if (lightMusicFloatView == null) {
+            return;
+        }
+        if ("start".equals(outcome)) {
+            lightMusicFloatView.startFloat();
+        } else if ("freeze:paused".equals(outcome)) {
+            lightMusicFloatView.freezeFloat();
+        } else if ("fade:no-music".equals(outcome)) {
+            lightMusicFloatView.fadeOutFloat();
+        } else {
+            lightMusicFloatView.stopFloat();
+        }
+    }
+
+    /** v879: 设置页翻飘音符开关（XposedEntry 转发）
+     * ——FeatureFlags 已置位，这里只喊飘层当场启停。 */
+    public void onMusicFloatChanged() {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                FileLog.i("Music float changed card="
+                        + FeatureFlags.musicFloatCard
+                        + " all=" + FeatureFlags.musicFloatAll);
+                syncMusicFloatLayer();
+            }
+        });
+    }
+
+    /** v886: 主药丸上正亮的是不是歌词行——与
+     * onLightLyricToggle 里「主药丸正显示歌词」的判
+     * 据同口径：脉冲中、且没有到达/AI 摘要/主动提
+     * 醒/早报占着药丸。 */
+    private boolean lyricPillShowing() {
+        return lightPill != null
+                && lightPill.getVisibility() == View.VISIBLE
+                && lightPulsing
+                && lightFlashKey == null
+                && !lightAiPillShowing
+                && !lightNudgeShowing
+                && !lightMorningPillShowing;
+    }
+
+    /** v886: 药丸飘层状态——0 停（开关关，立即收）/
+     * 1 飘（在播且药丸亮着歌词）/ 2 冻（暂停、药丸
+     * 还亮着，冻在原地保持可见）/ 3 淡出（音乐没了，
+     * 或药丸不再是歌词行）。 */
+    private int lyricPillFloatState() {
+        if (!FeatureFlags.lyricPillFloat) {
+            return 0;
+        }
+        if (lightMusicData == null || !lyricPillShowing()) {
+            return 3;
+        }
+        return lightMusicPlaying ? 1 : 2;
+    }
+
+    /** v886: 按当前状态启停药丸飘层（歌词药丸亮/
+     * 播放态翻转/开关翻动/词跟随开关都喊这里；飘层
+     * 绘制循环自己也逐帧自检，漏喊不留僵尸）。 */
+    private void syncLyricPillFloat() {
+        if (lyricPillFloatView == null) {
+            return;
+        }
+        switch (lyricPillFloatState()) {
+            case 1:
+                lyricPillFloatView.startFloat();
+                break;
+            case 2:
+                lyricPillFloatView.freezeFloat();
+                break;
+            case 3:
+                lyricPillFloatView.fadeOutFloat();
+                break;
+            default:
+                lyricPillFloatView.stopFloat();
+                break;
+        }
+    }
+
+    /** v886: 设置页翻歌词药丸飘音符（XposedEntry
+     * 转发）——FeatureFlags 已置位，这里只喊药丸飘
+     * 层当场启停。 */
+    public void onLyricPillFloatChanged() {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                FileLog.i("Lyric pill float changed -> "
+                        + FeatureFlags.lyricPillFloat);
+                syncLyricPillFloat();
+            }
+        });
+    }
+
     /** v564: 点小签开收纳面板（全局单浮层口径：先 closeOverlays
      * 收掉菜单等）。场景中打开 = 只读（行点不动，防跳出游戏/
      * 视频，wei 定）。 */
@@ -7589,8 +8931,11 @@ public class BubbleWindow {
         // v589: 先抢下小签此刻的真实窗口 y——下面
         // dismissLightPanel 带的 refresh 会把小签 y 按
         // 档位重算，抢晚了面板又锚回档位位置。
+        // v873: 药丸独立锚点（跟随关）时窗口顶被平移
+        // 过，面板锚点按呼吸灯真实窗口顶算（减平移量）。
         final int dotLiveY = (lightDotParams != null
-                && lightDotAdded) ? lightDotParams.y : -1;
+                && lightDotAdded) ? lightDotParams.y
+                        - lightPillWinShiftY : -1;
         closeOverlays();
         dismissLightPanel();
         // v655: 标记要在 dismiss 之后落（dismiss 会清）。
@@ -7621,8 +8966,19 @@ public class BubbleWindow {
         boxBg.setCornerRadius(
                 dp(FeatureFlags.lightPanelRadiusDp()));
         lightPanelBox.setBackground(boxBg);
+        // v887: 底 padding 10dp → 6dp——wei 看截图定
+        // 「时光机和今日处理下面留白少一点」：计数行
+        // 之下原本是 strip 下边距 8dp + 盒底 padding
+        // 10dp = 18dp 空白，收后 2 + 6 = 8dp，面板贴
+        // 着计数行收尾（其余三边仍 10dp）。
         lightPanelBox.setPadding(dp(10), dp(10), dp(10),
-                dp(10));
+                dp(6));
+        // v862: 便签改挂面板盒直下（音乐卡下方独立卡
+        // 区）后，它的倾角/折角出边靠盒这一层放行——
+        // 与 v860 在行容器/滚动层放开 clip 同口径，
+        // 否则便签 root 会被盒按自身矩形裁平。
+        lightPanelBox.setClipChildren(false);
+        lightPanelBox.setClipToPadding(false);
         boolean right = FeatureFlags.lightDotRight();
         FrameLayout.LayoutParams boxLp = new FrameLayout
                 .LayoutParams(dp(FeatureFlags.lightPanelWidthDp()),
@@ -7647,6 +9003,16 @@ public class BubbleWindow {
         }
         lightPanelBox.setLayoutParams(boxLp);
         lightPanelRoot.addView(lightPanelBox);
+        // v879: 飘层挂根上、盖在盒之上；本层不接手
+        // 势，事件穿透到盒与根。v885: wei 改定画在
+        // 卡面之上（原挖洞垫底的画法空当太薄、看不
+        // 见），低透明轻飘、不挖洞。
+        lightMusicFloatView = new MusicFloatView(app);
+        lightMusicFloatView.setVisibility(View.GONE);
+        lightPanelRoot.addView(lightMusicFloatView,
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT));
         // 点盒外关闭（根点击 + DOWN 落在盒外，v557 同款防漏关）。
         lightPanelRoot.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -7698,6 +9064,8 @@ public class BubbleWindow {
             lightPanelLp = null;
             return;
         }
+        // v876: 小签形态开面板即藏签（细边不走）。
+        syncLightTabPanelHide();
         rebuildLightPanelRows();
         // 入场：从小签侧轻轻长出来（收纳面板同款）。
         // v567: 终点缩放 = 外观设置的整体比例（默认 100%），
@@ -7720,6 +9088,15 @@ public class BubbleWindow {
                         new android.view.animation
                                 .DecelerateInterpolator())
                 .start();
+        // v879: 入场动画（180ms）落定后再启停飘层——
+        // 动画中盒在缩放，卡片渲染位与布局位对不上，
+        // 等它停稳再按开关/播放态决定飘层在场与否。
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                syncMusicFloatLayer();
+            }
+        }, 240);
     }
 
     /** v570: 轻气泡面板内嵌长按菜单（wei 定）——长按行后
@@ -7866,21 +9243,44 @@ public class BubbleWindow {
             lightMorningShown = false;
         }
         dismissLightCodeStage();
+        // v900: 大卡正文纵滚动画统一停（行视图离窗
+        // 时各自也会停，这里是面板关闭的总清扫，
+        // 防个别路径视图没走 detach 时动画漏网）。
+        for (android.animation.ValueAnimator a
+                : new java.util.ArrayList<>(
+                        lightBigBodyAnims)) {
+            a.cancel();
+        }
+        lightBigBodyAnims.clear();
         handler.removeCallbacks(lightMusicTickRunnable);
         handler.removeCallbacks(lightCodeTickRunnable);
         lightInlineMenu = null;
         lightInlineForKey = null;
         lightPanelScroll = null;
         lightPanelRows = null;
+        // v884: 固定行引用与钉死高随面板关闭一并清。
+        lightClearAllRowView = null;
+        lightListZone = null;
+        lightCountsStripView = null;
+        lightClearAllPinnedH = 0;
         if (lightCapAnim != null) {
             lightCapAnim.cancel();
             lightCapAnim = null;
+        }
+        // v879: 面板收了飘层一并停（根要被摘，绘制循
+        // 环不能留成僵尸）。
+        if (lightMusicFloatView != null) {
+            lightMusicFloatView.stopFloat();
+            lightMusicFloatView = null;
         }
         if (!lightPanelAdded || lightPanelRoot == null) {
             lightPanelRoot = null;
             lightPanelBox = null;
             lightPanelLp = null;
             lightPanelAdded = false;
+            // v876: 小签形态藏签守卫复位（防双重
+            // dismiss 时签留藏状态）。
+            syncLightTabPanelHide();
             return;
         }
         if (removeOverlayView(lightPanelRoot, "lightpanel")) {
@@ -7895,6 +9295,8 @@ public class BubbleWindow {
             lightMusicLyricBtn = null;
             lightMusicLyricView = null;
         }
+        // v876: 小签形态关面板签回来（细边不走）。
+        syncLightTabPanelHide();
         showLightSwipeZone();
     }
 
@@ -8449,12 +9851,678 @@ public class BubbleWindow {
         return FeatureFlags.lightTodayCard;
     }
 
-    /** 普通通知列表可视行数——分页布局下按 wei 定
-     * 版封顶 5 条（与「面板外观」行数滑杆冲突时以 5
-     * 为准）；今日卡关（无分页）时照旧走滑杆值。 */
-    private int lightRowsCap() {
+    /** 普通通知列表可视行数的设定值（未扣卡片账）
+     * ——分页布局下按 wei 定版封顶 5 条（与「面板
+     * 外观」行数滑杆冲突时以 5 为准）；今日卡关
+     * （无分页）时照旧走滑杆值。 */
+    private int lightRowsBase() {
         return lightPagerOn() ? 5
                 : FeatureFlags.lightPanelRows();
+    }
+
+    /** v868: 普通通知列表可视行数（实扣后）——wei
+     * 定「这个卡一张就算2行」：音乐卡在场扣 2 行、
+     * 每张便签扣 2 行、当前分页页在屏的每张卡（行
+     * 程/信息/票卡等，见 pagerPageCardCount）再各
+     * 扣 2 行，扣到 0 为止。今日卡是固定卡头、不
+     * 入账；时光机模式不走本口径（capLightScrollHeight
+     * 在回看模式下用 lightRowsBase）。预算一变就
+     * 打一行账（Light rows budget …，签名去重）。
+     * v887: 本函数只剩「账面实扣值」——最终露几行
+     * 由 lightNotifCardRows 在此之上再过下限 1 行/
+     * 上限 5 行（wei 通知卡定版），0 不再等于一行
+     * 不露。 */
+    private int lightRowsCap() {
+        int set = lightRowsBase();
+        int music = lightMusicData != null
+                && !lightMusicCrtOff ? 1 : 0;
+        int notes = 0;
+        for (NotifData nd : lightStack) {
+            if (nd != null && nd.manualNote != 0) {
+                notes++;
+            }
+        }
+        int pageCards = lightPagerOn()
+                ? lightPagerCurPageCards : 0;
+        int cap = set - 2 * music - 2 * notes
+                - 2 * pageCards;
+        if (cap < 0) {
+            cap = 0;
+        }
+        lightBudgetSet = set;
+        lightBudgetMusic = music;
+        lightBudgetNotes = notes;
+        lightBudgetPageCards = pageCards;
+        lightBudgetCap = cap;
+        logLightRowsBudget();
+        return cap;
+    }
+
+    /** v881: 预算日志一处收口——计数（lightRowsCap
+     * 算）+ 行高/视口高（cap 函数落值后回填）同行
+     * 输出，签名含全部字段、任一变化才打。v887:
+     * 补 cardRows（通知卡最终行数，见
+     * lightNotifCardRows）。 */
+    private void logLightRowsBudget() {
+        String sig = lightBudgetSet + "|"
+                + lightBudgetMusic + "|"
+                + lightBudgetNotes + "|"
+                + lightBudgetPageCards + "|"
+                + lightBudgetCap + "|"
+                + lightBudgetCardRows + "|"
+                + lightRowUnitH + "|" + lightRowsViewH;
+        if (!sig.equals(lightRowsBudgetSig)) {
+            lightRowsBudgetSig = sig;
+            FileLog.i("Light rows budget set="
+                    + lightBudgetSet
+                    + " music=" + lightBudgetMusic
+                    + " notes=" + lightBudgetNotes
+                    + " pageCards=" + lightBudgetPageCards
+                    + " notifCap=" + lightBudgetCap
+                    + " cardRows=" + lightBudgetCardRows
+                    + " rowH=" + lightRowUnitH
+                    + " viewH=" + lightRowsViewH);
+        }
+    }
+
+    /** v900: 大卡模式在场口径——开关开且不在时光
+     * 机（时光机列表不跟大卡，wei 定版；recall 构
+     * 造期间 lightPanelRecallMode 为真、天然排除，
+     * buildLightRow 侧再以 recall 参数复核）。 */
+    private boolean lightBigCardMode() {
+        return FeatureFlags.lightNotifBigCard
+                && !lightPanelRecallMode;
+    }
+
+    /** v900: 大卡同屏张数——基础 3 张（wei 定版同
+     * 屏上限），其他卡的占位账照 v868 口径折算：
+     * 音乐卡 / 每张便签 / 当前分页页每张卡各占 2
+     * 行 = 1 张大卡，空间不够少露、保底 1 张。计
+     * 数走 lightRowsCap 的同一套账（顺带刷新预算
+     * 字段与日志），lightBudgetCardRows 记卡数
+     * ×2（行单位口径，与普通模式同账）。 */
+    private int lightBigCardVisible(int plain) {
+        if (plain <= 0) {
+            return 0;
+        }
+        lightRowsCap();
+        int cards = 3 - lightBudgetMusic
+                - lightBudgetNotes
+                - lightBudgetPageCards;
+        if (cards > 3) {
+            cards = 3;
+        }
+        if (cards < 1) {
+            cards = 1;
+        }
+        if (cards > plain) {
+            cards = plain;
+        }
+        lightBudgetCardRows = cards * 2;
+        return cards;
+    }
+
+    /** v900: 通知卡同屏露条数一处收口——普通模式
+     * 是行数、大卡模式是卡数（几何对账日志的超限
+     * 判定用，口径随模式走，别拿行数账比卡数）。 */
+    private int lightNotifVisibleCount(int plain) {
+        if (lightBigCardMode()) {
+            return lightBigCardVisible(plain);
+        }
+        return Math.min(lightNotifCardRows(plain),
+                plain);
+    }
+
+    /** v900: 单行单位高实测（与 lightRowUnitHeight
+     * 同规格：按列表宽 EXACTLY、高 UNSPECIFIED
+     * 量，含上下 margin）——大卡建行前量探针普通
+     * 行的单位高用，探针不入列。 */
+    private int measureLightRowUnit(View child,
+            android.widget.LinearLayout rows) {
+        if (child == null) {
+            return 0;
+        }
+        int width = rows != null ? rows.getWidth() : 0;
+        if (width <= 0) {
+            width = dp(FeatureFlags.lightPanelWidthDp())
+                    - dp(20);
+        }
+        if (width <= 0) {
+            width = dp(260);
+        }
+        int wSpec = View.MeasureSpec.makeMeasureSpec(
+                width, View.MeasureSpec.EXACTLY);
+        int hSpec = View.MeasureSpec.makeMeasureSpec(
+                0, View.MeasureSpec.UNSPECIFIED);
+        child.measure(wSpec, hSpec);
+        int ch = child.getMeasuredHeight();
+        android.view.ViewGroup.LayoutParams clp =
+                child.getLayoutParams();
+        if (clp instanceof android.view.ViewGroup
+                .MarginLayoutParams) {
+            android.view.ViewGroup.MarginLayoutParams
+                    m = (android.view.ViewGroup
+                            .MarginLayoutParams) clp;
+            ch += m.topMargin + m.bottomMargin;
+        }
+        return ch;
+    }
+
+    /** v887: 通知卡行数一处定版（wei 定版模型）——
+     * 普通通知整体算一个无背景的卡：面板行数预算先
+     * 记其他卡的账（lightRowsCap：音乐卡/每张便签/
+     * 当前分页页卡各 2 行），剩下的归通知卡；再过
+     * 两道线——封顶 5 行（卡再高也只露 5 行、多的
+     * 在卡内滚）、有通知时最少 1 行（账扣光也不许
+     * 一行不露）。今日卡不入账（在 lightRowsCap
+     * 里本就不算）。时光机模式不走本口径、照旧用
+     * 设定值（lightRowsBase）。plain 是列表里真实
+     * 普通行数（调用方还要再 min 一次）。 */
+    private int lightNotifCardRows(int plain) {
+        int r;
+        if (lightPanelRecallMode) {
+            r = lightRowsBase();
+        } else if (plain <= 0) {
+            r = 0;
+        } else {
+            r = lightRowsCap();
+            if (r < 1) {
+                r = 1;
+            }
+            if (r > 5) {
+                r = 5;
+            }
+        }
+        lightBudgetCardRows = r;
+        return r;
+    }
+
+    /** v887: 通知卡高度一处定版——行数
+     * （lightNotifCardRows）× 单行实测高
+     * （lightRowsTargetHeight）。v894: 落值回到老
+     * 口径——只有 capLightScrollHeight 的 post 这
+     * 一个写手（v812 同款），v884 的重建同步落值
+     * （applyLightScrollHeightNow）与 v875 的可用
+     * 高钳制一并退役：多只手写同一个高、且钳制靠
+     * 重测固定件，正是视口忽高忽矮的来源。返回
+     * -1 = 行在但量不到高（调用方重试）；0 = 无
+     * 普通行、卡高为 0。 */
+    private int lightNotifCardHeight(
+            android.widget.ScrollView scroll,
+            android.widget.LinearLayout rows) {
+        int plain = lightRowsCount(rows);
+        // v900: 大卡模式同一公式换口径——张数
+        // （lightBigCardVisible：上限 3、占位账折
+        // 算、保底 1）× 卡单位高，再减一份尾间隔
+        // （预览口径：3 张 = 3 卡高 + 2 间隔）。仍
+        // 只有 cap 的 post 一个写手落值（v894 口
+        // 径不变），本函数只是公式一处收口，
+        // applyLightScrollCap 的大卡分支也回这里
+        // 取数、不另算。
+        // v901: 卡单位高改用建行时写进卡 Layout-
+        // Params 的显式高 lightBigCardH + 卡间隔
+        // ——v900 拿 lightRowUnitHeight 直接
+        // measure 第一张大卡是病根：直接 measure
+        // 走 UNSPECIFIED、不认卡自己的显式高，量
+        // 出的是卡内容自然高（首行 meta + 17.5
+        // 标题 + 两行正文窗 + 14dp 内距，约
+        // 500px），比显式卡高（普通行单位 ×2，
+        // 约 325px）高一大截；视口 = 3 × 自然高
+        // − 间隔，比三张卡的真实总高多出约
+        // 390px，全落成视口内的死空白（wei
+        // v900 截图几何对账：卡 273px ×3 + 间
+        // 隔 31px，卡 3 底到计数行之间多出约
+        // 428px 面板底色空白）。显式高是建行一
+        // 处定死的真值：视口 = 张数 ×（显式高 +
+        // 间隔）− 间隔 = 张数 × 显式高 +（张数
+        // −1）× 间隔，与布局真高严丝合缝，视口
+        // 以下不再预留空白、面板总高随内容收。
+        if (lightBigCardMode()) {
+            int cards = lightBigCardVisible(plain);
+            if (cards <= 0) {
+                return 0;
+            }
+            if (lightBigCardH > 0) {
+                int unit = lightBigCardH + dp(10);
+                lightRowUnitH = unit;
+                return cards * unit - dp(10);
+            }
+            // 探针没量出单位、卡走自然高兜底时：卡
+            // 本身按自然高布局，逐卡实测求和即真
+            // 高，减一份尾间隔同上口径。
+            int sum = lightRowsVisibleHeight(rows,
+                    cards);
+            if (sum > 0) {
+                return sum - dp(10);
+            }
+            return -1;
+        }
+        int n = Math.min(lightNotifCardRows(plain),
+                plain);
+        if (n <= 0) {
+            return 0;
+        }
+        int h = lightRowsTargetHeight(rows, n);
+        if (h <= 0) {
+            return -1;
+        }
+        // v894: v875 的可用高钳制（lightPanelScroll-
+        // Avail）退役——它把盒内每个固定件按
+        // UNSPECIFIED 重测一遍（含分页的今日卡会报
+        // 大），能把视口压到公式值以下，是视口忽高
+        // 忽矮的来源之一。公式值即终值，不再有第二
+        // 只手改它；面板总高不溢屏的老口径本来就靠
+        // 行数预算本身（设定行数 × 单行高有界）。
+        return h;
+    }
+
+    /** v881: 单行高实测——拿已建好的第一条真实通
+     * 知行（跳过内嵌菜单）按列表实际宽显式 measure，
+     * 含行上下 margin。普通行同构（左图标 + 中两行
+     * 文 + 右标签/时间列），一条即行高单位；量不到
+     * 返回 0（调用方回落逐行求和口径）。 */
+    private int lightRowUnitHeight(
+            android.widget.LinearLayout rows) {
+        int width = rows.getWidth();
+        if (width <= 0) {
+            width = dp(FeatureFlags.lightPanelWidthDp())
+                    - dp(20);
+        }
+        if (width <= 0) {
+            width = dp(260);
+        }
+        int wSpec = View.MeasureSpec.makeMeasureSpec(
+                width, View.MeasureSpec.EXACTLY);
+        int hSpec = View.MeasureSpec.makeMeasureSpec(
+                0, View.MeasureSpec.UNSPECIFIED);
+        for (int i = 0; i < rows.getChildCount(); i++) {
+            View child = rows.getChildAt(i);
+            if (child == lightInlineMenu) {
+                continue;
+            }
+            child.measure(wSpec, hSpec);
+            int ch = child.getMeasuredHeight();
+            android.view.ViewGroup.LayoutParams clp =
+                    child.getLayoutParams();
+            if (clp instanceof android.view.ViewGroup
+                    .MarginLayoutParams) {
+                android.view.ViewGroup.MarginLayoutParams
+                        m = (android.view.ViewGroup
+                                .MarginLayoutParams) clp;
+                ch += m.topMargin + m.bottomMargin;
+            }
+            if (ch > 0) {
+                return ch;
+            }
+        }
+        return 0;
+    }
+
+    /** v881: 列表目标视口高 = 条数 × 单行实测高。
+     * 此前口径是「前 n 行逐行实测求和」——求和在重
+     * 建竞态里读到的单行高与最终布局高对不齐（量
+     * 的是未附着行、布局后行高以真实宽与字体为准），
+     * 视口比 n 行真实总高多出一截，第 n+1 行就半露
+     * 出来（wei 录屏：设定 5、音乐扣 2 应露 3 行，
+     * 实露 3 行半）。改按单行单位 × 条数定高。单行
+     * 量不到回落求和。v887: 本高即终值——v881 曾
+     * 在此后挂布局落定终校（armLightRowsExactFix
+     * 按真实布局高再纠一次），随通知卡模型定版一
+     * 并退役：单行高是显式 measure 的实测值、不依
+     * 赖布局读数，没有可纠的偏差源。 */
+    private int lightRowsTargetHeight(
+            android.widget.LinearLayout rows, int n) {
+        int unit = lightRowUnitHeight(rows);
+        if (unit > 0) {
+            lightRowUnitH = unit;
+            return n * unit;
+        }
+        return lightRowsVisibleHeight(rows, n);
+    }
+
+    // v887: v881 的布局落定终校（armLightRowsExactFix）
+    // 已退役删除——通知卡模型定版后卡高由
+    // lightNotifCardHeight 一处公式一次落定（行数 ×
+    // 单行实测高），显式 measure 不依赖布局读数，没
+    // 有终校要纠的偏差；它内嵌的 v884 全部清除行落
+    // 定自检（钉高复写/滚动层顶对齐 WARN）随之去掉
+    // ——钉高本身保留（pinFixedRowHeight 在建行时
+    // 一次写死，不需要落定后再复查）。
+    /** v884: 固定行高度钉死——全部清除行/计数行/
+     * 标题行这类单行固定件，建好后先按盒内宽 +
+     * UNSPECIFIED 高 standalone 实测，再把实测高
+     * 写进 LayoutParams.height。病根（wei v883 截
+     * 图逐像素坐实）：面板盒是 WRAP_CONTENT 高的
+     * 纵向 LinearLayout，量子时按剩余高 AT_MOST
+     * 逐个量，轮到全部清除行时剩余高已被前面的兄
+     * 弟吃光、行被量成 0 高（v747 同族病，当年是
+     * 行内的裸 spacer 反过来把剩余高全吞）；行高
+     * 0、子视图（「收纳 N 条」/「全部清除」）却按
+     * 自身高度从行顶往下溢出绘制（盒 v862 起
+     * clipChildren=false 不兜底），而紧随其后的
+     * 滚动层就摆在行顶同一条带上——第一条通知与
+     * 全部清除行同带重叠，滚动怎么滚都盖。高度写
+     * 成显式值后 LinearLayout 对本行走 EXACTLY，
+     * 剩余高账再紧也饿不到它。 */
+    private int pinFixedRowHeight(View v) {
+        if (v == null) {
+            return 0;
+        }
+        int wSpec = View.MeasureSpec.makeMeasureSpec(
+                Math.max(0,
+                        dp(FeatureFlags.lightPanelWidthDp())
+                                - dp(20)),
+                View.MeasureSpec.EXACTLY);
+        int hSpec = View.MeasureSpec.makeMeasureSpec(
+                0, View.MeasureSpec.UNSPECIFIED);
+        v.measure(wSpec, hSpec);
+        int mh = v.getMeasuredHeight();
+        android.view.ViewGroup.LayoutParams lp =
+                v.getLayoutParams();
+        if (mh > 0 && lp != null && lp.height != mh) {
+            lp.height = mh;
+            v.setLayoutParams(lp);
+        }
+        return mh;
+    }
+
+    // v894: v884 的重建同步落值 applyLightScroll-
+    // HeightNow 已删除——视口高回到老口径：只有
+    // capLightScrollHeight 的 post 一个写手（见彼
+    // 处）。同步写手在布局前落值、post 再按公式复
+    // 核，两只手写同一个高，正是 v887–v893 视口
+    // 不稳的来源之一。
+
+    /** v884: 面板几何对账——盒内每个直子在盒坐标
+     * 里的 top-bottom/布局高/实测高一次打全（签
+     * 名去重、变了才打）。谁被量成 0 高、谁把盒高
+     * 吃爆、滚动层顶与全部清除行底是否严丝合缝，
+     * 下一份日志一眼定案。 */
+    private void logLightPanelGeometry(String tag) {
+        if (lightPanelBox == null) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("Light panel geom ").append(tag)
+                .append(" boxH=")
+                .append(lightPanelBox.getHeight())
+                .append(" kids=");
+        for (int i = 0; i < lightPanelBox.getChildCount();
+                i++) {
+            View c = lightPanelBox.getChildAt(i);
+            String name;
+            if (c == lightPanelScroll) {
+                name = "SCROLL";
+            } else if (c == lightListZone) {
+                name = "LISTZONE";
+            } else if (c == lightClearAllRowView) {
+                name = "CLEARALL";
+            } else if (c == lightCountsStripView) {
+                name = "COUNTS";
+            } else if (c == lightMusicCardView) {
+                name = "MUSIC";
+            } else {
+                name = c.getClass().getSimpleName();
+            }
+            sb.append('[').append(i).append(':')
+                    .append(name)
+                    .append(' ').append(c.getTop())
+                    .append('-').append(c.getBottom())
+                    .append(" h=").append(c.getHeight())
+                    .append(" mh=")
+                    .append(c.getMeasuredHeight())
+                    .append(" vis=")
+                    .append(c.getVisibility())
+                    .append(']');
+            if (c == lightListZone) {
+                // v889: 列表区内部一并打——全部清除
+                // 行与滚动层的盒内绝对带（区 top +
+                // 区内 top），adj = 滚动层绝对顶 −
+                // 全部清除行绝对底，结构成立时恒 0；
+                // 行实高偏离钉死高或 adj != 0 同行
+                // 挂 WARN，下一份日志直接点名。
+                android.widget.LinearLayout zone =
+                        lightListZone;
+                View cr = lightClearAllRowView;
+                View sc = lightPanelScroll;
+                if (cr != null && cr.getParent() == zone) {
+                    android.view.ViewGroup.LayoutParams
+                            clp = cr.getLayoutParams();
+                    sb.append("(CLEARALL ")
+                            .append(zone.getTop() + cr.getTop())
+                            .append('-')
+                            .append(zone.getTop()
+                                    + cr.getBottom())
+                            .append(" h=")
+                            .append(cr.getHeight())
+                            .append(" lpH=")
+                            .append(clp != null
+                                    ? clp.height : -999)
+                            .append(" pin=")
+                            .append(lightClearAllPinnedH)
+                            .append(')');
+                }
+                if (sc != null && sc.getParent() == zone) {
+                    android.view.ViewGroup.LayoutParams
+                            slp2 = sc.getLayoutParams();
+                    sb.append("(SCROLL ")
+                            .append(zone.getTop() + sc.getTop())
+                            .append('-')
+                            .append(zone.getTop()
+                                    + sc.getBottom())
+                            .append(" h=")
+                            .append(sc.getHeight())
+                            .append(" lpH=")
+                            .append(slp2 != null
+                                    ? slp2.height : -999)
+                            .append(')');
+                }
+                if (cr != null && sc != null
+                        && cr.getParent() == zone
+                        && sc.getParent() == zone) {
+                    int adj = sc.getTop() - cr.getBottom();
+                    sb.append(" adj=").append(adj);
+                    if (adj != 0
+                            || (lightClearAllPinnedH > 0
+                                    && cr.getHeight()
+                                            != lightClearAllPinnedH)) {
+                        sb.append(" WARN");
+                    }
+                }
+                // v893: 滚动范围对账——行容器实高 −
+                // 滚动层实高 = 还能往下滚多少；行数
+                // 超过视口时它必须 > 0，为 0 就是超
+                // 出的行又被量没了（WARN 点名）。
+                if (sc != null && lightPanelRows != null
+                        && sc instanceof
+                                android.widget.ScrollView
+                        && ((android.widget.ScrollView) sc)
+                                .getChildCount() > 0
+                        && ((android.widget.ScrollView) sc)
+                                .getChildAt(0)
+                                == lightPanelRows) {
+                    int range = lightPanelRows.getHeight()
+                            - sc.getHeight();
+                    sb.append(" range=").append(range);
+                    // v900: 超限判定随模式走（大卡比
+                    // 卡数、普通比行数，一处收口）。
+                    int geomCount = lightRowsCount(
+                            lightPanelRows);
+                    if (geomCount
+                            > lightNotifVisibleCount(
+                                    geomCount)
+                            && range <= 0) {
+                        sb.append(" WARN");
+                    }
+                }
+            }
+        }
+        if (lightPanelScroll != null) {
+            android.view.ViewGroup.LayoutParams lp =
+                    lightPanelScroll.getLayoutParams();
+            sb.append(" scrollLpH=")
+                    .append(lp != null ? lp.height : -999)
+                    .append(" scrollY=")
+                    .append(lightPanelScroll.getScrollY());
+        }
+        String s = sb.toString();
+        if (!s.equals(lightGeomSig)) {
+            lightGeomSig = s;
+            FileLog.i(s);
+        }
+    }
+
+    /** v884: 在盒子下一次全局布局落定后打一帧几何
+     * 对账（一次性监听，盒子已换则作废）。 */
+    private void armLightPanelGeometryLog(
+            final String tag) {
+        final android.widget.LinearLayout box =
+                lightPanelBox;
+        if (box == null) {
+            return;
+        }
+        final android.view.ViewTreeObserver obs =
+                box.getViewTreeObserver();
+        if (!obs.isAlive()) {
+            return;
+        }
+        obs.addOnGlobalLayoutListener(
+                new android.view.ViewTreeObserver
+                        .OnGlobalLayoutListener() {
+                    @Override
+                    public void onGlobalLayout() {
+                        android.view.ViewTreeObserver o =
+                                box.getViewTreeObserver();
+                        if (o.isAlive()) {
+                            o.removeOnGlobalLayoutListener(
+                                    this);
+                        }
+                        if (lightPanelBox != box) {
+                            return;
+                        }
+                        logLightPanelGeometry(tag);
+                    }
+                });
+    }
+
+    /** v889: 落定帧几何对账——"open" 帧赶在 cap
+     * 的 post 落值之前时，滚动层高还是过渡值；延
+     * 后一帧再打一次 "settle"（签名去重，几何没变
+     * 就不出声）。盒子已换/已关则作废。 */
+    private void armLightPanelGeometrySettle() {
+        final android.widget.LinearLayout box =
+                lightPanelBox;
+        if (box == null) {
+            return;
+        }
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (lightPanelBox != box) {
+                    return;
+                }
+                logLightPanelGeometry("settle");
+            }
+        }, 400);
+    }
+
+    /** v889: 重建当场同步打一行装配账（不依赖全
+     * 局布局回调是否送达）——全部清除行钉死高、
+     * 它是否真进了列表区、滚动层落值高、区内孩子
+     * 数。与几何日志成对：装配账对而几何 WARN，
+     * 病在布局；装配账就错，病在组装。签名去重。 */
+    private void logLightPanelStack() {
+        if (lightPanelScroll == null) {
+            return;
+        }
+        android.view.ViewGroup.LayoutParams lp =
+                lightPanelScroll.getLayoutParams();
+        String s = "Light panel stack clearPinned="
+                + lightClearAllPinnedH
+                + " clearInZone="
+                + (lightClearAllRowView != null
+                        && lightListZone != null
+                        && lightClearAllRowView.getParent()
+                                == lightListZone)
+                + " scrollInZone="
+                + (lightListZone != null
+                        && lightPanelScroll.getParent()
+                                == lightListZone)
+                + " scrollLpH="
+                + (lp != null ? lp.height : -999)
+                + " zoneKids="
+                + (lightListZone != null
+                        ? lightListZone.getChildCount()
+                        : -1)
+                + " rows="
+                + (lightPanelRows != null
+                        ? lightPanelRows.getChildCount()
+                        : -1)
+                // v893: 内容全高（显式实测）一并入
+                // 账——contentH > scrollLpH 时卡内必
+                // 有可滚范围，下一份日志直接对账。
+                + " contentH="
+                + (lightPanelRows != null
+                        ? lightRowsFullHeight(
+                                lightPanelRows)
+                        : -1);
+        if (!s.equals(lightStackSig)) {
+            lightStackSig = s;
+            FileLog.i(s);
+        }
+    }
+
+    /** v881: 面板通知列表滚动层——在 v875 恢复的
+     * clip 标志之外再加一道硬裁：dispatchDraw 前把
+     * 画布裁到视口内边距盒。病根：面板盒（便签出边
+     * 需要，v862）与面板根都放行 clipChildren，祖先
+     * 链不给滚动层兜底裁剪，滚动层自身标志一旦被
+     * 布局/动画路径绕开，视口外的行就直接画到全部
+     * 清除行与底部计数行上（wei 录屏：上滚挡上边、
+     * 下滚挡下面）。本层自己裁自己，谁也绕不开。 */
+    private android.widget.ScrollView newLightPanelScroll() {
+        // v894: 回老口径（v812 及更早、wei 验过能
+        // 滚的形态）——就是一只原装 ScrollView。
+        // v881 的 dispatchDraw 硬裁子类退役：它不
+        // 管高度（日志里滚动层 lpH 一直稳定），但属
+        // 于后来层层加码的机器，一并回到原装；视口
+        // 裁剪由 ScrollView 默认 clipChildren 承担，
+        // 行容器自身的 clip 标志 v875 已收回 true。
+        return new android.widget.ScrollView(app);
+    }
+
+    /** v868: 一页在屏卡数——独占页（票/独立码）与
+     * 长文页（早报/昨日回顾/周总结）都是整页 1 张；
+     * 下载页首块行权 2（见 buildPagerDownloadBlock
+     * 的 Integer(2) 标记）、一屏只露 1 张；行程页
+     * 是列表页、行权全 1（无 Integer 标记），一屏
+     * 最多露 2 条（与 pagerTwoItemHeight 的累计口
+     * 径一致）。行程页的入页过滤与
+     * buildPagerTripPage 逐字对齐。 */
+    private int pagerPageCardCount(PagerSpec sp) {
+        if (sp == null) {
+            return 0;
+        }
+        if ("trip".equals(sp.kind)) {
+            int items = 0;
+            for (NotifData d : lightStack) {
+                if (d != null && d.code != null
+                        && !isCodeMergedIntoCard(d)
+                        && !pagerCodeSolo(d)) {
+                    items++;
+                }
+            }
+            if (FeatureFlags.infoCards) {
+                for (InfoParse.Card ic
+                        : lightInfoCards.values()) {
+                    if (pagerCardSoloKind(ic) == null) {
+                        items++;
+                    }
+                }
+            }
+            return Math.min(2, items);
+        }
+        return 1;
     }
 
     private void rebuildLightPanelRows() {
@@ -8467,8 +10535,35 @@ public class BubbleWindow {
         // v570: 整表重建会丢弃内嵌菜单视图，引用先清掉。
         lightInlineMenu = null;
         lightInlineForKey = null;
+        // v905: 拆表前记下旧滚动层的落定高——新滚动
+        // 层建层时先按这个高占位（见下方两处
+        // seedLightScrollLpH），不再以 WRAP_CONTENT
+        // 先把全内容高过一帧。病根（日志
+        // BubbleNotify_81 对账）：每轮重建 geom
+        // "open" 里 SCROLL 恒是 lpH=-2 的过渡高
+        // （如 758），cap 的 post 落值后 settle 才
+        // 变 995——下方计数行每轮被推下去又弹回；
+        // 一次摘要刷新连发三轮重建（见
+        // putSummaryIntoTodayLine 的 v905 注），就
+        // 是 wei 看到的「异常弹几下」。终值仍只有
+        // cap 的 post 一个写手（v894 纪律不变），
+        // 这里只是建层时的初始 LayoutParams。首次
+        // 打开无旧层，照旧 WRAP_CONTENT。
+        lightRebuildPrevScrollH = -2;
+        if (lightPanelScroll != null) {
+            android.view.ViewGroup.LayoutParams plp =
+                    lightPanelScroll.getLayoutParams();
+            if (plp != null && plp.height > 0) {
+                lightRebuildPrevScrollH = plp.height;
+            }
+        }
         lightPanelScroll = null;
         lightPanelRows = null;
+        // v884: 固定行引用与钉死高随整表重建一并清。
+        lightClearAllRowView = null;
+        lightListZone = null;
+        lightCountsStripView = null;
+        lightClearAllPinnedH = 0;
         if (lightCapAnim != null) {
             lightCapAnim.cancel();
             lightCapAnim = null;
@@ -8488,6 +10583,11 @@ public class BubbleWindow {
         lightMusicFavBtn = null;
         lightMusicLyricBtn = null;
         lightMusicLyricView = null;
+        // v865: 光幕卡的视图引用同样先清（动画停、
+        // 封面/光环/光轨/词键引用置空），免得 tick
+        // 还往已丢弃的旧卡上写。
+        stopScreenCoverAnim();
+        lightMusicCardView = null;
         lightPanelBox.removeAllViews();
         if (lightPanelRecallMode) {
             ensureInfoTmLoaded();
@@ -8512,6 +10612,10 @@ public class BubbleWindow {
                         new android.widget.LinearLayout(app);
                 rows.setOrientation(
                         android.widget.LinearLayout.VERTICAL);
+                // v860: 同普通模式侧——便签行折角/
+                // 出边要能探出（见下方普通侧注释）。
+                rows.setClipChildren(false);
+                rows.setClipToPadding(false);
                 for (NotifData d : recallStack) {
                     rows.addView(buildLightRow(d, true));
                 }
@@ -8520,13 +10624,26 @@ public class BubbleWindow {
                 for (InfoTmRec rec : lightInfoTm) {
                     rows.addView(buildLightInfoTmRow(rec));
                 }
+                // v894: 滚动层回原装 ScrollView
+                // （newLightPanelScroll 内注）；行
+                // 容器不写任何 LayoutParams——高由
+                // ScrollView 按真实宽自然实测（老口
+                // 径，见 pinLightRowsFullHeight 退役
+                // 注）。v860 在此放开的 clip 是行容
+                // 器自己的标志、与容器高无关，保留。
                 android.widget.ScrollView scroll =
-                        new android.widget.ScrollView(app);
+                        newLightPanelScroll();
+                // v905: 建层占位高（见 seedLightScrollLpH）。
+                seedLightScrollLpH(scroll);
                 scroll.addView(rows);
                 lightPanelScroll = scroll;
                 lightPanelRows = rows;
                 lightPanelBox.addView(scroll);
+                // v894: 视口高只由 cap 的 post 一
+                // 个写手按公式落值（老口径）；几何
+                // 对账挂一帧。
                 capLightScrollHeight(scroll, rows);
+                armLightPanelGeometryLog("open");
                 return;
             }
         }
@@ -8554,16 +10671,14 @@ public class BubbleWindow {
             // buildLightCountsStrip。v744: wei 看截图
             // 定版分家——计数行三段「永远沉底」：不再
             // 贴卡下，改在本函数末尾挂到面板最底部作
-            // 最后一行；「全部清除」不跟计数行走，单
-            // 独贴今日卡正下方（栈非空才有，见
-            // buildLightClearAllRow）。细条形态不带
-            // 计数行（v738 口径）。
+            // 最后一行；「全部清除」不跟计数行走。细
+            // 条形态不带计数行（v738 口径）。v867:
+            // wei 定「这两种卡片往上提一级」——「全
+            // 部清除」行不再贴今日卡正下方，改挂到
+            // 音乐卡与便签区之后（见下方 noteZone 循
+            // 环之后），此处只置 countsStripBuilt。
             if (lightTodayFullForm) {
                 countsStripBuilt = true;
-                if (!lightStack.isEmpty()) {
-                    lightPanelBox.addView(
-                            buildLightClearAllRow());
-                }
             }
         }
         // v735: 摘要卡下线（wei 定）——摘要生成照旧
@@ -8580,11 +10695,73 @@ public class BubbleWindow {
         // 卡 → 普通通知单独成区。分页关时早报卡此前
         // 排在音乐之前（v631「早报排最前」），音乐并
         // 非紧贴今日卡；本版起音乐块挪到早报块之前，
-        // 音乐在卡片区永远置顶的口径落到实处。「全
-        // 部清除」行位置不动（完整形态下仍在今日卡
-        // 正下方、音乐卡之上）。
-        if (lightMusicData != null) {
-            lightPanelBox.addView(buildLightMusicCard());
+        // 音乐在卡片区永远置顶的口径落到实处。v867:
+        // 「全部清除」行随音乐卡/便签一并下移——完
+        // 整纵向顺序定版：今日卡 → 音乐卡 → 便签区
+        // →「全部清除」行 → 其余卡/普通通知。
+        if (lightMusicData != null && !lightMusicCrtOff) {
+            // v865: 光幕开关开走光幕卡、关走现行卡；
+            // CRT 关机后 crtOff 在场时整卡缺席（播放
+            // 恢复/切歌才回来，见 onMusicProgress /
+            // lightMusicIn）。
+            View musicCard = FeatureFlags.lightMusicScreen
+                    ? buildLightMusicScreenCard()
+                    : buildLightMusicCard();
+            lightMusicCardView = musicCard;
+            lightPanelBox.addView(musicCard);
+        }
+        // v862: wei 定便签和音乐卡一样——识别便签退出
+        // 普通通知行列，改 standalone 卡片固定挂在音乐
+        // 卡正下方（音乐卡不在时就占音乐卡的位置、紧
+        // 贴今日卡之下），不再混进下方滚动列表、不再
+        // 占列表可视行数（lightRowsCap）的账。多张便
+        // 签各自成卡、按 postTime 从新到旧。便签本体
+        // （倾角/折角/手写体/落款/手势/Z 抬升）全走
+        // buildLightNoteRow 原样。v867: 便签区随音乐
+        // 卡一并在「全部清除」行之上（见下方）。
+        java.util.List<NotifData> noteZone =
+                new java.util.ArrayList<>();
+        for (NotifData nd : lightStack) {
+            if (nd != null && nd.manualNote != 0) {
+                noteZone.add(nd);
+            }
+        }
+        java.util.Collections.sort(noteZone,
+                new java.util.Comparator<NotifData>() {
+                    @Override
+                    public int compare(NotifData a,
+                            NotifData b) {
+                        return Long.compare(b.postTime,
+                                a.postTime);
+                    }
+                });
+        for (NotifData nd : noteZone) {
+            lightPanelBox.addView(
+                    buildLightNoteRow(nd, false));
+        }
+        // v867: wei 定「这两种卡片往上提一级」——音
+        // 乐卡与便签区紧贴今日卡，「全部清除」行降到
+        // 便签区正下方、其余卡/普通通知列表之上（完
+        // 整形态、栈非空才有，与 v744 原门槛一致）。
+        // 行本体与计数口径不变（左「收纳 N 条」仍是
+        // lightStack.size()、清除仍走 v864 的
+        // lightClearAll(true) 豁免便签/音乐）。
+        // v889: 全部清除行先建好钉高、暂不入盒——
+        // 它和通知卡滚动层一起进列表区容器（见下
+        // 方滚动层组装处），wei 定版结构：本行是独
+        // 立一行、不归通知卡，卡只能从它正下方开
+        // 始。v884 的钉高保留（pinFixedRowHeight）
+        // ——行被量成 0 高时子视图溢出绘制、与列表
+        // 第一行同带重叠（wei v883 截图）的病不靠
+        // 它单独防，靠列表区的结构（见下）。
+        android.widget.LinearLayout clearRowHeld = null;
+        if (countsStripBuilt && !lightStack.isEmpty()) {
+            android.widget.LinearLayout clearRow =
+                    buildLightClearAllRow();
+            lightClearAllPinnedH =
+                    pinFixedRowHeight(clearRow);
+            lightClearAllRowView = clearRow;
+            clearRowHeld = clearRow;
         }
         // v772: 分离式下线——早报/码卡/信息卡/下载卡不再
         // 在面板里独立成卡，恒进今日卡中段分页（早报页/
@@ -8601,7 +10778,10 @@ public class BubbleWindow {
                     new View.OnClickListener() {
                         @Override
                         public void onClick(View v) {
-                            lightClearAll();
+                            // v864: 面板口径——便签/音乐
+                            // 卡不随全部清除（见
+                            // lightClearAll(boolean)）。
+                            lightClearAll(true);
                         }
                     });
         }
@@ -8617,6 +10797,14 @@ public class BubbleWindow {
         android.widget.LinearLayout rows =
                 new android.widget.LinearLayout(app);
         rows.setOrientation(android.widget.LinearLayout.VERTICAL);
+        // v875: clip 收回（v860 放开作废）——放开是
+        // 给当时还住在列表里的便签行出边用的，v862
+        // 便签已搬出列表独立成卡，普通行再无出边需
+        // 求；放着不裁，视口外的行会直接画出滚动层
+        // 边界、盖住下方的底部计数行（wei：「时光
+        // 机和收纳被遮挡了」）。行容器恢复默认裁剪。
+        rows.setClipChildren(true);
+        rows.setClipToPadding(true);
         // v605: 普通通知按时间排列（wei 定）——按通知
         // 自身时间 postTime 从新到旧渲染（推送补投/迟
         // 到的通知不再乱序）；栈的到达序不动，出栈与
@@ -8632,7 +10820,39 @@ public class BubbleWindow {
                                 a.postTime);
                     }
                 });
+        // v900: 大卡模式建行前先量普通行单位高——
+        // 大卡高 = 单位 ×2（wei 定版），单位靠一张
+        // 探针普通行实测（lightRowProbeNormal 强制
+        // 普通形态、与 lightRowUnitHeight 同规格），
+        // 探针不入列、量完即弃。没有可量条目时
+        // lightBigCardH 留 0，大卡走自然高兜底。
+        lightBigCardH = 0;
+        if (lightBigCardMode()) {
+            for (NotifData d : byTime) {
+                if (d.manualNote != 0
+                        || d.code != null
+                        || (d.key != null
+                                && lightInfoKeyToId
+                                        .containsKey(d.key))) {
+                    continue;
+                }
+                lightRowProbeNormal = true;
+                View probe = buildLightRow(d, false);
+                lightRowProbeNormal = false;
+                int unit = measureLightRowUnit(probe,
+                        rows);
+                if (unit > 0) {
+                    lightBigCardH = unit * 2;
+                }
+                break;
+            }
+        }
         for (NotifData d : byTime) {
+            // v862: 便签已改音乐卡下方的独立卡区（见
+            // 上），普通行列里跳过，不再重复渲染。
+            if (d.manualNote != 0) {
+                continue;
+            }
             // v591: 带码的已进分页成卡，行里跳过。
             if (d.code != null) {
                 continue;
@@ -8644,12 +10864,51 @@ public class BubbleWindow {
             }
             rows.addView(buildLightRow(d, false));
         }
+        // v894: 滚动层回原装 ScrollView（newLight-
+        // PanelScroll 内注）；行容器不写任何
+        // LayoutParams（v893 钉高退役，见彼处注）——
+        // 所有普通行都建进卡里（上面的循环本就不按
+        // cap 截断），卡高（行数预算）只定滚动层视
+        // 口高，容器高由 ScrollView 按真实宽自然实
+        // 测，超出的行在卡内滚得到。
         android.widget.ScrollView scroll =
-                new android.widget.ScrollView(app);
+                newLightPanelScroll();
+        // v905: 建层占位高（见 seedLightScrollLpH）。
+        seedLightScrollLpH(scroll);
         scroll.addView(rows);
         lightPanelScroll = scroll;
         lightPanelRows = rows;
-        lightPanelBox.addView(scroll);
+        // v889: 列表区——全部清除行 + 通知卡滚动层
+        // 装进一个纵向容器再入盒（wei 定版结构：
+        // 全部清除行是独立一行、不归通知卡；通知
+        // 卡从它正下方开始、永不画进它的带）。此
+        // 前两者是盒里的前后兄弟（v867 起），盒是
+        // WRAP_CONTENT 高、量子按剩余高 AT_MOST
+        // 逐个走，v884 靠建行时把行高钉进 Layout-
+        // Params 防行被饿成 0 高——wei v888 截图
+        // 上重叠仍在（行文字仍画进第一条通知的正
+        // 文行）。改结构：区内只有两个孩子，全部
+        // 清除行高已钉死、滚动层高由 v887 公式写
+        // 死，都是显式高——纵向 LinearLayout 对显
+        // 式高孩子恒走 EXACTLY、布局顺序摆放，滚
+        // 动层顶恒等于全部清除行底，不再依赖盒那
+        // 一层逐个量子时谁先谁后。区高 WRAP_CON-
+        // TENT = 两孩子显式高之和，后续 cap/菜单
+        // 改滚动层高时区高随布局自动跟上，不需要
+        // 任何同步代码。时光机分支不走这里（那边
+        // 没有全部清除行、滚动层照旧直挂盒）。
+        android.widget.LinearLayout listZone =
+                new android.widget.LinearLayout(app);
+        listZone.setOrientation(
+                android.widget.LinearLayout.VERTICAL);
+        if (clearRowHeld != null) {
+            listZone.addView(clearRowHeld);
+        }
+        listZone.addView(scroll);
+        lightListZone = listZone;
+        lightPanelBox.addView(listZone);
+        // v894: 视口高只由 cap 的 post 一个写手按
+        // 公式落值（老口径，v884 同步落值退役）。
         capLightScrollHeight(scroll, rows);
         // 底部：时光机入口（回看在轻气泡里叫时光机）。
         // v741: 横排 strip 已含时光机段时不再重复建。
@@ -8676,7 +10935,14 @@ public class BubbleWindow {
         // 表长短、栈空与否都贴在面板底边（wei：
         // 「前三条永远沉底」「给他贴在最下面」）。
         if (countsStripBuilt) {
-            lightPanelBox.addView(buildLightCountsStrip());
+            // v884: 沉底计数行同全部清除行一并钉高
+            // （见 pinFixedRowHeight），固定件不进
+            // 剩余高 AT_MOST 的账。
+            android.widget.LinearLayout countsStrip =
+                    buildLightCountsStrip();
+            pinFixedRowHeight(countsStrip);
+            lightCountsStripView = countsStrip;
+            lightPanelBox.addView(countsStrip);
         }
         if (lightMusicData != null) {
             handler.removeCallbacks(lightMusicTickRunnable);
@@ -8688,6 +10954,15 @@ public class BubbleWindow {
             handler.removeCallbacks(lightCodeTickRunnable);
             handler.postDelayed(lightCodeTickRunnable, 1000);
         }
+        // v884: 本轮重建落定后打一帧几何对账（盒内
+        // 各直子 top-bottom/高/实测高），见
+        // logLightPanelGeometry。v889: 另加同步装
+        // 配账 + 落定帧对账（列表区内部带与 adj，
+        // 见 logLightPanelStack /
+        // armLightPanelGeometrySettle）。
+        armLightPanelGeometryLog("open");
+        logLightPanelStack();
+        armLightPanelGeometrySettle();
         // v798: v746 的面板子 View 高度诊断日志已
         // 删（根因 v747 已确认并修复，wei 早定要删）。
     }
@@ -8699,8 +10974,8 @@ public class BubbleWindow {
      * 段是收纳列表的标题（纯展示）。v744: 本行沉底
      * ——只在今日卡完整形态由 rebuildLightPanelRows
      * 挂到面板最底部作最后一行；「全部清除」已分家
-     * 到卡下独立行（buildLightClearAllRow），本行不
-     * 再带。本行在场时原计数行/收纳标题行/底部时光
+     * 到独立行（buildLightClearAllRow，v867 起挂在
+     * 音乐卡/便签区之下），本行不再带。本行在场时原计数行/收纳标题行/底部时光
      * 机入口行都不再建。v768: wei 定——收纳段挪到
      * 「全部清除」行最前面（见 buildLightClearAllRow），
      * 本行只剩今日已处理与时光机两段。v771: wei 定
@@ -8721,7 +10996,10 @@ public class BubbleWindow {
                                 .WRAP_CONTENT);
         slp.leftMargin = dp(6);
         slp.rightMargin = dp(6);
-        slp.bottomMargin = dp(8);
+        // v887: 下边距 8dp → 2dp（与盒底 padding
+        // 6dp 合计 8dp 收尾空白，原 18dp，见面板盒
+        // 创建处注释）。
+        slp.bottomMargin = dp(2);
         strip.setLayoutParams(slp);
         strip.addView(lightStripSeg("今日已处理 "
                 + todayHandledCount() + " 条", lpFaintC(),
@@ -8775,6 +11053,12 @@ public class BubbleWindow {
                 new android.widget.LinearLayout(app);
         row.setOrientation(
                 android.widget.LinearLayout.HORIZONTAL);
+        // v889: 行内子视图只许画在本行带内——盒一
+        // 层放行 clip（便签出边）时，本行自己的裁
+        // 剪就是最后一道闸，行高万一被量小，文字
+        // 宁可被裁也不许溢出到通知卡里。
+        row.setClipChildren(true);
+        row.setClipToPadding(true);
         android.widget.LinearLayout.LayoutParams rlp =
                 new android.widget.LinearLayout.LayoutParams(
                         android.widget.LinearLayout.LayoutParams
@@ -8805,7 +11089,9 @@ public class BubbleWindow {
         clear.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                lightClearAll();
+                // v864: 面板口径——便签/音乐卡不随
+                // 全部清除（见 lightClearAll(boolean)）。
+                lightClearAll(true);
             }
         });
         row.addView(clear);
@@ -8868,6 +11154,9 @@ public class BubbleWindow {
             head.addView(r);
         }
         lightPanelBox.addView(head);
+        // v884: 标题行同属固定行，入列后钉高（见
+        // pinFixedRowHeight）。
+        pinFixedRowHeight(head);
     }
 
     /** v746: 列表可视高 = 前 min(cap, 实际条数) 行的实
@@ -8917,6 +11206,66 @@ public class BubbleWindow {
         return h;
     }
 
+    /** v893: 行容器全量内容高——所有孩子（通知行
+     * + 内嵌菜单）逐个显式实测之和（含上下
+     * margin）。重建与菜单增删时把它写进容器
+     * LayoutParams.height：容器在滚动层里的高度由
+     * 此结构性等于内容全高，滚动范围 = 内容 −
+     * 视口恒成立。病根（wei 清单 1 号实锤）：此前
+     * 容器高只靠 ScrollView 对子视图的
+     * UNSPECIFIED 实测，在盒子/列表区的多层
+     * AT_MOST 量子下那一测在真机上短了一截——
+     * 视口 3 行、内容实测却只到 2 行多，超出的行
+     * 被容器 clip 在界外、滚动范围又恰好是 0，下
+     * 滑怎么翻都翻不到（「剩余一条不见了，下滑也
+     * 没有」）。行数上限（lightNotifCardRows）从
+     * 此只管视口高，不管内容建多少行。 */
+    private int lightRowsFullHeight(
+            android.widget.LinearLayout rows) {
+        int width = rows.getWidth();
+        if (width <= 0) {
+            width = dp(FeatureFlags.lightPanelWidthDp())
+                    - dp(20);
+        }
+        if (width <= 0) {
+            width = dp(260);
+        }
+        int wSpec = View.MeasureSpec.makeMeasureSpec(
+                width, View.MeasureSpec.EXACTLY);
+        int hSpec = View.MeasureSpec.makeMeasureSpec(
+                0, View.MeasureSpec.UNSPECIFIED);
+        int h = 0;
+        for (int i = 0; i < rows.getChildCount(); i++) {
+            View child = rows.getChildAt(i);
+            child.measure(wSpec, hSpec);
+            int ch = child.getMeasuredHeight();
+            android.view.ViewGroup.LayoutParams clp =
+                    child.getLayoutParams();
+            if (clp instanceof android.view.ViewGroup
+                    .MarginLayoutParams) {
+                android.view.ViewGroup.MarginLayoutParams
+                        m = (android.view.ViewGroup
+                                .MarginLayoutParams) clp;
+                ch += m.topMargin + m.bottomMargin;
+            }
+            h += ch;
+        }
+        return h;
+    }
+
+    // v894: v893 的行容器钉高 pinLightRowsFull-
+    // Height 已删除——它是这轮滚动失效的病根：
+    // 行容器高本应由 ScrollView 按真实宽
+    // UNSPECIFIED 实测自然得出（老口径从不写它），
+    // 钉高却拿猜测宽（重建时容器宽为 0、回落面板
+    // 宽 −20dp）逐行重测求和，猜测宽与真实布局宽
+    // 不一致时某行文本折行数不同、钉值差整整一个
+    // 行高单位（日志实证 684↔855 两帧跳）；钉小了
+    // 末行被容器自身 clip 掉、滚到死也露不出来，
+    // 钉大了底下留一整行空带。lightRowsFullHeight
+    // 只保留给几何对账日志当 contentH 读数，不再
+    // 写回任何 LayoutParams。
+
     /** 列表里的真实通知行数（不含内嵌菜单）。 */
     private int lightRowsCount(
             android.widget.LinearLayout rows) {
@@ -8929,10 +11278,38 @@ public class BubbleWindow {
         return totalRows;
     }
 
+    // v894: v875 的 lightPanelScrollAvail（可用高
+    // 钳制）已删除——两个调用点（lightNotifCard-
+    // Height / applyLightScrollCap）都不再钳，理
+    // 由见 lightNotifCardHeight 内的 v894 注。
+
+    /** v905: 新滚动层占位高——重建拆表前记下的旧落
+     * 定高（lightRebuildPrevScrollH）先写进新层的
+     * LayoutParams，cap 的 post 随后照旧写终值（唯
+     * 一写手不变）。无旧值（首次打开）不动、保持
+     * WRAP_CONTENT。父容器两处（列表区/时光机直挂
+     * 盒）都是纵向 LinearLayout，LP 类型一致。 */
+    private void seedLightScrollLpH(
+            android.widget.ScrollView scroll) {
+        if (scroll == null
+                || lightRebuildPrevScrollH <= 0) {
+            return;
+        }
+        scroll.setLayoutParams(
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams
+                                .MATCH_PARENT,
+                        lightRebuildPrevScrollH));
+    }
+
     /** v564: 列表可视高度封顶（拿真实行高求和，不用估
      * 高）。v746: 行高改显式 measure（见
      * lightRowsVisibleHeight），条数按 min(cap, 实际
-     * 条数) 取。 */
+     * 条数) 取。v887: 高度公式收口到
+     * lightNotifCardHeight。v894: 本函数恢复为视口
+     * 高的唯一写手（v812 老口径）——重建时不再有同
+     * 步落值（v884 退役），本 post 按公式一次落定 +
+     * 量不到高时重试，仅此而已。 */
     private void capLightScrollHeight(
             final android.widget.ScrollView scroll,
             final android.widget.LinearLayout rows) {
@@ -8941,13 +11318,22 @@ public class BubbleWindow {
 
             @Override
             public void run() {
-                int n = Math.min(lightRowsCap(),
-                        lightRowsCount(rows));
-                if (n <= 0) {
+                if (lightPanelScroll != scroll) {
+                    // 已被更新一轮重建换掉——旧层作废。
                     return;
                 }
-                int h = lightRowsVisibleHeight(rows, n);
-                if (h <= 0) {
+                // v894: 公式唯一写手（lightNotif-
+                // CardHeight：通知卡行数 × 单行实测
+                // 高，v875 钳制已退役）——本 post 只
+                // 兜「当场行高量不到」的重试与换层
+                // 竞态，不做任何纠偏：v881 的布局落
+                // 定终校（exact-fix）早退役，v868 的
+                // 「预算扣到 0 视口落 0」旧口径也随
+                // 通知卡下限 1 行定版作废（公式内已
+                // 含下限/上限，见 lightNotifCardRows）。
+                int h = lightNotifCardHeight(scroll,
+                        rows);
+                if (h < 0) {
                     if (++tries <= 5) {
                         scroll.postDelayed(this, 50);
                     }
@@ -8955,10 +11341,12 @@ public class BubbleWindow {
                 }
                 android.view.ViewGroup.LayoutParams lp =
                         scroll.getLayoutParams();
-                if (lp.height != h) {
+                if (lp != null && lp.height != h) {
                     lp.height = h;
                     scroll.setLayoutParams(lp);
                 }
+                lightRowsViewH = h;
+                logLightRowsBudget();
             }
         });
     }
@@ -8995,15 +11383,40 @@ public class BubbleWindow {
                 // 行为照旧。
                 final int pinY = lightMenuPinScrollY;
                 lightMenuPinScrollY = -1;
-                // v746: 行高改显式 measure 的前
-                // min(cap, 条数) 行之和（见
-                // lightRowsVisibleHeight），不再读布
-                // 局后的 getHeight()。
-                int n = Math.min(lightRowsCap(),
-                        lightRowsCount(rows));
-                int h = n <= 0 ? 0
-                        : lightRowsVisibleHeight(rows, n);
-                if (h <= 0) {
+                // v894: 菜单增删不再同步任何容器高
+                // （v893 钉高退役）——菜单是容器孩子，
+                // 容器 WRAP_CONTENT 自然随它增减，滚
+                // 动范围由 ScrollView 实测得出。
+                // v746: 行高改显式 measure，不读布
+                // 局后的 getHeight()。v881: 高度口径
+                // 与 capLightScrollHeight 统一——条
+                // 数 × 单行实测高（lightRowsTarget-
+                // Height），不再逐行求和。v887: 条
+                // 数口径收口到 lightNotifCardRows
+                // （通知卡定版：实扣后下限 1 行/上
+                // 限 5 行），与重建落值同一账。
+                int plain = lightRowsCount(rows);
+                int h;
+                if (lightBigCardMode()) {
+                    // v900: 大卡模式回公式一处收口
+                    // 取数（lightNotifCardHeight 的大
+                    // 卡分支），不在菜单撑高这条路上
+                    // 另算一套——视口高仍只有它与
+                    // cap 的 post 两个既有写手、同值。
+                    h = lightNotifCardHeight(scroll,
+                            rows);
+                } else {
+                    int n = Math.min(
+                            lightNotifCardRows(plain),
+                            plain);
+                    h = n <= 0 ? 0
+                            : lightRowsTargetHeight(
+                                    rows, n);
+                }
+                // v887: 无普通行时 h=0 就是目标高
+                // （卡不在），不走未量到高度的重试；
+                // 有行却量不到高才重试。
+                if (h <= 0 && plain > 0) {
                     if (++tries <= 5) {
                         scroll.postDelayed(this, 50);
                     }
@@ -9033,6 +11446,17 @@ public class BubbleWindow {
                         .getDisplayMetrics().heightPixels * 0.72f);
                 if (target > maxH) {
                     target = maxH;
+                }
+                // v894: v875 的可用高钳（avail2）退
+                // 役——同 lightNotifCardHeight 内注；
+                // 菜单撑高的上限只剩老口径的屏高 72%
+                // （v812 即有，非新增钳制）。
+                // v881: 无菜单时目标高就是列表视口
+                // 高——回填预算日志的 viewH（菜单在
+                // 场时视口含菜单整高，不入此账）。
+                if (lightInlineMenu == null) {
+                    lightRowsViewH = target;
+                    logLightRowsBudget();
                 }
                 final android.view.ViewGroup.LayoutParams lp =
                         scroll.getLayoutParams();
@@ -9298,13 +11722,119 @@ public class BubbleWindow {
 
     private View buildLightRow(final NotifData d,
             final boolean recall) {
+        // v851: 便签条目（手动识别没专属卡片的结果收
+        // 进面板后）走便签行，与普通通知行分流。
+        if (d.manualNote != 0) {
+            return buildLightNoteRow(d, recall);
+        }
+        // v900: 大卡形态判定一处——开关开、非时光机、
+        // 非探针行时，本构造走大卡规格（尺寸/排版换
+        // 大卡，手势/打码/标签/时间与普通行同源，不
+        // 另起平行实现）。
+        final boolean big = !recall && !lightRowProbeNormal
+                && lightBigCardMode();
         final android.widget.LinearLayout row =
                 new android.widget.LinearLayout(app);
         row.setOrientation(
                 android.widget.LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(6), dp(7), dp(6), dp(7));
+        row.setGravity(big ? Gravity.TOP
+                : Gravity.CENTER_VERTICAL);
+        if (big) {
+            // v903: 大卡纵向内距 14→4dp——卡高（普通
+            // 行单位 ×2，约 325px）装不下原栈：meta
+            // 行约 60px + 标题行约 81px + 两行正文窗
+            // 约 187px（15sp 行距 1.35）+ 间隔/内距，
+            // 合计约 461px，溢出约 136px 全压在最后
+            // 一项正文窗上（实际只露出约 51px），末
+            // 行字形底部被 mid 的 clip 边切掉（wei
+            // 实测「下面字体被截了」；截图对账：正文
+            // 墨迹底越过内盒底边约 2.4dp，与算账吻
+            // 合）。收紧纵向内距/间隔、正文窗按字体
+            // 度量算足（见 BigBodyView），整栈收进
+            // 卡内、卡高不变。横向 14dp 不动。
+            row.setPadding(dp(14), dp(4), dp(14),
+                    dp(4));
+        } else {
+            row.setPadding(dp(6), dp(7), dp(6), dp(7));
+        }
         row.setClickable(true);
+        // v896: 通知卡不透明度——普通通知行自 v887 起
+        // 是「无背景的卡」，本版给行一张与音乐卡同族
+        // 的卡面（深 argb(242,30,36,52) / 白 argb(245,
+        // 248,250,252) + 细描边），底色 alpha 由滑杆
+        // 按比例压（默认 100 = 满面）；同色行相贴成
+        // 一块卡面，文字内容不受影响。时光机行共用
+        // 本构造、同口径。
+        // v904: wei 定——时光机里面不要背景：recall
+        // 行不再同口径，下方挂卡面处按 recall 收口
+        // （不挂 = 无填充、无描边，行直接透在面板底
+        // 上）；面板模式照旧跟滑杆走。
+        // v898: wei 定版——默认改 0：alpha 全压到 0、
+        // 卡面（含描边）完全不可见，行回无背景观感；
+        // 滑杆往上拉才按比例淡入，100 = v896 满面。
+        GradientDrawable rowBg = new GradientDrawable();
+        int notifPct = FeatureFlags.lightNotifCardAlphaPct();
+        // v900: 大卡卡面曾定端点规矩——滑杆为 0 时
+        // 大卡改用面板卡片标准底（满面）保证「一张
+        // 卡」的样子成立。v906: wei 裁定取代该规矩
+        // ——大卡也完全跟滑杆走，与普通行同公式：
+        // 滑杆 0（透明 100）时填充与描边 alpha 全 0
+        // （无底无边、字直接在面板上），中间值按比
+        // 例，100 满面。
+        int bgPct = notifPct;
+        // v905: 通知卡透明度探针（wei 报滑杆「没效
+        // 果」的对账口）——建行实际取到的不透明值，
+        // 只在值或形态变化时打一行（建行每重建跑一
+        // 遍，不去重会刷屏）：raw = 滑杆内部值
+        // （lightNotifCardAlphaPct），eff = 真正压进
+        // 卡面的值（v906 起大卡不再顶 100，eff 恒等
+        // 于 raw）。时光机行不挂卡面（v904），不打。
+        if (!recall
+                && (notifPct != lightLastRowAlphaLogged
+                        || big != lightLastRowAlphaBigLogged)) {
+            lightLastRowAlphaLogged = notifPct;
+            lightLastRowAlphaBigLogged = big;
+            FileLog.i("Light row alpha raw=" + notifPct
+                    + " eff=" + bgPct + " big=" + big);
+        }
+        if (lpWhite()) {
+            rowBg.setColor(Color.argb(
+                    Math.round(245f * bgPct / 100f),
+                    248, 250, 252));
+            rowBg.setStroke(dp(1), Color.argb(
+                    Math.round(255f * bgPct / 100f),
+                    226, 232, 240));
+        } else {
+            rowBg.setColor(Color.argb(
+                    Math.round(242f * bgPct / 100f),
+                    30, 36, 52));
+        }
+        rowBg.setCornerRadius(big ? dp(18) : dp(10));
+        // v904: 卡面只挂面板模式——recall（时光机）
+        // 行不挂任何背景（见上 v896 注的 v904 补记）。
+        if (!recall) {
+            row.setBackground(rowBg);
+        }
+        if (big) {
+            // v900: 大卡显式高 = 普通行单位 ×2（建行
+            // 前探针量出，见 rebuildLightPanelRows），
+            // 卡间隔 = 底 margin 10dp（预览口径）；量
+            // 不到单位时走自然高兜底、高仍由内容撑。
+            android.widget.LinearLayout.LayoutParams
+                    bigLp = new android.widget
+                            .LinearLayout.LayoutParams(
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    lightBigCardH > 0
+                                            ? lightBigCardH
+                                            : android.view
+                                                    .ViewGroup
+                                                    .LayoutParams
+                                                    .WRAP_CONTENT);
+            bigLp.bottomMargin = dp(10);
+            row.setLayoutParams(bigLp);
+        }
         String dpkg = lightDisplayPkg(d);
         // v840: 面板行与时光机行共用本构造，打码一并
         // 在这里收口（高-8/中-38）——带码条目（时光
@@ -9324,7 +11854,17 @@ public class BubbleWindow {
         }
         android.widget.LinearLayout.LayoutParams icLp =
                 new android.widget.LinearLayout.LayoutParams(
-                        dp(28), dp(28));
+                        dp(big ? 50 : 28),
+                        dp(big ? 50 : 28));
+        if (big) {
+            // v903: 图标居中口径（wei 纠正定版）——
+            // 图标仍在左边，与文字块（mid）同设卡内
+            // 盒垂直居中：图标中心即对齐文字块（应
+            // 用名/时间首行 + 标题 + 正文三行整体）
+            // 的垂直中心，不是拿整卡几何中心去对图
+            // 标。mid 侧同设在 midLp 处。普通行不动。
+            icLp.gravity = Gravity.CENTER_VERTICAL;
+        }
         icon.setLayoutParams(icLp);
         row.addView(icon);
         android.widget.LinearLayout mid =
@@ -9334,29 +11874,137 @@ public class BubbleWindow {
                 new android.widget.LinearLayout.LayoutParams(
                         0, android.widget.LinearLayout.LayoutParams
                                 .WRAP_CONTENT, 1f);
-        midLp.leftMargin = dp(8);
+        midLp.leftMargin = dp(big ? 12 : 8);
+        if (big) {
+            // v903: 文字块整体同设卡内盒垂直居中
+            // （与图标 icLp 同口径，见彼处注）——块
+            // 居中后图标中心正对文字块中心。
+            midLp.gravity = Gravity.CENTER_VERTICAL;
+        }
         mid.setLayoutParams(midLp);
         android.widget.TextView title =
                 new android.widget.TextView(app);
         String label = lightAppLabel(dpkg, d);
+        if (big) {
+            // v900: 大卡首行（预览 meta 排版）——应用
+            // 名靠左、AI 标签与具体时间靠右；普通行
+            // 的右端尾栈在大卡形态让位给这一行，元
+            // 素一个不少（标签口径与尾栈同源同判）。
+            android.widget.LinearLayout meta =
+                    new android.widget.LinearLayout(app);
+            meta.setOrientation(
+                    android.widget.LinearLayout.HORIZONTAL);
+            meta.setGravity(Gravity.CENTER_VERTICAL);
+            android.widget.TextView appName =
+                    new android.widget.TextView(app);
+            appName.setText(label);
+            appName.setTextSize(13);
+            appName.setTextColor(lpTextC());
+            appName.setTypeface(
+                    android.graphics.Typeface.DEFAULT_BOLD);
+            appName.setSingleLine(true);
+            appName.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            meta.addView(appName,
+                    new android.widget.LinearLayout
+                            .LayoutParams(0,
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT,
+                                    1f));
+            if (!recall && FeatureFlags.aiEnabled
+                    && FeatureFlags.aiTags && d.key != null) {
+                String tag = lightAiTags.get(d.key);
+                String tagLabel = lightTagLabel(tag);
+                if (tagLabel != null) {
+                    int[] tc = lightTagColors(tag,
+                            lpWhite());
+                    android.widget.TextView chip =
+                            new android.widget.TextView(app);
+                    chip.setText(tagLabel);
+                    chip.setTextSize(11);
+                    chip.setTextColor(tc[1]);
+                    chip.setPadding(dp(6), dp(1), dp(6),
+                            dp(1));
+                    GradientDrawable cg =
+                            new GradientDrawable();
+                    cg.setColor(tc[0]);
+                    cg.setCornerRadius(dp(6));
+                    chip.setBackground(cg);
+                    android.widget.LinearLayout
+                            .LayoutParams chLp =
+                                    new android.widget
+                                            .LinearLayout
+                                            .LayoutParams(
+                                                    android.view
+                                                            .ViewGroup
+                                                            .LayoutParams
+                                                            .WRAP_CONTENT,
+                                                    android.view
+                                                            .ViewGroup
+                                                            .LayoutParams
+                                                            .WRAP_CONTENT);
+                    chLp.leftMargin = dp(6);
+                    chip.setLayoutParams(chLp);
+                    meta.addView(chip);
+                }
+            }
+            android.widget.TextView bigTime =
+                    new android.widget.TextView(app);
+            bigTime.setText(lightClockText(d.postTime));
+            bigTime.setTextSize(12.5f);
+            bigTime.setTextColor(lpAgoC());
+            android.widget.LinearLayout.LayoutParams
+                    btLp = new android.widget.LinearLayout
+                            .LayoutParams(
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT,
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT);
+            btLp.leftMargin = dp(6);
+            bigTime.setLayoutParams(btLp);
+            meta.addView(bigTime);
+            mid.addView(meta,
+                    new android.widget.LinearLayout
+                            .LayoutParams(
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT));
+        }
         title.setText(d.title != null && !d.title.isEmpty()
                 ? d.title : label);
-        title.setTextSize(13);
+        title.setTextSize(big ? 17.5f : 13);
+        if (big) {
+            title.setTypeface(
+                    android.graphics.Typeface.DEFAULT_BOLD);
+        }
         title.setTextColor(lpTitleC());
         title.setSingleLine(true);
         applyLightScroll(title);
         // 定宽 MATCH_PARENT，长标题才滚得起来（经典 v355
         // 教训：WRAP_CONTENT 量宽超父容器会被直接裁掉）。
-        mid.addView(title, new android.widget.LinearLayout
-                .LayoutParams(
-                        android.widget.LinearLayout.LayoutParams
-                                .MATCH_PARENT,
-                        android.widget.LinearLayout.LayoutParams
-                                .WRAP_CONTENT));
+        android.widget.LinearLayout.LayoutParams
+                titleLp2 = new android.widget.LinearLayout
+                        .LayoutParams(
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .MATCH_PARENT,
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT);
+        if (big) {
+            // v903: 标题上间隔 5→2dp（卡内纵向收紧，
+            // 见大卡内距处注）。
+            titleLp2.topMargin = dp(2);
+        }
+        mid.addView(title, titleLp2);
         if (d.text != null && !d.text.isEmpty()
                 && !d.text.equals(d.title)) {
-            android.widget.TextView text =
-                    new android.widget.TextView(app);
             String rowText = d.text;
             if (rowMaskCode) {
                 rowText = d.code != null
@@ -9367,19 +12015,52 @@ public class BubbleWindow {
             } else if (rowMaskOrd) {
                 rowText = PrivacyMask.HIDDEN_TEXT;
             }
-            text.setText(rowText);
-            text.setTextSize(11.5f);
-            text.setTextColor(lpTextC());
-            text.setSingleLine(true);
-            applyLightScroll(text);
-            mid.addView(text, new android.widget.LinearLayout
-                    .LayoutParams(
-                            android.widget.LinearLayout
-                                    .LayoutParams.MATCH_PARENT,
-                            android.widget.LinearLayout
-                                    .LayoutParams.WRAP_CONTENT));
+            if (big) {
+                // v900: 大卡正文——15sp、两行高的窗，
+                // 超过两行在窗内纵向滚动播放（Big-
+                // BodyView，口径同预览：两份正文首
+                // 尾相接循环上滚）；塞得下就静态两
+                // 行。打码替换与普通行同源（rowText
+                // 已在上面统一处理）。
+                BigBodyView bodyView = new BigBodyView();
+                bodyView.setBodyText(rowText);
+                android.widget.LinearLayout.LayoutParams
+                        bodyLp = new android.widget
+                                .LinearLayout.LayoutParams(
+                                        android.view.ViewGroup
+                                                .LayoutParams
+                                                .MATCH_PARENT,
+                                        bodyView
+                                                .bodyWindowHeight());
+                // v903: 正文上间隔 5→1dp（卡内纵向收
+                // 紧，见大卡内距处注）。
+                bodyLp.topMargin = dp(1);
+                mid.addView(bodyView, bodyLp);
+            } else {
+                android.widget.TextView text =
+                        new android.widget.TextView(app);
+                text.setText(rowText);
+                text.setTextSize(11.5f);
+                text.setTextColor(lpTextC());
+                text.setSingleLine(true);
+                applyLightScroll(text);
+                mid.addView(text,
+                        new android.widget.LinearLayout
+                                .LayoutParams(
+                                        android.widget
+                                                .LinearLayout
+                                                .LayoutParams
+                                                .MATCH_PARENT,
+                                        android.widget
+                                                .LinearLayout
+                                                .LayoutParams
+                                                .WRAP_CONTENT));
+            }
         }
         row.addView(mid);
+        // v900: 大卡形态下尾栈不建——标签/时间已进
+        // 首行 meta（见上），这里整段只普通行走。
+        if (!big) {
         // v750: 行右端改上下两行小栈（wei 定版：「标签
         // 后面的通知时间显示具体通知时间」「和标签上下
         // 行」）：上行标签 chip、下行具体时间（HH:mm，
@@ -9457,9 +12138,21 @@ public class BubbleWindow {
         ago.setLayoutParams(alp);
         tail.addView(ago);
         row.addView(tail);
+        }
         if (lightPanelReadOnly) {
             return row;
         }
+        attachLightRowGestures(row, d, recall);
+        return row;
+    }
+
+    /** v851: 面板行手势——自 buildLightRow 原样
+     * 抽出与便签行（buildLightNoteRow）共用：左滑
+     * 删除进时光机、点按打开、长按内嵌菜单、竖滑
+     * 让位滚动，判定与阈值一字未动。 */
+    private void attachLightRowGestures(
+            final View row, final NotifData d,
+            final boolean recall) {
         final int[] state = new int[]{0}; // 0 none 1 horz 2 vert 3 vert-manual
         final float[] down = new float[2];
         final float[] last = new float[1];
@@ -9543,6 +12236,12 @@ public class BubbleWindow {
                             if (dx < -dp(56)) {
                                 if (recall) {
                                     lightRecallDrop(d);
+                                } else if (d.manualNote != 0) {
+                                    // v865: 便签左滑 = 撕掉
+                                    // （预览定版：不进时光
+                                    // 机、无已处理计数）。
+                                    tearOffPanelNote(v, d,
+                                            false);
                                 } else {
                                     lightRemove(d);
                                     lightPushRecall(d);
@@ -9579,7 +12278,765 @@ public class BubbleWindow {
                 }
             }
         });
-        return row;
+    }
+
+    // ---------- v851: 识别结果便签（预览 shi-bie-
+    // jie-guo-bian-qian-qia 定版） ----------
+    // 没专属卡片的手动识别结果（AI 概括 / 未识别）
+    // 贴便签：暖黄纸 + 墨字 + 顶部胶带。悬浮卡倾
+    // 斜 -1.3°；面板内不倾斜（防裁边，wei 补定），
+    // 宽随面板行宽、高随内容，一行算一行走原有
+    // 高度封顶。便签色固定，不设开关。
+
+    private static final int NOTE_PAPER_HI =
+            Color.rgb(255, 243, 166);
+    private static final int NOTE_PAPER_LO =
+            Color.rgb(255, 233, 138);
+    private static final int NOTE_INK =
+            Color.rgb(58, 50, 38);
+
+    // v857: 便签手写体——站酷快乐体（ZCOOL
+    // KuaiLe，免费商用）子集打包在模块 assets/
+    // note_hand.ttf（GB2312 + ASCII + 常用标
+    // 点）。SystemUI 进程里读模块 assets 走
+    // aiSlotIcon 同款 createPackageContext 兜
+    // 底；静态缓存一份。读不到返回 null，调用
+    // 方静默回落原字体（wei：「便签都换成手写
+    // 字体」）。
+    private static android.graphics.Typeface noteHandTf;
+    private static boolean noteHandTried;
+
+    private android.graphics.Typeface noteHandTypeface() {
+        if (noteHandTried) {
+            return noteHandTf;
+        }
+        noteHandTried = true;
+        try {
+            try {
+                noteHandTf = android.graphics.Typeface
+                        .createFromAsset(app.getAssets(),
+                                "note_hand.ttf");
+            } catch (Throwable ignored) {
+            }
+            if (noteHandTf == null) {
+                android.content.Context mc =
+                        app.createPackageContext(
+                                "com.chenan.flymebobo",
+                                android.content.Context
+                                        .CONTEXT_IGNORE_SECURITY);
+                noteHandTf = android.graphics.Typeface
+                        .createFromAsset(mc.getAssets(),
+                                "note_hand.ttf");
+            }
+        } catch (Throwable ignored) {
+        }
+        return noteHandTf;
+    }
+
+    /** 便签文字套手写体：字体在就以指定 style
+     * 套上（原本加粗的传 BOLD，强调不丢），不
+     * 在就什么都不动、保留调用方已设的原字体。 */
+    private void applyNoteHand(
+            android.widget.TextView tv, int style) {
+        android.graphics.Typeface tf = noteHandTypeface();
+        if (tf != null) {
+            tv.setTypeface(tf, style);
+        }
+    }
+
+    private android.graphics.drawable.Drawable
+            manualNoteBg() {
+        // v860: 纸面换自绘折角纸（左下角卷起），
+        // 见 NotePaperDrawable。
+        return new NotePaperDrawable();
+    }
+
+    /** v860: 便签纸面自绘（wei 看 v858 截图：
+     * 左下角「被切了」，又补「你改成弯曲折上
+     * 来那种」）——左下角沿对角折线折起，像真
+     * 便签掀角：
+     * · 纸面路径在折线处收口，掀走的角不着
+     *   色，透出底下的面（面板行=面板深色、
+     *   悬浮=压暗底），成一个三角缺口；
+     * · 折回来的三角是纸背：折线→尖端由深到
+     *   浅的暖黄线性渐变，描一圈细边定形；
+     * · 画折片前先在纸面上垫一层它的柔影
+     *   （形状朝右上偏 3/2dp、暖暗、低透明、
+     *   3dp 模糊），像角翘起来落的影。
+     * 折腿长 30dp（沿左边与底边各 30dp）；
+     * 其余三边仍 6dp 圆角，纸面仍是原来的上
+     * 下渐变。悬浮与面板行共用（manualNote-
+     * Column 一处换）。 */
+    private class NotePaperDrawable
+            extends android.graphics.drawable.Drawable {
+        private final android.graphics.Paint paperP =
+                new android.graphics.Paint(
+                        android.graphics.Paint
+                                .ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint flapP =
+                new android.graphics.Paint(
+                        android.graphics.Paint
+                                .ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint flapEdgeP =
+                new android.graphics.Paint(
+                        android.graphics.Paint
+                                .ANTI_ALIAS_FLAG);
+        private final android.graphics.Paint shadowP =
+                new android.graphics.Paint(
+                        android.graphics.Paint
+                                .ANTI_ALIAS_FLAG);
+        private final android.graphics.Path paperPath =
+                new android.graphics.Path();
+        private final android.graphics.Path flapPath =
+                new android.graphics.Path();
+        private final android.graphics.Path shadowPath =
+                new android.graphics.Path();
+
+        // v896: 便签不透明度系数（0–255）——纸面/折片/
+        // 描边/柔影四支画笔按各自基准 alpha 同比例压，
+        // 默认 100 时系数 255、观感与从前一致。
+        private final int noteAlphaFactor = Math.round(
+                255f * FeatureFlags.lightNoteCardAlphaPct()
+                        / 100f);
+        private int noteFwAlpha = 255;
+
+        NotePaperDrawable() {
+            shadowP.setColor(Color.argb(64, 84, 62, 8));
+            shadowP.setMaskFilter(
+                    new android.graphics.BlurMaskFilter(
+                            dp(3),
+                            android.graphics.BlurMaskFilter
+                                    .Blur.NORMAL));
+            flapEdgeP.setStyle(
+                    android.graphics.Paint.Style.STROKE);
+            flapEdgeP.setStrokeWidth(dp(1));
+            flapEdgeP.setColor(
+                    Color.argb(76, 156, 116, 26));
+            applyNoteAlphas();
+        }
+
+        /** 系数（设置）× 框架 alpha（setAlpha）合成
+         * 后落到四支画笔：纸面/折片基准 255、描边
+         * 76、柔影 64。 */
+        private void applyNoteAlphas() {
+            int eff = noteAlphaFactor * noteFwAlpha / 255;
+            paperP.setAlpha(eff);
+            flapP.setAlpha(eff);
+            flapEdgeP.setAlpha(76 * eff / 255);
+            shadowP.setAlpha(64 * eff / 255);
+        }
+
+        /** 折腿长：30dp，但不超过纸面宽/高的
+         * 45%（极小纸面防折线溢出）。 */
+        private float curlLeg(android.graphics.Rect b) {
+            // v899: 卷角随整张小一号 30 -> 27dp。
+            float leg = dp(27);
+            float max = Math.min(b.width(), b.height())
+                    * 0.45f;
+            return leg > max ? max : leg;
+        }
+
+        private void buildPaths(android.graphics.Rect b) {
+            float l = b.left, t = b.top;
+            float r = b.right, bt = b.bottom;
+            // v899: 圆角随整张小一号 6 -> 5dp。
+            float rad = dp(5);
+            float leg = curlLeg(b);
+            android.graphics.RectF rf =
+                    new android.graphics.RectF();
+            paperPath.reset();
+            paperPath.moveTo(l + rad, t);
+            paperPath.lineTo(r - rad, t);
+            rf.set(r - 2 * rad, t, r, t + 2 * rad);
+            paperPath.arcTo(rf, -90, 90);
+            paperPath.lineTo(r, bt - rad);
+            rf.set(r - 2 * rad, bt - 2 * rad, r, bt);
+            paperPath.arcTo(rf, 0, 90);
+            // 底边走到折线下端 B(l+leg, bt)，再沿
+            // 折线斜上到左边上的 A(l, bt-leg)——
+            // 左下角整块让给折角（缺口透底）。
+            paperPath.lineTo(l + leg, bt);
+            paperPath.lineTo(l, bt - leg);
+            paperPath.lineTo(l, t + rad);
+            rf.set(l, t, l + 2 * rad, t + 2 * rad);
+            paperPath.arcTo(rf, 180, 90);
+            paperPath.close();
+            // 折片三角：A-B 是折线，C'(l+leg,
+            // bt-leg) 是原角尖关于折线翻过去的
+            // 落点，落在折线内侧（纸面上方）。
+            flapPath.reset();
+            flapPath.moveTo(l, bt - leg);
+            flapPath.lineTo(l + leg, bt);
+            flapPath.lineTo(l + leg, bt - leg);
+            flapPath.close();
+            // 柔影 = 折片形状朝右上偏 3dp/2dp。
+            float sx = dp(3), sy = dp(2);
+            shadowPath.reset();
+            shadowPath.moveTo(l + sx, bt - leg - sy);
+            shadowPath.lineTo(l + leg + sx, bt - sy);
+            shadowPath.lineTo(l + leg + sx,
+                    bt - leg - sy);
+            shadowPath.close();
+        }
+
+        @Override
+        public void draw(android.graphics.Canvas c) {
+            android.graphics.Rect b = getBounds();
+            if (b.width() <= 0 || b.height() <= 0) {
+                return;
+            }
+            buildPaths(b);
+            paperP.setShader(
+                    new android.graphics.LinearGradient(
+                            b.left, b.top, b.left,
+                            b.bottom, NOTE_PAPER_HI,
+                            NOTE_PAPER_LO,
+                            android.graphics.Shader
+                                    .TileMode.CLAMP));
+            c.drawPath(paperPath, paperP);
+            c.drawPath(shadowPath, shadowP);
+            float leg = curlLeg(b);
+            // 纸背渐变：折线中点（深）→ 尖端（浅）。
+            flapP.setShader(
+                    new android.graphics.LinearGradient(
+                            b.left + leg / 2f,
+                            b.bottom - leg / 2f,
+                            b.left + leg, b.bottom - leg,
+                            Color.rgb(237, 194, 79),
+                            Color.rgb(255, 240, 166),
+                            android.graphics.Shader
+                                    .TileMode.CLAMP));
+            c.drawPath(flapPath, flapP);
+            c.drawPath(flapPath, flapEdgeP);
+        }
+
+        @Override
+        public void getOutline(
+                android.graphics.Outline outline) {
+            // 悬浮便签的 elevation 影子按纸面形状
+            // 落（API 29+ 走纸面路径，老版本退圆
+            // 角矩形，异常静默兜底）。
+            android.graphics.Rect b = getBounds();
+            try {
+                if (android.os.Build.VERSION.SDK_INT
+                        >= 29 && b.width() > 0
+                        && b.height() > 0) {
+                    buildPaths(b);
+                    outline.setConvexPath(paperPath);
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
+            outline.setRoundRect(b, dp(5));
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            // v896: 不再直写画笔（会冲掉各笔基准
+            // alpha 与设置系数）——记下框架 alpha，
+            // 与系数合成后统一落笔。
+            noteFwAlpha = alpha;
+            applyNoteAlphas();
+        }
+
+        @Override
+        public void setColorFilter(
+                android.graphics.ColorFilter cf) {
+            paperP.setColorFilter(cf);
+            flapP.setColorFilter(cf);
+            flapEdgeP.setColorFilter(cf);
+            shadowP.setColorFilter(cf);
+        }
+
+        @Override
+        public int getOpacity() {
+            // 缺口处透明，整体按半透明报。
+            return android.graphics.PixelFormat
+                    .TRANSLUCENT;
+        }
+    }
+
+    /** 便签头/正文共用的竖列（纸面），padding 由
+     * 调用方按悬浮/面板两种场合各自补。 */
+    private android.widget.LinearLayout
+            manualNoteColumn() {
+        android.widget.LinearLayout note =
+                new android.widget.LinearLayout(app);
+        note.setOrientation(
+                android.widget.LinearLayout.VERTICAL);
+        note.setBackground(manualNoteBg());
+        return note;
+    }
+
+    /** 便签上的来源 chip：AI 概括 = 蓝调，未识别
+     * = 低饱和红（预览定版配色，带 1dp 描边）。 */
+    private android.widget.TextView manualNoteChip(
+            int noteKind) {
+        String label;
+        int bgC, txC, stC;
+        if (noteKind == 1) {
+            label = "AI 概括";
+            bgC = Color.argb(36, 47, 93, 138);
+            txC = Color.rgb(47, 93, 138);
+            stC = Color.argb(89, 47, 93, 138);
+        } else {
+            label = "未识别";
+            bgC = Color.argb(31, 154, 74, 60);
+            txC = Color.rgb(154, 74, 60);
+            stC = Color.argb(82, 154, 74, 60);
+        }
+        android.widget.TextView tv =
+                new android.widget.TextView(app);
+        tv.setText(label);
+        // v899: chip 字号小一号 11 -> 10、内距 9 -> 8。
+        tv.setTextSize(10);
+        tv.setTypeface(
+                android.graphics.Typeface.DEFAULT_BOLD);
+        applyNoteHand(tv,
+                android.graphics.Typeface.BOLD);
+        tv.setTextColor(txC);
+        tv.setPadding(dp(8), dp(3), dp(8), dp(3));
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable
+                        .GradientDrawable();
+        g.setColor(bgC);
+        g.setStroke(dp(1), stC);
+        g.setCornerRadius(dp(999));
+        tv.setBackground(g);
+        return tv;
+    }
+
+    /** 便签头：呼吸灯色圆点 +「识别结果」+ 来源
+     * chip（预览定版一行头）。v856: 时间不在头
+     * 里了——wei 定做成手写落款，移到便签右下
+     * （manualNoteTime），头行只剩三件。 */
+    private android.widget.LinearLayout manualNoteHead(
+            int noteKind) {
+        android.widget.LinearLayout head =
+                new android.widget.LinearLayout(app);
+        head.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        head.setGravity(
+                android.view.Gravity.CENTER_VERTICAL);
+        View dot = new View(app);
+        android.graphics.drawable.GradientDrawable dg =
+                new android.graphics.drawable
+                        .GradientDrawable();
+        dg.setShape(android.graphics.drawable
+                .GradientDrawable.OVAL);
+        dg.setColor(FeatureFlags.lightDotColorInt());
+        dot.setBackground(dg);
+        // v899: 便签整体小一号——头点 17 -> 15dp。
+        head.addView(dot, new android.widget
+                .LinearLayout.LayoutParams(
+                        dp(15), dp(15)));
+        android.widget.TextView title =
+                new android.widget.TextView(app);
+        title.setText("识别结果");
+        // v899: 标题字号小一号 13.5 -> 12。
+        title.setTextSize(12);
+        title.setTypeface(
+                android.graphics.Typeface.DEFAULT_BOLD);
+        applyNoteHand(title,
+                android.graphics.Typeface.BOLD);
+        title.setTextColor(NOTE_INK);
+        android.widget.LinearLayout.LayoutParams tLp =
+                new android.widget.LinearLayout
+                        .LayoutParams(
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT,
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT);
+        tLp.leftMargin = dp(6);
+        title.setLayoutParams(tLp);
+        head.addView(title);
+        android.widget.TextView chip =
+                manualNoteChip(noteKind);
+        android.widget.LinearLayout.LayoutParams cLp =
+                new android.widget.LinearLayout
+                        .LayoutParams(
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT,
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT);
+        cLp.leftMargin = dp(7);
+        chip.setLayoutParams(cLp);
+        head.addView(chip);
+        return head;
+    }
+
+    /** v856: 便签时间的手写落款——墨色（NOTE_INK
+     * 55%）11.5sp、整体 -2°，字下垫一条同色 35%
+     * 的 1dp 手绘线（线宽 = 字宽：竖列宽由字撑
+     * 开、线 MATCH_PARENT 跟随）。悬浮便签与面
+     * 板便签行共用，靠调用方贴到右下。 */
+    private android.widget.LinearLayout manualNoteTime(
+            String timeText) {
+        android.widget.LinearLayout col =
+                new android.widget.LinearLayout(app);
+        col.setOrientation(
+                android.widget.LinearLayout.VERTICAL);
+        col.setRotation(-2f);
+        android.widget.TextView tv =
+                new android.widget.TextView(app);
+        tv.setText(timeText);
+        // v899: 落款字号小一号 11.5 -> 10.5。
+        tv.setTextSize(10.5f);
+        applyNoteHand(tv,
+                android.graphics.Typeface.NORMAL);
+        tv.setTextColor(Color.argb(140, 58, 50, 38));
+        col.addView(tv,
+                new android.widget.LinearLayout
+                        .LayoutParams(
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT,
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT));
+        View line = new View(app);
+        line.setBackgroundColor(
+                Color.argb(89, 58, 50, 38));
+        android.widget.LinearLayout.LayoutParams lLp =
+                new android.widget.LinearLayout
+                        .LayoutParams(
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .MATCH_PARENT,
+                                dp(1));
+        lLp.topMargin = dp(1);
+        line.setLayoutParams(lLp);
+        col.addView(line);
+        return col;
+    }
+
+    /** 便签顶部胶带：半透明米白 + 自身 -2.6°。 */
+    private View manualNoteTape() {
+        View tape = new View(app);
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable
+                        .GradientDrawable();
+        g.setColor(Color.argb(140, 252, 248, 228));
+        g.setCornerRadius(dp(2));
+        tape.setBackground(g);
+        tape.setRotation(-2.6f);
+        return tape;
+    }
+
+    /** 未识别便签的垫话（预览定版文案）。 */
+    private android.widget.TextView manualNoteHint() {
+        android.widget.TextView hint =
+                new android.widget.TextView(app);
+        hint.setText("没认出这是什么，先把原文贴在这儿，别让它空手。");
+        // v899: 垫话字号小一号 11.5 -> 10.5。
+        hint.setTextSize(10.5f);
+        applyNoteHand(hint,
+                android.graphics.Typeface.NORMAL);
+        hint.setTextColor(Color.argb(140, 58, 50, 38));
+        return hint;
+    }
+
+    /** v865: 面板便签的撕掉离场（预览定版 ~480ms）：
+     * 先 60ms 短促回顿（像被手指捏住的阻滞），再加
+     * 速扯出——位移冲出左界、旋转加大、缩到 0.92 并
+     * 淡出，动画完了才真正移除。普通模式撕掉不进时
+     * 光机（wei 定）；时光机里的便签行撕掉 = 真删
+     * （lightRecallDrop）。 */
+    private void tearOffPanelNote(final View row,
+            final NotifData d, final boolean recall) {
+        if (row == null || row.getWidth() <= 0) {
+            if (recall) {
+                lightRecallDrop(d);
+            } else {
+                lightRemove(d);
+            }
+            return;
+        }
+        row.setOnTouchListener(null);
+        final float startX = row.getTranslationX();
+        row.animate()
+                .translationX(startX * 0.92f)
+                .rotation(-0.6f)
+                .setDuration(60)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        row.animate()
+                                .translationX(
+                                        -(row.getWidth()
+                                                + dp(48)))
+                                .rotation(-13f)
+                                .scaleX(0.92f)
+                                .scaleY(0.92f)
+                                .alpha(0f)
+                                .setDuration(420)
+                                .setInterpolator(
+                                        new android.view
+                                                .animation
+                                                .AccelerateInterpolator(
+                                                        1.6f))
+                                .withEndAction(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (recall) {
+                                            lightRecallDrop(d);
+                                        } else {
+                                            lightRemove(d);
+                                        }
+                                    }
+                                })
+                                .start();
+                    }
+                })
+                .start();
+    }
+
+    /** v865: 悬浮便签的撕掉离场——与面板同节拍
+     * （60ms 回顿 + 420ms 加速扯出），完了关卡。 */
+    private void tearOffFloatingNote(
+            final android.widget.LinearLayout note) {
+        if (note == null || manualOverlay == null) {
+            dismissManualCard();
+            return;
+        }
+        final View root = manualOverlay;
+        note.animate()
+                .rotation(-3.4f)
+                .scaleX(0.985f)
+                .scaleY(0.985f)
+                .setDuration(60)
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        note.animate()
+                                .translationX(
+                                        -(note.getWidth()
+                                                + dp(48)))
+                                .rotation(-16f)
+                                .scaleX(0.92f)
+                                .scaleY(0.92f)
+                                .alpha(0f)
+                                .setDuration(420)
+                                .setInterpolator(
+                                        new android.view
+                                                .animation
+                                                .AccelerateInterpolator(
+                                                        1.6f))
+                                .withEndAction(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (manualOverlay
+                                                == root) {
+                                            dismissManualCard();
+                                        }
+                                    }
+                                })
+                                .start();
+                    }
+                })
+                .start();
+    }
+
+    /** v851: 面板内的便签行——宽 = 面板行宽（与相
+     * 邻普通行同宽），高随内容、不倾斜（wei 补
+     * 定：面板里大小坐正，别撑破列表节奏）。手势
+     * 与普通行共用（左滑进时光机/点按/长按菜单），
+     * 场景只读时只展示。 */
+    private View buildLightNoteRow(final NotifData d,
+            final boolean recall) {
+        android.widget.LinearLayout root =
+                new android.widget.LinearLayout(app);
+        root.setOrientation(
+                android.widget.LinearLayout.VERTICAL);
+        root.setClickable(true);
+        android.widget.LinearLayout.LayoutParams rootLp =
+                new android.widget.LinearLayout
+                        .LayoutParams(
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .MATCH_PARENT,
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT);
+        rootLp.topMargin = dp(5);
+        rootLp.bottomMargin = dp(5);
+        rootLp.leftMargin = dp(2);
+        rootLp.rightMargin = dp(2);
+        root.setLayoutParams(rootLp);
+        // v858: wei 定面板便签行也斜着（见 note 处）；
+        // wei 放宽「出边也没事」，不做防裁边距，只把
+        // root/frame 两层 clip 放开，让倾角能微微出边。
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
+        // v860: wei 截图——左下角被后续行盖切了。
+        // 只放开本行两层 clip 不够：行容器/滚动层
+        // 还在裁、后续行按序画上来也会盖住探出的
+        // 角。容器侧 clip 已在 rebuildLightPanel-
+        // Rows 放开；这里把本行 Z 抬 8dp 压到后续
+        // 行之上（不用 bringToFront，不动
+        // LinearLayout 顺序）。轮廓置空：root 无
+        // 背景，防默认矩形轮廓随 Z 落一圈行影。
+        root.setTranslationZ(dp(8));
+        root.setOutlineProvider(
+                new android.view.ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View v,
+                            android.graphics.Outline o) {
+                        o.setEmpty();
+                    }
+                });
+        android.widget.FrameLayout frame =
+                new android.widget.FrameLayout(app);
+        frame.setClipChildren(false);
+        frame.setClipToPadding(false);
+        android.widget.LinearLayout note =
+                manualNoteColumn();
+        // v899: 面板便签行内距与悬浮版同步小一号
+        // （宽仍 MATCH_PARENT 跟面板卡宽走，不动）。
+        note.setPadding(dp(14), dp(12), dp(14), dp(11));
+        // v858: 与悬浮便签同 -1.3°（v851 面板不倾斜
+        // 的定版被 wei 本条推翻）；只转纸面 note，手
+        // 势仍挂在未旋转的 root 上，点按/滑动/长按
+        // 判定不受影响。
+        note.setRotation(-1.3f);
+        android.widget.FrameLayout.LayoutParams nLp =
+                new android.widget.FrameLayout
+                        .LayoutParams(
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .MATCH_PARENT,
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT);
+        nLp.topMargin = dp(8);
+        note.setLayoutParams(nLp);
+        // v856: 与悬浮便签同修——卡头显式参数
+        // 入列，不走默认参数（v795 教训）；时
+        // 间同步改手写落款（见列尾）。
+        note.addView(manualNoteHead(d.manualNote),
+                new android.widget.LinearLayout
+                        .LayoutParams(
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .MATCH_PARENT,
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT));
+        android.widget.TextView body =
+                new android.widget.TextView(app);
+        String txt = d.manualNoteText != null
+                ? d.manualNoteText
+                : (d.text != null ? d.text : "");
+        // 与普通行同口径打码（v840 收口不漏便签）。
+        if (PrivacyMask.shouldMaskOrdinary(app, d)) {
+            txt = PrivacyMask.HIDDEN_TEXT;
+        }
+        body.setText(txt);
+        // v899: 面板行正文字号同步小一号 13.5 -> 12。
+        body.setTextSize(12);
+        applyNoteHand(body,
+                android.graphics.Typeface.NORMAL);
+        body.setTextColor(NOTE_INK);
+        body.setLineSpacing(0, 1.6f);
+        if (d.manualNote == 2) {
+            body.setMaxLines(3);
+            body.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+        }
+        android.widget.LinearLayout.LayoutParams bLp =
+                new android.widget.LinearLayout
+                        .LayoutParams(
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .MATCH_PARENT,
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT);
+        bLp.topMargin = dp(7);
+        body.setLayoutParams(bLp);
+        note.addView(body);
+        if (d.manualNote == 2) {
+            android.widget.TextView hint =
+                    manualNoteHint();
+            android.widget.LinearLayout.LayoutParams
+                    hLp = new android.widget
+                            .LinearLayout.LayoutParams(
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT);
+            hLp.topMargin = dp(6);
+            hint.setLayoutParams(hLp);
+            note.addView(hint);
+        }
+        // v856: 时间改手写落款贴右下，与悬浮便
+        // 签同款（manualNoteTime）。
+        android.widget.LinearLayout rowTime =
+                manualNoteTime(lightClockText(d.postTime));
+        android.widget.LinearLayout.LayoutParams
+                rtLp = new android.widget
+                        .LinearLayout.LayoutParams(
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT,
+                                android.view.ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT);
+        rtLp.gravity = android.view.Gravity.RIGHT;
+        rtLp.topMargin = dp(6);
+        rtLp.rightMargin = dp(2);
+        rowTime.setLayoutParams(rtLp);
+        note.addView(rowTime);
+        frame.addView(note);
+        View tape = manualNoteTape();
+        android.widget.FrameLayout.LayoutParams tpLp =
+                new android.widget.FrameLayout
+                        // v899: 胶带同步小一号
+                        // 72x18 -> 64x16。
+                        .LayoutParams(dp(64), dp(16),
+                                android.view.Gravity.TOP
+                                        | android.view
+                                                .Gravity
+                                                .CENTER_HORIZONTAL);
+        frame.addView(tape, tpLp);
+        // v865: 右上角手绘红叉（NoteHandX 现画的笔
+        // 触，非字体字形）——点它与左滑同效：撕掉。
+        // 场景只读时不挂（只展示、无手势口径一致）。
+        if (!lightPanelReadOnly) {
+            NoteHandX nx = new NoteHandX();
+            nx.setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            FileLog.i("Light note X tear");
+                            tearOffPanelNote(root, d,
+                                    recall);
+                        }
+                    });
+            android.widget.FrameLayout.LayoutParams xLp =
+                    new android.widget.FrameLayout
+                            // v899: 红叉热区同步小
+                            // 一号 36 -> 32。
+                            .LayoutParams(dp(32), dp(32),
+                                    android.view.Gravity.TOP
+                                            | android.view
+                                                    .Gravity
+                                                    .RIGHT);
+            xLp.topMargin = dp(3);
+            xLp.rightMargin = dp(1);
+            frame.addView(nx, xLp);
+        }
+        root.addView(frame);
+        if (!lightPanelReadOnly) {
+            attachLightRowGestures(root, d, recall);
+        }
+        return root;
     }
 
     /** v810: 时光机里的已删信息卡行——样式跟随
@@ -9870,6 +13327,8 @@ public class BubbleWindow {
         static final int NEXT = 2;
         static final int FAV = 3;
         static final int LYRIC = 4;
+        // v865: 电源键（光幕卡右上角关机键）。
+        static final int POWER = 5;
 
         final int kind;
         boolean playing;
@@ -9877,6 +13336,17 @@ public class BubbleWindow {
         boolean active;
         boolean down;
         int tint;
+        // v865: 光幕形态——字形改走指定光色（0 = 沿用
+        // 黑/白模式基础色），holoGlow 时先把字形以光
+        // 色模糊重着色垫一层（saveLayer + SRC_IN +
+        // BlurMaskFilter），再正常画本体，成霓虹辉光。
+        int glyphTintOverride;
+        boolean holoGlow;
+        int holoGlowColor;
+        // v871: 字形缩放（1 = 占满 24 网格）。只有电源
+        // 键用：wei 定它比其它键小一圈（见光幕卡建卡处）。
+        float glyphScale = 1f;
+        private android.graphics.Paint holoLayerPaint;
         private final android.graphics.Paint fillPaint =
                 new android.graphics.Paint(
                         android.graphics.Paint.ANTI_ALIAS_FLAG);
@@ -9951,6 +13421,20 @@ public class BubbleWindow {
             }
         }
 
+        /** v865: 切到光幕口径——字形光色 + 辉光层。 */
+        void setHolo(int tintColor, int glowColor) {
+            glyphTintOverride = tintColor;
+            holoGlowColor = glowColor;
+            holoGlow = glowColor != 0;
+            invalidate();
+        }
+
+        /** v871: 字形相对键面的缩放（点按热区不变）。 */
+        void setGlyphScale(float s) {
+            glyphScale = s;
+            invalidate();
+        }
+
         @Override
         public boolean onTouchEvent(
                 android.view.MotionEvent e) {
@@ -9997,6 +13481,36 @@ public class BubbleWindow {
             if (w <= 0 || h <= 0) {
                 return;
             }
+            if (holoGlow) {
+                // v865: 辉光垫层——字形先画进离屏层，
+                // 合成时统一着光色并模糊，成一圈光晕；
+                // 本体随后再正常画一遍压在光晕上。
+                if (holoLayerPaint == null) {
+                    holoLayerPaint = new android.graphics.Paint();
+                    holoLayerPaint.setMaskFilter(
+                            new android.graphics.BlurMaskFilter(
+                                    7f,
+                                    android.graphics
+                                            .BlurMaskFilter
+                                            .Blur.NORMAL));
+                }
+                holoLayerPaint.setColorFilter(
+                        new android.graphics
+                                .PorterDuffColorFilter(
+                                        holoGlowColor,
+                                        android.graphics
+                                                .PorterDuff
+                                                .Mode.SRC_IN));
+                int sc = c.saveLayer(0, 0, w, h,
+                        holoLayerPaint);
+                drawGlyphs(c);
+                c.restoreToCount(sc);
+            }
+            drawGlyphs(c);
+        }
+
+        private void drawGlyphs(android.graphics.Canvas c) {
+            float w = getWidth(), h = getHeight();
             float cx = w / 2f, cy = h / 2f;
             // v567: 不要毛玻璃圆底（wei：「不要这个蒙版
             // 玻璃」「按钮就单单是按钮」）——圆盘填充和描边
@@ -10005,7 +13519,7 @@ public class BubbleWindow {
             // 都是字形自身的颜色，保留。
             // 字形走 24 网格坐标（同 Material 图标的视口），
             // 居中缩放绘制。
-            float u = Math.min(w, h) / 24f;
+            float u = Math.min(w, h) / 24f * glyphScale;
             c.save();
             c.translate(cx - 12f * u, cy - 12f * u);
             c.scale(u, u);
@@ -10013,8 +13527,14 @@ public class BubbleWindow {
             // 白色模式下上一首/下一首/暂停全成白字白卡看
             // 不见（wei 逮住）；构造器里按模式定的基础色
             // 也被这行覆盖了。白色模式用墨色，黑色模式白。
-            glyphPaint.setColor(lpWhite()
-                    ? Color.rgb(15, 23, 42) : Color.WHITE);
+            glyphPaint.setColor(glyphTintOverride != 0
+                    ? glyphTintOverride
+                    : (lpWhite()
+                            ? Color.rgb(15, 23, 42)
+                            : Color.WHITE));
+            if (glyphTintOverride != 0) {
+                glyphStroke.setColor(glyphTintOverride);
+            }
             path.reset();
             switch (kind) {
                 case PREV:
@@ -10077,8 +13597,17 @@ public class BubbleWindow {
                     c.scale(0.78f, 0.78f);
                     c.translate(-12f, -12f);
                     if (favorite) {
+                        // v866: 点亮不用红（wei：「收藏点
+                        // 亮不要红」）——光幕口径下实心填
+                        // 本卡墨色（深色面板青白、白色模
+                        // 式深青 #065A4E），靠实心/空心分
+                        // 状态、不靠变色；非光幕（现行
+                        // 卡）仍走原粉色，口径未动。
                         glyphPaint.setColor(
-                                Color.rgb(255, 64, 129));
+                                glyphTintOverride != 0
+                                        ? glyphTintOverride
+                                        : Color.rgb(255, 64,
+                                                129));
                         c.drawPath(path, glyphPaint);
                     } else {
                         glyphStroke.setStrokeWidth(1.6f);
@@ -10090,19 +13619,47 @@ public class BubbleWindow {
                     // v580: 同上——白色模式下未激活的「词」原
                     // 先写死白色看不见，激活的浅蓝也太淡；
                     // 白色模式未激活用墨色、激活用深蓝。
-                    textPaint.setColor(active
-                            ? (lpWhite()
-                                    ? Color.rgb(37, 99, 235)
-                                    : Color.rgb(147, 197, 253))
-                            : (lpWhite()
-                                    ? Color.rgb(15, 23, 42)
-                                    : Color.WHITE));
+                    if (glyphTintOverride != 0) {
+                        // v865: 光幕口径——词键亮 = 光色本
+                        // 色，灭 = 同色低透明（歌词行收起）。
+                        textPaint.setColor(active
+                                ? glyphTintOverride
+                                : Color.argb(105,
+                                        Color.red(
+                                                glyphTintOverride),
+                                        Color.green(
+                                                glyphTintOverride),
+                                        Color.blue(
+                                                glyphTintOverride)));
+                    } else {
+                        textPaint.setColor(active
+                                ? (lpWhite()
+                                        ? Color.rgb(37, 99, 235)
+                                        : Color.rgb(147, 197, 253))
+                                : (lpWhite()
+                                        ? Color.rgb(15, 23, 42)
+                                        : Color.WHITE));
+                    }
                     textPaint.setTextSize(11f);
                     android.graphics.Paint.FontMetrics fm =
                             textPaint.getFontMetrics();
                     float ty = 12f - (fm.ascent + fm.descent)
                             / 2f;
                     c.drawText("词", 12f, ty, textPaint);
+                    break;
+                case POWER:
+                    // v865: 电源符号——顶部留口（约 84°）
+                    // 的圆弧 + 自顶下插的中线，圆头笔触。
+                    glyphStroke.setStrokeWidth(1.7f);
+                    path.reset();
+                    path.addArc(new android.graphics.RectF(
+                            5.2f, 5.2f, 18.8f, 18.8f),
+                            -48f, 264f);
+                    c.drawPath(path, glyphStroke);
+                    path.reset();
+                    path.moveTo(12f, 4.0f);
+                    path.lineTo(12f, 12.4f);
+                    c.drawPath(path, glyphStroke);
                     break;
                 default:
                     break;
@@ -10119,6 +13676,1044 @@ public class BubbleWindow {
         }
     }
 
+    /** v879: 飘层粒子（音符与歌词行共用一颗）。坐标
+     * 都是本层（= 面板根）坐标，出生时把所在范围的
+     * 上下沿快照下来算淡入淡出包络。 */
+    private static final class FloatParticle {
+        String text;
+        float baseX;
+        float y;
+        float vy;
+        float sizePx;
+        float swayAmp;
+        float swayPhase;
+        float rangeTop;
+        float rangeBottom;
+        float endY;
+    }
+
+    /** v879: 飘音符的飘层——面板根里的全屏透明
+     * View，盖在面板盒之上绘制（v885 改定：直接
+     * 画在卡面之上、低透明不抢字，不再挖洞垫底）。
+     * 不接手势（不可点、onTouchEvent 恒 false），事
+     * 件穿透到盒与根。粒子自管：音符是 ♪ 系字形，
+     * 缓慢上飘、轻摆、首尾淡入淡出；只靠 invalidate
+     * 推进，不触发布局。范围：全卡 = 整个面板盒；
+     * 音乐卡周围 = 音乐卡矩形外扩后与盒求交（音乐
+     * 卡不在面板时回落整盒）。v886 起生命周期三
+     * 态：播放 = 飘；暂停 = 冻结保持可见；音乐没了
+     * = 淡出消散。v891: 飘歌词（musicFloatLyric +
+     * 歌词粒子）按 wei 令整项删除，只剩飘音符两档。 */
+    private final class MusicFloatView extends View {
+        private final android.graphics.Paint notePaint =
+                new android.graphics.Paint(
+                        android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final java.util.Random floatRnd =
+                new java.util.Random();
+        private final java.util.ArrayList<FloatParticle>
+                floatNotes = new java.util.ArrayList<>();
+        private boolean floatRunning;
+        private long floatLastTickMs;
+        // v892: 累计动画时钟（毫秒）——只按帧 dt 推进，
+        // 冻结时 dt=0 即停摆。摆动相位必须走它，不能用
+        // 全局 uptimeMillis（暂停时全局时钟照走、音符
+        // 还会左右摆，wei 实测报障）。
+        private long floatAnimMs;
+        // v886: 生命周期三态的冻结/淡出标记（wei 定
+        // 版：暂停冻住保持可见、音乐没了才淡出消散）。
+        private boolean floatFrozen;
+        private boolean floatFading;
+        private long floatFadeStartMs;
+
+        MusicFloatView(Context ctx) {
+            super(ctx);
+            setClickable(false);
+            setFocusable(false);
+        }
+
+        @Override
+        public boolean onTouchEvent(
+                android.view.MotionEvent e) {
+            return false;
+        }
+
+        void startFloat() {
+            boolean wasActive = floatRunning
+                    && getVisibility() == VISIBLE
+                    && !floatFrozen && !floatFading;
+            floatFrozen = false;
+            floatFading = false;
+            floatRunning = true;
+            floatLastTickMs = android.os.SystemClock
+                    .uptimeMillis();
+            setVisibility(VISIBLE);
+            if (!wasActive) {
+                FileLog.i("Music float layer start");
+            }
+            invalidate();
+        }
+
+        /** v886: 暂停冻结——粒子停在原地、保持可见，
+         * 不淡出不消失；绘制循环转慢速自检等恢复播放
+         * 或音乐结束。从未启动过（面板在暂停时打开）
+         * 也照此亮出静态粒子场，与「暂停 = 冻住可见」
+         * 的口径一致。 */
+        void freezeFloat() {
+            if (!floatFrozen) {
+                FileLog.i("Music float freeze");
+            }
+            floatFrozen = true;
+            floatFading = false;
+            floatRunning = true;
+            setVisibility(VISIBLE);
+            invalidate();
+        }
+
+        /** v886: 音乐结束淡出——粒子继续轻飘、整体
+         * 透明度在约 650ms 内降到 0 后才收层（消散）。 */
+        void fadeOutFloat() {
+            if (floatFading) {
+                return;
+            }
+            if (!floatRunning
+                    && getVisibility() != VISIBLE) {
+                return;
+            }
+            floatFading = true;
+            floatFrozen = false;
+            floatRunning = true;
+            floatFadeStartMs = android.os.SystemClock
+                    .uptimeMillis();
+            floatLastTickMs = floatFadeStartMs;
+            setVisibility(VISIBLE);
+            FileLog.i("Music float fade out");
+            invalidate();
+        }
+
+        void stopFloat() {
+            if (!floatRunning && getVisibility() == GONE) {
+                return;
+            }
+            floatRunning = false;
+            floatFrozen = false;
+            floatFading = false;
+            floatNotes.clear();
+            setVisibility(GONE);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            floatRunning = false;
+            floatFrozen = false;
+            floatFading = false;
+            floatNotes.clear();
+        }
+
+        /** 盒内局部矩形 → 本层（根）坐标：盒带整体缩
+         * 放（外观比例），渲染位要按支点缩放换算，布局
+         * 坐标不能直用。 */
+        private android.graphics.RectF boxLocalToViewRect(
+                float lx, float ly, float w, float h) {
+            float sx = lightPanelBox.getScaleX();
+            float sy = lightPanelBox.getScaleY();
+            float px = lightPanelBox.getPivotX();
+            float py = lightPanelBox.getPivotY();
+            float ox = lightPanelBox.getLeft()
+                    + px * (1f - sx);
+            float oy = lightPanelBox.getTop()
+                    + py * (1f - sy);
+            return new android.graphics.RectF(
+                    ox + lx * sx, oy + ly * sy,
+                    ox + (lx + w) * sx,
+                    oy + (ly + h) * sy);
+        }
+
+        /** 当前范围（本层坐标）。all = 整盒；否则音乐
+         * 卡周围（外扩后与盒求交）；音乐卡不在面板时
+         * 回落整盒。盒不在场返回 false。 */
+        private boolean floatRange(boolean all,
+                android.graphics.RectF out) {
+            if (lightPanelBox == null
+                    || lightPanelBox.getWidth() <= 0) {
+                return false;
+            }
+            android.graphics.RectF box = boxLocalToViewRect(
+                    0, 0, lightPanelBox.getWidth(),
+                    lightPanelBox.getHeight());
+            if (all || lightMusicCardView == null
+                    || lightMusicCardView.getWidth() <= 0) {
+                out.set(box);
+                return true;
+            }
+            android.graphics.RectF mc = boxLocalToViewRect(
+                    lightMusicCardView.getLeft(),
+                    lightMusicCardView.getTop(),
+                    lightMusicCardView.getWidth(),
+                    lightMusicCardView.getHeight());
+            out.set(Math.max(box.left, mc.left - dp(30)),
+                    Math.max(box.top, mc.top - dp(38)),
+                    Math.min(box.right, mc.right + dp(30)),
+                    Math.min(box.bottom, mc.bottom + dp(38)));
+            return true;
+        }
+
+        private FloatParticle spawnNote(
+                android.graphics.RectF range, boolean scatter) {
+            FloatParticle p = new FloatParticle();
+            String[] glyphs = {"♪", "♫", "♩", "♬"};
+            p.text = glyphs[floatRnd.nextInt(glyphs.length)];
+            p.sizePx = dp(13) + floatRnd.nextInt(dp(9));
+            p.vy = dp(7) + floatRnd.nextFloat() * dp(7);
+            p.swayAmp = dp(4) + floatRnd.nextFloat() * dp(6);
+            p.swayPhase = floatRnd.nextFloat() * 6.2832f;
+            float w = Math.max(1f, range.width() - p.sizePx);
+            p.baseX = range.left + floatRnd.nextFloat() * w;
+            p.rangeTop = range.top;
+            p.rangeBottom = range.bottom;
+            p.endY = range.top + p.sizePx * 0.4f;
+            p.y = scatter
+                    ? range.top + floatRnd.nextFloat()
+                            * Math.max(1f, range.height())
+                    : range.bottom - dp(2)
+                            - floatRnd.nextFloat() * dp(14);
+            return p;
+        }
+
+        /** 画一颗粒子（裁剪 = 自身范围）。v885: wei
+         * 改定——不再垫在卡片后面挖洞（卡间空当只剩
+         * 约 10dp 缝、粒子几乎看不见，实测「没有
+         * 用」），改画在面板内容之上、低透明轻飘，卡
+         * 面文字照样能读；本层不接手势、事件穿透不
+         * 变。返回 false = 已飘出范围顶，喊话方重生。 */
+        private boolean drawParticle(
+                android.graphics.Canvas canvas,
+                FloatParticle p,
+                android.graphics.Paint paint, int ink,
+                int maxAlpha, long animMs, float dt,
+                android.graphics.RectF range,
+                float alphaMul) {
+            p.y -= p.vy * dt;
+            if (p.y <= p.endY) {
+                return false;
+            }
+            float h = Math.max(1f,
+                    p.rangeBottom - p.rangeTop);
+            float env = 1f;
+            float fromBottom = p.rangeBottom - p.y;
+            if (fromBottom < h * 0.15f) {
+                env = Math.max(0f, fromBottom / (h * 0.15f));
+            }
+            float fromTop = p.y - p.rangeTop;
+            if (fromTop < h * 0.18f) {
+                env = Math.min(env, Math.max(0f,
+                        fromTop / (h * 0.18f)));
+            }
+            if (env <= 0.01f) {
+                return true;
+            }
+            // v892: 摆动相位走累计动画时钟 animMs（冻
+            // 结时停摆），不再用全局时钟——否则暂停时
+            // y 冻住了、x 还在左右摆。
+            float x = p.baseX + (float) Math.sin(
+                    animMs / 1700.0 + p.swayPhase) * p.swayAmp;
+            paint.setTextSize(p.sizePx);
+            paint.setColor(ink);
+            paint.setAlpha(Math.round(
+                    maxAlpha * env * alphaMul));
+            canvas.save();
+            canvas.clipRect(range);
+            canvas.drawText(p.text, x, p.y, paint);
+            canvas.restore();
+            return true;
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            if (!floatRunning) {
+                return;
+            }
+            // v886 生命周期自检（wei 定版三态，漏喊的
+            // 入口靠这里兜底）：面板关/两开关全关 →
+            // 立即停；音乐没了 → 转淡出；暂停 → 冻结
+            // （保持可见、转慢速自检）；恢复播放 →
+            // 解冻/取消淡出、接着飘。
+            if (lightPanelBox == null || !lightPanelAdded
+                    || !(FeatureFlags.musicFloatCard
+                            || FeatureFlags.musicFloatAll)) {
+                stopFloat();
+                return;
+            }
+            if (lightMusicData == null) {
+                if (!floatFading) {
+                    fadeOutFloat();
+                }
+            } else if (!lightMusicPlaying) {
+                if (!floatFrozen) {
+                    freezeFloat();
+                }
+            } else if (floatFrozen || floatFading) {
+                floatFrozen = false;
+                floatFading = false;
+                floatLastTickMs = android.os.SystemClock
+                        .uptimeMillis();
+            }
+            long now = android.os.SystemClock.uptimeMillis();
+            float fadeMul = 1f;
+            if (floatFading) {
+                fadeMul = 1f - (now - floatFadeStartMs)
+                        / 650f;
+                if (fadeMul <= 0f) {
+                    stopFloat();
+                    return;
+                }
+            }
+            float dt = floatFrozen ? 0f : Math.min(0.08f,
+                    Math.max(0.001f,
+                            (now - floatLastTickMs) / 1000f));
+            floatLastTickMs = now;
+            // v892: 动画时钟只按 dt 推进（冻结 dt=0 →
+            // 相位停摆，恢复播放从冻住的相位接着走）。
+            floatAnimMs += Math.round(dt * 1000f);
+            boolean notesOn = FeatureFlags.musicFloatAll
+                    || FeatureFlags.musicFloatCard;
+            android.graphics.RectF notesRange =
+                    new android.graphics.RectF();
+            boolean hasNotesRange = notesOn && floatRange(
+                    FeatureFlags.musicFloatAll, notesRange);
+            // 粒子维护：音符恒 7 颗（首帧散布、不空场）。
+            if (hasNotesRange) {
+                while (floatNotes.size() < 7) {
+                    floatNotes.add(spawnNote(notesRange,
+                            floatNotes.size() > 0));
+                }
+            } else {
+                floatNotes.clear();
+            }
+            // v885: 不再挖卡片洞——粒子直接画在卡面之
+            // 上（本层在根里的 z 序本就在盒之上），只
+            // 按范围裁剪，低透明不抢字。
+            // 深色面板用青白、白色模式用深青（与光幕卡
+            // 同一口径），低透明不抢字。
+            int ink = lpWhite()
+                    ? Color.rgb(6, 90, 78)
+                    : Color.rgb(165, 243, 252);
+            for (int i = 0; i < floatNotes.size(); i++) {
+                FloatParticle p = floatNotes.get(i);
+                if (!drawParticle(canvas, p, notePaint, ink,
+                        105, floatAnimMs, dt, notesRange, fadeMul)
+                        && !floatFrozen) {
+                    floatNotes.set(i,
+                            spawnNote(notesRange, false));
+                }
+            }
+            if (floatRunning) {
+                postInvalidateDelayed(floatFrozen
+                        ? 400 : 50);
+            }
+        }
+    }
+
+    /** v886: 歌词药丸飘层——盖在小签窗口
+     * （lightDotRoot）最上层的透明 View：词跟随药丸
+     * 在边缘亮着时，5 颗小音符在药丸矩形（上下左右
+     * 略外扩）里轻飘——♪ 系字形、缓慢上飘、轻摆、
+     * 首尾淡入淡出，与面板飘层同一套视觉语言。不接
+     * 手势（不可点、onTouchEvent 恒 false），事件穿
+     * 透到窗口根。生命周期三态（wei 定版，与面板飘
+     * 层同口径）：播放 = 飘；暂停 = 冻在原地、保持
+     * 可见（慢速自检等恢复/结束）；音乐没了或药丸
+     * 不再是歌词行 = 淡出消散。 */
+    private final class PillNoteFloatView extends View {
+        private final android.graphics.Paint notePaint =
+                new android.graphics.Paint(
+                        android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final java.util.Random pillRnd =
+                new java.util.Random();
+        private final java.util.ArrayList<FloatParticle>
+                pillNotes = new java.util.ArrayList<>();
+        private boolean pillRunning;
+        private boolean pillFrozen;
+        private boolean pillFading;
+        private long pillFadeStartMs;
+        private long pillLastTickMs;
+        // v892: 累计动画时钟（毫秒）——只按帧 dt 推进，
+        // 冻结时停摆；摆动相位走它不用全局时钟（同
+        // 面板飘层，暂停还左右摆是 bug）。
+        private long pillAnimMs;
+
+        PillNoteFloatView(Context ctx) {
+            super(ctx);
+            setClickable(false);
+            setFocusable(false);
+        }
+
+        @Override
+        public boolean onTouchEvent(
+                android.view.MotionEvent e) {
+            return false;
+        }
+
+        void startFloat() {
+            boolean wasActive = pillRunning
+                    && getVisibility() == VISIBLE
+                    && !pillFrozen && !pillFading;
+            pillFrozen = false;
+            pillFading = false;
+            pillRunning = true;
+            pillLastTickMs = android.os.SystemClock
+                    .uptimeMillis();
+            setVisibility(VISIBLE);
+            if (!wasActive) {
+                FileLog.i("Lyric pill float start");
+            }
+            invalidate();
+        }
+
+        /** 暂停冻结：音符停在原地、保持可见，不淡出
+         * 不消失；绘制循环转慢速自检。 */
+        void freezeFloat() {
+            if (!pillFrozen) {
+                FileLog.i("Lyric pill float freeze");
+            }
+            pillFrozen = true;
+            pillFading = false;
+            pillRunning = true;
+            setVisibility(VISIBLE);
+            invalidate();
+        }
+
+        /** 淡出消散：音符继续轻飘、整体约 650ms 降
+         * 到全透明后才收层。 */
+        void fadeOutFloat() {
+            if (pillFading) {
+                return;
+            }
+            if (!pillRunning
+                    && getVisibility() != VISIBLE) {
+                return;
+            }
+            pillFading = true;
+            pillFrozen = false;
+            pillRunning = true;
+            pillFadeStartMs = android.os.SystemClock
+                    .uptimeMillis();
+            pillLastTickMs = pillFadeStartMs;
+            setVisibility(VISIBLE);
+            FileLog.i("Lyric pill float fade out");
+            invalidate();
+        }
+
+        void stopFloat() {
+            pillRunning = false;
+            pillFrozen = false;
+            pillFading = false;
+            pillNotes.clear();
+            setVisibility(GONE);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            pillRunning = false;
+            pillFrozen = false;
+            pillFading = false;
+            pillNotes.clear();
+        }
+
+        /** 药丸在本层坐标里的矩形：沿 lightPill →
+         * lightPillCol → lightDotBody 逐层累加
+         * left/top 与 translation（v873 药丸独立锚点
+         * 走 col 的 translation，必须算进去），上下
+         * 左右略外扩后与本层求交。 */
+        private boolean pillRange(
+                android.graphics.RectF out) {
+            if (lightPill == null || lightPillCol == null
+                    || lightDotBody == null
+                    || getWidth() <= 0 || getHeight() <= 0
+                    || lightPill.getWidth() <= 0) {
+                return false;
+            }
+            float x = lightPill.getLeft()
+                    + lightPill.getTranslationX()
+                    + lightPillCol.getLeft()
+                    + lightPillCol.getTranslationX()
+                    + lightDotBody.getLeft()
+                    + lightDotBody.getTranslationX();
+            float y = lightPill.getTop()
+                    + lightPill.getTranslationY()
+                    + lightPillCol.getTop()
+                    + lightPillCol.getTranslationY()
+                    + lightDotBody.getTop()
+                    + lightDotBody.getTranslationY();
+            out.set(Math.max(0, x - dp(4)),
+                    Math.max(0, y - dp(12)),
+                    Math.min(getWidth(), x
+                            + lightPill.getWidth() + dp(10)),
+                    Math.min(getHeight(), y
+                            + lightPill.getHeight() + dp(8)));
+            return out.width() > 1 && out.height() > 1;
+        }
+
+        private FloatParticle spawnPillNote(
+                android.graphics.RectF range,
+                boolean scatter) {
+            FloatParticle p = new FloatParticle();
+            String[] glyphs = {"♪", "♫", "♩", "♬"};
+            p.text = glyphs[pillRnd.nextInt(
+                    glyphs.length)];
+            p.sizePx = dp(10) + pillRnd.nextInt(dp(6));
+            p.vy = dp(5) + pillRnd.nextFloat() * dp(6);
+            p.swayAmp = dp(3)
+                    + pillRnd.nextFloat() * dp(4);
+            p.swayPhase = pillRnd.nextFloat() * 6.2832f;
+            float w = Math.max(1f,
+                    range.width() - p.sizePx);
+            p.baseX = range.left
+                    + pillRnd.nextFloat() * w;
+            p.rangeTop = range.top;
+            p.rangeBottom = range.bottom;
+            p.endY = range.top + p.sizePx * 0.4f;
+            p.y = scatter
+                    ? range.top + pillRnd.nextFloat()
+                            * Math.max(1f, range.height())
+                    : range.bottom - dp(2)
+                            - pillRnd.nextFloat() * dp(8);
+            if (p.y < p.endY + dp(2)) {
+                p.y = p.endY + dp(2);
+            }
+            return p;
+        }
+
+        /** 画一颗音符（口径同面板飘层 drawParticle：
+         * 上飘、包络淡入淡出、按范围裁剪）。返回
+         * false = 已飘到范围顶，喊话方决定重生（冻
+         * 结时不重生、原地留着）。 */
+        private boolean drawPillNote(
+                android.graphics.Canvas canvas,
+                FloatParticle p, int ink, float fadeMul,
+                long animMs, float dt,
+                android.graphics.RectF range) {
+            p.y -= p.vy * dt;
+            if (p.y <= p.endY) {
+                return false;
+            }
+            float h = Math.max(1f,
+                    p.rangeBottom - p.rangeTop);
+            float env = 1f;
+            float fromBottom = p.rangeBottom - p.y;
+            if (fromBottom < h * 0.2f) {
+                env = Math.max(0f,
+                        fromBottom / (h * 0.2f));
+            }
+            float fromTop = p.y - p.rangeTop;
+            if (fromTop < h * 0.25f) {
+                env = Math.min(env, Math.max(0f,
+                        fromTop / (h * 0.25f)));
+            }
+            if (env <= 0.01f) {
+                return true;
+            }
+            // v892: 摆动相位走累计动画时钟 animMs（冻
+            // 结时停摆），不再用全局时钟（同面板飘层）。
+            float x = p.baseX + (float) Math.sin(
+                    animMs / 1700.0 + p.swayPhase) * p.swayAmp;
+            notePaint.setTextSize(p.sizePx);
+            notePaint.setColor(ink);
+            notePaint.setAlpha(Math.round(
+                    105 * env * fadeMul));
+            canvas.save();
+            canvas.clipRect(range);
+            canvas.drawText(p.text, x, p.y, notePaint);
+            canvas.restore();
+            return true;
+        }
+
+        @Override
+        protected void onDraw(
+                android.graphics.Canvas canvas) {
+            super.onDraw(canvas);
+            if (!pillRunning) {
+                return;
+            }
+            // 生命周期自检（宿主 sync 漏喊时兜底）：
+            // 开关关 → 立即停；音乐没了/药丸不再是歌
+            // 词 → 转淡出；暂停 → 冻结；恢复 → 接着飘。
+            int state = lyricPillFloatState();
+            if (state == 0) {
+                stopFloat();
+                return;
+            }
+            if (state == 3) {
+                if (!pillFading) {
+                    fadeOutFloat();
+                }
+            } else if (state == 2) {
+                if (!pillFrozen) {
+                    freezeFloat();
+                }
+            } else if (pillFrozen || pillFading) {
+                pillFrozen = false;
+                pillFading = false;
+                pillLastTickMs = android.os.SystemClock
+                        .uptimeMillis();
+            }
+            long now = android.os.SystemClock
+                    .uptimeMillis();
+            float fadeMul = 1f;
+            if (pillFading) {
+                fadeMul = 1f - (now - pillFadeStartMs)
+                        / 650f;
+                if (fadeMul <= 0f) {
+                    stopFloat();
+                    return;
+                }
+            }
+            android.graphics.RectF range =
+                    new android.graphics.RectF();
+            if (!pillRange(range)) {
+                // 药丸矩形量不到（窗口初建/药丸未布
+                // 局）：淡出态直接收，活跃态稍后再试。
+                if (pillFading) {
+                    stopFloat();
+                    return;
+                }
+                postInvalidateDelayed(120);
+                return;
+            }
+            float dt = pillFrozen ? 0f : Math.min(0.08f,
+                    Math.max(0.001f,
+                            (now - pillLastTickMs) / 1000f));
+            pillLastTickMs = now;
+            // v892: 动画时钟只按 dt 推进（冻结停摆、
+            // 恢复从冻住的相位接着走）。
+            pillAnimMs += Math.round(dt * 1000f);
+            if (pillNotes.isEmpty()) {
+                for (int i = 0; i < 5; i++) {
+                    pillNotes.add(spawnPillNote(
+                            range, true));
+                }
+            } else if (!pillFrozen) {
+                while (pillNotes.size() < 5) {
+                    pillNotes.add(spawnPillNote(
+                            range, false));
+                }
+            }
+            // 深色药丸用青白、白色模式用深青（与面板
+            // 飘层/光幕卡同一口径），低透明不抢字。
+            int ink = lpWhite()
+                    ? Color.rgb(6, 90, 78)
+                    : Color.rgb(165, 243, 252);
+            for (int i = 0; i < pillNotes.size(); i++) {
+                FloatParticle p = pillNotes.get(i);
+                if (!drawPillNote(canvas, p, ink, fadeMul,
+                        pillAnimMs, dt, range) && !pillFrozen) {
+                    pillNotes.set(i, spawnPillNote(
+                            range, false));
+                }
+            }
+            if (pillRunning) {
+                postInvalidateDelayed(pillFrozen
+                        ? 400 : 50);
+            }
+        }
+    }
+
+    /** v865: 光幕进度光轨（预览定版：一线一光点）——
+     * 细光线打底、已播段同色更亮，进度头一颗带辉光
+     * 的光点。无任何底板/边框。 */
+    /** v900: 大卡正文窗（预览定版的纵滚口径）——两
+     * 行高的窗，正文塞不下时在窗内纵向滚动播放：
+     * 正文复制一份首尾相接、整段匀速上滚一份正文
+     * 的高度后无缝回绕（起止各留一小段停顿，同预
+     * 览关键帧）。做法与面板跑马灯同源：滚不滚跟
+     * 全局 scroll 开关走（applyLightScroll 的同一
+     * 个口径），动画用 ValueAnimator（同手动药丸脉
+     * 冲/副药丸闪烁的既有做法，不另起时钟）；视图
+     * 离窗（行回收/面板关/重建）即停并注销登记。 */
+    private final class BigBodyView
+            extends android.widget.FrameLayout {
+        private final android.widget.TextView inner;
+        private android.animation.ValueAnimator rollAnim;
+        private String bodyText;
+        private boolean rollChecked;
+
+        BigBodyView() {
+            super(app);
+            setClipChildren(true);
+            setClipToPadding(true);
+            inner = new android.widget.TextView(app);
+            inner.setTextSize(15);
+            inner.setTextColor(lpTextC());
+            // v903: 行距倍率 1.35→1.0——1.35 时单行
+            // 约 94px、两行窗约 187px，整栈远超卡高
+            // （约 325px）、末行字形被切（wei 实
+            // 测）；改按字体自身度量排（倍率 1.0，
+            // 单行 = descent − ascent 约 70px），窗
+            // 高由 bodyWindowHeight 按度量算足。
+            inner.setLineSpacing(0, 1.0f);
+            addView(inner,
+                    new android.widget.FrameLayout
+                            .LayoutParams(
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT));
+            inner.addOnLayoutChangeListener(
+                    new View.OnLayoutChangeListener() {
+                        @Override
+                        public void onLayoutChange(
+                                View v, int left, int top,
+                                int right, int bottom,
+                                int oldLeft, int oldTop,
+                                int oldRight, int oldBottom) {
+                            maybeStartRoll();
+                        }
+                    });
+        }
+
+        void setBodyText(String t) {
+            bodyText = t;
+            inner.setText(t);
+        }
+
+        /** v903: 两行窗高按字体度量算足——2 × 单行
+         * 高（getLineHeight 即 descent − ascent 的字
+         * 体度量、本视图行距倍率 1.0）+ 2px 行距余
+         * 量，防 FontMetricsInt 逐行取整把最后一行
+         * 的 descent 切掉；单行/两行正文静止时墨迹
+         * 自 ascent 到 descent 全露，超两行照旧滚
+         * （maybeStartRoll 的判定与 winH 同源）。 */
+        int bodyWindowHeight() {
+            return inner.getLineHeight() * 2 + 2;
+        }
+
+        private void maybeStartRoll() {
+            if (rollChecked || rollAnim != null
+                    || bodyText == null
+                    || !FeatureFlags.scroll) {
+                return;
+            }
+            int winH = bodyWindowHeight();
+            int contentH = inner.getHeight();
+            if (contentH <= 0) {
+                // 还没布局，等下一次 layout 变化再判。
+                return;
+            }
+            rollChecked = true;
+            if (contentH <= winH + 1) {
+                // 塞得下：静态两行，不滚。
+                return;
+            }
+            final int shift = contentH;
+            inner.setText(bodyText + "\n" + bodyText);
+            long dur = Math.max(8000L,
+                    (long) bodyText.length() * 260L);
+            android.animation.ValueAnimator a =
+                    android.animation.ValueAnimator
+                            .ofFloat(0f, 1f);
+            a.setDuration(dur);
+            a.setRepeatCount(
+                    android.animation.ValueAnimator
+                            .INFINITE);
+            a.setInterpolator(
+                    new android.view.animation
+                            .LinearInterpolator());
+            a.addUpdateListener(
+                    new android.animation.ValueAnimator
+                            .AnimatorUpdateListener() {
+                        @Override
+                        public void onAnimationUpdate(
+                                android.animation.ValueAnimator
+                                        animation) {
+                            float f = (Float) animation
+                                    .getAnimatedValue();
+                            float p;
+                            if (f < 0.12f) {
+                                p = 0f;
+                            } else if (f > 0.88f) {
+                                p = 1f;
+                            } else {
+                                p = (f - 0.12f) / 0.76f;
+                            }
+                            inner.setTranslationY(
+                                    -shift * p);
+                        }
+                    });
+            rollAnim = a;
+            lightBigBodyAnims.add(a);
+            a.start();
+        }
+
+        private void stopRoll() {
+            if (rollAnim != null) {
+                rollAnim.cancel();
+                lightBigBodyAnims.remove(rollAnim);
+                rollAnim = null;
+            }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            stopRoll();
+            super.onDetachedFromWindow();
+        }
+    }
+
+    private final class HudTrackView extends View {
+        private float frac;
+        private final int lineColor;
+        private final int dotColor;
+        private final android.graphics.Paint paint =
+                new android.graphics.Paint(
+                        android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        HudTrackView(int lineColor, int dotColor) {
+            super(app);
+            this.lineColor = lineColor;
+            this.dotColor = dotColor;
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+            paint.setStrokeCap(
+                    android.graphics.Paint.Cap.ROUND);
+        }
+
+        void setFrac(float f) {
+            float nf = f < 0 ? 0 : (f > 1 ? 1 : f);
+            if (Math.abs(nf - frac) > 0.0005f) {
+                frac = nf;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            float cy = h / 2f;
+            float left = dp(2), right = w - dp(2);
+            float x = left + (right - left) * frac;
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2));
+            paint.setColor(Color.argb(64,
+                    Color.red(lineColor), Color.green(lineColor),
+                    Color.blue(lineColor)));
+            paint.setShadowLayer(0, 0, 0, 0);
+            c.drawLine(left, cy, right, cy, paint);
+            paint.setColor(lineColor);
+            paint.setShadowLayer(dp(5), 0, 0, lineColor);
+            c.drawLine(left, cy, x, cy, paint);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            paint.setColor(dotColor);
+            paint.setShadowLayer(dp(7), 0, 0, dotColor);
+            c.drawCircle(x, cy,
+                    3.2f * app.getResources()
+                            .getDisplayMetrics().density,
+                    paint);
+            paint.setShadowLayer(0, 0, 0, 0);
+        }
+    }
+
+    /** v865: 封面外的霓虹光环——一圈细光环 + 一段更
+     * 亮的弧，整视图被慢慢旋转（见光幕卡的动画管
+     * 理），弧就绕着封面走。 */
+    private final class HaloRingView extends View {
+        private final int color;
+        private final android.graphics.Paint paint =
+                new android.graphics.Paint(
+                        android.graphics.Paint.ANTI_ALIAS_FLAG);
+
+        HaloRingView(int color) {
+            super(app);
+            this.color = color;
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeCap(
+                    android.graphics.Paint.Cap.ROUND);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            float cx = w / 2f, cy = h / 2f;
+            float density = app.getResources()
+                    .getDisplayMetrics().density;
+            float r = Math.min(w, h) / 2f - 2.5f * density;
+            paint.setStrokeWidth(1.4f * density);
+            paint.setColor(Color.argb(80,
+                    Color.red(color), Color.green(color),
+                    Color.blue(color)));
+            paint.setShadowLayer(dp(6), 0, 0, color);
+            c.drawCircle(cx, cy, r, paint);
+            paint.setStrokeWidth(2.2f * density);
+            paint.setColor(color);
+            paint.setShadowLayer(dp(9), 0, 0, color);
+            c.drawArc(new android.graphics.RectF(
+                    cx - r, cy - r, cx + r, cy + r),
+                    -35f, 75f, false, paint);
+            paint.setShadowLayer(0, 0, 0, 0);
+        }
+    }
+
+    /** v865: 便签右上角的手绘红叉（wei：「便签的叉
+     * 要手画那种哦」）——不是手写字体的「×」字：两
+     * 笔交叉全是现画的带状路径，宽度两头收锋、中段
+     * 饱满，采样带固定微弯，两笔长短/角度互不对称，
+     * 像拿笔随手一划。墨色 #D92D20，整体 -7°，无底
+     * 无圈。视图即触摸区（比可见笔触大一圈），按下
+     * 0.9 缩放（同音乐键口径）。 */
+    private final class NoteHandX extends View {
+        private final android.graphics.Paint ink =
+                new android.graphics.Paint(
+                        android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private boolean down;
+
+        NoteHandX() {
+            super(app);
+            setClickable(true);
+            setRotation(-7f);
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+            ink.setStyle(android.graphics.Paint.Style.FILL);
+            ink.setColor(Color.rgb(0xD9, 0x2D, 0x20));
+        }
+
+        @Override
+        public boolean onTouchEvent(
+                android.view.MotionEvent e) {
+            switch (e.getAction()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    down = true;
+                    setScaleX(0.9f);
+                    setScaleY(0.9f);
+                    return true;
+                case android.view.MotionEvent.ACTION_UP:
+                    boolean inside = down
+                            && e.getX() >= 0 && e.getY() >= 0
+                            && e.getX() <= getWidth()
+                            && e.getY() <= getHeight();
+                    down = false;
+                    setScaleX(1f);
+                    setScaleY(1f);
+                    if (inside) {
+                        performClick();
+                    }
+                    return true;
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    down = false;
+                    setScaleX(1f);
+                    setScaleY(1f);
+                    return true;
+                default:
+                    return super.onTouchEvent(e);
+            }
+        }
+
+        @Override
+        public boolean performClick() {
+            super.performClick();
+            return true;
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) {
+            float w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            // 笔触只占视图中段（四周留白是触摸余量）：
+            // 第一笔 ↘ 略长、微向右下弓；第二笔 ↙ 稍
+            // 短、起笔更靠上，交叉点偏离正中。
+            float x0 = w * 0.235f, y0 = h * 0.255f;
+            float x1 = w * 0.795f, y1 = h * 0.775f;
+            float maxHalf = w * 0.052f;
+            stroke(c, x0, y0 + h * 0.012f,
+                    (x0 + x1) / 2f + w * 0.014f,
+                    (y0 + y1) / 2f - h * 0.030f,
+                    x1, y1, maxHalf);
+            stroke(c, x1 - w * 0.008f, y0 - h * 0.018f,
+                    (x0 + x1) / 2f - w * 0.020f,
+                    (y0 + y1) / 2f + h * 0.022f,
+                    x0 + w * 0.028f, y1 - h * 0.008f,
+                    maxHalf * 0.94f);
+        }
+
+        /** 一笔：沿二次贝塞尔采样，两侧按宽度轮廓
+         * （两头收锋）撑成带状面填充，端点补圆头。 */
+        private void stroke(android.graphics.Canvas c,
+                float x0, float y0, float cx, float cy,
+                float x1, float y1, float maxHalf) {
+            final int n = 16;
+            float[] lx = new float[n + 1];
+            float[] ly = new float[n + 1];
+            float[] rx = new float[n + 1];
+            float[] ry = new float[n + 1];
+            float sx = 0, sy = 0, ex = 0, ey = 0;
+            float sh = 0, eh = 0;
+            for (int i = 0; i <= n; i++) {
+                float u = i / (float) n;
+                float v = 1f - u;
+                float px = v * v * x0 + 2f * v * u * cx
+                        + u * u * x1;
+                float py = v * v * y0 + 2f * v * u * cy
+                        + u * u * y1;
+                float dx = 2f * v * (cx - x0)
+                        + 2f * u * (x1 - cx);
+                float dy = 2f * v * (cy - y0)
+                        + 2f * u * (y1 - cy);
+                float len = (float) Math.sqrt(
+                        dx * dx + dy * dy);
+                if (len < 0.001f) {
+                    len = 0.001f;
+                }
+                float nx = -dy / len, ny = dx / len;
+                float hw = halfProfile(u, maxHalf);
+                lx[i] = px + nx * hw;
+                ly[i] = py + ny * hw;
+                rx[i] = px - nx * hw;
+                ry[i] = py - ny * hw;
+                if (i == 0) {
+                    sx = px; sy = py; sh = hw;
+                }
+                if (i == n) {
+                    ex = px; ey = py; eh = hw;
+                }
+            }
+            android.graphics.Path path =
+                    new android.graphics.Path();
+            path.moveTo(lx[0], ly[0]);
+            for (int i = 1; i <= n; i++) {
+                path.lineTo(lx[i], ly[i]);
+            }
+            for (int i = n; i >= 0; i--) {
+                path.lineTo(rx[i], ry[i]);
+            }
+            path.close();
+            c.drawPath(path, ink);
+            c.drawCircle(sx, sy, sh * 0.92f, ink);
+            c.drawCircle(ex, ey, eh * 0.92f, ink);
+        }
+
+        private float halfProfile(float u, float max) {
+            float s = (float) Math.sin(Math.PI
+                    * (0.10 + 0.80 * u));
+            float hw = max * (0.30f + 0.70f * s);
+            if (u < 0.14f) {
+                hw *= 0.45f + 0.55f * (u / 0.14f);
+            }
+            if (u > 0.86f) {
+                hw *= 0.45f + 0.55f * ((1f - u) / 0.14f);
+            }
+            return hw;
+        }
+    }
+
     private View buildLightMusicCard() {
         android.widget.LinearLayout card =
                 new android.widget.LinearLayout(app);
@@ -10126,13 +14721,21 @@ public class BubbleWindow {
                 android.widget.LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         // v572: 白色模式下音乐卡换浅底细线。
+        // v896: 音乐卡不透明度——卡面底色（与描边）
+        // 按比例压 alpha，内容照旧（默认 100 = 现行
+        // 245/242 的观感）。
+        int musicPct = FeatureFlags.lightMusicCardAlphaPct();
         if (lpWhite()) {
-            bg.setColor(
-                    Color.argb(245, 248, 250, 252));
-            bg.setStroke(dp(1), Color.rgb(226, 232, 240));
+            bg.setColor(Color.argb(
+                    Math.round(245f * musicPct / 100f),
+                    248, 250, 252));
+            bg.setStroke(dp(1), Color.argb(
+                    Math.round(255f * musicPct / 100f),
+                    226, 232, 240));
         } else {
-            bg.setColor(
-                    Color.argb(242, 30, 36, 52));
+            bg.setColor(Color.argb(
+                    Math.round(242f * musicPct / 100f),
+                    30, 36, 52));
         }
         bg.setCornerRadius(dp(14));
         card.setBackground(bg);
@@ -10229,8 +14832,15 @@ public class BubbleWindow {
                 android.text.TextUtils.TruncateAt.MARQUEE);
         lightMusicLyricView.setMarqueeRepeatLimit(-1);
         lightMusicLyricView.setSelected(true);
+        // v893: 歌词行显隐与光幕卡统一——只认「词」
+        // 跟随（lightLyricFollow）：此前经典卡只认
+        // 「有没有行」，NS 监听被自愈武装（v888）等
+        // 通道带着时行自己冒出来、开关脸却是关的，
+        // 点一下想关反而把跟随打开——wei 实测报
+        // 「歌词开关整反了」。开关关，行就不许露。
         lightMusicLyricView.setVisibility(
-                lightMusicLyric != null
+                lightLyricFollow
+                        && lightMusicLyric != null
                         && !lightMusicLyric.isEmpty()
                         ? View.VISIBLE : View.GONE);
         mid.addView(lightMusicLyricView);
@@ -10369,6 +14979,9 @@ public class BubbleWindow {
                 });
         ctrls.addView(lightMusicLyricBtn);
         card.addView(ctrls);
+        // v865: 现行卡也长左滑关机（预览定版：两形态
+        // 同一个关法——左滑 = 暂停 + CRT 关机动画）。
+        attachMusicCardSwipe(card);
         updateLightMusicProgressViews();
         return card;
     }
@@ -10391,6 +15004,679 @@ public class BubbleWindow {
         return s;
     }
 
+    // ---------- v865: 音乐卡光幕（预览 yin-le-qia-
+    // chang-pian-ji-yu-lan 定版） ----------
+    // 无底座、无背景板：卡容器不设任何背景，封面
+    // （带霓虹光环缓转）、歌名/歌手/歌词（光字）、
+    // 进度（HUD 光轨）、按钮（无外框光字形）全是
+    // 直接浮在面板上的光元素。配色两套：深色面板
+    // 青白辉光；白色模式面板深青 #065A4E 保可读。
+
+    private int screenGlow() {
+        return lpWhite() ? Color.rgb(0x06, 0x5A, 0x4E)
+                : Color.rgb(103, 232, 249);
+    }
+
+    private int screenInk() {
+        return lpWhite() ? Color.rgb(0x06, 0x5A, 0x4E)
+                : Color.rgb(224, 254, 255);
+    }
+
+    private int screenSubInk() {
+        return lpWhite()
+                ? Color.argb(185, 0x06, 0x5A, 0x4E)
+                : Color.argb(190, 190, 245, 255);
+    }
+
+    /** v891: 光幕歌词行显隐只认 lightLyricFollow——
+     * 与经典卡「词」同一个字段、同一套规矩（进程内
+     * 唯一真相，不落盘、不回读）。v865–v890 的独立
+     * 光幕状态（字段 + screenLyricOn()）已删：它只
+     * 管卡上行、不管胶囊歌词，wei 连着三轮评「光幕
+     * 歌词开关无效」——他要的一直是点「词」连边缘
+     * 歌词药丸一起跟随，与经典卡一模一样。 */
+
+    /** v888: 光幕歌词链诊断（去重，状态变了才打）：
+     * on=歌词跟随（v891 起两卡共用 lightLyricFollow）、
+     * armed=监听想要状态、line=当前行（null/长
+     * 度）、rowVis=歌词行可见性（0=可见 8=收起
+     * -1=行还没建）。wei 逮「光幕歌词行不出」时先
+     * 看这行对账。 */
+    private void logScreenLyricState(String why) {
+        try {
+            boolean on = lightLyricFollow;
+            String line = lightMusicLyric == null
+                    ? "null"
+                    : String.valueOf(
+                            lightMusicLyric.length());
+            int vis = lightMusicLyricView == null
+                    ? -1
+                    : lightMusicLyricView.getVisibility();
+            String sig = on + "|" + lightLyricArmWanted
+                    + "|" + line + "|" + vis;
+            if (sig.equals(lightScreenLyricLogSig)) {
+                return;
+            }
+            lightScreenLyricLogSig = sig;
+            FileLog.i("Music screen lyric state on=" + on
+                    + " armed=" + lightLyricArmWanted
+                    + " line=" + line
+                    + " rowVis=" + vis
+                    + " why=" + why);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v874: 光幕歌词行收口——「词」跟随开且（已有
+     * 当前行或正在等行）就亮行：有行显行、没行显占
+     * 位「歌词加载中…」；关则整行收起。tick 只走这
+     * 里的显隐分支（不重设文本，免得跑马灯逐 tick
+     * 重启）；文本只在建卡/点「词」/新行到达时换。
+     * v891: 显隐判据由光幕自家状态改为两卡共用的
+     * lightLyricFollow。 */
+    private void refreshScreenLyricRow(boolean retext) {
+        if (lightScreenLyricBtn == null
+                || lightMusicLyricView == null) {
+            return;
+        }
+        boolean has = lightMusicLyric != null
+                && !lightMusicLyric.isEmpty();
+        boolean show = lightLyricFollow
+                && (has || lightScreenLyricPending);
+        if (retext) {
+            lightMusicLyricView.setText(has
+                    ? lightMusicLyric : "歌词加载中…");
+            // 换文本后重选一次，跑马灯从新行起滚。
+            lightMusicLyricView.setSelected(false);
+            lightMusicLyricView.setSelected(true);
+        }
+        lightMusicLyricView.setVisibility(show
+                ? View.VISIBLE : View.GONE);
+        logScreenLyricState("row");
+    }
+
+    private View buildLightMusicScreenCard() {
+        lightMusicBar = null;
+        // v891: 建卡不回读任何外部存储——歌词行显隐
+        // 只认进程内字段 lightLyricFollow（与经典卡
+        // 同规矩）。建卡末尾的重武装发送（v888）保
+        // 留：那是命令、不是状态。
+        final android.widget.LinearLayout card =
+                new android.widget.LinearLayout(app);
+        card.setOrientation(
+                android.widget.LinearLayout.VERTICAL);
+        // 光幕本体：不设背景（无底板、无描边、无扫
+        // 描线），内容全是光元素直接浮在面板上。
+        card.setPadding(dp(8), dp(8), dp(8), dp(6));
+        android.widget.LinearLayout.LayoutParams cardLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams
+                                .MATCH_PARENT,
+                        android.widget.LinearLayout.LayoutParams
+                                .WRAP_CONTENT);
+        cardLp.bottomMargin = dp(8);
+        card.setLayoutParams(cardLp);
+        // 头行：封面（光环 + 缓转）+ 歌名/歌手/歌词
+        // + 右上角电源键。
+        android.widget.LinearLayout head =
+                new android.widget.LinearLayout(app);
+        head.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        android.widget.FrameLayout coverBox =
+                new android.widget.FrameLayout(app);
+        coverBox.setLayoutParams(
+                new android.widget.LinearLayout.LayoutParams(
+                        dp(68), dp(68)));
+        HaloRingView halo = new HaloRingView(screenGlow());
+        coverBox.addView(halo,
+                new android.widget.FrameLayout.LayoutParams(
+                        dp(68), dp(68)));
+        lightScreenHalo = halo;
+        android.widget.ImageView cover =
+                new android.widget.ImageView(app);
+        android.graphics.Bitmap artBmp = lightMusicArt != null
+                ? lightMusicArt
+                : (lightMusicData != null
+                        ? lightMusicData.largeIcon : null);
+        if (artBmp != null) {
+            cover.setImageBitmap(artBmp);
+            cover.setScaleType(
+                    android.widget.ImageView.ScaleType
+                            .CENTER_CROP);
+        } else {
+            android.graphics.drawable.Drawable dr =
+                    lightMusicData != null
+                            ? lightAppIcon(lightMusicData.pkg,
+                                    lightMusicData)
+                            : null;
+            if (dr != null) {
+                cover.setImageDrawable(dr);
+            }
+        }
+        cover.setOutlineProvider(
+                new android.view.ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View v,
+                            android.graphics.Outline o) {
+                        o.setOval(0, 0, v.getWidth(),
+                                v.getHeight());
+                    }
+                });
+        cover.setClipToOutline(true);
+        android.widget.FrameLayout.LayoutParams coverLp =
+                new android.widget.FrameLayout.LayoutParams(
+                        dp(54), dp(54));
+        coverLp.gravity = Gravity.CENTER;
+        cover.setLayoutParams(coverLp);
+        coverBox.addView(cover);
+        lightScreenCover = cover;
+        head.addView(coverBox);
+        android.widget.LinearLayout mid =
+                new android.widget.LinearLayout(app);
+        mid.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.widget.LinearLayout.LayoutParams midLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        0, android.widget.LinearLayout.LayoutParams
+                                .WRAP_CONTENT, 1f);
+        midLp.leftMargin = dp(10);
+        mid.setLayoutParams(midLp);
+        android.widget.TextView title =
+                new android.widget.TextView(app);
+        title.setText(lightMusicTitle != null
+                ? lightMusicTitle : "");
+        title.setTextSize(13.5f);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setTextColor(screenInk());
+        title.setShadowLayer(dp(7), 0, 0, screenGlow());
+        title.setSingleLine(true);
+        applyLightScroll(title);
+        mid.addView(title, new android.widget.LinearLayout
+                .LayoutParams(
+                        android.widget.LinearLayout.LayoutParams
+                                .MATCH_PARENT,
+                        android.widget.LinearLayout.LayoutParams
+                                .WRAP_CONTENT));
+        android.widget.TextView artist =
+                new android.widget.TextView(app);
+        artist.setText(lightMusicArtist != null
+                ? lightMusicArtist : "");
+        artist.setTextSize(11.5f);
+        artist.setTextColor(screenSubInk());
+        artist.setShadowLayer(dp(5), 0, 0, screenGlow());
+        artist.setSingleLine(true);
+        applyLightScroll(artist);
+        mid.addView(artist, new android.widget.LinearLayout
+                .LayoutParams(
+                        android.widget.LinearLayout.LayoutParams
+                                .MATCH_PARENT,
+                        android.widget.LinearLayout.LayoutParams
+                                .WRAP_CONTENT));
+        lightMusicLyricView = new android.widget.TextView(app);
+        // v874: 「词」跟随开着但当前行还没到——先挂
+        // 占位文案把行亮出来（pending），行一到就换
+        // 真行；关着则整行不亮。
+        lightScreenLyricPending = lightLyricFollow
+                && (lightMusicLyric == null
+                        || lightMusicLyric.isEmpty());
+        lightMusicLyricView.setText(lightMusicLyric != null
+                && !lightMusicLyric.isEmpty()
+                        ? lightMusicLyric : "歌词加载中…");
+        lightMusicLyricView.setTextSize(11.5f);
+        lightMusicLyricView.setTextColor(screenSubInk());
+        lightMusicLyricView.setShadowLayer(dp(5), 0, 0,
+                screenGlow());
+        lightMusicLyricView.setSingleLine(true);
+        // 歌词行恒滚动（同现行卡口径）。
+        lightMusicLyricView.setEllipsize(
+                android.text.TextUtils.TruncateAt.MARQUEE);
+        lightMusicLyricView.setMarqueeRepeatLimit(-1);
+        lightMusicLyricView.setSelected(true);
+        lightMusicLyricView.setVisibility(lightLyricFollow
+                ? View.VISIBLE : View.GONE);
+        mid.addView(lightMusicLyricView);
+        head.addView(mid);
+        // 右上角电源键（仅光幕形态有）：无外框光字
+        // 形，点它 = 关机（同左滑）。
+        // v871: wei 定电源键小一点——字形缩到 0.8，
+        // 可见字形约 17dp。v872: wei 补定「点击范围
+        // 不变」——键面（点按热区）恢复 v871 前的
+        // 38dp，只缩字形、不缩热区。
+        LightMusicBtn power = buildLightMusicBtn(
+                LightMusicBtn.POWER, 0, dp(38));
+        power.setGlyphScale(0.8f);
+        power.setHolo(screenInk(), screenGlow());
+        android.widget.LinearLayout.LayoutParams powerLp =
+                (android.widget.LinearLayout.LayoutParams)
+                        power.getLayoutParams();
+        powerLp.gravity = Gravity.TOP;
+        power.setLayoutParams(powerLp);
+        power.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                FileLog.i("Light music power tap");
+                shutdownLightMusic(card);
+            }
+        });
+        head.addView(power);
+        card.addView(head);
+        // 进度行：HUD 光轨 + 时间（有真实时长才显形，
+        // 光轨无时长时 frac 恒 0、时间空）。
+        android.widget.LinearLayout prog =
+                new android.widget.LinearLayout(app);
+        prog.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        prog.setGravity(Gravity.CENTER_VERTICAL);
+        android.widget.LinearLayout.LayoutParams progLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams
+                                .MATCH_PARENT,
+                        android.widget.LinearLayout.LayoutParams
+                                .WRAP_CONTENT);
+        progLp.topMargin = dp(8);
+        prog.setLayoutParams(progLp);
+        lightScreenTrack = new HudTrackView(screenGlow(),
+                screenInk());
+        lightScreenTrack.setLayoutParams(
+                new android.widget.LinearLayout.LayoutParams(
+                        0, dp(14), 1f));
+        prog.addView(lightScreenTrack);
+        lightMusicTime = new android.widget.TextView(app);
+        lightMusicTime.setTextSize(10.5f);
+        lightMusicTime.setTextColor(screenSubInk());
+        android.widget.LinearLayout.LayoutParams timeLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams
+                                .WRAP_CONTENT,
+                        android.widget.LinearLayout.LayoutParams
+                                .WRAP_CONTENT);
+        timeLp.leftMargin = dp(8);
+        lightMusicTime.setLayoutParams(timeLp);
+        prog.addView(lightMusicTime);
+        card.addView(prog);
+        // 控制行：收藏（最左）/ 上一首 / 播放暂停 /
+        // 下一首 / 词（最右）——v866 wei 定「词放最
+        // 右边」（v865 的词紧跟收藏作废）。无外框光
+        // 字形，按压 0.9 缩放（LightMusicBtn 自带）。
+        android.widget.LinearLayout ctrls =
+                new android.widget.LinearLayout(app);
+        ctrls.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        ctrls.setGravity(Gravity.CENTER_VERTICAL);
+        android.widget.LinearLayout.LayoutParams ctrLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams
+                                .MATCH_PARENT,
+                        android.widget.LinearLayout.LayoutParams
+                                .WRAP_CONTENT);
+        ctrLp.topMargin = dp(4);
+        ctrls.setLayoutParams(ctrLp);
+        lightMusicFavBtn = buildLightMusicBtn(
+                LightMusicBtn.FAV, 0, dp(40));
+        lightMusicFavBtn.setHolo(screenInk(), screenGlow());
+        lightMusicFavBtn.setFavorite(lightMusicFavorite);
+        lightMusicFavBtn.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        onLightMusicFavTap();
+                    }
+                });
+        ctrls.addView(lightMusicFavBtn);
+        ctrls.addView(lightCtrlSpacer());
+        LightMusicBtn prevBtn = buildLightMusicBtn(
+                LightMusicBtn.PREV, 0, dp(40));
+        prevBtn.setHolo(screenInk(), screenGlow());
+        prevBtn.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        FileLog.i("Light music action prev");
+                        sendMusicControl("prev", -1);
+                    }
+                });
+        ctrls.addView(prevBtn);
+        ctrls.addView(lightCtrlSpacer());
+        lightMusicPlayBtn = buildLightMusicBtn(
+                LightMusicBtn.TOGGLE, 0, dp(52));
+        lightMusicPlayBtn.setHolo(screenInk(), screenGlow());
+        lightMusicPlayBtn.setPlaying(lightMusicPlaying);
+        lightMusicPlayBtn.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        FileLog.i("Light music action toggle");
+                        sendMusicControl("toggle", -1);
+                    }
+                });
+        ctrls.addView(lightMusicPlayBtn);
+        ctrls.addView(lightCtrlSpacer());
+        LightMusicBtn nextBtn = buildLightMusicBtn(
+                LightMusicBtn.NEXT, 0, dp(40));
+        nextBtn.setHolo(screenInk(), screenGlow());
+        nextBtn.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        FileLog.i("Light music action next");
+                        sendMusicControl("next", -1);
+                    }
+                });
+        ctrls.addView(nextBtn);
+        ctrls.addView(lightCtrlSpacer());
+        lightScreenLyricBtn = buildLightMusicBtn(
+                LightMusicBtn.LYRIC, 0, dp(40));
+        lightScreenLyricBtn.setHolo(screenInk(), screenGlow());
+        lightScreenLyricBtn.setActive(lightLyricFollow);
+        lightScreenLyricBtn.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        // v891: 与经典卡「词」同一颗——
+                        // 直接走共用开关（跟随字段 + 武
+                        // 装监听 + 胶囊歌词 + 卡上行）。
+                        onLightLyricToggle();
+                    }
+                });
+        ctrls.addView(lightScreenLyricBtn);
+        card.addView(ctrls);
+        attachMusicCardSwipe(card);
+        updateLightMusicProgressViews();
+        updateScreenCoverAnim();
+        // v888: 建卡即重武装——NS 进程重绑、音乐通
+        // 知移除都会把 NS 侧监听打回未武装，此前只
+        // 靠「音乐到达」那一下接（面板先于新歌打开
+        // 就永远等不到行，占位挂死看着像坏了）。跟
+        // 随开着且有音乐在，建卡这一下把武装补上。
+        if (lightLyricFollow && lightMusicData != null) {
+            sendLightLyricListen(true, lightMusicData.key);
+        }
+        logScreenLyricState("build");
+        // v905: wei 改口径——「光幕不用调整」「光幕
+        // 不和这个一起」：光幕卡不归「音乐卡透明度」
+        // 滑杆管，v896 的整卡内容 alpha 联动就此摘
+        // 除，光幕内容恒满 alpha。滑杆只管经典音乐
+        // 卡的卡面（buildLightMusicCard 内那处）。
+        return card;
+    }
+
+    /** v891: 光幕「词」键已并入 onLightLyricToggle
+     * （与经典卡同一颗）——原光幕专用开关处理
+     * onLightMusicScreenLyricToggle 删除：它只翻光
+     * 幕自家状态、不置 lightLyricFollow，边缘歌词
+     * 药丸永远不跟，wei 三轮评「光幕歌词开关无
+     * 效」。现在光幕键直接调 onLightLyricToggle，
+     * 胶囊歌词与卡上行一起开关。 */
+
+    /** v865: 封面/光环的旋转动画跟播放态走——播时
+     * 封面 14s 一圈正转、光环 22s 一圈反转；停时全
+     * 停。重建/切形态时先经 stopScreenCoverAnim 收
+     * 干净，免得动画挂在已丢弃的视图上。 */
+    private void updateScreenCoverAnim() {
+        if (lightScreenCover == null) {
+            return;
+        }
+        if (lightMusicPlaying) {
+            if (lightScreenCoverAnim == null
+                    || !lightScreenCoverAnim.isRunning()) {
+                lightScreenCoverAnim = android.animation
+                        .ObjectAnimator.ofFloat(lightScreenCover,
+                                "rotation",
+                                lightScreenCover.getRotation(),
+                                lightScreenCover.getRotation()
+                                        + 360f);
+                lightScreenCoverAnim.setDuration(14000);
+                lightScreenCoverAnim.setRepeatCount(
+                        android.animation.ValueAnimator.INFINITE);
+                lightScreenCoverAnim.setInterpolator(
+                        new android.view.animation
+                                .LinearInterpolator());
+                lightScreenCoverAnim.start();
+            }
+            if (lightScreenHalo != null
+                    && (lightScreenHaloAnim == null
+                            || !lightScreenHaloAnim.isRunning())) {
+                lightScreenHaloAnim = android.animation
+                        .ObjectAnimator.ofFloat(lightScreenHalo,
+                                "rotation",
+                                lightScreenHalo.getRotation(),
+                                lightScreenHalo.getRotation()
+                                        - 360f);
+                lightScreenHaloAnim.setDuration(22000);
+                lightScreenHaloAnim.setRepeatCount(
+                        android.animation.ValueAnimator.INFINITE);
+                lightScreenHaloAnim.setInterpolator(
+                        new android.view.animation
+                                .LinearInterpolator());
+                lightScreenHaloAnim.start();
+            }
+        } else {
+            if (lightScreenCoverAnim != null) {
+                lightScreenCoverAnim.cancel();
+            }
+            if (lightScreenHaloAnim != null) {
+                lightScreenHaloAnim.cancel();
+            }
+        }
+    }
+
+    private void stopScreenCoverAnim() {
+        if (lightScreenCoverAnim != null) {
+            lightScreenCoverAnim.cancel();
+            lightScreenCoverAnim = null;
+        }
+        if (lightScreenHaloAnim != null) {
+            lightScreenHaloAnim.cancel();
+            lightScreenHaloAnim = null;
+        }
+        lightScreenCover = null;
+        lightScreenHalo = null;
+        lightScreenTrack = null;
+        lightScreenLyricBtn = null;
+    }
+
+    // ---------- v865: 音乐卡关机（左滑 / 电源键）
+    // + CRT 动画（v868: 关后撤销提示已按 wei 令
+    // 移除，关了就关了） ----------
+
+    /** 音乐卡左滑手势（两形态共用）：横拖跟手，过
+     * 线（-56dp）松手即关机；判定同面板行口径。卡
+     * 设 clickable 保手势流不断（同便签行的做法），
+     * 按钮是子视图、优先吃自己的触摸，不受影响。 */
+    private void attachMusicCardSwipe(final View card) {
+        card.setClickable(true);
+        final int[] state = new int[]{0};
+        final float[] down = new float[2];
+        card.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v,
+                    android.view.MotionEvent e) {
+                switch (e.getAction()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        down[0] = e.getRawX();
+                        down[1] = e.getRawY();
+                        state[0] = 0;
+                        return false;
+                    case android.view.MotionEvent.ACTION_MOVE: {
+                        float dx = e.getRawX() - down[0];
+                        float dy = e.getRawY() - down[1];
+                        if (state[0] == 0
+                                && dx < -dp(10)
+                                && Math.abs(dx) > Math.abs(dy)) {
+                            state[0] = 1;
+                            if (v.getParent() != null) {
+                                v.getParent()
+                                        .requestDisallowInterceptTouchEvent(
+                                                true);
+                            }
+                        }
+                        if (state[0] == 1) {
+                            v.setTranslationX(
+                                    Math.min(0, dx));
+                            return true;
+                        }
+                        return false;
+                    }
+                    case android.view.MotionEvent.ACTION_UP: {
+                        float dx = e.getRawX() - down[0];
+                        if (state[0] == 1) {
+                            state[0] = 0;
+                            if (dx < -dp(56)) {
+                                FileLog.i("Light music"
+                                        + " swipe off");
+                                shutdownLightMusic(card);
+                            } else {
+                                v.animate().translationX(0)
+                                        .setDuration(150)
+                                        .start();
+                            }
+                            return true;
+                        }
+                        return false;
+                    }
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        state[0] = 0;
+                        if (v.getTranslationX() != 0) {
+                            v.animate().translationX(0)
+                                    .setDuration(120)
+                                    .start();
+                        }
+                        return false;
+                    default:
+                        return false;
+                }
+            }
+        });
+    }
+
+    /** 关机：先暂停（NS 的 pause 命令，只停不切），
+     * 再在卡上跑 CRT 动画，动画完重建（卡缺席）。
+     * crtOff 先置位——动画途中若有重建插进来，卡直
+     * 接缺席、结果一致。v868: 关后不再弹撤销提示。 */
+    private void shutdownLightMusic(final View card) {
+        if (lightMusicCrtOff) {
+            return;
+        }
+        FileLog.i("Light music shutdown crt");
+        lightMusicCrtOff = true;
+        lightMusicCrtOffKey = lightMusicData != null
+                ? lightMusicData.key : null;
+        sendMusicControl("pause", -1);
+        if (card != null && card == lightMusicCardView) {
+            runMusicCrtOff(card);
+        } else {
+            if (lightPanelAdded) {
+                rebuildLightPanelRows();
+            }
+        }
+    }
+
+    /** CRT 关机动画（预览定版 0.62s 三段）：① 纵向
+     * 压扁成一条亮线（scaleY→0.04、去饱和、亮度冲
+     * 高，层画笔的 ColorMatrix 逐帧驱动）；② 亮线
+     * 横向收向中心（scaleX→0.04）；③ 收成亮点后闪
+     * 一下灭掉（缩放归零 + 淡出）。 */
+    private void runMusicCrtOff(final View card) {
+        try {
+            card.setOnTouchListener(null);
+            card.setClickable(false);
+            float w = card.getWidth(), h = card.getHeight();
+            if (w > 0 && h > 0) {
+                card.setPivotX(w / 2f);
+                card.setPivotY(h / 2f);
+            }
+            card.setTranslationX(0);
+            final android.graphics.Paint layerPaint =
+                    new android.graphics.Paint();
+            card.setLayerType(View.LAYER_TYPE_HARDWARE,
+                    layerPaint);
+            android.animation.ValueAnimator anim =
+                    android.animation.ValueAnimator.ofFloat(
+                            0f, 1f);
+            anim.setDuration(620);
+            anim.addUpdateListener(
+                    new android.animation.ValueAnimator
+                            .AnimatorUpdateListener() {
+                        @Override
+                        public void onAnimationUpdate(
+                                android.animation.ValueAnimator a) {
+                            float t = (Float)
+                                    a.getAnimatedValue();
+                            float scaleY, scaleX = 1f;
+                            float bright = 1f, sat = 1f;
+                            float alpha = 1f;
+                            if (t < 0.38f) {
+                                float u = t / 0.38f;
+                                u = u * u;
+                                scaleY = 1f + (0.04f - 1f) * u;
+                                bright = 1f + 1.2f * u;
+                                sat = 1f - u;
+                            } else if (t < 0.80f) {
+                                float u = (t - 0.38f) / 0.42f;
+                                scaleY = 0.04f;
+                                scaleX = 1f + (0.04f - 1f) * u;
+                                bright = 2.2f + 0.4f * u;
+                                sat = 0f;
+                            } else {
+                                float u = (t - 0.80f) / 0.20f;
+                                scaleY = 0.04f * (1f - u);
+                                scaleX = 0.04f * (1f - u);
+                                bright = 2.6f + 0.8f
+                                        * (float) Math.sin(
+                                                u * Math.PI);
+                                sat = 0f;
+                                alpha = 1f - u * u;
+                            }
+                            card.setScaleY(Math.max(scaleY,
+                                    0.001f));
+                            card.setScaleX(Math.max(scaleX,
+                                    0.001f));
+                            card.setAlpha(alpha);
+                            android.graphics.ColorMatrix cm =
+                                    new android.graphics
+                                            .ColorMatrix();
+                            cm.setSaturation(sat);
+                            android.graphics.ColorMatrix bm =
+                                    new android.graphics
+                                            .ColorMatrix(
+                                                    new float[]{
+                                    bright, 0, 0, 0, 0,
+                                    0, bright, 0, 0, 0,
+                                    0, 0, bright, 0, 0,
+                                    0, 0, 0, 1, 0});
+                            cm.postConcat(bm);
+                            layerPaint.setColorFilter(
+                                    new android.graphics
+                                            .ColorMatrixColorFilter(
+                                                    cm));
+                            card.invalidate();
+                        }
+                    });
+            anim.addListener(
+                    new android.animation.AnimatorListenerAdapter() {
+                        @Override
+                        public void onAnimationEnd(
+                                android.animation.Animator a) {
+                            try {
+                                card.setLayerType(
+                                        View.LAYER_TYPE_NONE,
+                                        null);
+                            } catch (Throwable ignored) {
+                            }
+                            if (lightPanelAdded) {
+                                rebuildLightPanelRows();
+                            }
+                        }
+                    });
+            anim.start();
+        } catch (Throwable t) {
+            FileLog.i("Light music crt err " + t);
+            if (lightPanelAdded) {
+                rebuildLightPanelRows();
+            }
+        }
+    }
+
     /** v565: 收藏键——走经典音乐卡同款的会话通道
      * （sendMusicControl 的 favorite 命令，NS 侧用
      * setRating 真收藏）；本地先翻转爱心兜底，会话进度
@@ -10401,6 +15687,10 @@ public class BubbleWindow {
         FileLog.i("Light music fav tap hasFav="
                 + lightMusicHasFavorite);
         lightMusicFavorite = !lightMusicFavorite;
+        // v865: 本地视觉状态按歌目身份记一份，切歌
+        // 回来不丢（会话真值到了以会话为准并回写）。
+        lightMusicFavLocal.put(lightMusicTrackId(),
+                lightMusicFavorite);
         if (lightMusicFavBtn != null) {
             lightMusicFavBtn.setFavorite(lightMusicFavorite);
         }
@@ -10408,6 +15698,15 @@ public class BubbleWindow {
         if (!lightMusicHasFavorite) {
             FileLog.i("Light music fav noAction");
         }
+    }
+
+    /** v865: 歌目身份（收藏本地状态的键）。 */
+    private String lightMusicTrackId() {
+        return (lightMusicTitle != null
+                ? lightMusicTitle : "")
+                + "|"
+                + (lightMusicArtist != null
+                        ? lightMusicArtist : "");
     }
 
     /** v565: 「词」键——开/关歌词跟随显示。开后每行新
@@ -10426,6 +15725,10 @@ public class BubbleWindow {
         if (on && key == null) {
             return;
         }
+        // v888: 武装意图落账（诊断 armed= 用）——撤
+        // 武装的几个发送点都已按「跟随与光幕词都没
+        // 人要听」把过关，这里直接记最终意图即可。
+        lightLyricArmWanted = on;
         android.content.Intent intent = new android.content.Intent(
                 NotificationService.ACTION_LYRIC_LISTEN);
         if (key != null) {
@@ -10443,6 +15746,20 @@ public class BubbleWindow {
         lightLyricFollow = !lightLyricFollow;
         FileLog.i(lightLyricFollow ? "Light lyric on"
                 : "Light lyric off");
+        // v891: 跟随的最新值顺带广播给 NS 落盘——只
+        // 供 NS 自愈重武装（screenLyricWanted）当判
+        // 据，SystemUI 自己永不回读（v890 纪律不
+        // 变）。v891 前这条广播只由光幕专用开关发，
+        // 合一后归共用开关发（落盘键名沿用旧名）。
+        try {
+            Intent intent = new Intent(
+                    NotificationService
+                            .ACTION_SET_MUSIC_SCREEN_LYRIC);
+            intent.setPackage("com.chenan.flymebobo");
+            intent.putExtra("lyric", lightLyricFollow);
+            app.sendBroadcast(intent);
+        } catch (Throwable ignored) {
+        }
         sendLightLyricListen(lightLyricFollow,
                 lightMusicData != null
                         ? lightMusicData.key : null);
@@ -10475,6 +15792,22 @@ public class BubbleWindow {
                 && !lightMusicLyric.isEmpty()) {
             flashLightLyricPill(lightMusicLyric);
         }
+        // v886: 词跟随翻动——药丸飘层跟随（关词时药
+        // 丸收尾后飘层转淡出，开词闪出歌词时由
+        // flashLightLyricPill 再喊，这里兜底）。
+        syncLyricPillFloat();
+        // v891: 光幕卡在场时键面与卡上歌词行跟着对齐
+        // ——同一颗开关：键面亮灭认跟随字段，行显隐
+        // 走 refreshScreenLyricRow（只认跟随；开且没
+        // 行先挂占位等行）。
+        if (lightScreenLyricBtn != null) {
+            lightScreenLyricBtn.setActive(lightLyricFollow);
+            lightScreenLyricPending = lightLyricFollow
+                    && (lightMusicLyric == null
+                            || lightMusicLyric.isEmpty());
+            refreshScreenLyricRow(true);
+            logScreenLyricState("toggle");
+        }
     }
 
     /** v565: 歌词行到达展示——复用小签药丸：展开成
@@ -10488,6 +15821,13 @@ public class BubbleWindow {
         // v577: 通知正在主药丸上闪时歌词不抢——等它闪完
         // 收纳，收尾逻辑会把当前歌词行再亮出来。
         if (lightFlashKey != null) {
+            return;
+        }
+        // v899: 识别侧在场——歌词不抢，当前行留着，
+        // 识别结束由续场链按原口径再亮。
+        if (manualUiBlocking()) {
+            FileLog.i("Light lyric yields to manual"
+                    + " ui (v899)");
             return;
         }
         if (!lightDotAdded) {
@@ -10520,6 +15860,8 @@ public class BubbleWindow {
         handler.postDelayed(lightPulseEndRunnable, 11200);
         armLightPillWatchdog();
         FileLog.i("Light lyric line " + line);
+        // v886: 歌词药丸亮了——药丸飘层跟随启停。
+        syncLyricPillFloat();
     }
 
     /** v631: 消息类应用名单（能认出发送者的）。 */
@@ -10578,6 +15920,31 @@ public class BubbleWindow {
      * 开关开了且未打码才带一句内容）。占位与收尾走
      * 到达闪同一套（lightFlashKey / 脉冲收尾）。 */
     private void flashLightMsgRemind(NotifData d) {
+        // v877: 与到达药丸同属一条到达闪通道——气
+        // 泡显示 = 不显示时同样不闪（只收纳 + 角
+        // 标）。
+        if ("never".equals(FeatureFlags.pillShow)) {
+            return;
+        }
+        // v893: 叠加开且并入集合在场（或主药丸正被
+        // 另一条到达占着）——消息提醒也进并入集合
+        // （成为脸时按提醒口径显「谁给你发消息
+        // 了」，在堆里时只贡献应用图标，与 v877 槽
+        // 面口径一致）。集合空且药丸空着/占着的是
+        // 本人时走下面原路（形象图标那套保留）。
+        // v899: 识别侧在场——消息提醒同样让路顺延。
+        if (manualUiBlocking()) {
+            deferArrivalForManual(d, true);
+            return;
+        }
+        if (FeatureFlags.pillStack
+                && (!lightMergedArrivals.isEmpty()
+                        || (lightFlashKey != null
+                                && !lightFlashKey.equals(
+                                        d.key)))) {
+            offerLightMergedPill(d, true);
+            return;
+        }
         if (!lightDotAdded) {
             refreshLightDot();
         }
@@ -10623,6 +15990,12 @@ public class BubbleWindow {
         handler.removeCallbacks(lightPulseEndRunnable);
         handler.postDelayed(lightPulseEndRunnable, 11200);
         armLightPillWatchdog();
+        // v877: 气泡显示 = 一直显示——消息提醒同
+        // 样挂上续闪（续闪时按消息提醒式重演）。
+        if ("always".equals(FeatureFlags.pillShow)) {
+            lightPillLoopData = d;
+            lightPillLoopMsg = true;
+        }
         FileLog.i("Light msg remind pkg=" + d.pkg);
     }
 
@@ -10630,7 +16003,15 @@ public class BubbleWindow {
      * 撤收尾回调、药丸藏回、小签恢复、角标刷新。
      * 歌词闪不设 lightFlashKey，不受影响。 */
     private void stopLightArrivalFlash() {
+        // v877: 本收尾的头号调用方是打开面板（v659）
+        // ——「一直显示」的续闪记名与并入集合（v893）
+        // 一并清：面板里都看得见，不许面板关了又冒
+        // 出来。放在早退之前，钥匙已空时也清得掉。
+        lightPillLoopData = null;
+        clearLightMergedPill();
         if (lightFlashKey == null) {
+            applyLightDotPos();
+            updateLightBadge();
             return;
         }
         lightFlashKey = null;
@@ -10750,6 +16131,11 @@ public class BubbleWindow {
                 || lightFlashKey != null || lightPulsing) {
             return;
         }
+        // v899: 识别侧在场——早报让路（优先级本就
+        // 最低），识别结束续场再闪。
+        if (manualUiBlocking()) {
+            return;
+        }
         if (lightMusicData != null && lightLyricFollow) {
             return;
         }
@@ -10757,6 +16143,10 @@ public class BubbleWindow {
     }
 
     private void flashMorningPill() {
+        // v899: 让路兜底（同 maybeFlashMorning）。
+        if (manualUiBlocking()) {
+            return;
+        }
         if (!lightDotAdded) {
             refreshLightDot();
         }
@@ -11235,6 +16625,21 @@ public class BubbleWindow {
             long at = Long.parseLong(
                     s.substring(0, sep).trim());
             String rest = s.substring(sep + 1);
+            // v914: 第 4 段（来源通道）先剥——尾段是
+            // free/paid 就是它，剥掉后余下仍按旧口径
+            // 解 fromSum；旧三段文件没有这一段、不受
+            // 影响。
+            String savedSrc = "";
+            int sepSrc = rest.lastIndexOf('\u0001');
+            if (sepSrc > 0) {
+                String tail = rest.substring(sepSrc + 1)
+                        .trim();
+                if ("free".equals(tail)
+                        || "paid".equals(tail)) {
+                    savedSrc = tail;
+                    rest = rest.substring(0, sepSrc);
+                }
+            }
             int sep2 = rest.lastIndexOf('\u0001');
             boolean fromSum = sep2 > 0
                     && "1".equals(rest.substring(sep2 + 1)
@@ -11263,6 +16668,9 @@ public class BubbleWindow {
                 // v738: 落盘的句是哪一等也恢复（旧文
                 // 件没这段则按闲时句待）。
                 lightTodayLineFromSummary = fromSum;
+                // v914: 来源通道一并恢复（旧文件没
+                // 第 4 段就是空、不挂标）。
+                lightTodayLineSrc = savedSrc;
                 FileLog.i("Today line load savedAt="
                         + at + " washed="
                         + (!clean.equals(text))
@@ -11298,7 +16706,14 @@ public class BubbleWindow {
                     + lightTodayLine.replace('\u0001', ' ')
                     + "\u0001"
                     + (lightTodayLineFromSummary
-                            ? "1" : "0"));
+                            ? "1" : "0")
+                    // v914: 第 4 段记来源通道（free/
+                    // paid）；未知就不写这一段，文件
+                    // 保持旧三段格式、旧解析不破。
+                    + (lightTodayLineSrc == null
+                            || lightTodayLineSrc.isEmpty()
+                            ? "" : "\u0001"
+                                    + lightTodayLineSrc));
             w.close();
         } catch (Throwable ignored) {
         }
@@ -11312,7 +16727,8 @@ public class BubbleWindow {
      * 要是 NS 已洗好的成品句，不再过
      * washTodayLineText（那道洗带 100 字上限、
      * 是给心语生成原文兜底的）。 */
-    private void putSummaryIntoTodayLine(String summary) {
+    private void putSummaryIntoTodayLine(String summary,
+            String src) {
         if (!FeatureFlags.aiTodayLine) {
             return;
         }
@@ -11321,9 +16737,14 @@ public class BubbleWindow {
         if (clean.isEmpty()) {
             return;
         }
+        // v914: 来源跟句一起换（摘要顶替心语时标跟
+        // 着换）；src 空/非法按未知存（不挂标）。
+        String newSrc = normSrc(src);
         boolean changed = !clean.equals(lightTodayLine)
-                || !lightTodayLineFromSummary;
+                || !lightTodayLineFromSummary
+                || !newSrc.equals(lightTodayLineSrc);
         lightTodayLine = clean;
+        lightTodayLineSrc = newSrc;
         lightTodayLineAt = System.currentTimeMillis();
         lightTodayLineLoaded = true;
         lightTodayLineFromSummary = true;
@@ -11333,15 +16754,22 @@ public class BubbleWindow {
         saveTodayLineFile();
         FileLog.i("Today line in (summary) len="
                 + clean.length());
-        if (lightPanelAdded && !lightPanelRecallMode) {
-            rebuildLightPanelRows();
-        }
+        // v905: 不再同步直调全量重建——onAiResult 尾
+        // 本就挂了防抖重建（scheduleAiResultPanel-
+        // Rebuild，v798），这里再直调一遍，一份 AI
+        // 结果（tags/summary 两份回递）就连发三轮重
+        // 建（日志 BubbleNotify_81 实证：23:24:53.955
+        // tags 防抖重建、54.330 本函数直调重建、
+        // 54.599 summary 防抖重建），每轮都把下方通
+        // 知卡弹一遍。改走同一条防抖通道：两份回递
+        // 只合出一轮重建，槽里新句最迟 250ms 上屏。
+        scheduleAiResultPanelRebuild();
     }
 
     /** 今日一句生成结果回送——存内存 + 落盘，面板
      * 开着就重建换新句（异步换上，不闪空）。 */
     public void onTodayLine(boolean ok, String text,
-            boolean fromSummary) {
+            boolean fromSummary, String src) {
         if (!ok || text == null || text.isEmpty()) {
             FileLog.i("Today line ai unavailable");
             return;
@@ -11382,6 +16810,9 @@ public class BubbleWindow {
         lightTodayLineLoaded = true;
         if (changed) {
             lightTodayLineFromSummary = fromSummary;
+            // v914: 心语占槽时来源标跟着换成心语的
+            // 实际生成通道。
+            lightTodayLineSrc = normSrc(src);
             lightTodayLineSeen = false;
         }
         saveTodayLineFile();
@@ -11970,6 +17401,18 @@ public class BubbleWindow {
             if (cur < kinds.size()) {
                 lightPagerCurKind = kinds.get(cur);
             }
+            // v868: 翻到在屏卡数不同的页，普通通知
+            // 的行数预算随之变——更新当前页卡数并重
+            // 套列表可视高（applyLightScrollCap 内部
+            // 按 lightRowsCap 实扣值算）。
+            if (cur < lightPagerPageCards.size()) {
+                int pc = lightPagerPageCards.get(cur)
+                        .intValue();
+                if (pc != lightPagerCurPageCards) {
+                    lightPagerCurPageCards = pc;
+                    applyLightScrollCap();
+                }
+            }
             // v745: 高度随当前页内容自适应——翻页后
             // 重新量高（min(条数, 2) 行口径）。
             requestLayout();
@@ -12178,6 +17621,9 @@ public class BubbleWindow {
                         android.widget.LinearLayout.LayoutParams
                                 .WRAP_CONTENT);
         if (pages == null || pages.isEmpty()) {
+            // v868: 无页时分页的行数账归零。
+            lightPagerPageCards.clear();
+            lightPagerCurPageCards = 0;
             return null;
         }
         java.util.List<View> views =
@@ -12196,6 +17642,16 @@ public class BubbleWindow {
             }
             views.add(buildPagerPage(sp, ink, faint));
         }
+        // v868: 每页在屏卡数落账（与 pages 平行），
+        // 当前页先取初始页的值；翻页时 goTo 按下标
+        // 更新 lightPagerCurPageCards（见下）。
+        lightPagerPageCards.clear();
+        for (PagerSpec sp : pages) {
+            lightPagerPageCards.add(Integer.valueOf(
+                    pagerPageCardCount(sp)));
+        }
+        lightPagerCurPageCards = lightPagerPageCards
+                .get(initial).intValue();
         LightPagerView pager = new LightPagerView();
         pager.setLayoutParams(zoneLp);
         pager.setPages(views, kinds, initial);
@@ -12354,8 +17810,10 @@ public class BubbleWindow {
                 android.text.TextUtils.TruncateAt.MARQUEE);
         lightMusicLyricView.setMarqueeRepeatLimit(-1);
         lightMusicLyricView.setSelected(true);
+        // v893: 同经典卡建卡处——歌词行只认「词」跟随。
         lightMusicLyricView.setVisibility(
-                lightMusicLyric != null
+                lightLyricFollow
+                        && lightMusicLyric != null
                         && !lightMusicLyric.isEmpty()
                         ? View.VISIBLE : View.GONE);
         mid.addView(lightMusicLyricView);
@@ -13342,9 +18800,14 @@ public class BubbleWindow {
                             0));
             notchPaint.setStyle(
                     android.graphics.Paint.Style.FILL);
+            // v896: 缺口画的是信息卡底色——跟信息卡不
+            // 透明度同压 alpha，两边观感一致。
+            int notchA = Math.round(255f
+                    * FeatureFlags.lightInfoCardAlphaPct()
+                    / 100f);
             notchPaint.setColor(lpWhite()
-                    ? Color.WHITE
-                    : Color.rgb(19, 28, 46));
+                    ? Color.argb(notchA, 255, 255, 255)
+                    : Color.argb(notchA, 19, 28, 46));
         }
 
         @Override
@@ -13506,14 +18969,19 @@ public class BubbleWindow {
      * 存根块（左圆右直）、false 给主体块。 */
     private TicketHalfDrawable ticketHalf(
             boolean stubSide) {
+        // v896: 票面是信息卡分页里的卡面——跟信息卡
+        // 不透明度同行（填充与描边按同比例压 alpha）。
+        int pct = FeatureFlags.lightInfoCardAlphaPct();
+        int fillA = Math.round(255f * pct / 100f);
         if (lpWhite()) {
             return new TicketHalfDrawable(
-                    Color.rgb(248, 250, 252),
-                    Color.argb(31, 0, 0, 0),
+                    Color.argb(fillA, 248, 250, 252),
+                    Color.argb(Math.round(31f * pct / 100f),
+                            0, 0, 0),
                     dp(14), dp(1), stubSide);
         }
         return new TicketHalfDrawable(
-                Color.rgb(25, 35, 55), 0,
+                Color.argb(fillA, 25, 35, 55), 0,
                 dp(14), 0, stubSide);
     }
 
@@ -17356,6 +22824,116 @@ public class BubbleWindow {
         return col;
     }
 
+    // v852: 共享槽槽头标记的环绕跨度——标记作首字
+    // ImageSpan 嵌进槽行同一个 TextView：第一行在
+    // 标记右侧起字，后续行回满宽从槽左边缘起，不
+    // 再像 v851 横排那样在标记下方留一整列空当
+    // （wei：「头像下面不用间隔」）。宽度 = 图宽
+    // + 与正文的间隙。
+    // v855: 标记竖直对整个文本块居中（wei：「注
+    // 意居中」）——v852 只对首行行框居中，多行时
+    // 标记浮在左上。draw 时从宿主 TextView 的
+    // Layout 取块高算平移；单行时块高即首行行
+    // 框，与 v852 表现一致。
+    // v861: wei 选项拍板——标记回到首行旁、文
+    // 字继续环绕（v852 口径，他当时验「可以
+    // 了」）。v855/v857 的整块居中撤销：环绕
+    // 流式下标记只占首行行内空间，把画的位置
+    // 挪到整块中心必然压到第二行字形，天生冲
+    // 突。v859 的旧版 Layout 临时重排 + 定型
+    // 补刷一并撤掉：draw 只用回调参数（y 即
+    // 首行基线，与正在画的 Layout 永远一
+    // 致），不读宿主 Layout 算位置。标记对首
+    // 行「字形」居中：中心 = 首行基线 +
+    // (ascent+descent)/2。探针缩为一行
+    // 「Slot lead lines= firstCenter=
+    // markerH=」（内容指纹去重、不逐帧打），
+    // attach/宿主只供探针读行数。
+    private static final class SlotLeadSpan
+            extends android.text.style.ImageSpan {
+        private final int gapPx;
+        private android.widget.TextView host;
+        // 探针去重指纹（静态跨实例：面板每次重
+        // 建都新建 span，同一内容不重复打）。
+        private static int sLastProbeKey;
+
+        SlotLeadSpan(android.graphics.drawable.Drawable d,
+                int gapPx) {
+            super(d, android.text.style.ImageSpan
+                    .ALIGN_BASELINE);
+            this.gapPx = gapPx;
+        }
+
+        void attach(android.widget.TextView tv) {
+            host = tv;
+        }
+
+        @Override
+        public int getSize(android.graphics.Paint paint,
+                CharSequence text, int start, int end,
+                android.graphics.Paint.FontMetricsInt fm) {
+            android.graphics.Rect rect =
+                    getDrawable().getBounds();
+            if (fm != null) {
+                android.graphics.Paint.FontMetricsInt pfm =
+                        paint.getFontMetricsInt();
+                int lineH = pfm.descent - pfm.ascent;
+                int extra = Math.max(0,
+                        rect.height() - lineH);
+                // 行框只在标记更高时才长，长出部分上
+                // 下均分，基线口径与纯文本行一致。
+                fm.ascent = pfm.ascent
+                        - (extra - extra / 2);
+                fm.descent = pfm.descent + extra / 2;
+                fm.top = fm.ascent;
+                fm.bottom = fm.descent;
+            }
+            return rect.width() + gapPx;
+        }
+
+        @Override
+        public void draw(android.graphics.Canvas canvas,
+                CharSequence text, int start, int end,
+                float x, int top, int y, int bottom,
+                android.graphics.Paint paint) {
+            android.graphics.drawable.Drawable d =
+                    getDrawable();
+            android.graphics.Rect rect = d.getBounds();
+            canvas.save();
+            // v861: 只对首行字形居中——回调给的
+            // y 就是首行基线（与正在画的 Layout
+            // 恒一致），字形中心 = 基线 +
+            // (ascent+descent)/2，标记中心对上
+            // 它；不读宿主 Layout、不分行数。
+            android.graphics.Paint.FontMetricsInt fm =
+                    paint.getFontMetricsInt();
+            int firstCenter = y
+                    + (fm.ascent + fm.descent) / 2;
+            int transY = firstCenter - rect.height() / 2;
+            // 探针（v861 缩版）：行数只供 log 核
+            // 对，读宿主 Layout 仅为此，不参与定
+            // 位。内容指纹变了才打一行，不逐帧。
+            int lines = -1;
+            if (host != null
+                    && host.getLayout() != null) {
+                lines = host.getLayout()
+                        .getLineCount();
+            }
+            int probeKey = ((text == null ? 0
+                    : text.toString().hashCode())
+                    * 31 + lines) * 31 + firstCenter;
+            if (probeKey != sLastProbeKey) {
+                sLastProbeKey = probeKey;
+                FileLog.i("Slot lead lines=" + lines
+                        + " firstCenter=" + firstCenter
+                        + " markerH=" + rect.height());
+            }
+            canvas.translate(x, transY);
+            d.draw(canvas);
+            canvas.restore();
+        }
+    }
+
     private android.widget.LinearLayout buildLightTodayCard() {
         android.widget.LinearLayout card =
                 new android.widget.LinearLayout(app);
@@ -17437,12 +23015,18 @@ public class BubbleWindow {
         // ---- 完整版 ----
         lightTodayFullForm = true;
         GradientDrawable bg = new GradientDrawable();
+        // v896: 信息卡不透明度——只压卡面底色 alpha，
+        // 文字内容照旧全不透明（默认 100 = 现行观感）。
+        int infoBgA = Math.round(255f
+                * FeatureFlags.lightInfoCardAlphaPct()
+                / 100f);
         bg.setColor(lpWhite()
-                ? Color.rgb(255, 255, 255)
-                : Color.rgb(19, 28, 46));
+                ? Color.argb(infoBgA, 255, 255, 255)
+                : Color.argb(infoBgA, 19, 28, 46));
         bg.setCornerRadius(dp(16));
         if (lpWhite()) {
-            bg.setStroke(dp(1), Color.rgb(25, 28, 32));
+            bg.setStroke(dp(1),
+                    Color.argb(infoBgA, 25, 28, 32));
         }
         card.setBackground(bg);
         card.setPadding(dp(16), dp(14), dp(16), dp(12));
@@ -17583,30 +23167,23 @@ public class BubbleWindow {
         }
         if (line != null) {
             refreshLightPersona();
-            String who = lightPersonaName != null
-                    && !lightPersonaName.isEmpty()
-                            ? lightPersonaName : "姐姐";
-            String prefix = who + "说  ";
-            android.text.SpannableStringBuilder ssb =
-                    new android.text.SpannableStringBuilder(
-                            prefix + line);
-            ssb.setSpan(new android.text.style
-                    .StyleSpan(
-                            android.graphics.Typeface.BOLD),
-                    0, prefix.length(),
-                    android.text.Spanned
-                            .SPAN_EXCLUSIVE_EXCLUSIVE);
-            android.widget.TextView lv =
-                    new android.widget.TextView(app);
-            lv.setText(ssb);
-            lv.setTextSize(13);
-            lv.setTextColor(ink);
-            lv.setLineSpacing(0, 1.45f);
+            // v851: 槽头标记三态（wei 定）：设了形象
+            // 图 → 圆头像顶替文字前缀；图、名都没设
+            // → 内置 AI 气泡图标顶替；只设了名 →
+            // 保留「名字说」文字前缀。图/名都没设且
+            // 图标读不到时回落原文字前缀（含默认
+            // 「姐姐说」），与旧版一致。
+            android.graphics.Bitmap slotBmp =
+                    lightPersonaBmp;
+            if (slotBmp == null
+                    && (lightPersonaName == null
+                            || lightPersonaName
+                                    .isEmpty())) {
+                slotBmp = aiSlotIcon();
+            }
             GradientDrawable lineBg = new GradientDrawable();
             lineBg.setColor(chipBg);
             lineBg.setCornerRadius(dp(12));
-            lv.setBackground(lineBg);
-            lv.setPadding(dp(12), dp(9), dp(12), dp(9));
             android.widget.LinearLayout.LayoutParams lvLp =
                     new android.widget.LinearLayout.LayoutParams(
                             android.widget.LinearLayout
@@ -17614,8 +23191,121 @@ public class BubbleWindow {
                             android.widget.LinearLayout
                                     .LayoutParams.WRAP_CONTENT);
             lvLp.topMargin = 0;
-            lv.setLayoutParams(lvLp);
-            card.addView(lv);
+            // v914: 两分支共用一个槽 TextView 出口，
+            // 分支后统一决定要不要裹框挂来源标。
+            android.widget.TextView slotLv = null;
+            if (slotBmp != null) {
+                // v852: 标记不再占独立左列——作首字
+                // ImageSpan 嵌进同一个 TextView，正
+                // 文环绕标记：首行在标记右侧起字，
+                // 后续行满宽回槽左边缘（wei：「头像
+                // 下面不用间隔」）。背景/内距/字号/
+                // 行距与 v851 横排时一致。
+                android.widget.TextView lv =
+                        new android.widget.TextView(app);
+                android.graphics.drawable.BitmapDrawable
+                        slotDr = new android.graphics
+                                .drawable.BitmapDrawable(
+                                        app.getResources(),
+                                        slotBmp);
+                int slotW = dp(19);
+                int slotH = slotBmp.getWidth() > 0
+                        ? Math.max(1, Math.round(slotW
+                                * (float) slotBmp
+                                        .getHeight()
+                                / slotBmp.getWidth()))
+                        : slotW;
+                slotDr.setBounds(0, 0, slotW, slotH);
+                android.text.SpannableStringBuilder ssb =
+                        new android.text.SpannableStringBuilder(
+                                "\uFFFC" + line);
+                SlotLeadSpan leadSpan =
+                        new SlotLeadSpan(slotDr, dp(7));
+                ssb.setSpan(leadSpan, 0, 1,
+                        android.text.Spanned
+                                .SPAN_EXCLUSIVE_EXCLUSIVE);
+                lv.setText(ssb);
+                // v861: attach 只供探针读行数；
+                // draw 定位只用回调基线，不读宿主
+                // Layout，v859 的定型补刷已撤。
+                leadSpan.attach(lv);
+                lv.setTextSize(13);
+                lv.setTextColor(ink);
+                lv.setLineSpacing(0, 1.45f);
+                lv.setBackground(lineBg);
+                lv.setPadding(dp(12), dp(9), dp(12),
+                        dp(9));
+                lv.setLayoutParams(lvLp);
+                slotLv = lv;
+            } else {
+                String who = lightPersonaName != null
+                        && !lightPersonaName.isEmpty()
+                                ? lightPersonaName : "姐姐";
+                String prefix = who + "说  ";
+                android.text.SpannableStringBuilder ssb =
+                        new android.text.SpannableStringBuilder(
+                                prefix + line);
+                ssb.setSpan(new android.text.style
+                        .StyleSpan(
+                                android.graphics.Typeface
+                                        .BOLD),
+                        0, prefix.length(),
+                        android.text.Spanned
+                                .SPAN_EXCLUSIVE_EXCLUSIVE);
+                android.widget.TextView lv =
+                        new android.widget.TextView(app);
+                lv.setText(ssb);
+                lv.setTextSize(13);
+                lv.setTextColor(ink);
+                lv.setLineSpacing(0, 1.45f);
+                lv.setBackground(lineBg);
+                lv.setPadding(dp(12), dp(9), dp(12),
+                        dp(9));
+                lv.setLayoutParams(lvLp);
+                slotLv = lv;
+            }
+            // v914: 来源标贴槽区右上角（开关开且本
+            // 句来源已知才挂，样式照预览）；挂标时
+            // 正文右内距让出标宽，首行字不被压。
+            android.widget.TextView slotTag = null;
+            if (FeatureFlags.aiSrcTag) {
+                slotTag = buildSrcTag(lightTodayLineSrc);
+            }
+            if (slotTag != null && slotLv != null) {
+                slotLv.setPadding(dp(12), dp(9), dp(50),
+                        dp(9));
+                android.widget.FrameLayout slotWrap =
+                        new android.widget.FrameLayout(app);
+                slotWrap.setLayoutParams(lvLp);
+                slotLv.setLayoutParams(
+                        new android.widget.FrameLayout
+                                .LayoutParams(
+                                        android.view.ViewGroup
+                                                .LayoutParams
+                                                .MATCH_PARENT,
+                                        android.view.ViewGroup
+                                                .LayoutParams
+                                                .WRAP_CONTENT));
+                slotWrap.addView(slotLv);
+                android.widget.FrameLayout.LayoutParams
+                        tagLp = new android.widget
+                                .FrameLayout.LayoutParams(
+                                        android.view.ViewGroup
+                                                .LayoutParams
+                                                .WRAP_CONTENT,
+                                        android.view.ViewGroup
+                                                .LayoutParams
+                                                .WRAP_CONTENT);
+                tagLp.gravity = android.view.Gravity.TOP
+                        | android.view.Gravity.RIGHT;
+                tagLp.topMargin = dp(6);
+                tagLp.rightMargin = dp(6);
+                slotTag.setLayoutParams(tagLp);
+                slotWrap.addView(slotTag);
+                card.addView(slotWrap);
+            } else if (slotLv != null) {
+                card.addView(slotLv);
+            }
         }
         if (pagerZone != null) {
             // v745: 分页区落在今日一句之下（换位）：
@@ -17643,6 +23333,10 @@ public class BubbleWindow {
      * 逻辑 lightPulseEndRunnable 驱动。 */
     private void flashLightSummaryPill() {
         if (lightAiFlashText == null) {
+            return;
+        }
+        // v899: 让路兜底（同 maybeFlashLightSummary）。
+        if (manualUiBlocking()) {
             return;
         }
         lightAiFlashRounds++;
@@ -17684,6 +23378,11 @@ public class BubbleWindow {
     private void maybeFlashLightSummary() {
         if (lightAiFlashText == null || lightPanelAdded
                 || lightFlashKey != null || lightPulsing) {
+            return;
+        }
+        // v899: 识别侧在场——摘要/心语（同通道）让
+        // 路，文本留着，识别结束续场再闪。
+        if (manualUiBlocking()) {
             return;
         }
         // v788: 「跟随场景模式」（默认开）——场景中摘
@@ -17786,6 +23485,9 @@ public class BubbleWindow {
         if (lightDotTab != null && !lightSubShowing) {
             lightDotTab.setVisibility(View.VISIBLE);
         }
+        // v876: 本路径不顺路走 applyLightDotPos，藏
+        // 签守卫单独过一遍（小签形态+面板开着时）。
+        syncLightTabPanelHide();
         updateLightBadge();
     }
 
@@ -17824,6 +23526,11 @@ public class BubbleWindow {
                 || lightFlashKey != null || lightPulsing) {
             return;
         }
+        // v899: 识别侧在场——主动提醒让路，文本留
+        // 着，识别结束续场再闪。
+        if (manualUiBlocking()) {
+            return;
+        }
         // v703: 与摘要共用显示三档（wei 定：所有会闪
         // 的气泡共用摘要这一档）。
         if ("never".equals(FeatureFlags.aiSummaryShow)) {
@@ -17845,6 +23552,10 @@ public class BubbleWindow {
 
     private void flashLightNudgePill() {
         if (lightNudgeText == null) {
+            return;
+        }
+        // v899: 让路兜底（同 maybeFlashLightNudge）。
+        if (manualUiBlocking()) {
             return;
         }
         if (!lightDotAdded) {
@@ -17970,6 +23681,26 @@ public class BubbleWindow {
         if (lightMusicLyricBtn != null) {
             lightMusicLyricBtn.setActive(lightLyricFollow);
         }
+        // v891: 光幕「词」键面同理跟 tick 对齐（与经
+        // 典键同一个字段 lightLyricFollow）。
+        if (lightScreenLyricBtn != null) {
+            lightScreenLyricBtn.setActive(lightLyricFollow);
+        }
+        // v865: 光幕卡的光轨、封面旋转、歌词行显隐跟
+        // tick 一起走（歌词行只认「词」跟随
+        // lightLyricFollow，v891 起两卡同规矩）。
+        if (lightScreenTrack != null) {
+            lightScreenTrack.setFrac(lightMusicDurMs > 0
+                    ? lightMusicPosMs
+                            / (float) lightMusicDurMs
+                    : 0f);
+        }
+        if (lightScreenCover != null) {
+            updateScreenCoverAnim();
+        }
+        // v874: 显隐走收口（开且有行/等行才亮），
+        // tick 只刷显隐不换文本。
+        refreshScreenLyricRow(false);
     }
 
     /** v564: 音乐到达（popCapsule 轻气泡分支）——不弹胶囊，
@@ -18004,14 +23735,32 @@ public class BubbleWindow {
             // v565: 新歌的收藏状态重新等 tick 报真值。
             lightMusicFavorite = false;
             lightMusicHasFavorite = false;
+            // v865: 本地记过这首的收藏就先按本地亮
+            // （tick 报真值再对齐）。
+            Boolean localFav = lightMusicFavLocal.get(
+                    lightMusicTrackId());
+            if (localFav != null) {
+                lightMusicFavorite = localFav;
+            }
+            // v865: 切歌了——CRT 关机作废，卡回来。
+            if (lightMusicCrtOff) {
+                lightMusicCrtOff = false;
+                lightMusicCrtOffKey = null;
+            }
         }
         FileLog.i("Light music in pkg=" + d.pkg
                 + " title=" + lightMusicTitle);
         // v566: 歌词跟随开着时，每次音乐通知进来都把
         // NS 监听按最新 key 重新武装一次——播放器中途
         // 重发通知/换 key，监听也能自己接回来。
+        // v891: 光幕「词」已并入跟随（lightLyricFollow），
+        // v874 的光幕单独重武装条件随之并掉——两卡同
+        // 一条判据。
         if (lightLyricFollow) {
             sendLightLyricListen(true, d.key);
+            if (FeatureFlags.lightMusicScreen) {
+                logScreenLyricState("music-in");
+            }
         }
         refreshLightDot();
         if (lightPanelAdded) {
@@ -18037,10 +23786,15 @@ public class BubbleWindow {
                     lightMusicPlaying = false;
                     lightMusicPosMs = 0;
                     lightMusicDurMs = 0;
+                    // v865: 音乐都没了，关机状态一并收。
+                    lightMusicCrtOff = false;
+                    lightMusicCrtOffKey = null;
                     writeLightMirror();
                     // v565: 音乐没了，收藏与歌词跟随一并收。
                     lightMusicFavorite = false;
                     lightMusicHasFavorite = false;
+                    // v874: 光幕歌词的等行占位一并收。
+                    lightScreenLyricPending = false;
                     if (lightLyricFollow) {
                         lightLyricFollow = false;
                         FileLog.i("Light lyric off");
@@ -19274,6 +25028,18 @@ public class BubbleWindow {
                         rebuildLightPanelRows();
                     }
                 }
+                // v877: 被撤的通知若正在到达闪/续闪/
+                // 叠加里，一并收掉——源头没了不许空闪。
+                if (FeatureFlags.lightMode) {
+                    if (key.equals(lightFlashKey)) {
+                        stopLightArrivalFlash();
+                    } else if (lightPillLoopData != null
+                            && key.equals(
+                                    lightPillLoopData.key)) {
+                        lightPillLoopData = null;
+                    }
+                    removeLightMergedForKey(key);
+                }
                 // v601: 源通知被移除时信息卡联动收（若
                 // 它还在收纳栈里，removeNotifByKey 那条
                 // 路也会经 lightPushRecall 再收一次，幂
@@ -19752,14 +25518,33 @@ public class BubbleWindow {
                     }
                     if (lightMusicLyricView != null
                             && lightPanelAdded) {
-                        lightMusicLyricView.setText(lyric);
-                        // v568: 换行后重选一次，跑马灯从新
-                        // 行起滚（经典重绑同款做法）。
-                        lightMusicLyricView.setSelected(false);
-                        lightMusicLyricView.setSelected(true);
-                        lightMusicLyricView.setVisibility(
-                                lyric.isEmpty() ? View.GONE
-                                        : View.VISIBLE);
+                        if (lightScreenLyricBtn != null) {
+                            // v874: 光幕形态——行到了，撤
+                            // 占位；显隐归「词」跟随管
+                            // （v891 起与经典卡同一字段
+                            // lightLyricFollow），不再无
+                            // 条件亮行（关着时新行到达也
+                            // 不能把行顶出来）。
+                            lightScreenLyricPending = false;
+                            refreshScreenLyricRow(true);
+                            logScreenLyricState("line");
+                        } else {
+                            lightMusicLyricView.setText(lyric);
+                            // v568: 换行后重选一次，跑马
+                            // 灯从新行起滚（经典重绑同款
+                            // 做法）。
+                            lightMusicLyricView.setSelected(false);
+                            lightMusicLyricView.setSelected(true);
+                            // v893: 同建卡处——行显隐只认
+                            // 「词」跟随，新行到达不许在开
+                            // 关关着时把行顶出来（与光幕
+                            // refreshScreenLyricRow 同规）。
+                            lightMusicLyricView.setVisibility(
+                                    lightLyricFollow
+                                            && !lyric.isEmpty()
+                                            ? View.VISIBLE
+                                            : View.GONE);
+                        }
                     }
                     // v565: 歌词跟随开着时，新行按到达
                     // 药丸同款在边缘亮一次；NS 的「找不到
@@ -19839,9 +25624,21 @@ public class BubbleWindow {
                 lightMusicDurMs = durationMs;
                 if (playing != lightMusicPlaying) {
                     lightMusicPlaying = playing;
-                    if (lightPanelAdded) {
+                    // v865: CRT 关机后播放恢复——卡回来。
+                    if (playing && lightMusicCrtOff) {
+                        lightMusicCrtOff = false;
+                        lightMusicCrtOffKey = null;
+                        if (lightPanelAdded) {
+                            rebuildLightPanelRows();
+                        }
+                    } else if (lightPanelAdded) {
                         updateLightMusicProgressViews();
                     }
+                    // v879: 播放态翻转，飘层跟随启停。
+                    syncMusicFloatLayer();
+                    // v886: 药丸飘层同跟（暂停冻结、恢复
+                    // 续飘的翻转点在这里）。
+                    syncLyricPillFloat();
                 }
                 // v565: 收藏真值随 tick 对齐（会话暴露了
                 // heart rating 才有这一路；没有就保留本地
@@ -19850,6 +25647,9 @@ public class BubbleWindow {
                     lightMusicHasFavorite = true;
                     if (favorite != lightMusicFavorite) {
                         lightMusicFavorite = favorite;
+                        // v865: 真值同步回写本地状态。
+                        lightMusicFavLocal.put(
+                                lightMusicTrackId(), favorite);
                         if (lightPanelAdded) {
                             updateLightMusicProgressViews();
                         }
@@ -19900,8 +25700,16 @@ public class BubbleWindow {
                     lightMusicArtist = artist;
                     changed = true;
                 }
-                if (changed && lightPanelAdded) {
-                    rebuildLightPanelRows();
+                if (changed) {
+                    // v865: 会话已切到新歌——CRT 关机
+                    // 作废，卡随重建回来。
+                    if (lightMusicCrtOff) {
+                        lightMusicCrtOff = false;
+                        lightMusicCrtOffKey = null;
+                    }
+                    if (lightPanelAdded) {
+                        rebuildLightPanelRows();
+                    }
                 }
             }
         } catch (Throwable ignored) {
@@ -20290,12 +26098,18 @@ public class BubbleWindow {
         if (ocrHash != null) {
             lastOcrHash = ocrHash;
         }
-        showManualPill("识别中…", true);
+        // v856: 看门狗快照（原文在飞条目）。
+        manualBusyPending = manualBusyEntry(body);
+        // v863: 本轮请求身份，NS 全程透传回执。
+        final String reqId = beginManualRequest("ocr");
+        showManualBusyPill();
         try {
             Intent it = new Intent(
                     NotificationService
                             .ACTION_OCR_AI_RECOGNIZE);
             it.putExtra("text", body);
+            it.putExtra("reqId", reqId);
+            it.putExtra("manualChain", "ocr");
             app.sendBroadcast(it);
             FileLog.i("OCR ai recognize sent len="
                     + body.length() + " src=" + src);
@@ -20355,9 +26169,17 @@ public class BubbleWindow {
      * 04:44 定「结果框加回来」；v781 的去蓝
      * 框保留不动）。 */
     public void onScreenOcrAiResult(Intent intent) {
+        // v863: 先认请求身份——看门狗已结算/身份
+        // 不符的迟到结果在动药丸、出卡之前丢弃。
+        boolean review = intent.getBooleanExtra(
+                "review", false);
+        if (!claimManualReply(intent,
+                review ? "ocr-review" : "ocr")) {
+            return;
+        }
         // v790: AI 复核结果静默分流——不弹第二次
         // 反馈、不动药丸，只补已落卡的空字段。
-        if (intent.getBooleanExtra("review", false)) {
+        if (review) {
             handlePickAiReview(intent);
             return;
         }
@@ -20520,8 +26342,15 @@ public class BubbleWindow {
             tv.setTextSize(14.5f);
             tv.setTextColor(lpTitleC());
             tv.setLineSpacing(0, 1.25f);
-            showManualCard(tv,
-                    manualEntry(text, "识别结果"),
+            // v851: 这两类没专属卡片——条目打便签标
+            // 记（概括存摘要文、未识别存原文），悬浮
+            // 走便签卡、收进面板后走便签行。
+            NotifData noteEntry = manualEntry(text,
+                    "识别结果");
+            noteEntry.manualNote = hasReply ? 1 : 2;
+            noteEntry.manualNoteText = hasReply
+                    ? reply : text;
+            showManualCard(tv, noteEntry,
                     hasReply ? MANUAL_SRC_AI_TEXT
                             : MANUAL_SRC_NONE,
                     false);
@@ -20542,8 +26371,25 @@ public class BubbleWindow {
      * noKey 出明确提示卡，指去设置填 Key 与手
      * 动识别模型。 */
     public void onPickImageResult(Intent intent) {
-        if ("recv".equals(
-                intent.getStringExtra("stage"))) {
+        String stage = intent.getStringExtra("stage");
+        String reqId = intent.getStringExtra("reqId");
+        if (reqId != null && !reqId.isEmpty()
+                && manualSettledReqIds.contains(reqId)) {
+            FileLog.i("Manual late reply dropped chain=image");
+            return;
+        }
+        if ("start".equals(stage)
+                && reqId != null && !reqId.isEmpty()) {
+            // v863: 图片链身份由识图键生成、NS 透
+            // 传，start 回执在此登记为在飞请求。
+            manualActiveReqId = reqId;
+            manualActiveChain = "image";
+        }
+        if ("result".equals(stage)
+                && !claimManualReply(intent, "image")) {
+            return;
+        }
+        if ("recv".equals(stage)) {
             // v803: NS 已收到图的对账行——
             // 广播有没有到 NS 看这一行，不
             // 动药丸（药丸等 stage=start）。
@@ -20556,7 +26402,11 @@ public class BubbleWindow {
             // （manualRecognizeImage），与文字
             // 入口分开。
             if (FeatureFlags.manualRecognizeImage) {
-                showManualPill("识别中…", true);
+                // v856: 图片链 SystemUI 侧没有原
+                // 文，快照置空——看门狗不给图片
+                // 链设防（行为与旧版一致）。
+                manualBusyPending = null;
+                showManualBusyPill();
             }
             return;
         }
@@ -20831,6 +26681,7 @@ public class BubbleWindow {
                     !lightInfoCards.containsKey(ic.id);
             lightInfoCards.put(ic.id, ic);
             saveLightInfoCards();
+            noteInfoCardLanded(ic, isNew);
             if (isNew && ic.eventTime > 0
                     && FeatureFlags.infoRemind) {
                 sendInfoRemind(true, ic);
@@ -21100,11 +26951,18 @@ public class BubbleWindow {
                 return;
             }
             if (FeatureFlags.aiEnabled) {
-                showManualPill("识别中…", true);
+                // v856: 看门狗快照（原文在飞条目）。
+                manualBusyPending =
+                        manualBusyEntry(body);
+                final String reqId =
+                        beginManualRequest("manual");
+                showManualBusyPill();
                 Intent it = new Intent(
                         NotificationService
                                 .ACTION_MANUAL_RECOGNIZE);
                 it.putExtra("text", body);
+                it.putExtra("reqId", reqId);
+                it.putExtra("manualChain", "manual");
                 app.sendBroadcast(it);
                 FileLog.i("Manual recognize to ai");
             } else {
@@ -21206,11 +27064,16 @@ public class BubbleWindow {
                 showManualPill("没认出票或码", false);
                 return;
             }
-            showManualPill("识别中…", true);
+            // v856: 看门狗快照（原文在飞条目）。
+            manualBusyPending = manualBusyEntry(body);
+            final String reqId = beginManualRequest("ocr");
+            showManualBusyPill();
             Intent it = new Intent(
                     NotificationService
                             .ACTION_OCR_AI_RECOGNIZE);
             it.putExtra("text", body);
+            it.putExtra("reqId", reqId);
+            it.putExtra("manualChain", "ocr");
             app.sendBroadcast(it);
             FileLog.i("Pick ai recognize sent len="
                     + body.length());
@@ -21242,6 +27105,9 @@ public class BubbleWindow {
                             .ACTION_OCR_AI_RECOGNIZE);
             it.putExtra("text", body);
             it.putExtra("review", true);
+            it.putExtra("reqId",
+                    beginManualReviewRequest());
+            it.putExtra("manualChain", "ocr-review");
             app.sendBroadcast(it);
             FileLog.i("Pick ai review sent kind="
                     + card.kind);
@@ -21424,6 +27290,9 @@ public class BubbleWindow {
     /** NS 的 AI 兜底结果回来：拼卡弹悬浮卡，
      * none 就给个短提示。 */
     public void onManualResult(Intent intent) {
+        if (!claimManualReply(intent, "manual")) {
+            return;
+        }
         hideManualPill();
         if (!FeatureFlags.manualRecognize) {
             return;
@@ -21930,6 +27799,530 @@ public class BubbleWindow {
         return col;
     }
 
+    /** v857: 便签按钮改纯文字版（wei：「下面的
+     * 按钮也换成文字版」）——胶囊底（填充/描边）
+     * 全撤，与右下手写落款同气质：主按钮（收进
+     * 面板）墨字加粗 + 字体下划线，次按钮（关
+     * 闭/再试一次）墨字 70% 常规。触摸内距与最
+     * 小高 36 保留；文字套手写体（applyNoteHand）。 */
+    private android.widget.TextView manualNoteButton(
+            String label, boolean primary) {
+        android.widget.TextView b =
+                new android.widget.TextView(app);
+        b.setText(label);
+        // v899: 按钮字号小一号 13.5 -> 12、内距与
+        // 最小高同比例收（14/6 -> 12/5、36 -> 32）。
+        b.setTextSize(12);
+        b.setGravity(android.view.Gravity.CENTER);
+        b.setPadding(dp(12), dp(5), dp(12), dp(5));
+        b.setMinHeight(dp(32));
+        if (primary) {
+            b.setTextColor(NOTE_INK);
+            b.setTypeface(
+                    android.graphics.Typeface
+                            .DEFAULT_BOLD);
+            b.getPaint().setUnderlineText(true);
+        } else {
+            b.setTextColor(Color.argb(179, 58, 50, 38));
+        }
+        applyNoteHand(b, primary
+                ? android.graphics.Typeface.BOLD
+                : android.graphics.Typeface.NORMAL);
+        return b;
+    }
+
+    /** v851: 悬浮便签卡——没专属卡片的两类识别结
+     * 果（AI 概括 / 未识别）的结果卡（预览 shi-bie-
+     * jie-guo-bian-qian-qia 定版）：黄便签纸 + 胶
+     * 带 + 整张 -1.3° 倾斜，宽 = 面板宽。行为与
+     * 面板式结果卡一致：45 秒自动收、收进面板走
+     * lightCollect 同路；按钮：概括 = 关闭 / 收
+     * 进面板，未识别 = 关闭 / 收进面板 / 再试一
+     * 次（v854 wei 定：未识别不设复制原文，只比
+     * 概括多一个重试——关卡 + 识别中药丸 + 用原
+     * 文重发 ACTION_MANUAL_RECOGNIZE 整链重
+     * 跑）。正文另起 TextView 承接，入参
+     * cardView 不动——构建失败时调用方回落面板式
+     * 卡面。成功返回 true。 */
+    private boolean showManualNoteCard(
+            final int src, final NotifData pending) {
+        final int noteKind = src == MANUAL_SRC_AI_TEXT
+                ? 1 : 2;
+        android.widget.FrameLayout root = null;
+        boolean added = false;
+        try {
+            root = new android.widget.FrameLayout(app);
+            android.widget.LinearLayout note =
+                    manualNoteColumn();
+            // v853: 同 v795 教训——列重力显式钉
+            // TOP，宿主环境不许把内容挪位。
+            note.setGravity(android.view.Gravity.TOP);
+            note.setRotation(-1.3f);
+            note.setElevation(dp(6));
+            // v899: 悬浮便签内距小一号。
+            note.setPadding(dp(16), dp(13), dp(16),
+                    dp(12));
+            android.widget.FrameLayout.LayoutParams
+                    nLp = new android.widget
+                            .FrameLayout.LayoutParams(
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT);
+            // v853: 便签在根 FrameLayout 里的落位
+            // 显式钉 TOP|CENTER_HORIZONTAL（旧卡
+            // v795 同病：没钉死时卡头飘到正中）。
+            nLp.gravity = android.view.Gravity.TOP
+                    | android.view.Gravity
+                            .CENTER_HORIZONTAL;
+            nLp.leftMargin = dp(6);
+            nLp.rightMargin = dp(6);
+            nLp.topMargin = dp(12);
+            nLp.bottomMargin = dp(8);
+            note.setLayoutParams(nLp);
+            final String noteTimeText =
+                    new java.text.SimpleDateFormat(
+                            "HH:mm",
+                            java.util.Locale.CHINA)
+                            .format(new java.util.Date());
+            final android.widget.LinearLayout head =
+                    manualNoteHead(noteKind);
+            // v856: 卡头必须显式参数入列（v795
+            // 旧卡同款教训）——默认参数时真机探针
+            // 实测 headH 吃满整张便签、正文/按钮
+            // 被挤成 0 溢出（v854 探针行实锤）。
+            note.addView(head,
+                    new android.widget.LinearLayout
+                            .LayoutParams(
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT));
+            android.widget.TextView body =
+                    new android.widget.TextView(app);
+            if (noteKind == 1) {
+                // 概括文在 pending 里取不到（只在调用
+                // 方的 cardView 上）——由调用方在进本
+                // 函数前塞进 manualNoteText。
+                body.setText(pending != null
+                        && pending.manualNoteText != null
+                        ? pending.manualNoteText : "");
+            } else {
+                String orig = pending != null
+                        ? pending.fullText() : null;
+                body.setText(orig != null ? orig : "");
+                body.setMaxLines(3);
+                body.setEllipsize(
+                        android.text.TextUtils.TruncateAt
+                                .END);
+            }
+            // v899: 正文字号小一号 14 -> 12.5。
+            body.setTextSize(12.5f);
+            applyNoteHand(body,
+                    android.graphics.Typeface.NORMAL);
+            body.setTextColor(NOTE_INK);
+            body.setLineSpacing(0, 1.7f);
+            android.widget.LinearLayout.LayoutParams
+                    bLp = new android.widget
+                            .LinearLayout.LayoutParams(
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT);
+            bLp.topMargin = dp(9);
+            body.setLayoutParams(bLp);
+            note.addView(body);
+            if (noteKind == 2) {
+                android.widget.TextView hint =
+                        manualNoteHint();
+                android.widget.LinearLayout.LayoutParams
+                        hLp = new android.widget
+                                .LinearLayout.LayoutParams(
+                                        android.view
+                                                .ViewGroup
+                                                .LayoutParams
+                                                .MATCH_PARENT,
+                                        android.view
+                                                .ViewGroup
+                                                .LayoutParams
+                                                .WRAP_CONTENT);
+                hLp.topMargin = dp(6);
+                hint.setLayoutParams(hLp);
+                note.addView(hint);
+            }
+            View div = new View(app);
+            div.setBackgroundColor(
+                    Color.argb(41, 58, 50, 38));
+            android.widget.LinearLayout.LayoutParams
+                    dLp = new android.widget
+                            .LinearLayout.LayoutParams(
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    dp(1));
+            dLp.topMargin = dp(12);
+            div.setLayoutParams(dLp);
+            note.addView(div);
+            // v856: 时间改手写落款——贴右下、按钮
+            // 行正上方（wei：「识别卡时间没有设
+            // 计嘛」），样式见 manualNoteTime。
+            android.widget.LinearLayout noteTime =
+                    manualNoteTime(noteTimeText);
+            android.widget.LinearLayout.LayoutParams
+                    tmLp = new android.widget
+                            .LinearLayout.LayoutParams(
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT,
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT);
+            tmLp.gravity = android.view.Gravity.RIGHT;
+            tmLp.topMargin = dp(8);
+            tmLp.rightMargin = dp(2);
+            noteTime.setLayoutParams(tmLp);
+            note.addView(noteTime);
+            android.widget.LinearLayout btns =
+                    new android.widget.LinearLayout(app);
+            btns.setOrientation(
+                    android.widget.LinearLayout
+                            .HORIZONTAL);
+            btns.setGravity(android.view.Gravity.RIGHT
+                    | android.view.Gravity
+                            .CENTER_VERTICAL);
+            android.widget.LinearLayout.LayoutParams
+                    btnLp = new android.widget
+                            .LinearLayout.LayoutParams(
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    android.view.ViewGroup
+                                            .LayoutParams
+                                            .WRAP_CONTENT);
+            btnLp.topMargin = dp(10);
+            btns.setLayoutParams(btnLp);
+            android.widget.TextView close =
+                    manualNoteButton("关闭", false);
+            close.setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            dismissManualCard();
+                        }
+                    });
+            btns.addView(close);
+            android.widget.TextView primary = null;
+            // v854: 收进面板两类便签同口径（wei
+            // 纠正：未识别不设复制原文，按钮与概
+            // 括便签一致、只多一个「再试一次」）。
+            if ((noteKind == 1 || noteKind == 2)
+                    && FeatureFlags.lightMode) {
+                primary = manualNoteButton("收进面板",
+                        true);
+                primary.setOnClickListener(
+                        new View.OnClickListener() {
+                            @Override
+                            public void onClick(
+                                    View v) {
+                                NotifData d =
+                                        manualPending;
+                                dismissManualCard();
+                                if (d != null) {
+                                    lightCollect(d);
+                                    android.widget.Toast
+                                            .makeText(
+                                                    app,
+                                                    "已收进面板",
+                                                    android
+                                                            .widget
+                                                            .Toast
+                                                            .LENGTH_SHORT)
+                                            .show();
+                                }
+                            }
+                        });
+            }
+            if (primary != null) {
+                android.widget.LinearLayout.LayoutParams
+                        pLp = new android.widget
+                                .LinearLayout.LayoutParams(
+                                        android.view.ViewGroup
+                                                .LayoutParams
+                                                .WRAP_CONTENT,
+                                        android.view.ViewGroup
+                                                .LayoutParams
+                                                .WRAP_CONTENT);
+                pLp.leftMargin = dp(5);
+                primary.setLayoutParams(pLp);
+                btns.addView(primary);
+            }
+            if (noteKind == 2) {
+                // v854: 未识别便签独有「再试一次」
+                // ——关卡、亮识别中药丸，用便签原
+                // 文重发 ACTION_MANUAL_RECOGNIZE，
+                // 整条文字链（NS 侧本地门 → 借道
+                // 15 秒 → 付费 15 秒）原样重跑；
+                // 原文拿不到就只关卡。
+                android.widget.TextView retry =
+                        manualNoteButton("再试一次",
+                                true);
+                retry.setOnClickListener(
+                        new View.OnClickListener() {
+                            @Override
+                            public void onClick(
+                                    View v) {
+                                String orig =
+                                        manualPending
+                                                != null
+                                                ? manualPending
+                                                        .fullText()
+                                                : null;
+                                // v856: 重跑也给看门狗
+                                // 快照（便签条目本身，
+                                // 关卡前先存下）。
+                                manualBusyPending =
+                                        manualPending;
+                                dismissManualCard();
+                                if (orig != null
+                                        && !orig.trim()
+                                                .isEmpty()) {
+                                    showManualBusyPill();
+                                    // v863: 再试一次是新
+                                    // 请求、新身份——旧
+                                    // 请求的迟到结果仍丢，
+                                    // 本轮结果照常收。
+                                    final String reqId =
+                                            beginManualRequest(
+                                                    "manual");
+                                    Intent it =
+                                            new Intent(
+                                                    NotificationService
+                                                            .ACTION_MANUAL_RECOGNIZE);
+                                    it.putExtra("text",
+                                            orig);
+                                    it.putExtra("reqId",
+                                            reqId);
+                                    it.putExtra(
+                                            "manualChain",
+                                            "manual");
+                                    app.sendBroadcast(it);
+                                    FileLog.i("Manual note"
+                                            + " retry to ai");
+                                }
+                            }
+                        });
+                android.widget.LinearLayout.LayoutParams
+                        rLp = new android.widget
+                                .LinearLayout.LayoutParams(
+                                        android.view.ViewGroup
+                                                .LayoutParams
+                                                .WRAP_CONTENT,
+                                        android.view.ViewGroup
+                                                .LayoutParams
+                                                .WRAP_CONTENT);
+                rLp.leftMargin = dp(5);
+                retry.setLayoutParams(rLp);
+                btns.addView(retry);
+            }
+            note.addView(btns);
+            root.addView(note);
+            View tape = manualNoteTape();
+            android.widget.FrameLayout.LayoutParams
+                    tpLp = new android.widget
+                            .FrameLayout.LayoutParams(
+                                    // v899: 胶带随整张小
+                                    // 一号 92x25 -> 82x22。
+                                    dp(82), dp(22),
+                                    android.view.Gravity
+                                            .TOP
+                                            | android.view
+                                                    .Gravity
+                                                    .CENTER_HORIZONTAL);
+            tpLp.topMargin = dp(1);
+            root.addView(tape, tpLp);
+            // v865: 右上角手绘红叉（与面板便签同款
+            // NoteHandX）——点它撕掉这张悬浮便签；
+            // 原有文字按钮（关闭/收进面板/再试一
+            // 次）一字未动。
+            final android.widget.LinearLayout noteRef =
+                    note;
+            NoteHandX nx = new NoteHandX();
+            nx.setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            FileLog.i("Manual note X tear");
+                            tearOffFloatingNote(noteRef);
+                        }
+                    });
+            android.widget.FrameLayout.LayoutParams
+                    nxLp = new android.widget
+                            .FrameLayout.LayoutParams(
+                                    // v899: 红叉热区随整
+                                    // 张小一号 38 -> 34。
+                                    dp(34), dp(34),
+                                    android.view.Gravity
+                                            .TOP
+                                            | android.view
+                                                    .Gravity
+                                                    .RIGHT);
+            nxLp.topMargin = dp(13);
+            nxLp.rightMargin = dp(8);
+            root.addView(nx, nxLp);
+            // 与面板式结果卡同口径（v795）：按卡宽实
+            // 测自然高写窗口高，封顶 90% 屏高。
+            // v899: 悬浮便签整体小一号——宽 = 面板
+            // 宽 x 0.89（高随内容按新字号/内距实测，
+            // root.measure 同 cardW）。
+            int cardW = Math.round(dp(FeatureFlags
+                    .lightPanelWidthDp()) * 0.89f);
+            root.measure(
+                    View.MeasureSpec.makeMeasureSpec(
+                            cardW,
+                            View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0,
+                            View.MeasureSpec
+                                    .UNSPECIFIED));
+            int wantH = root.getMeasuredHeight();
+            int maxH = (int) (app.getResources()
+                    .getDisplayMetrics().heightPixels
+                    * 0.9f);
+            if (wantH > maxH) {
+                wantH = maxH;
+            }
+            WindowManager.LayoutParams lp =
+                    new WindowManager.LayoutParams(
+                            cardW, wantH,
+                            WindowManager.LayoutParams
+                                    .TYPE_APPLICATION_OVERLAY,
+                            WindowManager.LayoutParams
+                                    .FLAG_NOT_FOCUSABLE,
+                            android.graphics.PixelFormat
+                                    .TRANSLUCENT);
+            // v899: 便签落位改到面板出现的那块（wei
+            // 定，不再屏幕居中）——与面板盒同一套对
+            // 齐：同边（lightDotRight、右边镜像）、
+            // 同侧边距 14dp、顶 = 面板顶（锚点
+            // dotLiveY + 12 的签顶再 -30、下限 24，
+            // 与 showLightPanelInternal 的 boxLp 逐
+            // 字同式；dotLiveY 同样减药丸独立锚点
+            // 平移量）。便签就落在面板会展开的区域
+            // 左上（右）角，尺寸用缩小一号后的宽。
+            boolean noteRight899 =
+                    FeatureFlags.lightDotRight();
+            lp.gravity = android.view.Gravity.TOP
+                    | (noteRight899
+                            ? android.view.Gravity.END
+                            : android.view.Gravity.START);
+            lp.x = dp(14);
+            int dotLiveY899 = (lightDotParams != null
+                    && lightDotAdded)
+                            ? lightDotParams.y
+                                    - lightPillWinShiftY
+                            : -1;
+            int anchorY899 = dotLiveY899 >= 0
+                    ? dotLiveY899 + dp(12)
+                    : Math.round(app.getResources()
+                            .getDisplayMetrics()
+                            .heightPixels
+                            * FeatureFlags
+                                    .lightDotYFrac());
+            lp.y = Math.max(dp(24), anchorY899 - dp(30));
+            // v899: 便签也是高于其他（wei 定）——亮
+            // 起前先把正在闪的药丸走正常收尾清场
+            // （只清药丸占用，续闪链被 manualUi-
+            // Blocking 挡住不会立刻又冒），再亮便
+            // 签；便签窗口此刻最后入窗、同层最后 =
+            // 最前。便签在场期间其余气泡由
+            // manualNoteUp 这道门让路（见
+            // manualUiBlocking），关掉/收进/超时
+            // 后 dismissManualCard 里续场恢复。
+            if (lightPill != null
+                    && lightPill.getVisibility()
+                            == View.VISIBLE) {
+                handler.removeCallbacks(
+                        lightPulseEndRunnable);
+                lightPulseEndRunnable.run();
+            }
+            wm.addView(root, lp);
+            added = true;
+            manualOverlay = root;
+            manualNoteUp = true;
+            FileLog.i("Manual note up at panel area"
+                    + " top=" + lp.y + " right="
+                    + noteRight899 + " (topmost, v899)");
+            // v853: 布局后对账（同 v797「Manual
+            // card laid」口径）——根/便签/头/正文/
+            // 按钮行的实际落位与窗口高一次打清，
+            // 下一份日志直接验渲染跟测量是否一致。
+            final android.widget.FrameLayout laidRoot =
+                    root;
+            final android.widget.LinearLayout laidNote =
+                    note;
+            final android.widget.TextView laidBody =
+                    body;
+            final android.widget.LinearLayout laidBtns =
+                    btns;
+            final int laidWinH = lp.height;
+            root.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (manualOverlay != laidRoot) {
+                        return;
+                    }
+                    CharSequence bt = laidBody.getText();
+                    FileLog.i("Manual note laid rootH="
+                            + laidRoot.getHeight()
+                            + " noteH="
+                            + laidNote.getHeight()
+                            + " noteTop="
+                            + laidNote.getTop()
+                            + " headH=" + head.getHeight()
+                            + " bodyLen=" + (bt != null
+                                    ? bt.length() : 0)
+                            + " bodyH="
+                            + laidBody.getHeight()
+                            + " bodyTop="
+                            + laidBody.getTop()
+                            + " btnsH="
+                            + laidBtns.getHeight()
+                            + " btnsTop="
+                            + laidBtns.getTop()
+                            + " winH=" + laidWinH);
+                }
+            });
+            final View shown = root;
+            handler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (manualOverlay == shown) {
+                        dismissManualCard();
+                    }
+                }
+            }, 45000);
+            FileLog.i("Manual note shown kind="
+                    + noteKind);
+            return true;
+        } catch (Throwable t) {
+            FileLog.i("Manual note err " + t);
+            if (added && root != null) {
+                try {
+                    wm.removeView(root);
+                } catch (Throwable ignored) {
+                }
+                manualOverlay = null;
+                manualNoteUp = false;
+            }
+            return false;
+        }
+    }
+
     /** 悬浮结果卡旧签名（保留给未迁移的调用点）：
      * 按本地识别、非票类委托新实现。 */
     private void showManualCard(View cardView,
@@ -21956,6 +28349,14 @@ public class BubbleWindow {
             return;
         }
         manualPending = pending;
+        // v851: 没专属卡片的两类结果（AI 概括 / 未
+        // 识别）走便签卡（预览定版）；便签构建失败
+        // 回落下面的面板式卡面，行为不丢。
+        if ((src == MANUAL_SRC_AI_TEXT
+                || src == MANUAL_SRC_NONE)
+                && showManualNoteCard(src, pending)) {
+            return;
+        }
         try {
             android.widget.LinearLayout col = new android.widget.LinearLayout(app);
             col.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -22226,6 +28627,494 @@ public class BubbleWindow {
             manualOverlay = null;
         }
         manualPending = null;
+        // v899: 结果便签收掉（关闭/收进面板/撕掉/
+        // 45 秒超时都经此）——让路结束，续上被顺
+        // 延的气泡链。
+        if (manualNoteUp) {
+            manualNoteUp = false;
+            resumeAfterManualUi();
+        }
+    }
+
+    /** v856: 看门狗用的在飞原文条目——与 NS 回
+     * none 时造的 noteEntry 同口径（manualNote
+     * =2、manualNoteText=原文），便签正文取
+     * fullText()、收进面板后的便签行取
+     * manualNoteText，两边都靠它。 */
+    private NotifData manualBusyEntry(String body) {
+        NotifData d = manualEntry(body, "识别结果");
+        d.manualNote = 2;
+        d.manualNoteText = body;
+        return d;
+    }
+
+    /** v863: 新建一次手动识别请求身份。 */
+    private String beginManualRequest(String chain) {
+        String reqId = java.util.UUID.randomUUID()
+                .toString();
+        manualActiveReqId = reqId;
+        manualActiveChain = chain;
+        // v914: 新请求的腿还没开跑——来源标先清空，
+        // 等 NS 的 MANUAL_LEG 信号再挂。
+        manualLegSrc = null;
+        return reqId;
+    }
+
+    /** v863: 复核是静默旁路，身份单独占一槽。 */
+    private String beginManualReviewRequest() {
+        String reqId = java.util.UUID.randomUUID()
+                .toString();
+        manualReviewReqId = reqId;
+        return reqId;
+    }
+
+    /** v863: 结算一个请求：记入已结算集，在飞槽
+     * 是它才清（迟到的旧请求不能误清新请求）。 */
+    private void settleManualRequest(String reqId) {
+        if (reqId == null || reqId.isEmpty()) {
+            return;
+        }
+        manualSettledReqIds.add(reqId);
+        if (reqId.equals(manualActiveReqId)) {
+            manualActiveReqId = null;
+            manualActiveChain = null;
+            manualBusyPending = null;
+            manualLegSrc = null;
+        }
+        if (reqId.equals(manualReviewReqId)) {
+            manualReviewReqId = null;
+        }
+    }
+
+    /** v863: 结果广播进门认领——已结算或与在飞
+     * 身份不符的一律按迟到丢弃并留同一行日志；
+     * 第一个合法结果认领后立即结算，防同请求二
+     * 次投递再弹。无 reqId 的旧广播维持旧口径。 */
+    private boolean claimManualReply(Intent intent,
+            String chain) {
+        String reqId = intent == null
+                ? null : intent.getStringExtra("reqId");
+        if (reqId == null || reqId.isEmpty()) {
+            return true;
+        }
+        String active = "ocr-review".equals(chain)
+                ? manualReviewReqId : manualActiveReqId;
+        if (manualSettledReqIds.contains(reqId)
+                || (active != null
+                        && !active.equals(reqId))) {
+            manualSettledReqIds.add(reqId);
+            FileLog.i("Manual late reply dropped chain="
+                    + chain);
+            return false;
+        }
+        settleManualRequest(reqId);
+        return true;
+    }
+
+    /** v899: 识别侧（忙碌药丸 / 结果便签）是否
+     * 正占着最高层——在场时其余气泡让路。 */
+    private boolean manualUiBlocking() {
+        return manualBusyEdgeUp || manualNoteUp;
+    }
+
+    /** v899: 到达被识别侧让路——通知本体已在收
+     * 纳栈里（lightCollect 先收后闪），这里只把
+     * 「闪一下」顺延存档，识别结束再按原口径重
+     * 闪（叠加开走并入集合、消息类走提醒式）。 */
+    private void deferArrivalForManual(NotifData d,
+            boolean isMsg) {
+        if (d == null) {
+            return;
+        }
+        manualDeferredArrival = d;
+        manualDeferredMsg = isMsg;
+        FileLog.i("Light pill yields to manual ui"
+                + " (defer arrival) pkg=" + d.pkg
+                + " msg=" + isMsg);
+    }
+
+    /** v899: 识别侧收尾后的统一续场——让路存档
+     * 的到达最先重闪；其次并入集合还在就重渲；
+     * 再按原收尾链口径续歌词 / 摘要 / 主动提醒 /
+     * 早报（各 maybe 自带占位与档位门）。识别侧
+     * 还占着（药丸换便签等接力）时不动。 */
+    private void resumeAfterManualUi() {
+        if (manualUiBlocking()) {
+            return;
+        }
+        NotifData d = manualDeferredArrival;
+        boolean msg = manualDeferredMsg;
+        manualDeferredArrival = null;
+        if (d != null) {
+            FileLog.i("Light pill resume deferred"
+                    + " arrival pkg=" + d.pkg);
+            if (msg) {
+                flashLightMsgRemind(d);
+            } else {
+                flashLightPill(d);
+            }
+            return;
+        }
+        if (!lightMergedArrivals.isEmpty()
+                && lightPill != null) {
+            renderLightMergedPill();
+            armLightMergedTick();
+            return;
+        }
+        if (lightLyricFollow && lightMusicData != null
+                && lightMusicLyric != null
+                && !lightMusicLyric.isEmpty()
+                && !"找不到当前歌词".equals(
+                        lightMusicLyric)) {
+            flashLightLyricPill(lightMusicLyric);
+            return;
+        }
+        maybeFlashLightSummary();
+        if (lightPulsing) {
+            return;
+        }
+        maybeFlashLightNudge();
+        if (lightPulsing) {
+            return;
+        }
+        maybeFlashMorning();
+    }
+
+    /** v854: 手动识别忙碌药丸——wei 定「头像加
+     * 名字」：设了形象头像 → 圆头像 +「<名字>
+     * 正在识别」（如 Kai正在识别，名字空则只
+     * 「正在识别」）；只有名字 →「<名字>正在识
+     * 别」纯文字；都没设 → 内置 Ai 气泡图标 +
+     * 「正在识别」（图标读不到回落纯文字）。头
+     * 像/图标 19dp（头像已圆裁、Ai 图标不圆
+     * 裁，与今日卡共享槽三态同口径）；窗口与粘
+     * 性口径同 showManualPill、同样存 manualPill
+     * 由 hideManualPill 收。手动识别各链起手共
+     * 用，其它药丸不动。 */
+    /** v914: 来源标（免费/付费）的统一造法——照预
+     * 览定版：小 pill 全圆角、字 10.5sp；免费=浅青
+     * 底 #E6F5F2 + 青绿字 #0D9F8A，付费=浅橙底
+     * #FDF0E2 + 深橙字 #B96A1B。src 非 free/paid
+     * 返回 null（不挂标）。 */
+    private android.widget.TextView buildSrcTag(String src) {
+        if (!"free".equals(src) && !"paid".equals(src)) {
+            return null;
+        }
+        android.widget.TextView tag =
+                new android.widget.TextView(app);
+        applySrcTagStyle(tag, src);
+        return tag;
+    }
+
+    private void applySrcTagStyle(
+            android.widget.TextView tag, String src) {
+        boolean paid = "paid".equals(src);
+        tag.setText(paid ? "付费" : "免费");
+        tag.setTextSize(10.5f);
+        tag.setSingleLine(true);
+        tag.setPadding(dp(6), dp(2), dp(6), dp(2));
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable
+                        .GradientDrawable();
+        g.setColor(paid ? Color.rgb(253, 240, 226)
+                : Color.rgb(230, 245, 242));
+        g.setCornerRadius(dp(999));
+        tag.setBackground(g);
+        tag.setTextColor(paid
+                ? Color.rgb(185, 106, 27)
+                : Color.rgb(13, 159, 138));
+    }
+
+    private static String normSrc(String src) {
+        return ("free".equals(src) || "paid".equals(src))
+                ? src : "";
+    }
+
+    /** v914: NS 的腿信号到——记下当前腿通道，药丸
+     * 在场就原地挂标/换标（借道 15 秒转付费腿时标
+     * 即时从免费变付费）。reqId 不是在飞请求的丢
+     * 弃（复核旁路的腿不碰主药丸）。 */
+    public void onManualLeg(String reqId, String leg) {
+        if (reqId == null || manualActiveReqId == null
+                || !reqId.equals(manualActiveReqId)) {
+            return;
+        }
+        if (!"free".equals(leg) && !"paid".equals(leg)) {
+            return;
+        }
+        manualLegSrc = leg;
+        FileLog.i("Manual leg -> " + leg);
+        if (!FeatureFlags.aiSrcTag) {
+            return;
+        }
+        if (manualBusyTagView != null) {
+            applySrcTagStyle(manualBusyTagView, leg);
+            return;
+        }
+        if (manualPill instanceof
+                android.widget.LinearLayout) {
+            android.widget.TextView tag = buildSrcTag(leg);
+            if (tag != null) {
+                android.widget.LinearLayout.LayoutParams
+                        tLp = new android.widget
+                                .LinearLayout.LayoutParams(
+                                        android.view.ViewGroup
+                                                .LayoutParams
+                                                .WRAP_CONTENT,
+                                        android.view.ViewGroup
+                                                .LayoutParams
+                                                .WRAP_CONTENT);
+                tLp.leftMargin = dp(7);
+                tag.setLayoutParams(tLp);
+                ((android.widget.LinearLayout) manualPill)
+                        .addView(tag);
+                manualBusyTagView = tag;
+            }
+        }
+    }
+
+    private void showManualBusyPill() {
+        manualPillStarting = true;
+        try {
+            hideManualPill();
+        } finally {
+            manualPillStarting = false;
+        }
+        try {
+            refreshLightPersona();
+            android.graphics.Bitmap lead = null;
+            String name = lightPersonaName == null
+                    ? "" : lightPersonaName;
+            String text;
+            if (lightPersonaBmp != null) {
+                lead = lightPersonaBmp;
+                text = name.isEmpty()
+                        ? "正在识别"
+                        : name + "正在识别";
+            } else if (!name.isEmpty()) {
+                text = name + "正在识别";
+            } else {
+                lead = aiSlotIcon();
+                text = "正在识别";
+            }
+            android.widget.LinearLayout row =
+                    new android.widget.LinearLayout(app);
+            row.setOrientation(
+                    android.widget.LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity
+                    .CENTER_VERTICAL);
+            row.setPadding(dp(16), dp(9), dp(16),
+                    dp(9));
+            android.graphics.drawable.GradientDrawable g =
+                    new android.graphics.drawable
+                            .GradientDrawable();
+            g.setColor(Color.argb(225, 15, 23, 42));
+            g.setCornerRadius(dp(20));
+            row.setBackground(g);
+            if (lead != null) {
+                android.widget.ImageView iv =
+                        new android.widget.ImageView(app);
+                iv.setImageBitmap(lead);
+                iv.setScaleType(
+                        android.widget.ImageView
+                                .ScaleType.FIT_CENTER);
+                android.widget.LinearLayout.LayoutParams
+                        iLp = new android.widget
+                                .LinearLayout.LayoutParams(
+                                        dp(19), dp(19));
+                iLp.rightMargin = dp(7);
+                iv.setLayoutParams(iLp);
+                row.addView(iv);
+            }
+            android.widget.TextView tv =
+                    new android.widget.TextView(app);
+            tv.setText(text);
+            tv.setTextSize(13.5f);
+            tv.setTextColor(Color.WHITE);
+            row.addView(tv);
+            // v914: 来源标跟在「正在识别」后面——开
+            // 关关、或腿信号还没到（manualLegSrc 空）
+            // 就先不挂，腿到了由 onManualLeg 补挂。
+            manualBusyTagView = null;
+            if (FeatureFlags.aiSrcTag
+                    && manualLegSrc != null) {
+                android.widget.TextView tag =
+                        buildSrcTag(manualLegSrc);
+                if (tag != null) {
+                    android.widget.LinearLayout
+                            .LayoutParams tLp =
+                            new android.widget.LinearLayout
+                                    .LayoutParams(
+                                            android.view
+                                                    .ViewGroup
+                                                    .LayoutParams
+                                                    .WRAP_CONTENT,
+                                            android.view
+                                                    .ViewGroup
+                                                    .LayoutParams
+                                                    .WRAP_CONTENT);
+                    tLp.leftMargin = dp(7);
+                    tag.setLayoutParams(tLp);
+                    row.addView(tag);
+                    manualBusyTagView = tag;
+                }
+            }
+            WindowManager.LayoutParams lp =
+                    new WindowManager.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                            WindowManager.LayoutParams
+                                    .TYPE_APPLICATION_OVERLAY,
+                            WindowManager.LayoutParams
+                                    .FLAG_NOT_FOCUSABLE
+                                    | WindowManager.LayoutParams
+                                            .FLAG_NOT_TOUCHABLE,
+                            android.graphics.PixelFormat
+                                    .TRANSLUCENT);
+            // v899: 识别药丸挪到边缘（wei 定：和新
+            // 通知药丸放一块）——挂进呼吸灯窗口的
+            // 药丸列首位，走 applyLightDotPos 同一
+            // 套锚点（pillFollowDot 跟随/独立、左右
+            // 恒同边、横竖屏），从呼吸灯边长出来；
+            // 升起时先清掉当前药丸占用（识别优先
+            // 级最高，谁也不许盖它）。边缘窗口不
+            // 在场（轻气泡没起）才回落旧居中窗口。
+            boolean edgeUp899 = false;
+            if (FeatureFlags.lightMode) {
+                if (!lightDotAdded) {
+                    refreshLightDot();
+                }
+                if (lightDotAdded && lightPillCol != null
+                        && lightPill != null) {
+                    handler.removeCallbacks(
+                            lightPulseEndRunnable);
+                    handler.removeCallbacks(
+                            lightMergedTick);
+                    lightFlashKey = null;
+                    lightPulsing = false;
+                    lightAiPillShowing = false;
+                    lightNudgeShowing = false;
+                    lightMorningPillShowing = false;
+                    lightPill.setVisibility(View.GONE);
+                    dismissLightSubPill();
+                    android.graphics.drawable
+                            .GradientDrawable eg =
+                                    new android.graphics
+                                            .drawable
+                                            .GradientDrawable();
+                    if (lpWhite()) {
+                        eg.setColor(Color.argb(245, 255,
+                                255, 255));
+                        eg.setStroke(dp(1), Color.BLACK);
+                        tv.setTextColor(
+                                Color.rgb(15, 23, 42));
+                    } else {
+                        eg.setColor(Color.argb(240, 20,
+                                24, 38));
+                    }
+                    eg.setCornerRadius(dp(999));
+                    row.setBackground(eg);
+                    lightPillCol.addView(row, 0,
+                            new android.widget.LinearLayout
+                                    .LayoutParams(
+                                            android.view
+                                                    .ViewGroup
+                                                    .LayoutParams
+                                                    .WRAP_CONTENT,
+                                            android.view
+                                                    .ViewGroup
+                                                    .LayoutParams
+                                                    .WRAP_CONTENT));
+                    manualBusyEdgeUp = true;
+                    manualBusyEdgeView = row;
+                    edgeUp899 = true;
+                    applyLightDotPos();
+                    FileLog.i("Manual busy pill at edge"
+                            + " (top priority, v899)");
+                }
+            }
+            if (!edgeUp899) {
+                lp.gravity = android.view.Gravity.CENTER;
+                wm.addView(row, lp);
+            }
+            manualPill = row;
+            // v856: wei 定「给识别框也加上闪烁」
+            // ——药丸在时轻轻呼吸（alpha 1→0.55
+            // 往返一程 550ms、全程约 1.1 秒，跟
+            // 呼吸灯一个语言）；药丸收掉时在
+            // hideManualPill 里停干净。
+            final android.view.View pillView = row;
+            android.animation.ValueAnimator pulse =
+                    android.animation.ValueAnimator
+                            .ofFloat(1f, 0.55f);
+            pulse.setDuration(550);
+            pulse.setRepeatCount(
+                    android.animation.ValueAnimator
+                            .INFINITE);
+            pulse.setRepeatMode(
+                    android.animation.ValueAnimator
+                            .REVERSE);
+            pulse.setInterpolator(
+                    new android.view.animation
+                            .AccelerateDecelerateInterpolator());
+            pulse.addUpdateListener(
+                    new android.animation.ValueAnimator
+                            .AnimatorUpdateListener() {
+                        @Override
+                        public void onAnimationUpdate(
+                                android.animation
+                                        .ValueAnimator a) {
+                            pillView.setAlpha(
+                                    (Float) a
+                                            .getAnimatedValue());
+                        }
+                    });
+            pulse.start();
+            manualPillPulse = pulse;
+            // v856: 识别看门狗——文字链预算 =
+            // 借道 15 秒 + 付费 15 秒 + 余量，
+            // 35 秒还没结果/没收尾就本地收尾：
+            // 收药丸、用快照原文落未识别便签
+            // （15:07 那次回执永不回、药丸挂了
+            // 约 9 分钟的兜底）。结果先到/药丸
+            // 先收都会让序号作废，不会双出。
+            if (manualBusyPending != null) {
+                final int bseq = ++manualBusySeq;
+                handler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (bseq != manualBusySeq
+                                || manualPill
+                                        != pillView) {
+                            return;
+                        }
+                        NotifData d =
+                                manualBusyPending;
+                        if (d == null) {
+                            return;
+                        }
+                        manualBusyPending = null;
+                        FileLog.i("Manual busy watchdog"
+                                + " -> none note");
+                        // v863: 看门狗收尾即结算本请
+                        // 求，真结果迟到只能被丢弃。
+                        settleManualRequest(
+                                manualActiveReqId);
+                        hideManualPill();
+                        dismissManualCard();
+                        manualPending = d;
+                        if (!showManualNoteCard(
+                                MANUAL_SRC_NONE, d)) {
+                            showManualPill(
+                                    "没认出票或码",
+                                    false);
+                        }
+                    }
+                }, 35000);
+            }
+        } catch (Throwable t) {
+            FileLog.i("Manual pill err " + t);
+        }
     }
 
     /** 中央小提示（识别中… / 没认出票或码 等）。 */
@@ -22277,12 +29166,54 @@ public class BubbleWindow {
     }
 
     private void hideManualPill() {
+        // v899: 本次收的是边缘识别药丸时，收尾后
+        // 要把窗口高收回并续上被让路的气泡链。
+        final boolean wasEdgeBusy899 = manualBusyEdgeUp;
+        // v863: 药丸被收尾（非新药丸升起途中）=
+        // 在飞请求就此结算；结果路径已先 claim
+        // 结算过，这里不会误伤第一个合法结果。
+        if (!manualPillStarting
+                && manualActiveReqId != null) {
+            settleManualRequest(manualActiveReqId);
+        }
+        // v856: 药丸收掉 = 本轮识别已有收尾——
+        // 看门狗作废（序号自增），脉冲停干净。
+        manualBusySeq++;
+        if (manualPillPulse != null) {
+            try {
+                manualPillPulse.cancel();
+            } catch (Throwable ignored) {
+            }
+            manualPillPulse = null;
+        }
         if (manualPill != null) {
             try {
-                wm.removeView(manualPill);
+                // v899: 边缘形态的药丸挂在药丸列里
+                // （父容器摘除），居中回落形态仍走
+                // 窗口摘除。
+                if (manualPill.getParent() != null) {
+                    ((android.view.ViewGroup) manualPill
+                            .getParent()).removeView(
+                                    manualPill);
+                } else {
+                    wm.removeView(manualPill);
+                }
             } catch (Throwable ignored) {
             }
             manualPill = null;
+        }
+        // v914: 药丸没了，标引用一并放下（腿状态由
+        // settleManualRequest 清，这里只断引用）。
+        manualBusyTagView = null;
+        if (wasEdgeBusy899) {
+            manualBusyEdgeUp = false;
+            manualBusyEdgeView = null;
+            applyLightDotPos();
+            // 新药丸升起途中（showManualBusyPill
+            // 开头那次）不续场，等新药丸自己收尾。
+            if (!manualPillStarting) {
+                resumeAfterManualUi();
+            }
         }
     }
 

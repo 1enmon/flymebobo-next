@@ -195,9 +195,10 @@ public class MorningReceiver extends BroadcastReceiver {
                 // notif，关着总开关心语照样生成、照
                 // 样进今日卡共享槽。排期链照常续（上
                 // 面已重排），只是不敲生成。
-                if (f.getBoolean("notif", true)
-                        && f.getBoolean("lightTodayCard",
-                        true)) {
+                // v896: 信息卡常驻默认开（原今日卡开关
+                // 已摘除）——此处不再查 lightTodayCard
+                // 存值，心语生成只受总开关管。
+                if (f.getBoolean("notif", true)) {
                     ctx.sendBroadcast(new Intent(
                             ACTION_TODAY_LINE_ASK));
                 }

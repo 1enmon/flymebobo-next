@@ -1214,6 +1214,13 @@ public class AiBarButtonHook {
                                 .ACTION_PICK_IMAGE);
                 it.setPackage(
                         "com.chenan.flymebobo");
+                // v863: 图片请求身份由入口生成，NS
+                // 的 recv/start/result 全程透传，
+                // SystemUI 据此丢弃已结算的迟到结果。
+                it.putExtra("reqId",
+                        java.util.UUID.randomUUID()
+                                .toString());
+                it.putExtra("manualChain", "image");
                 it.putExtra("img", imgBytes);
                 it.putExtra("rx", x);
                 it.putExtra("ry", y0);

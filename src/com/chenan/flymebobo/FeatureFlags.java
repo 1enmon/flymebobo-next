@@ -110,6 +110,88 @@ public class FeatureFlags {
     // 音乐按普通通知收纳。布尔键 "lightMusicCard"，文件
     // 镜像同 lightMode 口径。
     public static volatile boolean lightMusicCard = true;
+    // v865: 音乐卡光幕（wei 定，预览 yin-le-qia-chang-
+    // pian-ji-yu-lan 定版）——开了音乐卡渲染成无底
+    // 座、无背景板的光幕形态；关了回现行音乐卡。默
+    // 认开。布尔键 "lightMusicScreen"，文件镜像同
+    // lightMusicCard 口径。
+    public static volatile boolean lightMusicScreen = true;
+    // v886: 「隐藏通知栏音乐卡」已按 wei 令整项删除
+    // （他判没效果、「不做了」）——开关/钩子/NS 自撤
+    // 路径全摘，勿再加回。
+    // v879: 飘音符（wei 定，两开关各默认关）——
+    // 面板打开且音乐在播时，面板里挂一层飘层（在所
+    // 有卡片之后、只在卡间空当露面）：musicFloatCard
+    // = 音符只在音乐卡周围飘；musicFloatAll = 音符在
+    // 整个面板飘（与 Card 同开时以 All 的范围为准）。
+    // 布尔键 "musicFloatCard"/"musicFloatAll"，文件
+    // 镜像同 lightMusicCard 口径。
+    // v891: 飘歌词（原第三开关 musicFloatLyric）按
+    // wei 令整项删除——字段/set/load 与面板飘层的歌
+    // 词粒子一并摘除，勿再加回。
+    public static volatile boolean musicFloatCard = false;
+    // v914: wei 定「飘音符 · 全卡」默认改开（出厂
+    // 默认 true，已存值不覆盖）；音乐卡那颗仍默认关。
+    public static volatile boolean musicFloatAll = true;
+    // v886: 歌词药丸飘音符（wei 定，默认关）——词跟
+    // 随药丸在边缘亮着时，小音符在药丸里外轻飘（与
+    // 面板飘层同一套视觉语言）。生命周期三态（wei
+    // 定版）：播放 = 飘；暂停 = 冻在原地、保持可见；
+    // 音乐结束 = 才淡出消散。布尔键 "lyricPillFloat"，
+    // 文件镜像同 lightMusicCard 口径。
+    public static volatile boolean lyricPillFloat = false;
+    // v873: 弹出通知跟随呼吸灯（wei 定，默认开）——
+    // 开：所有边缘药丸（到达/AI 摘要/今日心语/主动
+    // 提醒/早报/歌词/消息提醒/副药丸，共用 Bubble
+    // Window 的 lightPill 一条通道）的纵向锚点跟呼
+    // 吸灯当前位置走（拖动/滑杆改位都实时跟随）；
+    // 关：药丸按 lightPillY 独立落位。左右（贴哪
+    // 边）恒跟呼吸灯同边、不吃本开关（药丸与呼吸
+    // 灯本就同窗同侧）。布尔键 "pillFollowDot"，
+    // 文件镜像同 lightMusicCard 口径。
+    public static volatile boolean pillFollowDot = true;
+    // v873: 弹出通知独立位置（药丸顶边占屏高比例
+    // 文本，字符串 prefs + 文件镜像，同 lightDotY
+    // 通道）——跟随关时生效，跟随开时设置页滑杆置
+    // 灰。空 = 回默认 0.122（与呼吸灯出厂默认同
+    // 高，关掉跟随药丸不跳位）。
+    public static volatile String lightPillY = "";
+    // v877: 普通到达药丸「气泡显示」三档（wei 定：
+    // 与 AI 那边同名同款，挂「面板卡片」卡）——
+    // always = 一直闪到打开面板为止（论坛用户要的
+    // 强提醒形态，但不叫强提醒）；few = 现行行为
+    // （闪一轮约 11 秒自己落回）；never = 边缘不
+    // 闪、只收纳 + 角标。字符串键 "pillShow"，编
+    // 码与 aiSummaryShow 同（always/few/never），
+    // 默认 few —— 现有用户行为一字不变。走镜像
+    // 文件 + FEATURE_TOGGLE 的 show extra 通道
+    // （同 aiSummaryShow 口径）。射程 = 到达闪通
+    // 道（flashLightPill + 消息提醒药丸，两者共用
+    // lightFlashKey 一条命）。
+    public static volatile String pillShow = "few";
+    // v911: 呼吸灯角标样式二选一（wei 定：原版数字
+    // 角标加回来、默认数字，与 v869 的红点在设置里
+    // 选）——字符串键 "badgeStyle"，编码 num = 数字
+    // （原版小一号：高 13dp / 字 8sp，计数照原版：
+    // 收纳栈条数、>9 显 9+）；dot = 红点（v869 的
+    // 5dp 纯红点，一字不变）。走镜像文件 +
+    // FEATURE_TOGGLE 的 show extra 通道（同 pillShow
+    // 口径），位置/显隐规矩（v632）不变。
+    public static volatile String badgeStyle = "num";
+    // v877: 通知叠加（wei 定，默认关）；v893 改并
+    // 入一颗药丸（wei 定版）——开：多条到达并进同
+    // 一颗主药丸（图标牌堆 + 最新条文字，最多 3
+    // 条）；关：现行行为（主药丸一条、后来者顶
+    // 替）。布尔键 "pillStack"，文件镜像同
+    // lightMusicCard 口径。
+    public static volatile boolean pillStack = false;
+    // v900: 通知卡大卡模式（wei 预览定版，默认关）
+    // ——面板普通通知一条一张大卡（高 = 2 倍普通
+    // 行高、图标 50dp、标题 17.5 粗、正文 15、塞
+    // 不下滚动播放、同屏最多 3 张）。布尔键
+    // "lightNotifBigCard"，文件镜像同 pillStack
+    // 口径（SettingsStore.saveAll 通用落盘）。
+    public static volatile boolean lightNotifBigCard = false;
     // v840: lightDotGlow（呼吸灯边缘发光）已随开关审
     // 计 §5 清理——发光本体 v828 已按 wei 令取消、设
     // 置行已删，字段/set/load 与唯一读点（细贴边恒
@@ -124,7 +206,20 @@ public class FeatureFlags {
     // 回滚只需改回这一处），设置里的形态开关已删，
     // 加载/切换路径也一律强制 true，旧 prefs 残值
     // 不再生效。
+    // v876: wei 令把小签加回来当形态选项——本键恢
+    // 复真值直收（true=细边、false=小签），设置页
+    // 「呼吸灯形态」chips 写它。默认值仍是 true
+    // （细边）：v784 之后装机的用户没有这个键、落
+    // 到默认即细边，老用户读到的残值就是他当年最
+    // 后选的形态，现有用户形态不变。
     public static volatile boolean lightSlimDot = true;
+    // v883: 呼吸灯光效（wei 令给小签的光晕加个开关）
+    // ——只管小签形态的径向光晕（syncLightGlow 在非
+    // 细边分支里读它，关了签只剩本体）；细边恒无光
+    // 晕（v828 口径不变、与本开关无关，设置行也只
+    // 在选了小签时才出现）。布尔键 "lightTabGlow"，
+    // 默认开，文件镜像同 lightSlimDot 口径。
+    public static volatile boolean lightTabGlow = true;
     // v596: 呼吸灯常亮开关（wei 点名）——v597 定正语
     // 义：常亮 = 一直显示（栈空也不隐藏），不是不呼
     // 吸；呼吸与发光都照旧。v845: 默认改开（wei 令：
@@ -171,6 +266,12 @@ public class FeatureFlags {
     // 关）——默认开；关掉不生成、不显示、不刷新、
     // 不弹通知，摘要本体照常。键 "aiTodayLine"。
     public static volatile boolean aiTodayLine = true;
+    // v914: 来源标签（wei 定）——面板共享槽的摘要/
+    // 心语右上角与识别忙碌药丸上标明实际生成通道
+    // （免费=借道 / 付费=自带 Key）。键 "aiSrcTag"，
+    // 默认开；关了两处标都不显示（判定在
+    // BubbleWindow，NS 照常回传来源）。
+    public static volatile boolean aiSrcTag = true;
     // v798: v770 今日心语刷新间隔固定档的整条死
     // 链已摘除（原字段/原解析点/镜像键/广播对齐
     // 全部撤下）——v787 起刷新纯随机，排期在
@@ -230,6 +331,29 @@ public class FeatureFlags {
         }
         return "always";
     }
+
+    /** v877: 到达药丸显示档解析（与 parseAiSummary
+     * Show 同编码，默认回 few = 现行行为）。 */
+    public static String parsePillShow(String raw) {
+        if (raw != null) {
+            String v = raw.trim().toLowerCase(
+                    java.util.Locale.US);
+            if ("always".equals(v) || "never".equals(v)) {
+                return v;
+            }
+        }
+        return "few";
+    }
+
+    /** v911: 角标样式解析（默认回 num = 原版数字角标，
+     * wei 定默认数字）。 */
+    public static String parseBadgeStyle(String raw) {
+        if (raw != null && "dot".equals(raw.trim()
+                .toLowerCase(java.util.Locale.US))) {
+            return "dot";
+        }
+        return "num";
+    }
     public static volatile boolean aiTags = true;
 
     // v601: 信息卡片（本地解析火车票/机票/快递/账单，
@@ -271,6 +395,8 @@ public class FeatureFlags {
     // 不透明%,比例%"，走字符串 prefs + 文件镜像（同
     // lightDotPos 口径）；设置页滑条经 FEATURE_TOGGLE 的
     // style extra 即时同步 SystemUI，下次开面板生效。
+    // v896: 同串尾加四项卡片不透明%（信息卡/音乐卡/便签/
+    // 通知卡），共九项；解析缺项回默认，老存值无损。
     // v845: 默认改 "292,5,18,79,80"（wei 令：以他导出
     // 的配置为新装默认——不透明度 79、比例 80）。
     public static volatile String lightPanelStyle =
@@ -364,9 +490,15 @@ public class FeatureFlags {
         // v845: 再按 wei 导出配置改不透明度 79%（比例
         // 80% 不变）。只管没存过值的新装/重置，已存值
         // 不动。
-        int[] out = {292, 5, 18, 79, 80};
-        int[] min = {240, 3, 0, 30, 80};
-        int[] max = {360, 8, 36, 100, 120};
+        // v896: 尾加四项卡片不透明%（[5]信息卡 [6]音乐卡
+        // [7]便签 [8]通知卡），默认 100、范围 30–100；
+        // 老存值只有五项，缺项逐项回默认 100，不动旧值。
+        // v898: wei 定版——[8]通知卡单项改默认 0、范围
+        // 0–100（0 = 行无背景、回 v896 前的透明观感；
+        // 已存值不动），其余三项仍默认 100、范围 30–100。
+        int[] out = {292, 5, 18, 79, 80, 100, 100, 100, 0};
+        int[] min = {240, 3, 0, 30, 80, 30, 30, 30, 0};
+        int[] max = {360, 8, 36, 100, 120, 100, 100, 100, 100};
         if (raw != null) {
             String[] parts = raw.split(",");
             for (int i = 0; i < out.length && i < parts.length;
@@ -393,7 +525,8 @@ public class FeatureFlags {
     public static String parseLightPanelStyle(String raw) {
         int[] v = lightPanelStyleValues(raw);
         return v[0] + "," + v[1] + "," + v[2] + "," + v[3]
-                + "," + v[4];
+                + "," + v[4] + "," + v[5] + "," + v[6]
+                + "," + v[7] + "," + v[8];
     }
 
     public static int lightPanelWidthDp() {
@@ -414,6 +547,30 @@ public class FeatureFlags {
 
     public static int lightPanelScalePct() {
         return lightPanelStyleValues(lightPanelStyle)[4];
+    }
+
+    /** v896: 信息卡（原今日卡整块，含挂在它上面的
+     * 分页卡）背景不透明%。 */
+    public static int lightInfoCardAlphaPct() {
+        return lightPanelStyleValues(lightPanelStyle)[5];
+    }
+
+    /** v896: 音乐卡背景不透明%。v905: wei 改口径
+     * ——光幕不用调整、光幕卡不归本滑杆管（恒满
+     * alpha，v896 的光幕整卡 alpha 联动已摘除），
+     * 本值只作用于经典音乐卡的卡面。 */
+    public static int lightMusicCardAlphaPct() {
+        return lightPanelStyleValues(lightPanelStyle)[6];
+    }
+
+    /** v896: 便签纸面不透明%。 */
+    public static int lightNoteCardAlphaPct() {
+        return lightPanelStyleValues(lightPanelStyle)[7];
+    }
+
+    /** v896: 通知卡（普通通知行）背景不透明%。 */
+    public static int lightNotifCardAlphaPct() {
+        return lightPanelStyleValues(lightPanelStyle)[8];
     }
 
     /** v564: 小签位置解析：坏值回默认（v845 起 "L0"，
@@ -485,6 +642,23 @@ public class FeatureFlags {
             }
         }
         return LIGHT_DOT_Y_LAND_DEFAULT;
+    }
+
+    /** v873: 弹出通知（药丸）顶边占屏高比例。存量
+     * 优先（0.06–0.94 有效，与设置页滑杆量程同口
+     * 径），空/坏值回 0.122（呼吸灯出厂默认同高）。 */
+    public static float lightPillYFrac() {
+        if (lightPillY != null && !lightPillY.isEmpty()) {
+            try {
+                float f = Float.parseFloat(
+                        lightPillY.trim());
+                if (f >= 0.06f && f <= 0.94f) {
+                    return f;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return 0.122f;
     }
 
     // v543: 回看保留时长（分钟）——回看栈/边缘把手没人点时
@@ -588,11 +762,46 @@ public class FeatureFlags {
             lightMusicCard = enabled;
             FileLog.i("Light musicCard -> "
                     + (enabled ? "on" : "off"));
+        } else if ("lightMusicScreen".equals(key)) {
+            lightMusicScreen = enabled;
+            FileLog.i("Light musicScreen -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("lyricPillFloat".equals(key)) {
+            lyricPillFloat = enabled;
+            FileLog.i("Lyric pillFloat -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("musicFloatCard".equals(key)) {
+            musicFloatCard = enabled;
+            FileLog.i("Music floatCard -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("musicFloatAll".equals(key)) {
+            musicFloatAll = enabled;
+            FileLog.i("Music floatAll -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("pillFollowDot".equals(key)) {
+            pillFollowDot = enabled;
+            FileLog.i("Light pillFollowDot -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("pillStack".equals(key)) {
+            pillStack = enabled;
+            FileLog.i("Light pillStack -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("lightNotifBigCard".equals(key)) {
+            lightNotifBigCard = enabled;
+            FileLog.i("Light notifBigCard -> "
+                    + (enabled ? "on" : "off"));
         } else if ("lightSlimDot".equals(key)) {
-            // v784: 小签形态已下线，此键恒真——就算旧
-            // 备份/旧广播把 false 送进来也不许翻回去。
-            lightSlimDot = true;
-            FileLog.i("Light slimDot -> on (v784 forced)");
+            // v876: 形态选择恢复（v784 的强制 true 作
+            // 废）——true=细边、false=小签，真值直收。
+            lightSlimDot = enabled;
+            FileLog.i("Light slimDot -> "
+                    + (enabled ? "slim" : "tab"));
+        } else if ("lightTabGlow".equals(key)) {
+            // v883: 小签光晕开关——真值直收，细边形
+            // 态读不到（syncLightGlow 先行 return）。
+            lightTabGlow = enabled;
+            FileLog.i("Light tabGlow -> "
+                    + (enabled ? "on" : "off"));
         } else if ("lightDotSteady".equals(key)) {
             lightDotSteady = enabled;
             FileLog.i("Light dotSteady -> "
@@ -610,9 +819,11 @@ public class FeatureFlags {
             FileLog.i("Light keepOriginal -> "
                     + (enabled ? "on" : "off"));
         } else if ("lightTodayCard".equals(key)) {
-            lightTodayCard = enabled;
-            FileLog.i("Light todayCard -> "
-                    + (enabled ? "on" : "off"));
+            // v896: 信息卡（原今日卡）开关已摘除、常驻
+            // 默认开——本键从此恒真，任何写入（含旧版
+            // 备份导入的关值）都不再关得掉它。
+            lightTodayCard = true;
+            FileLog.i("Light todayCard -> on (v896 常驻)");
         } else if ("aiEnabled".equals(key)) {
             aiEnabled = enabled;
             FileLog.i("Light ai -> "
@@ -624,6 +835,10 @@ public class FeatureFlags {
         } else if ("aiTodayLine".equals(key)) {
             aiTodayLine = enabled;
             FileLog.i("Light aiTodayLine -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("aiSrcTag".equals(key)) {
+            aiSrcTag = enabled;
+            FileLog.i("Light aiSrcTag -> "
                     + (enabled ? "on" : "off"));
         } else if ("aiFlashSceneFollow".equals(key)) {
             aiFlashSceneFollow = enabled;
@@ -704,9 +919,48 @@ public class FeatureFlags {
                     "lightPanelWhite", prefs, false);
             lightMusicCard = fileOrPrefsBool(
                     "lightMusicCard", prefs, true);
-            // v784: 小签已下线、细贴边是唯一形态，
-            // 不读存量值（旧用户 false 残值直接越过）。
-            lightSlimDot = true;
+            lightMusicScreen = fileOrPrefsBool(
+                    "lightMusicScreen", prefs, true);
+            // v879: 飘音符两开关（v891 飘歌词已删，
+            // 落盘旧键无人再读）。v914: 全卡默认改开、
+            // 音乐卡仍默认关（已存值不覆盖）。
+            musicFloatCard = fileOrPrefsBool(
+                    "musicFloatCard", prefs, false);
+            musicFloatAll = fileOrPrefsBool(
+                    "musicFloatAll", prefs, true);
+            // v886: 歌词药丸飘音符（默认关）。
+            lyricPillFloat = fileOrPrefsBool(
+                    "lyricPillFloat", prefs, false);
+            // v873: 弹出通知跟随呼吸灯（默认开）+ 独
+            // 立位置（字符串，空 = 默认 0.122）。
+            pillFollowDot = fileOrPrefsBool(
+                    "pillFollowDot", prefs, true);
+            lightPillY = fileOrPrefsString(
+                    "lightPillY", prefs, "");
+            // v877: 到达药丸显示三档（默认 few）+ 通
+            // 知叠加（默认关）。
+            pillShow = parsePillShow(
+                    fileOrPrefsString("pillShow",
+                            prefs, "few"));
+            // v911: 角标样式（默认 num = 数字）。
+            badgeStyle = parseBadgeStyle(
+                    fileOrPrefsString("badgeStyle",
+                            prefs, "num"));
+            pillStack = fileOrPrefsBool(
+                    "pillStack", prefs, false);
+            // v900: 通知卡大卡模式，默认关（wei 定）。
+            lightNotifBigCard = fileOrPrefsBool(
+                    "lightNotifBigCard", prefs, false);
+            // v876: 形态恢复可选——读存量值，默认
+            // true（细边，见字段注）：现有用户形态
+            // 不变，想换小签去设置里点。
+            lightSlimDot = fileOrPrefsBool(
+                    "lightSlimDot", prefs, true);
+            // v883: 小签光晕开关，默认开（关了的使用
+            // 者是少数，存量无此键时保持 v876 恢复
+            // 小签时的原样：带光晕）。
+            lightTabGlow = fileOrPrefsBool(
+                    "lightTabGlow", prefs, true);
             lightDotSteady = fileOrPrefsBool(
                     "lightDotSteady", prefs, true);
             msgRemind = fileOrPrefsBool(
@@ -715,14 +969,18 @@ public class FeatureFlags {
                     "msgRemindContent", prefs, true);
             keepOriginal = fileOrPrefsBool(
                     "keepOriginal", prefs, false);
-            lightTodayCard = fileOrPrefsBool(
-                    "lightTodayCard", prefs, true);
+            // v896: 信息卡常驻默认开（开关已摘除）——
+            // 不再读存值，存量关值一律按开走，共享槽
+            // 与今日心语生成从此无开关可关。
+            lightTodayCard = true;
             aiEnabled = fileOrPrefsBool(
                     "aiEnabled", prefs, false);
             aiSummary = fileOrPrefsBool(
                     "aiSummary", prefs, true);
             aiTodayLine = fileOrPrefsBool(
                     "aiTodayLine", prefs, true);
+            aiSrcTag = fileOrPrefsBool(
+                    "aiSrcTag", prefs, true);
             aiFlashSceneFollow = fileOrPrefsBool(
                     "aiFlashSceneFollow", prefs, true);
             lightSlimLen = parseLightSlimLen(

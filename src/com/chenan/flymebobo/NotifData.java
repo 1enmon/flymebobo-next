@@ -101,6 +101,15 @@ public class NotifData {
      * false for a verification code (验证码). Only verification
      * codes auto-copy; both types auto-pin and show enlarged. */
     public boolean isPickupCode;
+    /** v851: 手动识别便签标记（预览 shi-bie-jie-guo-
+     * bian-qian-qia 定版）：0 = 非便签；1 = AI 概括、
+     * 2 = 未识别——这两类没有专属卡片的识别结果，
+     * 悬浮结果卡与收进面板后都贴便签呈现。有专属
+     * 卡片的种类（票面/信息卡/码卡）不走此标记。 */
+    public int manualNote = 0;
+    /** v851: 便签正文：概括 = AI 摘要文，未识别 =
+     * 原文全文（显示时按便签口径截断）。 */
+    public String manualNoteText;
     /** Current lyric line for music (null for non-music). Shown
      * enlarged + scrolling when the music capsule is pinned; falls
      * back to the song name when unavailable. Mutable: the live

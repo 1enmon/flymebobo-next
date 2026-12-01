@@ -1,22 +1,31 @@
 package com.chenan.flymebobo;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -48,6 +57,12 @@ import java.net.URL;
  *
  * Built fresh for 2.0 (not copied from 1.x). Only framework APIs:
  * HttpURLConnection + org.json, no new dependencies.
+ *
+ * v921: the update dialogs wear the app's own dialog style
+ * (same spec as the v916 restart / about dialogs — self-drawn
+ * white card, teal primary button), and the APK download
+ * falls over from the direct GitHub URL to mirror prefixes
+ * when a route fails or stalls (~15s without a new byte).
  */
 public final class UpdateChecker {
 
@@ -305,23 +320,197 @@ public final class UpdateChecker {
                 msg += "\n\n更新内容：\n" + notes;
             }
             msg += "\n\n是否下载更新？";
-            new AlertDialog.Builder(activity)
-                    .setTitle("发现新版本")
-                    .setMessage(msg)
-                    .setPositiveButton("下载更新",
-                            new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(
-                                        DialogInterface d,
-                                        int which) {
-                                    downloadAndInstall(activity,
-                                            info);
-                                }
-                            })
-                    .setNegativeButton("稍后", null)
-                    .show();
+            Dialog dlg = newStyledDialog(activity);
+            LinearLayout box = styledCard(activity, "发现新版本");
+            box.addView(styledMessage(activity, msg));
+            styledButtons(activity, box, dlg, "稍后", null,
+                    "下载更新", new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            downloadAndInstall(activity, info);
+                        }
+                    });
+            dlg.setContentView(box);
+            styledShow(activity, dlg);
         } catch (Throwable ignored) {
         }
+    }
+
+    // ---- App-styled dialogs (v921) ----
+    // wei 定：更新流程弹窗与设置页同款——自绘白卡大
+    // 圆角（16dp）、标题 16sp 墨色加粗、正文 13.5sp、
+    // 主按钮青绿 #0D9F8A、次按钮灰色文字钮；与 v916
+    // 重启确认框 / 关于弹窗同一套规格。文案与逻辑不
+    // 动，只换外壳。
+
+    private static final int C_INK = Color.rgb(15, 23, 42);
+    private static final int C_BODY = Color.rgb(51, 65, 85);
+    private static final int C_SUB = Color.rgb(100, 116, 139);
+    private static final int C_TEAL = Color.rgb(13, 159, 138);
+
+    private static int dp(Activity activity, int value) {
+        return (int) (value * activity.getResources()
+                .getDisplayMetrics().density + 0.5f);
+    }
+
+    private static Dialog newStyledDialog(Activity activity) {
+        Dialog dlg = new Dialog(activity);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        return dlg;
+    }
+
+    /** White card (16dp corners) with the bold 16sp title
+     * already added; callers append body / buttons. */
+    private static LinearLayout styledCard(Activity activity,
+            String title) {
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(activity, 20), dp(activity, 18),
+                dp(activity, 20), dp(activity, 16));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.WHITE);
+        bg.setCornerRadius(dp(activity, 16));
+        box.setBackground(bg);
+        TextView titleView = new TextView(activity);
+        titleView.setText(title);
+        titleView.setTextSize(16);
+        titleView.setTextColor(C_INK);
+        titleView.getPaint().setFakeBoldText(true);
+        box.addView(titleView);
+        return box;
+    }
+
+    private static void styledShow(Activity activity,
+            Dialog dlg) {
+        Window win = dlg.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(
+                    new ColorDrawable(Color.TRANSPARENT));
+            WindowManager.LayoutParams wlp = win.getAttributes();
+            wlp.width = (int) (activity.getResources()
+                    .getDisplayMetrics().widthPixels * 0.88);
+            win.setAttributes(wlp);
+        }
+        dlg.show();
+    }
+
+    /** Body text in a height-capped ScrollView, so long
+     * release notes scroll like they did inside the old
+     * AlertDialog instead of pushing the card off-screen. */
+    private static View styledMessage(final Activity activity,
+            String text) {
+        TextView body = new TextView(activity);
+        body.setText(text);
+        body.setTextSize(13.5f);
+        body.setTextColor(C_BODY);
+        body.setLineSpacing(dp(activity, 3), 1f);
+        ScrollView scroll = new ScrollView(activity) {
+            @Override
+            protected void onMeasure(int widthSpec,
+                    int heightSpec) {
+                int max = (int) (activity.getResources()
+                        .getDisplayMetrics().heightPixels * 0.45);
+                if (MeasureSpec.getSize(heightSpec) > max) {
+                    heightSpec = MeasureSpec.makeMeasureSpec(
+                            max, MeasureSpec.getMode(heightSpec));
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        scroll.addView(body);
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(activity, 8);
+        scroll.setLayoutParams(lp);
+        return scroll;
+    }
+
+    private static Button styledPrimary(Activity activity,
+            String text) {
+        Button b = new Button(activity);
+        b.setText(text);
+        b.setTextSize(14);
+        b.setTextColor(Color.WHITE);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(C_TEAL);
+        bg.setCornerRadius(dp(activity, 10));
+        b.setBackground(bg);
+        return b;
+    }
+
+    private static Button styledSecondary(Activity activity,
+            String text) {
+        Button b = new Button(activity);
+        b.setText(text);
+        b.setTextSize(14);
+        b.setTextColor(C_SUB);
+        b.setBackground(null);
+        return b;
+    }
+
+    /** Old AlertDialog click semantics: dismiss first,
+     * then run the button's action (if any). */
+    private static View.OnClickListener dismissThen(
+            final Dialog dlg,
+            final View.OnClickListener action) {
+        return new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    dlg.dismiss();
+                } catch (Throwable ignored) {
+                }
+                if (action != null) {
+                    action.onClick(v);
+                }
+            }
+        };
+    }
+
+    /** Secondary (weight 1) + primary (weight 2) in one
+     * row; a lone full-width primary when negativeText is
+     * null (the About dialog's single-button shape). */
+    private static void styledButtons(Activity activity,
+            LinearLayout box, Dialog dlg, String negativeText,
+            View.OnClickListener negativeAction,
+            String positiveText,
+            View.OnClickListener positiveAction) {
+        if (negativeText == null) {
+            Button pos = styledPrimary(activity, positiveText);
+            LinearLayout.LayoutParams lp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(activity, 14);
+            pos.setLayoutParams(lp);
+            pos.setOnClickListener(
+                    dismissThen(dlg, positiveAction));
+            box.addView(pos);
+            return;
+        }
+        LinearLayout row = new LinearLayout(activity);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(activity, 14);
+        row.setLayoutParams(rowLp);
+        Button neg = styledSecondary(activity, negativeText);
+        neg.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        neg.setOnClickListener(
+                dismissThen(dlg, negativeAction));
+        row.addView(neg);
+        Button pos = styledPrimary(activity, positiveText);
+        pos.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f));
+        pos.setOnClickListener(
+                dismissThen(dlg, positiveAction));
+        row.addView(pos);
+        box.addView(row);
     }
 
     // ---- in-app download + install (v521) ----
@@ -399,129 +588,137 @@ public final class UpdateChecker {
         }
 
         final Handler main = new Handler(Looper.getMainLooper());
-        int pad = (int) (20 * activity.getResources()
-                .getDisplayMetrics().density);
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, pad / 2, pad, 0);
         final TextView status = new TextView(activity);
+        status.setTextSize(13.5f);
+        status.setTextColor(C_BODY);
         status.setText("正在下载 " + target.getName());
         final ProgressBar bar = new ProgressBar(activity, null,
                 android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);
         bar.setIndeterminate(true);
+        bar.setProgressTintList(
+                ColorStateList.valueOf(C_TEAL));
+        bar.setIndeterminateTintList(
+                ColorStateList.valueOf(C_TEAL));
         LinearLayout.LayoutParams barLp =
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT);
-        barLp.topMargin = pad / 2;
+        barLp.topMargin = dp(activity, 10);
         box.addView(status);
         box.addView(bar, barLp);
+        LinearLayout.LayoutParams boxLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        boxLp.topMargin = dp(activity, 8);
 
         sDownloadCancelled = false;
-        final AlertDialog dlg = new AlertDialog.Builder(activity)
-                .setTitle("下载更新")
-                .setView(box)
-                .setNegativeButton("取消",
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface d,
-                                    int which) {
-                                sDownloadCancelled = true;
-                            }
-                        })
-                .setCancelable(false)
-                .create();
-        dlg.show();
+        // v921: 进度弹窗换自家卡；「取消」是灰色文字钮
+        // （次按钮规格），点它置取消标记并关窗——与旧
+        // AlertDialog 负按钮同语义，下载线程照旧收尾。
+        final Dialog dlg = newStyledDialog(activity);
+        LinearLayout card = styledCard(activity, "下载更新");
+        card.addView(box, boxLp);
+        Button cancelBtn = styledSecondary(activity, "取消");
+        LinearLayout.LayoutParams cancelLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        cancelLp.topMargin = dp(activity, 14);
+        cancelBtn.setLayoutParams(cancelLp);
+        cancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sDownloadCancelled = true;
+                try {
+                    dlg.dismiss();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        card.addView(cancelBtn);
+        dlg.setContentView(card);
+        dlg.setCancelable(false);
+        styledShow(activity, dlg);
 
         new Thread(new Runnable() {
             @Override
             public void run() {
-                HttpURLConnection conn = null;
                 File tmp = new File(target.getParentFile(),
                         target.getName() + ".part");
-                try {
-                    URL url = new URL(info.downloadUrl);
-                    conn = (HttpURLConnection) url.openConnection();
-                    conn.setRequestProperty("User-Agent",
-                            "flymebobo");
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(30000);
-                    int code = conn.getResponseCode();
-                    if (code != HttpURLConnection.HTTP_OK) {
-                        throw new java.io.IOException(
-                                "HTTP " + code);
+                // v921: 下载线路三级轮换——先直连
+                // GitHub 官方地址；连接失败、报错或
+                // 中途约 15 秒无新字节（读超时即触发）
+                // 自动换镜像前缀接着下，两个镜像按序
+                // 尝试；全线路失败才报「下载失败」。
+                // 每条线路下完照旧走 v840 完整性校验
+                // （大小 + 可解析 + 包名 + 版本号），
+                // 校验不过同样换下一条线路。
+                String[] routeNames = {"direct", "mirror1",
+                        "mirror2"};
+                String[] routeUrls = {info.downloadUrl,
+                        "https://gh-proxy.com/"
+                                + info.downloadUrl,
+                        "https://ghfast.top/"
+                                + info.downloadUrl};
+                Throwable lastError = null;
+                boolean ok = false;
+                for (int r = 0; r < routeUrls.length; r++) {
+                    if (sDownloadCancelled) {
+                        break;
                     }
-                    final long total = conn.getContentLength();
-                    InputStream in = conn.getInputStream();
-                    FileOutputStream out =
-                            new FileOutputStream(tmp);
-                    byte[] buf = new byte[16384];
-                    long done = 0;
-                    int n;
-                    while ((n = in.read(buf)) >= 0) {
-                        if (sDownloadCancelled) {
-                            try { out.close(); } catch (Throwable ignored) {}
-                            try { in.close(); } catch (Throwable ignored) {}
-                            tmp.delete();
-                            main.post(new Runnable() {
-                                @Override
-                                public void run() {
-                                    try { dlg.dismiss(); } catch (Throwable ignored) {}
-                                }
-                            });
-                            return;
+                    try {
+                        long done = downloadToFile(
+                                routeUrls[r], tmp, bar, status,
+                                main);
+                        if (info.latestSize > 0
+                                && done != info.latestSize) {
+                            throw new java.io.IOException(
+                                    "下载大小异常，请重试");
                         }
-                        out.write(buf, 0, n);
-                        done += n;
-                        final long doneF = done;
-                        main.post(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (total > 0) {
-                                    bar.setIndeterminate(false);
-                                    bar.setProgress((int) (doneF
-                                            * 100 / total));
-                                    status.setText("正在下载 "
-                                            + (doneF / 1024)
-                                            + " KB / "
-                                            + (total / 1024)
-                                            + " KB");
-                                } else {
-                                    status.setText("正在下载 "
-                                            + (doneF / 1024)
-                                            + " KB");
-                                }
-                            }
-                        });
+                        if (!verifyDownloadedApk(activity, tmp,
+                                info.latestCode)) {
+                            throw new java.io.IOException(
+                                    "安装包校验失败，请重试");
+                        }
+                        if (!tmp.renameTo(target)) {
+                            throw new java.io.IOException(
+                                    "保存安装包失败");
+                        }
+                        FileLog.i("Update download route="
+                                + routeNames[r] + " ok");
+                        ok = true;
+                        break;
+                    } catch (DownloadCancelled cancelled) {
+                        break;
+                    } catch (Throwable t) {
+                        lastError = t;
+                        FileLog.i("Update download route="
+                                + routeNames[r] + " failed: "
+                                + t.getMessage());
+                        try {
+                            tmp.delete();
+                        } catch (Throwable ignored) {
+                        }
                     }
-                    out.close();
-                    in.close();
-                    // v840: 落盘前完整性校验（高-9）——
-                    // 字节数与 ContentLength / API asset
-                    // size 任一对不上即判截断，删 .part
-                    // 报错（catch 会清 tmp），绝不 rename
-                    // 成正式文件毒化缓存；字节对上再验
-                    // 可解析 + 包名 + 版本号。
-                    if (total > 0 && done != total) {
-                        throw new java.io.IOException(
-                                "下载不完整（" + done + "/"
-                                        + total + "），请重试");
+                }
+                if (sDownloadCancelled) {
+                    try {
+                        tmp.delete();
+                    } catch (Throwable ignored) {
                     }
-                    if (info.latestSize > 0
-                            && done != info.latestSize) {
-                        throw new java.io.IOException(
-                                "下载大小异常，请重试");
-                    }
-                    if (!verifyDownloadedApk(activity, tmp,
-                            info.latestCode)) {
-                        throw new java.io.IOException(
-                                "安装包校验失败，请重试");
-                    }
-                    if (!tmp.renameTo(target)) {
-                        throw new java.io.IOException(
-                                "保存安装包失败");
-                    }
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            try { dlg.dismiss(); } catch (Throwable ignored) {}
+                        }
+                    });
+                    return;
+                }
+                if (ok) {
                     main.post(new Runnable() {
                         @Override
                         public void run() {
@@ -529,27 +726,132 @@ public final class UpdateChecker {
                             installDownloaded(activity, target);
                         }
                     });
-                } catch (final Throwable t) {
-                    tmp.delete();
-                    main.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            try { dlg.dismiss(); } catch (Throwable ignored) {}
-                            new AlertDialog.Builder(activity)
-                                    .setTitle("下载失败")
-                                    .setMessage(String.valueOf(
-                                            t.getMessage()))
-                                    .setPositiveButton("知道了", null)
-                                    .show();
-                        }
-                    });
-                } finally {
-                    if (conn != null) {
-                        conn.disconnect();
-                    }
+                    return;
                 }
+                final Throwable err = lastError;
+                try {
+                    tmp.delete();
+                } catch (Throwable ignored) {
+                }
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        try { dlg.dismiss(); } catch (Throwable ignored) {}
+                        showDownloadFailed(activity, err);
+                    }
+                });
             }
         }).start();
+    }
+
+    /** Marker thrown out of downloadToFile when the user
+     * cancels; never treated as a route failure. */
+    private static final class DownloadCancelled
+            extends Exception {
+    }
+
+    /** Download one URL into tmp, posting progress to the
+     * dialog; returns the byte count written. The 15s read
+     * timeout doubles as the stall detector: ~15s without
+     * a new byte aborts the attempt (SocketTimeoutException)
+     * so the caller can fall over to the next route. The
+     * byte-count-vs-ContentLength integrity check (v840)
+     * stays here; size-vs-API and APK verification run in
+     * the caller, per route. */
+    private static long downloadToFile(String urlStr, File tmp,
+            final ProgressBar bar, final TextView status,
+            final Handler main) throws Exception {
+        HttpURLConnection conn = null;
+        InputStream in = null;
+        FileOutputStream out = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestProperty("User-Agent", "flymebobo");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(15000);
+            int code = conn.getResponseCode();
+            if (code != HttpURLConnection.HTTP_OK) {
+                throw new java.io.IOException("HTTP " + code);
+            }
+            final long total = conn.getContentLength();
+            in = conn.getInputStream();
+            out = new FileOutputStream(tmp);
+            byte[] buf = new byte[16384];
+            long done = 0;
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                if (sDownloadCancelled) {
+                    throw new DownloadCancelled();
+                }
+                out.write(buf, 0, n);
+                done += n;
+                final long doneF = done;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (total > 0) {
+                            bar.setIndeterminate(false);
+                            bar.setProgress((int) (doneF
+                                    * 100 / total));
+                            status.setText("正在下载 "
+                                    + (doneF / 1024)
+                                    + " KB / "
+                                    + (total / 1024)
+                                    + " KB");
+                        } else {
+                            status.setText("正在下载 "
+                                    + (doneF / 1024)
+                                    + " KB");
+                        }
+                    }
+                });
+            }
+            out.close();
+            out = null;
+            in.close();
+            in = null;
+            // v840: 字节数与 ContentLength 对不上即判
+            // 截断（本线路失败，删 .part 由调用方处理，
+            // 绝不 rename 成正式文件毒化缓存）。
+            if (total > 0 && done != total) {
+                throw new java.io.IOException(
+                        "下载不完整（" + done + "/"
+                                + total + "），请重试");
+            }
+            return done;
+        } finally {
+            if (out != null) {
+                try { out.close(); } catch (Throwable ignored) {}
+            }
+            if (in != null) {
+                try { in.close(); } catch (Throwable ignored) {}
+            }
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    /** v921: 「下载失败」换自家卡（单青绿主按钮
+     * 「知道了」），文案仍是原异常信息。 */
+    private static void showDownloadFailed(Activity activity,
+            Throwable t) {
+        try {
+            Dialog dlg = newStyledDialog(activity);
+            LinearLayout box = styledCard(activity, "下载失败");
+            box.addView(styledMessage(activity,
+                    String.valueOf(t == null ? null
+                            : t.getMessage())));
+            styledButtons(activity, box, dlg, null, null,
+                    "知道了", null);
+            dlg.setContentView(box);
+            styledShow(activity, dlg);
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Hand a downloaded APK to the system installer. On
@@ -561,31 +863,34 @@ public final class UpdateChecker {
         if (Build.VERSION.SDK_INT >= 26
                 && !activity.getPackageManager()
                         .canRequestPackageInstalls()) {
-            new AlertDialog.Builder(activity)
-                    .setTitle("需要安装权限")
-                    .setMessage("系统要求先允许轻气泡安装应用。"
-                            + "开启后回来再点一次「检查更新」即可继续"
-                            + "安装（安装包已下载好，不用重下）。")
-                    .setPositiveButton("去设置",
-                            new DialogInterface.OnClickListener() {
-                                @Override
-                                public void onClick(
-                                        DialogInterface d,
-                                        int which) {
-                                    try {
-                                        Intent it = new Intent(
-                                                Settings
-                                                .ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                                Uri.parse("package:"
-                                                        + activity
-                                                        .getPackageName()));
-                                        activity.startActivity(it);
-                                    } catch (Throwable ignored) {
-                                    }
+            try {
+                Dialog dlg = newStyledDialog(activity);
+                LinearLayout box = styledCard(activity,
+                        "需要安装权限");
+                box.addView(styledMessage(activity,
+                        "系统要求先允许轻气泡安装应用。"
+                                + "开启后回来再点一次「检查更新」即可继续"
+                                + "安装（安装包已下载好，不用重下）。"));
+                styledButtons(activity, box, dlg, "取消", null,
+                        "去设置", new View.OnClickListener() {
+                            @Override
+                            public void onClick(View v) {
+                                try {
+                                    Intent it = new Intent(
+                                            Settings
+                                            .ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                            Uri.parse("package:"
+                                                    + activity
+                                                    .getPackageName()));
+                                    activity.startActivity(it);
+                                } catch (Throwable ignored) {
                                 }
-                            })
-                    .setNegativeButton("取消", null)
-                    .show();
+                            }
+                        });
+                dlg.setContentView(box);
+                styledShow(activity, dlg);
+            } catch (Throwable ignored) {
+            }
             return;
         }
         try {
