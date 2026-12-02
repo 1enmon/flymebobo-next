@@ -268,6 +268,25 @@ public class MainActivity extends Activity {
             new Feature("lyricPillFloat", "飘音符 · 歌词", "歌词亮着时小音符在旁边飘",
                     "开着：开着词跟随、歌词在边缘亮着时，\n小音符在旁边轻轻飘。\n暂停时音符冻在原地不消失，音乐结束才淡出。\n关掉（默认）：不飘。",
                     Color.rgb(219, 39, 119), "符", false, "music"),
+            // v969: 歌词渐变流转（wei 点名，默认关）——
+            // 词跟随歌词药丸的文字改吃六色渐变流转着
+            // 色（与呼吸灯「流转」同款），明暗还跟呼吸
+            // 灯同周期起伏。只染歌词药丸文字，面板/光
+            // 幕卡的歌词行不动。挂音乐卡片一节（歌词
+            // 邻座）、随音乐总开关置灰。
+            new Feature("lyricFlow", "歌词渐变流转", "歌词药丸文字彩色渐变流动，还跟呼吸一起明暗",
+                    "开着：开着词跟随、歌词在边缘亮着时，\n歌词文字是六色渐变、缓缓流动，\n明暗跟呼吸灯同一个节奏起伏。\n关掉（默认）：歌词照旧白色单色。",
+                    Color.rgb(219, 39, 119), "彩", false, "music"),
+            // v970: 歌词胶囊流光边框（wei 点名，默认关）
+            // ——词跟随歌词药丸的边框改吃六色渐变流光
+            // （与歌词渐变流转同款调色板/相位），明暗
+            // 还跟呼吸灯同周期起伏。与染文字的
+            // lyricFlow 互相独立、可单独开也可同开。
+            // 挂音乐卡片一节（歌词渐变流转邻座）、随
+            // 音乐总开关置灰。
+            new Feature("lyricBorderFlow", "歌词胶囊流光边框", "歌词药丸边框彩色流光流动，还跟呼吸一起明暗",
+                    "开着：开着词跟随、歌词在边缘亮着时，\n歌词药丸的边框是六色渐变、缓缓流动，\n明暗跟呼吸灯同一个节奏起伏。\n关掉（默认）：边框照旧。\n跟「歌词渐变流转」各管各的，可以只开一个。",
+                    Color.rgb(219, 39, 119), "框", false, "music"),
             // v633: 网络歌词兜底的开关已按 wei 定隐藏
             // （功能恒开：NS 侧现读 prefs、缺省 true；
             // onCreate 里会清掉历史上关过的值）。
@@ -314,6 +333,30 @@ public class MainActivity extends Activity {
     private boolean splashFinished;
     private static boolean sSplashPlayedThisProcess;
 
+    // v925 (2.5.6): 轻气泡作主页（预览 qing-qi-pao-
+    // zhu-ye-yu-lan 定稿）——打开先见主页，设置退为
+    // 齿轮后的二级页。homeRoot / settingsRoot 同装在
+    // 主 ScrollView 的 FrameLayout 里整页切换；切换
+    // 入口三条：齿轮/返回箭头点按、主页左滑/设置页
+    // 右滑（PageScrollView 手势，横向控件区不起手）。
+    private LinearLayout homeRoot;
+    private LinearLayout settingsRoot;
+    private boolean onHomePage = true;
+    private boolean pageAnimating;
+    private TextView homeStatusPillView;
+    private TextView homeSummaryTitle;
+    private TextView homeSummaryTag;
+    private TextView homeSummaryBody;
+    private TextView homeSummarySub;
+    private TextView homeMusicName;
+    private TextView homeMusicSub;
+    private LinearLayout homeNotifList;
+    private TextView homePanelFootCount;
+    private TextView homeStatCollected;
+    private TextView homeStatHandled;
+    private TextView homeStatRecall;
+    private View remindCardView;
+
     // v527 设置页重构：搜索定位用的登记表。
     // cardBodies/cardExpanded：功能卡的展开区（搜索跳转要能程序展开）。
     private final Map<String, View[]> cardBodies = new HashMap<>();
@@ -322,7 +365,8 @@ public class MainActivity extends Activity {
     private final Map<String, View> subRowViews = new HashMap<>();
     // searchTargets：非子开关的可定位视图（滑条行、页脚链接等，按 id）。
     private final Map<String, View> searchTargets = new HashMap<>();
-    // topCardViews：顶层功能卡视图（与 TOP_FEATURES 同序，功能引导用）。
+    // topCardViews：顶层功能卡视图（与 TOP_FEATURES 同序，搜索定位用；
+    // 原功能引导已于 v924 摘除）。
     private final List<View> topCardViews = new ArrayList<>();
     // v832: 「常用」板块里的总开关行（搜索定位用）。
     private View notifRowView;
@@ -521,6 +565,9 @@ public class MainActivity extends Activity {
     private LinearLayout infoFoldBlock;
     private TextView infoFoldChev;
     private final boolean[] infoFoldOpen = new boolean[]{false};
+    // v980: 「实时天气背景」开关行引用（搜索跳转落
+    // 点用）。
+    private View infoWxBgRow;
     private LinearLayout notifFoldBlock;
     private TextView notifFoldChev;
     private final boolean[] notifFoldOpen = new boolean[]{false};
@@ -567,8 +614,44 @@ public class MainActivity extends Activity {
     private LinearLayout aiChannelFoldBlock;
     private TextView aiChannelFoldChev;
     private final boolean[] aiChannelFoldOpen = new boolean[]{false};
+    // v974: 「超级Aicy」大类头（wei 定结构）——套在
+    // 「AI 通道」组内「超级Aicy供血」小节之上的一层
+    // 折叠：大类「超级Aicy」› 子类小节「超级Aicy供
+    // 血」› 三开关。点头展开/收起，默认收起；展开
+    // 态与组头点按、搜索跳转（expandCard
+    // "aisuperfold"）共用（存法同其余折叠组：内存
+    // boolean[]）。大类头登记整卡置灰
+    // （refreshAiLinkage），块容器不登记防双重压暗
+    // （块内各行已各自登记）。
+    private LinearLayout aiSuperFoldBlock;
+    private TextView aiSuperFoldChev;
+    private final boolean[] aiSuperFoldOpen = new boolean[]{false};
     // v914: 来源标签开关行（AI 通道组内，搜索落点）。
     private View aiSrcTagRow;
+    // v928: Agent 供血开关行 + 模式 chips 盒（AI
+    // 通道组内）。
+    private View agentSwapRow;
+    private View agentSwapModeBox;
+    // v955: 「Aicy 任务机器人」开关行（门控第二位；
+    // agentSwap 关时按主从口径置灰，见
+    // refreshRobotToolLinkage）。
+    private View aicyRobotToolRow;
+    private final java.util.Map<String, TextView>
+            agentSwapModeChips =
+            new java.util.HashMap<>();
+    // v956: 「任务机器人换供血」开关行 + 模式 chips
+    // 盒（免费/自带 Key，版式与供血模式同款；agentSwap
+    // 关时按主从口径置灰，见
+    // refreshRobotBrainLinkage）。
+    private View robotBrainSwapRow;
+    private View robotBrainModeBox;
+    // v975: 换供血作用域未检测提示行（开关开但
+    // taskagent 侧无活信号时才显示，只提示不拦
+    // 截，显隐由 updateBrainScopeHint 决定）。
+    private TextView robotBrainScopeHint;
+    private final java.util.Map<String, TextView>
+            robotBrainModeChips =
+            new java.util.HashMap<>();
     // v908: AI 通道组头右侧的当前通道摘要（随通道切换
     // 刷新，与卡头通道标 aiHeadChannel 同值）。
     private TextView aiChannelSummary;
@@ -591,6 +674,8 @@ public class MainActivity extends Activity {
     private View badgeStyleBox;
     // v877: 「通知叠加」开关行引用（搜索定位用）。
     private View pillStackRow;
+    // v983: 「常用」卡的锁屏显示通知行（搜索定位用）。
+    private View lockShowNotifRow;
     // v900: 「通知卡大卡模式」开关行引用（搜索定位用）。
     private View notifBigCardRow;
     // v725: v724 的「模型档位」节已整套删除（wei 拍
@@ -601,6 +686,13 @@ public class MainActivity extends Activity {
     // v595: 呼吸灯颜色色点（id → chip），同 lightPosChips。
     // v819: 颜色行尾的「自定义」色点（底色跟当前生效色）。
     private TextView lightCustomChip;
+    // v969: 「流转」色点（六色渐变底纹，选中写键值
+    // "flow"）与呼吸周期滑杆行（搜索定位用）。
+    private TextView lightFlowChip;
+    // v970: 「变色」色点（整灯一色随呼吸轮换，选中写
+    // 键值 "shift"），与流转点并列。
+    private TextView lightShiftChip;
+    private View lightBreathRow;
     private final java.util.Map<String, TextView> lightColorChips =
             new java.util.HashMap<>();
     // v567: 面板外观五项的当前值 [宽dp,可见行数,圆角dp,
@@ -748,6 +840,10 @@ public class MainActivity extends Activity {
         // XposedEntry 同款：先落 FileLog 再交回原
         // 处理器，不改变崩溃行为。
         AppCrashGuard.install();
+        // v922: 主线程看门狗与哨兵并列装——抓白屏
+        // 卡死（卡死不抛异常、哨兵抓不到），主线程
+        // 超 5 秒无心跳就把其堆栈落 FileLog。
+        AppWatchdog.install();
         // v533: the flushed-count receipt comes from SystemUI
         // (another process), so the receiver must be exported
         // — same reflective 3-arg registerReceiver (flag 2)
@@ -835,19 +931,36 @@ public class MainActivity extends Activity {
             SettingsStore.bootHeal(this);
         }
 
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = new PageScrollView(this);
         scrollView = scroll;
         // 主页底色用浅蓝灰。
         scroll.setBackgroundColor(Color.rgb(237, 242, 248));
         scroll.setFillViewport(true);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        // v925: root 改 FrameLayout——主页与设置页两块
+        // 整页同装、重叠切换（左右滑翻页要两页同框跟
+        // 手位移）；padding/底色口径不变，两页各是一个
+        // 纵向 LinearLayout（MATCH_PARENT 宽）。
+        android.widget.FrameLayout root =
+                new android.widget.FrameLayout(this);
         root.setBackgroundColor(Color.rgb(237, 242, 248));
         // v527: 顶部多留状态栏高度（沉浸后内容从状态栏下方开始）。
         root.setPadding(dp(16), dp(16) + statusBarHeight(),
                 dp(16), dp(24));
         scroll.addView(root);
+
+        homeRoot = buildHomeRoot();
+        root.addView(homeRoot,
+                new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        settingsRoot = new LinearLayout(this);
+        settingsRoot.setOrientation(LinearLayout.VERTICAL);
+        settingsRoot.setVisibility(View.GONE);
+        root.addView(settingsRoot,
+                new android.widget.FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // v916: 顶部状态行整行删除（wei 定）——原三
         // 颗绿丸（LSPosed / 通知权限 / 重启系统界面）
@@ -870,6 +983,23 @@ public class MainActivity extends Activity {
         // 18dp 行间距收掉，只留 root 顶部内边距。
         hlp.topMargin = dp(2);
         header.setLayoutParams(hlp);
+
+        // v925: 设置页返回箭头（回主页；右滑同效，箭头
+        // 是辅助入口）。字形与 v913 两页同款「‹」。
+        TextView backArrow = new TextView(this);
+        backArrow.setText("‹");
+        backArrow.setTextSize(28);
+        backArrow.setTextColor(L_SUB);
+        backArrow.setGravity(Gravity.CENTER);
+        backArrow.setPadding(0, 0, dp(10), dp(4));
+        backArrow.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showHomePage(true);
+                    }
+                });
+        header.addView(backArrow);
 
         TextView hName = new TextView(this);
         hName.setText("轻气泡");
@@ -938,7 +1068,7 @@ public class MainActivity extends Activity {
                 });
         header.addView(restartPill);
         searchTargets.put("restart", restartPill);
-        root.addView(header);
+        settingsRoot.addView(header);
 
         // ---- v527: 设置搜索（常驻头部下方） ----
         searchBox = new EditText(this);
@@ -987,7 +1117,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         sbLp.topMargin = dp(14);
         searchBox.setLayoutParams(sbLp);
-        root.addView(searchBox);
+        settingsRoot.addView(searchBox);
         searchResults = new LinearLayout(this);
         searchResults.setOrientation(LinearLayout.VERTICAL);
         searchResults.setVisibility(View.GONE);
@@ -996,7 +1126,7 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         srLp.topMargin = dp(6);
         searchResults.setLayoutParams(srLp);
-        root.addView(searchResults);
+        settingsRoot.addView(searchResults);
         searchBox.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int a,
@@ -1033,7 +1163,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         list.setLayoutParams(llp);
-        root.addView(list);
+        settingsRoot.addView(list);
         list.addView(buildGroupLabel("常用", true, "置顶直达 · 不折叠"));
         // v835: 下载与安装 / 验证码与隐私已并入「常用」
         // 卡内（buildCommonCard 里拼装并登记 topCardViews），
@@ -1051,7 +1181,10 @@ public class MainActivity extends Activity {
         panelCardView = buildPanelCard();
         list.addView(panelCardView);
         list.addView(buildGroupLabel("提醒", false));
-        list.addView(buildRemindCard());
+        // v925: 存一份引用——主页「早报」快捷入口跳设置
+        // 页后要滚到这张卡。
+        remindCardView = buildRemindCard();
+        list.addView(remindCardView);
         list.addView(buildGroupLabel("AI", false));
         aiCardView = buildAiCard();
         list.addView(aiCardView);
@@ -1135,16 +1268,8 @@ public class MainActivity extends Activity {
         }
         // v527: 全部视图建完后建搜索索引（索引引用真实视图）。
         buildSearchIndex();
-        // v273: first-run feature guide (once). Post it so the
-        // feature cards are laid out before we measure them.
-        if (!prefs.getBoolean("guide_shown_v273", false)) {
-            scroll.post(new Runnable() {
-                @Override
-                public void run() {
-                    showGuide(0);
-                }
-            });
-        }
+        // v924: 首次功能引导整套摘除（wei 定）——首启不再
+        // 自动弹出，showGuide 本体与专属视图/文案一并删除。
         // v430: auto update check on open — prompt only, never a
         // silent install (user 2026-11-23 "不要静默安装" /
         // "提示一下有更新就行").
@@ -1201,182 +1326,6 @@ public class MainActivity extends Activity {
         });
     }
 
-    // ---- Feature guide (v273) ----
-    // A dim overlay that spotlights one feature card at a time,
-    // with a tooltip and 下一步 / 跳过. Shown once on first run;
-    // replayable from the "功能引导" link at the bottom.
-    private FrameLayout guideOverlay;
-    private View guideHl;
-    private TextView guideTip;
-    private TextView guideStep;
-    private int guideIdx;
-
-    private void showGuide(int start) {
-        guideIdx = start;
-        if (guideOverlay != null) {
-            ViewGroup parent = (ViewGroup) guideOverlay.getParent();
-            if (parent != null) parent.removeView(guideOverlay);
-        }
-        final FrameLayout root = (FrameLayout) getWindow().getDecorView();
-        guideOverlay = new FrameLayout(this);
-        guideOverlay.setBackgroundColor(Color.argb(150, 0, 0, 0));
-        guideOverlay.setLayoutParams(new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        guideOverlay.setClickable(true);
-
-        guideHl = new View(this);
-        guideHl.setBackground(roundedStroke(Color.WHITE, dp(22), dp(3)));
-        guideOverlay.addView(guideHl);
-
-        LinearLayout tipBox = new LinearLayout(this);
-        tipBox.setOrientation(LinearLayout.VERTICAL);
-        tipBox.setBackground(rounded(Color.WHITE, dp(16)));
-        tipBox.setPadding(dp(16), dp(14), dp(16), dp(14));
-        FrameLayout.LayoutParams tbp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tbp.leftMargin = dp(20);
-        tbp.rightMargin = dp(20);
-        tbp.bottomMargin = dp(32);
-        tbp.gravity = Gravity.BOTTOM;
-        tipBox.setLayoutParams(tbp);
-
-        guideStep = new TextView(this);
-        guideStep.setTextSize(11);
-        guideStep.setTextColor(Color.rgb(153, 153, 153));
-        tipBox.addView(guideStep);
-
-        guideTip = new TextView(this);
-        guideTip.setTextSize(15);
-        guideTip.setTextColor(Color.rgb(31, 41, 55));
-        guideTip.setLineSpacing(0, 1.3f);
-        LinearLayout.LayoutParams tipLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tipLp.topMargin = dp(4);
-        guideTip.setLayoutParams(tipLp);
-        tipBox.addView(guideTip);
-
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.END);
-        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        brLp.topMargin = dp(12);
-        btnRow.setLayoutParams(brLp);
-
-        TextView skip = new TextView(this);
-        skip.setText("跳过");
-        skip.setTextSize(14);
-        skip.setTextColor(Color.rgb(107, 114, 128));
-        skip.setPadding(dp(12), dp(8), dp(12), dp(8));
-        skip.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dismissGuide();
-            }
-        });
-        btnRow.addView(skip);
-
-        TextView next = new TextView(this);
-        next.setText("下一步");
-        next.setTextSize(14);
-        next.setTextColor(Color.WHITE);
-        next.setTypeface(next.getTypeface(), android.graphics.Typeface.BOLD);
-        next.setGravity(Gravity.CENTER);
-        next.setBackground(rounded(Color.rgb(34, 197, 94), dp(999)));
-        next.setPadding(dp(20), dp(8), dp(20), dp(8));
-        LinearLayout.LayoutParams nxLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        nxLp.leftMargin = dp(12);
-        next.setLayoutParams(nxLp);
-        next.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                showGuideStep(guideIdx + 1);
-            }
-        });
-        btnRow.addView(next);
-        tipBox.addView(btnRow);
-
-        guideOverlay.addView(tipBox);
-        root.addView(guideOverlay);
-        showGuideStep(guideIdx);
-    }
-
-    private void showGuideStep(int idx) {
-        if (idx >= TOP_FEATURES.length) {
-            dismissGuide();
-            return;
-        }
-        guideIdx = idx;
-        final Feature f = TOP_FEATURES[idx];
-        // v527: list 里混了组标题和合并卡，卡片视图单独登记。
-        final View card = idx < topCardViews.size()
-                ? topCardViews.get(idx) : null;
-        if (card == null) {
-            dismissGuide();
-            return;
-        }
-        // Scroll the card near the top, then place the highlight
-        // once the scroll has settled.
-        // v835: 顶层功能段已并入「常用」卡（视图嵌套变
-        // 深一层），滚动目标改按父链累加（同 scrollToView
-        // 口径），不再只取相对直接父的 getTop()。
-        int topY = 0;
-        View walk = card;
-        while (walk != null && walk != scrollView) {
-            topY += walk.getTop();
-            Object wp = walk.getParent();
-            walk = wp instanceof View ? (View) wp : null;
-        }
-        int targetY = Math.max(0, topY - dp(120));
-        if (scrollView != null) {
-            scrollView.smoothScrollTo(0, targetY);
-        }
-        card.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (guideOverlay == null) return;
-                int[] loc = new int[2];
-                card.getLocationOnScreen(loc);
-                int[] rootLoc = new int[2];
-                guideOverlay.getLocationOnScreen(rootLoc);
-                int x = loc[0] - rootLoc[0];
-                int y = loc[1] - rootLoc[1];
-                FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(
-                        card.getWidth(), card.getHeight());
-                hp.leftMargin = x;
-                hp.topMargin = y;
-                guideHl.setLayoutParams(hp);
-                // Pop-in animation on the highlight.
-                guideHl.setScaleX(0.96f);
-                guideHl.setScaleY(0.96f);
-                guideHl.animate().scaleX(1f).scaleY(1f)
-                        .setDuration(180).start();
-                guideStep.setText((guideIdx + 1) + " / " + TOP_FEATURES.length);
-                guideTip.setText(f.title + " — " + f.subtitle);
-            }
-        }, 320);
-    }
-
-    private void dismissGuide() {
-        prefs.edit().putBoolean("guide_shown_v273", true).apply();
-        if (guideOverlay != null) {
-            ViewGroup parent = (ViewGroup) guideOverlay.getParent();
-            if (parent != null) parent.removeView(guideOverlay);
-            guideOverlay = null;
-        }
-    }
-
-    private android.graphics.drawable.Drawable roundedStroke(
-            int color, int radius, int width) {
-        android.graphics.drawable.GradientDrawable d =
-                new android.graphics.drawable.GradientDrawable();
-        d.setCornerRadius(radius);
-        d.setStroke(width, color);
-        return d;
-    }
-
     // v916: 原 statusPill 辅助（顶部状态行两颗绿丸的
     // 构建）随状态行整行删除，无其他调用，一并摘除。
 
@@ -1413,26 +1362,35 @@ public class MainActivity extends Activity {
         if (statusPillView == null) {
             return;
         }
+        String text;
+        int color;
+        int bg;
         if (!isNotifEnabled()) {
             statusPillState = 1;
-            statusPillView.setText("缺通知权限");
-            statusPillView.setTextColor(
-                    Color.rgb(202, 138, 4));
-            statusPillView.setBackground(rounded(
-                    Color.rgb(254, 249, 195), dp(999)));
+            text = "缺通知权限";
+            color = Color.rgb(202, 138, 4);
+            bg = Color.rgb(254, 249, 195);
         } else if (!isModuleActive()) {
             statusPillState = 2;
-            statusPillView.setText("未激活");
-            statusPillView.setTextColor(
-                    Color.rgb(202, 138, 4));
-            statusPillView.setBackground(rounded(
-                    Color.rgb(254, 249, 195), dp(999)));
+            text = "未激活";
+            color = Color.rgb(202, 138, 4);
+            bg = Color.rgb(254, 249, 195);
         } else {
             statusPillState = 0;
-            statusPillView.setText("运行中");
-            statusPillView.setTextColor(PILL_TEAL);
-            statusPillView.setBackground(rounded(
-                    PILL_TEAL_BG, dp(999)));
+            text = "运行中";
+            color = PILL_TEAL;
+            bg = PILL_TEAL_BG;
+        }
+        statusPillView.setText(text);
+        statusPillView.setTextColor(color);
+        statusPillView.setBackground(rounded(bg, dp(999)));
+        // v925: 主页顶栏的状态丸与设置页同源同显（同一
+        // 判定、同一点击处理 onStatusPillClicked）。
+        if (homeStatusPillView != null) {
+            homeStatusPillView.setText(text);
+            homeStatusPillView.setTextColor(color);
+            homeStatusPillView.setBackground(
+                    rounded(bg, dp(999)));
         }
     }
 
@@ -1489,6 +1447,9 @@ public class MainActivity extends Activity {
         // v916: 回到前台重算状态检测丸并起页内轮询
         // （在系统设置页改完通知使用权回来即时翻面）。
         refreshStatusPill();
+        // v925: 回到前台刷新主页数据（面板示意/三项
+        // 统计读的是落盘口径，回前台对一遍最新值）。
+        refreshHomeData();
         startStatusTicker();
         if (quietBody != null
                 && quietBody.getVisibility() == View.VISIBLE) {
@@ -1621,18 +1582,20 @@ public class MainActivity extends Activity {
                 new java.util.ArrayList<>();
         if (scrollView.getChildCount() > 0
                 && scrollView.getChildAt(0)
-                        instanceof LinearLayout) {
-            LinearLayout rootLl = (LinearLayout)
+                        instanceof ViewGroup) {
+            ViewGroup rootVg = (ViewGroup)
                     scrollView.getChildAt(0);
-            for (int i = 0; i < rootLl.getChildCount();
+            for (int i = 0; i < rootVg.getChildCount();
                     i++) {
-                View child = rootLl.getChildAt(i);
-                if (child == list && list != null) {
+                View child = rootVg.getChildAt(i);
+                if (child == homeRoot && homeRoot != null) {
+                    // v925: 入场动画只对首屏（主页）逐
+                    // 元素 stagger；设置页整页藏着、不进。
                     for (int j = 0;
-                            j < list.getChildCount(); j++) {
-                        items.add(list.getChildAt(j));
+                            j < homeRoot.getChildCount(); j++) {
+                        items.add(homeRoot.getChildAt(j));
                     }
-                } else {
+                } else if (child != settingsRoot) {
                     items.add(child);
                 }
             }
@@ -1771,6 +1734,1243 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    // ================= v925: 轻气泡作主页 =================
+    // 预览 qing-qi-pao-zhu-ye-yu-lan 定稿：顶栏（图标
+    // + 轻气泡 + 版本 / 状态丸 / 齿轮）→ 面板示意卡
+    // （细边呼吸灯 + 信息卡摘要行带来源标签位 + 音乐
+    // 卡行 + 两条通知行 + 底行）→ 数据三小卡 → 快捷
+    // 入口三枚 → 点题句。数据口径：摘要读
+    // today_line.txt、面板/音乐/时光机读
+    // light_mirror.txt、今日收纳数 journal 当日流水
+    // 行数、今日已处理读 today_handled.txt——都是现
+    // 有落盘口径，读不到走预览示意文案。
+
+    private LinearLayout buildHomeRoot() {
+        LinearLayout home = new LinearLayout(this);
+        home.setOrientation(LinearLayout.VERTICAL);
+
+        // ---- 顶栏 ----
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(2), dp(4), dp(2), dp(14));
+        ImageView appIcon = new ImageView(this);
+        appIcon.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(42), dp(42)));
+        appIcon.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        appIcon.setClipToOutline(true);
+        appIcon.setOutlineProvider(
+                new android.view.ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View v,
+                            android.graphics.Outline o) {
+                        o.setRoundRect(0, 0, v.getWidth(),
+                                v.getHeight(), dp(12));
+                    }
+                });
+        try {
+            appIcon.setImageDrawable(getPackageManager()
+                    .getApplicationIcon(getPackageName()));
+        } catch (Throwable ignored) {
+        }
+        top.addView(appIcon);
+        LinearLayout nameCol = new LinearLayout(this);
+        nameCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams nameColLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        nameColLp.leftMargin = dp(10);
+        nameCol.setLayoutParams(nameColLp);
+        TextView appName = new TextView(this);
+        appName.setText("轻气泡");
+        appName.setTextSize(21);
+        appName.setTextColor(L_INK);
+        appName.setTypeface(appName.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        nameCol.addView(appName);
+        TextView appVer = new TextView(this);
+        appVer.setText(appVersionName());
+        appVer.setTextSize(11);
+        appVer.setTextColor(Color.rgb(147, 165, 177));
+        nameCol.addView(appVer);
+        top.addView(nameCol);
+        View topSpacer = new View(this);
+        top.addView(topSpacer, new LinearLayout.LayoutParams(
+                0, 1, 1f));
+        homeStatusPillView = new TextView(this);
+        homeStatusPillView.setTextSize(12);
+        homeStatusPillView.setGravity(Gravity.CENTER);
+        homeStatusPillView.setPadding(dp(10), dp(5),
+                dp(10), dp(5));
+        homeStatusPillView.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        onStatusPillClicked();
+                    }
+                });
+        top.addView(homeStatusPillView);
+        TextView gear = new TextView(this);
+        gear.setText("⚙");
+        gear.setTextSize(19);
+        gear.setTextColor(L_SUB);
+        gear.setGravity(Gravity.CENTER);
+        gear.setBackground(rounded(Color.WHITE, dp(999)));
+        LinearLayout.LayoutParams gearLp =
+                new LinearLayout.LayoutParams(dp(40), dp(40));
+        gearLp.leftMargin = dp(8);
+        gear.setLayoutParams(gearLp);
+        gear.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSettingsPage(true);
+            }
+        });
+        top.addView(gear);
+        home.addView(top);
+
+        // ---- 面板示意卡 ----
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.HORIZONTAL);
+        panel.setBackground(rounded(Color.WHITE, dp(26)));
+        panel.setPadding(dp(8), dp(16), dp(16), dp(14));
+        // 左侧细边呼吸灯示意：红点角标 + 青绿细条。
+        LinearLayout stripCol = new LinearLayout(this);
+        stripCol.setOrientation(LinearLayout.VERTICAL);
+        stripCol.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams stripColLp =
+                new LinearLayout.LayoutParams(dp(14),
+                        ViewGroup.LayoutParams.MATCH_PARENT);
+        stripCol.setLayoutParams(stripColLp);
+        View badgeDot = new View(this);
+        badgeDot.setBackground(rounded(
+                Color.rgb(240, 68, 56), dp(999)));
+        LinearLayout.LayoutParams dotLp =
+                new LinearLayout.LayoutParams(dp(8), dp(8));
+        dotLp.topMargin = dp(30);
+        badgeDot.setLayoutParams(dotLp);
+        stripCol.addView(badgeDot);
+        View breathBar = new View(this);
+        breathBar.setBackground(rounded(PILL_TEAL, dp(4)));
+        LinearLayout.LayoutParams barLp =
+                new LinearLayout.LayoutParams(dp(4), dp(96));
+        barLp.topMargin = dp(6);
+        breathBar.setLayoutParams(barLp);
+        stripCol.addView(breathBar);
+        panel.addView(stripCol);
+
+        LinearLayout pBody = new LinearLayout(this);
+        pBody.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams pBodyLp =
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f);
+        pBodyLp.leftMargin = dp(6);
+        pBody.setLayoutParams(pBodyLp);
+        LinearLayout labelRow = new LinearLayout(this);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView pLabel = new TextView(this);
+        pLabel.setText("面板预览");
+        pLabel.setTextSize(12);
+        pLabel.setTextColor(Color.rgb(147, 165, 177));
+        pLabel.setTypeface(pLabel.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        labelRow.addView(pLabel);
+        View labelSpacer = new View(this);
+        labelRow.addView(labelSpacer,
+                new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView pHint = new TextView(this);
+        pHint.setText("从屏幕边缘划入呼出");
+        pHint.setTextSize(12);
+        pHint.setTextColor(PILL_TEAL);
+        labelRow.addView(pHint);
+        pBody.addView(labelRow);
+
+        // 信息卡（摘要共享槽 + 来源标签位）。
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setBackground(rounded(
+                Color.rgb(244, 248, 251), dp(18)));
+        info.setPadding(dp(13), dp(12), dp(13), dp(12));
+        LinearLayout.LayoutParams infoLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        infoLp.topMargin = dp(12);
+        info.setLayoutParams(infoLp);
+        LinearLayout infoHead = new LinearLayout(this);
+        infoHead.setOrientation(LinearLayout.HORIZONTAL);
+        infoHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView avatar = new TextView(this);
+        avatar.setText("Ai");
+        avatar.setTextSize(11);
+        avatar.setTextColor(Color.WHITE);
+        avatar.setTypeface(avatar.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        avatar.setGravity(Gravity.CENTER);
+        avatar.setBackground(rounded(PILL_TEAL, dp(999)));
+        avatar.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(26), dp(26)));
+        infoHead.addView(avatar);
+        homeSummaryTitle = new TextView(this);
+        homeSummaryTitle.setText("今日摘要");
+        homeSummaryTitle.setTextSize(13);
+        homeSummaryTitle.setTextColor(L_INK);
+        homeSummaryTitle.setTypeface(
+                homeSummaryTitle.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams sumTitleLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        sumTitleLp.leftMargin = dp(8);
+        homeSummaryTitle.setLayoutParams(sumTitleLp);
+        infoHead.addView(homeSummaryTitle);
+        View infoSpacer = new View(this);
+        infoHead.addView(infoSpacer,
+                new LinearLayout.LayoutParams(0, 1, 1f));
+        homeSummaryTag = new TextView(this);
+        homeSummaryTag.setTextSize(10);
+        homeSummaryTag.setTypeface(
+                homeSummaryTag.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        homeSummaryTag.setPadding(dp(7), dp(3), dp(7), dp(3));
+        infoHead.addView(homeSummaryTag);
+        info.addView(infoHead);
+        homeSummaryBody = new TextView(this);
+        homeSummaryBody.setTextSize(13.5f);
+        homeSummaryBody.setTextColor(L_INK);
+        homeSummaryBody.setLineSpacing(0, 1.35f);
+        homeSummaryBody.setMaxLines(3);
+        homeSummaryBody.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams sumBodyLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        sumBodyLp.topMargin = dp(7);
+        homeSummaryBody.setLayoutParams(sumBodyLp);
+        info.addView(homeSummaryBody);
+        homeSummarySub = new TextView(this);
+        homeSummarySub.setTextSize(11.5f);
+        homeSummarySub.setTextColor(
+                Color.rgb(147, 165, 177));
+        LinearLayout.LayoutParams sumSubLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        sumSubLp.topMargin = dp(6);
+        homeSummarySub.setLayoutParams(sumSubLp);
+        info.addView(homeSummarySub);
+        pBody.addView(info);
+
+        // 音乐卡行。
+        LinearLayout music = new LinearLayout(this);
+        music.setOrientation(LinearLayout.HORIZONTAL);
+        music.setGravity(Gravity.CENTER_VERTICAL);
+        music.setBackground(rounded(
+                Color.rgb(244, 248, 251), dp(18)));
+        music.setPadding(dp(13), dp(11), dp(13), dp(11));
+        LinearLayout.LayoutParams musicLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        musicLp.topMargin = dp(10);
+        music.setLayoutParams(musicLp);
+        android.widget.FrameLayout cover =
+                new android.widget.FrameLayout(this);
+        cover.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(40), dp(40)));
+        View coverDisc = new View(this);
+        coverDisc.setBackground(rounded(PILL_TEAL, dp(999)));
+        cover.addView(coverDisc,
+                new android.widget.FrameLayout.LayoutParams(
+                        dp(40), dp(40)));
+        View coverHole = new View(this);
+        coverHole.setBackground(rounded(
+                Color.rgb(244, 248, 251), dp(999)));
+        android.widget.FrameLayout.LayoutParams holeLp =
+                new android.widget.FrameLayout.LayoutParams(
+                        dp(12), dp(12));
+        holeLp.gravity = Gravity.CENTER;
+        cover.addView(coverHole, holeLp);
+        music.addView(cover);
+        LinearLayout musicMeta = new LinearLayout(this);
+        musicMeta.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams musicMetaLp =
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f);
+        musicMetaLp.leftMargin = dp(11);
+        musicMeta.setLayoutParams(musicMetaLp);
+        homeMusicName = new TextView(this);
+        homeMusicName.setTextSize(13.5f);
+        homeMusicName.setTextColor(L_INK);
+        homeMusicName.setTypeface(
+                homeMusicName.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        homeMusicName.setSingleLine(true);
+        homeMusicName.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
+        musicMeta.addView(homeMusicName);
+        homeMusicSub = new TextView(this);
+        homeMusicSub.setTextSize(11.5f);
+        homeMusicSub.setTextColor(PILL_TEAL);
+        homeMusicSub.setSingleLine(true);
+        homeMusicSub.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
+        musicMeta.addView(homeMusicSub);
+        music.addView(musicMeta);
+        TextView prevBtn = new TextView(this);
+        prevBtn.setText("⏮");
+        prevBtn.setTextSize(15);
+        prevBtn.setTextColor(L_SUB);
+        prevBtn.setPadding(dp(4), dp(4), dp(4), dp(4));
+        music.addView(prevBtn);
+        TextView playBtn = new TextView(this);
+        playBtn.setText("▶");
+        playBtn.setTextSize(13);
+        playBtn.setTextColor(Color.WHITE);
+        playBtn.setGravity(Gravity.CENTER);
+        playBtn.setBackground(rounded(PILL_TEAL, dp(999)));
+        playBtn.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(34), dp(34)));
+        music.addView(playBtn);
+        TextView nextBtn = new TextView(this);
+        nextBtn.setText("⏭");
+        nextBtn.setTextSize(15);
+        nextBtn.setTextColor(L_SUB);
+        nextBtn.setPadding(dp(4), dp(4), dp(4), dp(4));
+        music.addView(nextBtn);
+        pBody.addView(music);
+
+        // 通知行（refreshHomeData 按镜像重建）。
+        homeNotifList = new LinearLayout(this);
+        homeNotifList.setOrientation(LinearLayout.VERTICAL);
+        pBody.addView(homeNotifList);
+
+        // 面板底行：收纳 N 条 · 全部清除 · 时光机 ›。
+        View footDiv = new View(this);
+        footDiv.setBackgroundColor(
+                Color.rgb(230, 236, 240));
+        LinearLayout.LayoutParams footDivLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        footDivLp.topMargin = dp(9);
+        footDiv.setLayoutParams(footDivLp);
+        pBody.addView(footDiv);
+        LinearLayout foot = new LinearLayout(this);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        foot.setPadding(dp(2), dp(9), dp(2), 0);
+        homePanelFootCount = new TextView(this);
+        homePanelFootCount.setTextSize(12);
+        homePanelFootCount.setTextColor(L_SUB);
+        foot.addView(homePanelFootCount);
+        View footSpacer1 = new View(this);
+        foot.addView(footSpacer1,
+                new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView footClear = new TextView(this);
+        footClear.setText("全部清除");
+        footClear.setTextSize(12);
+        footClear.setTextColor(L_SUB);
+        foot.addView(footClear);
+        View footSpacer2 = new View(this);
+        foot.addView(footSpacer2,
+                new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView footRecall = new TextView(this);
+        footRecall.setText("时光机 ›");
+        footRecall.setTextSize(12);
+        footRecall.setTextColor(L_SUB);
+        footRecall.setPadding(dp(6), dp(4), dp(2), dp(4));
+        footRecall.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        sendPanelOpenBroadcast(true);
+                    }
+                });
+        foot.addView(footRecall);
+        pBody.addView(foot);
+        panel.addView(pBody);
+        panel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sendPanelOpenBroadcast(false);
+            }
+        });
+        home.addView(panel);
+
+        // ---- 数据三小卡 ----
+        LinearLayout stats = new LinearLayout(this);
+        stats.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams statsLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        statsLp.topMargin = dp(14);
+        stats.setLayoutParams(statsLp);
+        homeStatCollected = new TextView(this);
+        homeStatHandled = new TextView(this);
+        homeStatRecall = new TextView(this);
+        stats.addView(buildHomeStatCard(homeStatCollected,
+                "今日收纳", true, false));
+        stats.addView(buildHomeStatCard(homeStatHandled,
+                "今日已处理", false, true));
+        stats.addView(buildHomeStatCard(homeStatRecall,
+                "时光机", false, true));
+        home.addView(stats);
+
+        // ---- 快捷入口 ----
+        LinearLayout quick = new LinearLayout(this);
+        quick.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams quickLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        quickLp.topMargin = dp(14);
+        quick.setLayoutParams(quickLp);
+        quick.addView(buildHomeQuickEntry("时", "时光机",
+                "处理过的都在", false,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        sendPanelOpenBroadcast(true);
+                    }
+                }));
+        quick.addView(buildHomeQuickEntry("记", "记忆本",
+                "它记住的事", true,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        startActivity(new Intent(
+                                MainActivity.this,
+                                MemoryActivity.class));
+                    }
+                }));
+        String morningTime = "07:30";
+        try {
+            morningTime = prefs.getString("time", "07:30");
+        } catch (Throwable ignored) {
+        }
+        quick.addView(buildHomeQuickEntry("早", "早报",
+                "每天 " + morningTime, true,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        showSettingsPage(true);
+                        if (remindCardView != null) {
+                            remindCardView.postDelayed(
+                                    new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            scrollToView(
+                                                    remindCardView);
+                                        }
+                                    }, 300);
+                        }
+                    }
+                }));
+        home.addView(quick);
+
+        // ---- 点题句（预览原句，「不弹窗」青绿加粗）----
+        TextView tagline = new TextView(this);
+        String tagText = "通知来了不弹窗，安静收好，\n"
+                + "你想看时，它都在。";
+        android.text.SpannableString tagSpan =
+                new android.text.SpannableString(tagText);
+        int hlStart = tagText.indexOf("不弹窗");
+        if (hlStart >= 0) {
+            tagSpan.setSpan(new android.text.style
+                            .ForegroundColorSpan(PILL_TEAL),
+                    hlStart, hlStart + 3,
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            tagSpan.setSpan(new android.text.style.StyleSpan(
+                            android.graphics.Typeface.BOLD),
+                    hlStart, hlStart + 3,
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        tagline.setText(tagSpan);
+        tagline.setTextSize(14.5f);
+        tagline.setTextColor(L_SUB);
+        tagline.setGravity(Gravity.CENTER);
+        tagline.setLineSpacing(0, 1.35f);
+        LinearLayout.LayoutParams tagLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tagLp.topMargin = dp(26);
+        tagline.setLayoutParams(tagLp);
+        home.addView(tagline);
+
+        refreshHomeData();
+        return home;
+    }
+
+    private View buildHomeStatCard(TextView numOut,
+            String label, boolean tealNum,
+            boolean leftGap) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setBackground(rounded(Color.WHITE, dp(20)));
+        card.setPadding(dp(8), dp(14), dp(8), dp(12));
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f);
+        if (leftGap) {
+            lp.leftMargin = dp(10);
+        }
+        card.setLayoutParams(lp);
+        numOut.setText("0");
+        numOut.setTextSize(24);
+        numOut.setTypeface(numOut.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        numOut.setTextColor(tealNum ? PILL_TEAL : L_INK);
+        card.addView(numOut);
+        TextView lab = new TextView(this);
+        lab.setText(label);
+        lab.setTextSize(11.5f);
+        lab.setTextColor(L_SUB);
+        LinearLayout.LayoutParams labLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        labLp.topMargin = dp(4);
+        lab.setLayoutParams(labLp);
+        card.addView(lab);
+        return card;
+    }
+
+    private View buildHomeQuickEntry(String tileChar,
+            String name, String sub, boolean leftGap,
+            View.OnClickListener click) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setBackground(rounded(Color.WHITE, dp(20)));
+        card.setPadding(dp(6), dp(16), dp(6), dp(13));
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f);
+        if (leftGap) {
+            lp.leftMargin = dp(10);
+        }
+        card.setLayoutParams(lp);
+        TextView tile = new TextView(this);
+        tile.setText(tileChar);
+        tile.setTextSize(18);
+        tile.setTextColor(PILL_TEAL);
+        tile.setTypeface(tile.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(rounded(PILL_TEAL_BG, dp(14)));
+        tile.setLayoutParams(new LinearLayout.LayoutParams(
+                dp(42), dp(42)));
+        card.addView(tile);
+        TextView nm = new TextView(this);
+        nm.setText(name);
+        nm.setTextSize(13);
+        nm.setTextColor(L_INK);
+        nm.setTypeface(nm.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        LinearLayout.LayoutParams nmLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        nmLp.topMargin = dp(8);
+        nm.setLayoutParams(nmLp);
+        card.addView(nm);
+        TextView sb = new TextView(this);
+        sb.setText(sub);
+        sb.setTextSize(10.5f);
+        sb.setTextColor(Color.rgb(147, 165, 177));
+        LinearLayout.LayoutParams sbLp2 =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbLp2.topMargin = dp(2);
+        sb.setLayoutParams(sbLp2);
+        card.addView(sb);
+        card.setOnClickListener(click);
+        return card;
+    }
+
+    /** 主页通知行：应用图标（取不到退首字色片）+ 应
+     * 用名/时间 + 正文一行半。 */
+    private View buildHomeNotifRow(
+            android.graphics.drawable.Drawable icon,
+            String tileChar, int tileColor, String appName,
+            String body, String timeText,
+            boolean withDivider) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.TOP);
+        row.setPadding(dp(4), dp(10), dp(4), dp(10));
+        if (withDivider) {
+            // 行间发丝线用底色描边近似：给行加顶距即可，
+            // 真线条由上一行的底部分隔 View 承担——这里
+            // 简单处理：上边距 0，分隔线在容器里另加。
+        }
+        if (icon != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(icon);
+            iv.setLayoutParams(
+                    new LinearLayout.LayoutParams(
+                            dp(34), dp(34)));
+            row.addView(iv);
+        } else {
+            TextView tile = new TextView(this);
+            tile.setText(tileChar);
+            tile.setTextSize(14);
+            tile.setTextColor(Color.WHITE);
+            tile.setTypeface(tile.getTypeface(),
+                    android.graphics.Typeface.BOLD);
+            tile.setGravity(Gravity.CENTER);
+            tile.setBackground(rounded(tileColor, dp(10)));
+            tile.setLayoutParams(
+                    new LinearLayout.LayoutParams(
+                            dp(34), dp(34)));
+            row.addView(tile);
+        }
+        LinearLayout bodyCol = new LinearLayout(this);
+        bodyCol.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams bodyLp =
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f);
+        bodyLp.leftMargin = dp(10);
+        bodyCol.setLayoutParams(bodyLp);
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.setGravity(Gravity.CENTER_VERTICAL);
+        TextView appTv = new TextView(this);
+        appTv.setText(appName);
+        appTv.setTextSize(13);
+        appTv.setTextColor(L_INK);
+        appTv.setTypeface(appTv.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        row1.addView(appTv);
+        View sp = new View(this);
+        row1.addView(sp, new LinearLayout.LayoutParams(
+                0, 1, 1f));
+        TextView timeTv = new TextView(this);
+        timeTv.setText(timeText);
+        timeTv.setTextSize(11);
+        timeTv.setTextColor(Color.rgb(147, 165, 177));
+        row1.addView(timeTv);
+        bodyCol.addView(row1);
+        TextView bodyTv = new TextView(this);
+        bodyTv.setText(body);
+        bodyTv.setTextSize(12.5f);
+        bodyTv.setTextColor(L_SUB);
+        bodyTv.setMaxLines(2);
+        bodyTv.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
+        bodyCol.addView(bodyTv);
+        row.addView(bodyCol);
+        return row;
+    }
+
+    private static String homeUrlDec(String s) {
+        if (s == null) {
+            return "";
+        }
+        try {
+            return java.net.URLDecoder.decode(s, "UTF-8");
+        } catch (Throwable t) {
+            return s;
+        }
+    }
+
+    /** v925: 主页数据刷新——全部读现有落盘口径，任一
+     * 读不到就走预览示意，绝不抛。onCreate 建页与
+     * onResume 各调一次。 */
+    private void refreshHomeData() {
+        if (homeSummaryBody == null) {
+            return;
+        }
+        String today = new java.text.SimpleDateFormat(
+                "yyyy-MM-dd", java.util.Locale.US)
+                        .format(new java.util.Date());
+        // ---- 摘要（today_line.txt，格式与 BubbleWindow
+        // loadTodayLineFile 同：ms\u0001文\u0001fromSum
+        // [\u0001free|paid]，只认当天的）----
+        boolean sumFilled = false;
+        try {
+            String s = SettingsStore.readTextRobust(
+                    SettingsStore.DIR_PUBLIC
+                            + "/today_line.txt");
+            if (s != null) {
+                int sep = s.indexOf('\u0001');
+                if (sep > 0) {
+                    long at = Long.parseLong(
+                            s.substring(0, sep).trim());
+                    String rest = s.substring(sep + 1);
+                    String src = "";
+                    int sepSrc = rest.lastIndexOf('\u0001');
+                    if (sepSrc > 0) {
+                        String tail = rest.substring(
+                                sepSrc + 1).trim();
+                        if ("free".equals(tail)
+                                || "paid".equals(tail)) {
+                            src = tail;
+                            rest = rest.substring(0, sepSrc);
+                        }
+                    }
+                    int sep2 = rest.lastIndexOf('\u0001');
+                    boolean fromSum = sep2 > 0 && "1".equals(
+                            rest.substring(sep2 + 1).trim());
+                    String text = (sep2 > 0
+                            ? rest.substring(0, sep2) : rest)
+                                    .trim();
+                    String dayOfAt =
+                            new java.text.SimpleDateFormat(
+                                    "yyyy-MM-dd",
+                                    java.util.Locale.US)
+                                            .format(
+                                                    new java.util
+                                                            .Date(at));
+                    if (!text.isEmpty()
+                            && today.equals(dayOfAt)) {
+                        homeSummaryTitle.setText(fromSum
+                                ? "今日摘要" : "今日心语");
+                        homeSummaryBody.setText(text);
+                        homeSummarySub.setText(
+                                new java.text.SimpleDateFormat(
+                                        "HH:mm",
+                                        java.util.Locale.US)
+                                                .format(
+                                                        new java.util
+                                                                .Date(at))
+                                        + " 更新");
+                        applyHomeSrcTag(src);
+                        sumFilled = true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!sumFilled) {
+            homeSummaryTitle.setText("今日摘要");
+            homeSummaryBody.setText("下午三点的高铁票已经"
+                    + "出票了，记得提前到站；快递也到驿站"
+                    + "了，回来顺路取一下。");
+            homeSummarySub.setText("晴 18°C · 农历十月廿一"
+                    + " · 今天没有别的安排");
+            applyHomeSrcTag("free");
+        }
+        // ---- 镜像（light_mirror.txt）：音乐 / 收纳栈 /
+        // 时光机计数 ----
+        String musicSong = null;
+        String musicArtist = null;
+        int stackCount = 0;
+        int recallCount = 0;
+        java.util.ArrayList<String[]> stackRows =
+                new java.util.ArrayList<>();
+        try {
+            String m = SettingsStore.readTextRobust(
+                    "/sdcard/flymebobo/light_mirror.txt");
+            if (m != null) {
+                for (String line : m.split("\n")) {
+                    String[] p = line.split("\t", -1);
+                    if (p.length == 0) {
+                        continue;
+                    }
+                    if ("M".equals(p[0]) && p.length >= 4) {
+                        musicSong = homeUrlDec(p[2]);
+                        musicArtist = homeUrlDec(p[3]);
+                    } else if ("C".equals(p[0])) {
+                        stackCount++;
+                        if (stackRows.size() < 2
+                                && p.length >= 5) {
+                            stackRows.add(p);
+                        }
+                    } else if ("R".equals(p[0])) {
+                        recallCount++;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (musicSong != null && !musicSong.isEmpty()) {
+            homeMusicName.setText(musicSong);
+            homeMusicSub.setText(musicArtist == null
+                    ? "" : musicArtist);
+            homeMusicSub.setVisibility(
+                    musicArtist == null
+                            || musicArtist.isEmpty()
+                                    ? View.GONE : View.VISIBLE);
+        } else {
+            homeMusicName.setText("海阔天空 — Beyond");
+            homeMusicSub.setText("原谅我这一生不羁放纵爱自由");
+            homeMusicSub.setVisibility(View.VISIBLE);
+        }
+        homeNotifList.removeAllViews();
+        if (!stackRows.isEmpty()) {
+            for (int i = 0; i < stackRows.size(); i++) {
+                String[] p = stackRows.get(i);
+                String pkg = homeUrlDec(p[1]);
+                String title = homeUrlDec(p[2]);
+                String text = homeUrlDec(p[3]);
+                long when = 0;
+                try {
+                    when = Long.parseLong(p[4].trim());
+                } catch (Throwable ignored) {
+                }
+                String label = pkg;
+                android.graphics.drawable.Drawable icon =
+                        null;
+                try {
+                    android.content.pm.ApplicationInfo ai =
+                            getPackageManager()
+                                    .getApplicationInfo(pkg, 0);
+                    CharSequence cs = getPackageManager()
+                            .getApplicationLabel(ai);
+                    if (cs != null) {
+                        label = cs.toString();
+                    }
+                    icon = getPackageManager()
+                            .getApplicationIcon(ai);
+                } catch (Throwable ignored) {
+                }
+                String body = text.isEmpty() ? title
+                        : (title.isEmpty()
+                                || title.equals(text) ? text
+                                : title + "：" + text);
+                String timeText = when > 0
+                        ? new java.text.SimpleDateFormat(
+                                "HH:mm",
+                                java.util.Locale.US).format(
+                                        new java.util.Date(when))
+                        : "";
+                if (i > 0) {
+                    homeNotifList.addView(
+                            homeNotifDivider());
+                }
+                homeNotifList.addView(buildHomeNotifRow(
+                        icon,
+                        label.isEmpty() ? "?"
+                                : label.substring(0, 1),
+                        PILL_TEAL, label, body, timeText,
+                        i > 0));
+            }
+        } else {
+            homeNotifList.addView(buildHomeNotifRow(null,
+                    "微", Color.rgb(47, 184, 77), "微信",
+                    "妈妈：晚上回来吃饭吗，我炖了汤",
+                    "14:32", false));
+            homeNotifList.addView(homeNotifDivider());
+            homeNotifList.addView(buildHomeNotifRow(null,
+                    "邮", Color.rgb(62, 124, 177), "邮箱",
+                    "您的高铁票订单已出票：G1234 次，"
+                            + "二等座 06 车 12A",
+                    "13:05", true));
+        }
+        homePanelFootCount.setText("收纳 " + stackCount
+                + " 条");
+        // ---- 今日收纳（journal 当日流水行数）----
+        int collected = 0;
+        try {
+            String j = SettingsStore.readTextRobust(
+                    SettingsStore.DIR_PUBLIC + "/journal-"
+                            + today + ".txt");
+            if (j != null) {
+                for (String line : j.split("\n")) {
+                    if (!line.trim().isEmpty()) {
+                        collected++;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        homeStatCollected.setText(String.valueOf(collected));
+        // ---- 今日已处理（today_handled.txt，与
+        // BubbleWindow.todayHandledCount 同口径）----
+        int handled = 0;
+        try {
+            String s = SettingsStore.readTextRobust(
+                    SettingsStore.DIR_PUBLIC
+                            + "/today_handled.txt");
+            if (s != null) {
+                String[] p = s.trim().split("\u0001", -1);
+                if (p.length >= 2 && today.equals(p[0])) {
+                    handled = Integer.parseInt(p[1].trim());
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        homeStatHandled.setText(String.valueOf(handled));
+        homeStatRecall.setText(String.valueOf(recallCount));
+    }
+
+    private View homeNotifDivider() {
+        View div = new View(this);
+        div.setBackgroundColor(Color.rgb(230, 236, 240));
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        lp.leftMargin = dp(48);
+        div.setLayoutParams(lp);
+        return div;
+    }
+
+    private void applyHomeSrcTag(String src) {
+        if ("free".equals(src)) {
+            homeSummaryTag.setText("免费");
+            homeSummaryTag.setTextColor(PILL_TEAL);
+            homeSummaryTag.setBackground(rounded(
+                    PILL_TEAL_BG, dp(6)));
+            homeSummaryTag.setVisibility(View.VISIBLE);
+        } else if ("paid".equals(src)) {
+            homeSummaryTag.setText("付费");
+            homeSummaryTag.setTextColor(
+                    Color.rgb(185, 106, 27));
+            homeSummaryTag.setBackground(rounded(
+                    Color.rgb(253, 240, 226), dp(6)));
+            homeSummaryTag.setVisibility(View.VISIBLE);
+        } else {
+            homeSummaryTag.setVisibility(View.GONE);
+        }
+    }
+
+    /** 主页快捷入口 → SystemUI 开面板（recall 直达
+     * 时光机页）；与 ACTION_LIGHT_OPEN 同路广播。 */
+    private void sendPanelOpenBroadcast(boolean recall) {
+        try {
+            Intent i = new Intent(
+                    NotificationService.ACTION_LIGHT_PANEL_OPEN);
+            i.putExtra("recall", recall);
+            sendBroadcast(i);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---- 主页 ⇄ 设置页切换（点按与手势共用）----
+
+    private int pageWidth() {
+        int w = scrollView != null ? scrollView.getWidth()
+                : 0;
+        if (w <= 0) {
+            w = getResources().getDisplayMetrics()
+                    .widthPixels;
+        }
+        return w;
+    }
+
+    private void showSettingsPage(boolean animate) {
+        switchPage(false, animate);
+    }
+
+    private void showHomePage(boolean animate) {
+        switchPage(true, animate);
+    }
+
+    private void switchPage(final boolean toHome,
+            boolean animate) {
+        if (homeRoot == null || settingsRoot == null
+                || pageAnimating || onHomePage == toHome) {
+            return;
+        }
+        final View incoming = toHome ? homeRoot
+                : settingsRoot;
+        final View outgoing = toHome ? settingsRoot
+                : homeRoot;
+        onHomePage = toHome;
+        if (scrollView != null) {
+            scrollView.scrollTo(0, 0);
+        }
+        if (!animate) {
+            incoming.setVisibility(View.VISIBLE);
+            incoming.setTranslationX(0f);
+            outgoing.setVisibility(View.GONE);
+            outgoing.setTranslationX(0f);
+            return;
+        }
+        pageAnimating = true;
+        final float dir = toHome ? -1f : 1f;
+        final int w = pageWidth();
+        incoming.setVisibility(View.VISIBLE);
+        incoming.setTranslationX(dir * w);
+        outgoing.setTranslationX(0f);
+        outgoing.animate().translationX(-dir * w)
+                .setDuration(240)
+                .setInterpolator(
+                        new android.view.animation
+                                .DecelerateInterpolator())
+                .start();
+        incoming.animate().translationX(0f)
+                .setDuration(240)
+                .setInterpolator(
+                        new android.view.animation
+                                .DecelerateInterpolator())
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        outgoing.setVisibility(View.GONE);
+                        outgoing.setTranslationX(0f);
+                        pageAnimating = false;
+                    }
+                }).start();
+    }
+
+    // ---- 左右滑翻页（PageScrollView 回调）----
+    // 手势口径（wei 2026-12-02）：主页左滑进设置、
+    // 设置右滑回主页；横向位移明显大于纵向才接管；
+    // 起手落在横向控件（滑杆/输入框/可横滚区）上不
+    // 抢。跟手位移，松手按 1/4 屏宽吸附或回弹。
+
+    private View dragIncoming;
+    private float dragDir = 1f;
+
+    private void beginPageDrag() {
+        if (homeRoot == null || settingsRoot == null
+                || pageAnimating) {
+            dragIncoming = null;
+            return;
+        }
+        dragDir = onHomePage ? 1f : -1f;
+        dragIncoming = onHomePage ? settingsRoot : homeRoot;
+        View current = onHomePage ? homeRoot : settingsRoot;
+        current.setTranslationX(0f);
+        dragIncoming.setVisibility(View.VISIBLE);
+        dragIncoming.setTranslationX(
+                dragDir * pageWidth());
+    }
+
+    private void updatePageDrag(float dx) {
+        if (dragIncoming == null) {
+            return;
+        }
+        float w = pageWidth();
+        float clamped = dragDir > 0
+                ? Math.max(-w, Math.min(0f, dx))
+                : Math.max(0f, Math.min(w, dx));
+        View current = onHomePage ? homeRoot : settingsRoot;
+        current.setTranslationX(clamped);
+        dragIncoming.setTranslationX(clamped + dragDir * w);
+    }
+
+    private void endPageDrag(float dx) {
+        if (dragIncoming == null) {
+            return;
+        }
+        final View incoming = dragIncoming;
+        dragIncoming = null;
+        final View current = onHomePage ? homeRoot
+                : settingsRoot;
+        final float w = pageWidth();
+        final boolean commit = Math.abs(dx) > w / 4f;
+        pageAnimating = true;
+        if (commit) {
+            final boolean toHome = !onHomePage;
+            onHomePage = toHome;
+            if (scrollView != null) {
+                scrollView.scrollTo(0, 0);
+            }
+            current.animate().translationX(-dragDir * w)
+                    .setDuration(200)
+                    .setInterpolator(
+                            new android.view.animation
+                                    .DecelerateInterpolator())
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            current.setVisibility(View.GONE);
+                            current.setTranslationX(0f);
+                            pageAnimating = false;
+                        }
+                    }).start();
+            incoming.animate().translationX(0f)
+                    .setDuration(200)
+                    .setInterpolator(
+                            new android.view.animation
+                                    .DecelerateInterpolator())
+                    .start();
+        } else {
+            current.animate().translationX(0f)
+                    .setDuration(200)
+                    .setInterpolator(
+                            new android.view.animation
+                                    .DecelerateInterpolator())
+                    .start();
+            incoming.animate()
+                    .translationX(dragDir * w)
+                    .setDuration(200)
+                    .setInterpolator(
+                            new android.view.animation
+                                    .DecelerateInterpolator())
+                    .withEndAction(new Runnable() {
+                        @Override
+                        public void run() {
+                            incoming.setVisibility(View.GONE);
+                            incoming.setTranslationX(0f);
+                            pageAnimating = false;
+                        }
+                    }).start();
+        }
+    }
+
+    /** 起手命中横向控件判定：沿命中链找 SeekBar /
+     * 横向滚动容器 / 输入框 / 可横滚视图，命中任一
+     * 就不抢手势（滑杆拖动、chips 横滑、输入框选字
+     * 都不受翻页影响）。 */
+    private boolean pageDragBlockedAt(float x, float y) {
+        if (scrollView == null
+                || scrollView.getChildCount() == 0) {
+            return false;
+        }
+        View rootV = scrollView.getChildAt(0);
+        float cx = x - rootV.getLeft()
+                + scrollView.getScrollX();
+        float cy = y - rootV.getTop()
+                + scrollView.getScrollY();
+        return findPageDragBlocker(rootV, cx, cy);
+    }
+
+    private boolean findPageDragBlocker(View parent,
+            float x, float y) {
+        if (!(parent instanceof ViewGroup)) {
+            return false;
+        }
+        ViewGroup vg = (ViewGroup) parent;
+        for (int i = vg.getChildCount() - 1; i >= 0; i--) {
+            View c = vg.getChildAt(i);
+            if (c.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            float lx = x - c.getLeft();
+            float ly = y - c.getTop();
+            if (lx < 0 || ly < 0 || lx > c.getWidth()
+                    || ly > c.getHeight()) {
+                continue;
+            }
+            if (isPageDragBlocker(c)) {
+                return true;
+            }
+            return findPageDragBlocker(c, lx, ly);
+        }
+        return false;
+    }
+
+    private boolean isPageDragBlocker(View v) {
+        if (v instanceof SeekBar
+                || v instanceof android.widget
+                        .HorizontalScrollView
+                || v instanceof EditText) {
+            return true;
+        }
+        try {
+            return v.canScrollHorizontally(1)
+                    || v.canScrollHorizontally(-1);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** v925: 主页 ⇄ 设置页左右滑的 ScrollView——只在
+     * onInterceptTouchEvent 阶段做方向判定：纵向占优
+     * 立刻放行给原纵向滚动；横向占优（|dx|>2|dy| 且
+     * 超过 2 倍 touchSlop）且方向与当前页匹配、起手
+     * 不在横向控件上才拦截转翻页拖动。 */
+    private class PageScrollView extends ScrollView {
+        private float downX;
+        private float downY;
+        private boolean gestureDead;
+        private boolean gestureBlocked;
+        private boolean pageDragging;
+
+        PageScrollView(Context c) {
+            super(c);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(
+                android.view.MotionEvent ev) {
+            switch (ev.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    downX = ev.getX();
+                    downY = ev.getY();
+                    gestureDead = false;
+                    pageDragging = false;
+                    gestureBlocked = pageDragBlockedAt(
+                            ev.getX(), ev.getY());
+                    break;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    if (pageDragging) {
+                        return true;
+                    }
+                    if (!gestureDead && !gestureBlocked
+                            && !pageAnimating) {
+                        float dx = ev.getX() - downX;
+                        float dy = ev.getY() - downY;
+                        float adx = Math.abs(dx);
+                        float ady = Math.abs(dy);
+                        int slop = android.view
+                                .ViewConfiguration.get(
+                                        getContext())
+                                        .getScaledTouchSlop();
+                        if (ady > slop && ady >= adx) {
+                            gestureDead = true;
+                        } else if (adx > slop * 2
+                                && adx > 2f * ady) {
+                            boolean valid = onHomePage
+                                    ? dx < 0 : dx > 0;
+                            if (valid) {
+                                pageDragging = true;
+                                beginPageDrag();
+                                return true;
+                            }
+                            gestureDead = true;
+                        }
+                    }
+                    break;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    gestureDead = false;
+                    break;
+                default:
+                    break;
+            }
+            return super.onInterceptTouchEvent(ev);
+        }
+
+        @Override
+        public boolean onTouchEvent(
+                android.view.MotionEvent ev) {
+            if (pageDragging) {
+                switch (ev.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_MOVE:
+                        updatePageDrag(ev.getX() - downX);
+                        return true;
+                    case android.view.MotionEvent.ACTION_UP:
+                    case android.view.MotionEvent
+                            .ACTION_CANCEL:
+                        pageDragging = false;
+                        endPageDrag(ev.getX() - downX);
+                        return true;
+                    default:
+                        return true;
+                }
+            }
+            return super.onTouchEvent(ev);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        // v925: 设置页按返回先回主页，主页再按才是退出。
+        if (!onHomePage) {
+            showHomePage(true);
+            return;
+        }
+        super.onBackPressed();
     }
 
 
@@ -2723,6 +3923,17 @@ public class MainActivity extends Activity {
     private long aiProbeKeyAt;
     private boolean aiKeyProbeRunning;
 
+    // v960: 两个供血行的自动检测灯（与 v912 通道灯
+    // 同款 10dp 圆点、共用 setAiLamp 上色）与检测节
+    // 流戳。灯只显示 SupplyWitness 的被动见证结论：
+    // 开关关（不适用）或未测=暗灰、对端报活=绿、开
+    // 着但没报活=红。状态存字段（页面重建时恢复）。
+    private View agentSupplyLamp;
+    private View brainSupplyLamp;
+    private int agentSupplyLampState;
+    private int brainSupplyLampState;
+    private long supplyProbeAt;
+
     /** v626: AI 卡「系统 AI」状态检测：向 Aicy 进程发
      * PING，3.5 秒内收到 PONG(ok) 显示已连接，否则提示
      * 连不上与回退行为。 */
@@ -3043,6 +4254,95 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** v960: 供血灯评估——只读 SupplyWitness 见证
+     * 文件现读现判，不发任何请求：开关关 -> 灰
+     * （不适用）；开 -> 见证新鲜（VALID_MS 内）且
+     * 结论好为绿，否则红。 */
+    private void evaluateSupplyLamps() {
+        SupplyWitness w = SupplyWitness.read(this);
+        long now = System.currentTimeMillis();
+        agentSupplyLampState = !isOn("agentSwap") ? 0
+                : w.swapGreen(now) ? 1 : 2;
+        setAiLamp(agentSupplyLamp, agentSupplyLampState);
+        brainSupplyLampState = !isOn("robotBrainSwap")
+                ? 0 : w.brainGreen(now) ? 1 : 2;
+        setAiLamp(brainSupplyLamp, brainSupplyLampState);
+        updateBrainScopeHint(w, now);
+    }
+
+    /** v975: 「任务机器人换供血」的作用域提示显
+     *  隐：开关开、本会话已跑过一次供血检测（推
+     *  送有机会到达对端）、检测窗口（4 秒，盖住
+     *  4.5 秒重估前的即时评估）已过、仍无
+     *  taskagent 侧活信号（SupplyWitness.brain-
+     *  Alive）时才显示；有活信号立刻收起。只提
+     *  示，不改开关状态与任何行为。 */
+    private void updateBrainScopeHint(
+            SupplyWitness w, long now) {
+        if (robotBrainScopeHint == null) {
+            return;
+        }
+        boolean show = isOn("robotBrainSwap")
+                && supplyProbeAt > 0
+                && now - supplyProbeAt >= 4000
+                && !w.brainAlive(now);
+        robotBrainScopeHint.setVisibility(
+                show ? View.VISIBLE : View.GONE);
+    }
+
+    /** v960: 供血灯自动检测编排（与 v912 通道灯同
+     * 口径：展开 Ai 卡 / AI 通道组触发、30 秒节流；
+     * 拨动两个供血开关时 force 直测）。检测是被动
+     * 见证：先按现有见证即时上色，再发一次 SWAPREQ
+     * 让 NS 把现行配置整包重推——Aicy 侧每收一次
+     * 推送回一声 config ack、taskagent 侧 Predict-
+     * Brain 每收 BRAIN_CFG 打一行 cfg applied，都
+     * 经现有 ACTION_AICY_LOG 中继被 NS 摘进见证
+     * 文件；4.5 秒后重读见证定色。开着但即时评估
+     * 不是绿的灯先回暗灰（测中，与 v912 同语义），
+     * 等延迟评估定论。任何一步失败灯最多红/灰，
+     * 不影响供血功能本体。 */
+    private void maybeRefreshSupplyLamps(boolean force) {
+        long now = System.currentTimeMillis();
+        if (!force && now - supplyProbeAt < 30000) {
+            evaluateSupplyLamps();
+            return;
+        }
+        supplyProbeAt = now;
+        evaluateSupplyLamps();
+        if (!isOn("agentSwap")
+                && !isOn("robotBrainSwap")) {
+            return;
+        }
+        if (isOn("agentSwap")
+                && agentSupplyLampState == 2) {
+            agentSupplyLampState = 0;
+            setAiLamp(agentSupplyLamp, 0);
+        }
+        if (isOn("robotBrainSwap")
+                && brainSupplyLampState == 2) {
+            brainSupplyLampState = 0;
+            setAiLamp(brainSupplyLamp, 0);
+        }
+        try {
+            Intent req = new Intent(
+                    AicyBorrow.ACTION_AICY_SWAPREQ);
+            req.setPackage("com.chenan.flymebobo");
+            sendBroadcast(req);
+        } catch (Throwable ignored) {
+        }
+        View anchor = agentSupplyLamp != null
+                ? agentSupplyLamp : brainSupplyLamp;
+        if (anchor != null) {
+            anchor.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    evaluateSupplyLamps();
+                }
+            }, 4500);
+        }
+    }
+
     /** v916: 风险告知正文的唯一构建出处——开 AI
      * 总开关的告知（showAiRiskDialog）与冷启动门
      * 整页（RiskGateActivity）共用同一份正文；Aicy
@@ -3251,6 +4551,8 @@ public class MainActivity extends Activity {
                 // 灯，走 30 秒节流）。
                 if (expanded[0]) {
                     maybeAutoProbeAi(false);
+                    // v960: 供血灯同触发（被动见证）。
+                    maybeRefreshSupplyLamps(false);
                 }
             }
         });
@@ -4179,6 +5481,215 @@ public class MainActivity extends Activity {
         aiSrcTagRow = aiSrcTagRowV;
         lightAiSubViews.put("aiSrcTag", aiSrcTagRowV);
         aiChannelFoldBlock.addView(aiSrcTagRowV);
+        // v928: Agent 供血小节（wei 定双通道）——给
+        // 超级 Aicy 的对话 Agent 换数据源：开关 +
+        // 模式二选一（免费走 Aicy 自家通道 / 自带
+        // Key 走上方自带 Key 卡的接口与模型，不另存
+        // 一套）。执行在 Aicy 进程（AgentSwap/
+        // SwapCore，探针 v0.35 验通后移植），配置由
+        // NS 整包广播推送；本节只落设置。默认免费、
+        // 不做自动回退（wei 定）。
+        aiChannelFoldBlock.addView(hairline());
+        // v974: 大类头「超级Aicy」+ 内容块（wei 定结
+        // 构：大类 › 子类小节「超级Aicy供血」› 三开
+        // 关及供血模式行）——头沿用折叠组头同款（标
+        // 题+旋转箭头），只做展开收起、不带开关不带
+        // 副文案；默认收起；小节以下各行改装进本块。
+        TextView[] aiSuperChevOut = new TextView[1];
+        LinearLayout aiSuperHead = buildFoldGroupHead(
+                "超级Aicy", aiSuperChevOut,
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        setAiSuperFoldExpanded(
+                                !aiSuperFoldOpen[0]);
+                    }
+                });
+        aiSuperFoldChev = aiSuperChevOut[0];
+        lightAiSubViews.put("aiSuperFoldHead",
+                aiSuperHead);
+        aiChannelFoldBlock.addView(aiSuperHead);
+        aiSuperFoldBlock = buildFoldGroupBlock();
+        aiChannelFoldBlock.addView(aiSuperFoldBlock);
+        TextView agentSwapLabel = new TextView(this);
+        agentSwapLabel.setText("超级Aicy供血");
+        agentSwapLabel.setTextSize(13);
+        agentSwapLabel.setTextColor(L_SUB);
+        agentSwapLabel.setPadding(dp(2), dp(10), dp(2),
+                dp(2));
+        lightAiSubViews.put("agentSwapLabel",
+                agentSwapLabel);
+        aiSuperFoldBlock.addView(agentSwapLabel);
+        View agentSwapRowV = buildSubSwitch(new Feature(
+                "agentSwap", "超级Aicy换供血",
+                "开启后 Aicy 对话 Agent 改走下方选的"
+                        + "通道；关掉恢复 Aicy 原生",
+                "", Color.rgb(13, 159, 138), "供", false,
+                null));
+        agentSwapRow = agentSwapRowV;
+        lightAiSubViews.put("agentSwap", agentSwapRowV);
+        aiSuperFoldBlock.addView(agentSwapRowV);
+        LinearLayout agentSwapModeBoxV =
+                new LinearLayout(this);
+        agentSwapModeBoxV.setOrientation(
+                LinearLayout.VERTICAL);
+        agentSwapModeBoxV.setPadding(dp(2), dp(6), dp(2),
+                dp(2));
+        TextView agentSwapModeLabel = new TextView(this);
+        agentSwapModeLabel.setText("供血模式");
+        agentSwapModeLabel.setTextSize(13);
+        agentSwapModeLabel.setTextColor(L_SUB);
+        agentSwapModeBoxV.addView(agentSwapModeLabel);
+        TextView agentSwapModeSub = new TextView(this);
+        agentSwapModeSub.setText(
+                "免费：走 Aicy 自家免费通道。自带 Key：用上方"
+                        + "「自带 Key」卡的接口、Key 与摘要模型。");
+        agentSwapModeSub.setTextSize(11);
+        agentSwapModeSub.setTextColor(L_SUB);
+        agentSwapModeSub.setPadding(0, dp(2), 0, dp(6));
+        agentSwapModeBoxV.addView(agentSwapModeSub);
+        LinearLayout agentSwapModeRow =
+                new LinearLayout(this);
+        agentSwapModeRow.setOrientation(
+                LinearLayout.HORIZONTAL);
+        agentSwapModeChips.clear();
+        agentSwapModeRow.addView(buildAgentSwapModeChip(
+                "free", "免费"));
+        agentSwapModeRow.addView(buildAgentSwapModeChip(
+                "key", "自带 Key"));
+        agentSwapModeBoxV.addView(agentSwapModeRow);
+        agentSwapModeBox = agentSwapModeBoxV;
+        lightAiSubViews.put("agentSwapModeBox",
+                agentSwapModeBoxV);
+        aiSuperFoldBlock.addView(agentSwapModeBoxV);
+        // v955: 「Aicy 任务机器人」开关叠加在供血模
+        // 式 chips 下面（wei 定名与位置）：开它，Aicy
+        // 的 Agent 就多一只任务机器人的手——工具
+        // dispatch_task_robot 由模块注册进 Aicy 的
+        // 工具表，派发走 sceneengine 的瘦身派发线。
+        // 门控 = 供血开 && 本开关开；供血关时本行
+        // 按主从口径置灰（refreshRobotToolLinkage）。
+        // 键 aicyRobotTool 默认关；配置随供血整包推
+        // 送给 Aicy 进程，镜像一行外科同步（v953
+        // 同法）。
+        View robotToolHair = new View(this);
+        robotToolHair.setBackgroundColor(Color.rgb(241, 245, 249));
+        LinearLayout.LayoutParams rthp =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(1));
+        rthp.topMargin = dp(8);
+        robotToolHair.setLayoutParams(rthp);
+        aiSuperFoldBlock.addView(robotToolHair);
+        View robotToolRowV = buildSubSwitch(
+                new Feature("aicyRobotTool",
+                        "Aicy 任务机器人",
+                        "让 Aicy 的 Agent 能把应用内操作"
+                                + "交给任务机器人执行。需先"
+                                + "开启上面的换供血。",
+                        "", Color.rgb(13, 159, 138),
+                        "机", false, null));
+        aicyRobotToolRow = robotToolRowV;
+        lightAiSubViews.put("aicyRobotTool",
+                robotToolRowV);
+        aiSuperFoldBlock.addView(robotToolRowV);
+        refreshRobotToolLinkage();
+        // v956: 「任务机器人换供血」开关叠在「Aicy
+        // 任务机器人」行下面（wei 定名与位置）：开
+        // 它，任务机器人逐步决策的原装 GUI 大脑改
+        // 走我们的通道（免费=借识图 / 自带 Key=
+        // 视觉模型），替换点在机器人进程的
+        // PredictBrain、决策层在 Aicy 进程的
+        // RobotBrain。门控 = 本开关开（与机器人工
+        // 具开关互不从属）；供血关时整段按主从口径
+        // 置灰（refreshRobotBrainLinkage）。键
+        // robotBrainSwap 默认关、robotBrainMode 默
+        // 认 free；配置随供血整包推送，镜像两行外
+        // 科同步（v953 同法）。
+        View robotBrainHair = new View(this);
+        robotBrainHair.setBackgroundColor(Color.rgb(241, 245, 249));
+        LinearLayout.LayoutParams rbhp =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(1));
+        rbhp.topMargin = dp(8);
+        robotBrainHair.setLayoutParams(rbhp);
+        aiSuperFoldBlock.addView(robotBrainHair);
+        View robotBrainRowV = buildSubSwitch(
+                new Feature("robotBrainSwap",
+                        "任务机器人换供血",
+                        "让任务机器人逐步决策改走下方"
+                                + "选的通道。需先开启上面的"
+                                + "换供血。",
+                        "", Color.rgb(13, 159, 138),
+                        "脑", false, null));
+        robotBrainSwapRow = robotBrainRowV;
+        lightAiSubViews.put("robotBrainSwap",
+                robotBrainRowV);
+        aiSuperFoldBlock.addView(robotBrainRowV);
+        // v975: 作用域未检测提示行（默认藏）：换
+        // 供血开了却没等到 taskagent 侧活信号时，
+        // 多半是 LSPosed 作用域没勾任务机器人——
+        // 代勾不了，给一行红字指路（显隐逻辑在
+        // updateBrainScopeHint，跟供血灯同节奏）。
+        robotBrainScopeHint = new TextView(this);
+        robotBrainScopeHint.setText("未检测到任务"
+                + "机器人：请在 LSPosed 作用域里给"
+                + "模块勾上『任务机器人』");
+        robotBrainScopeHint.setTextColor(
+                Color.rgb(217, 45, 32));
+        robotBrainScopeHint.setTextSize(11.5f);
+        robotBrainScopeHint.setPadding(dp(2), dp(4),
+                dp(2), dp(2));
+        robotBrainScopeHint.setVisibility(View.GONE);
+        lightAiSubViews.put("robotBrainScopeHint",
+                robotBrainScopeHint);
+        aiSuperFoldBlock.addView(robotBrainScopeHint);
+        // v956: 换供血模式 chips（版式与供血模式
+        // chips 同款：标签 + 说明 + 一行两钮）。
+        LinearLayout robotBrainModeBoxV =
+                new LinearLayout(this);
+        robotBrainModeBoxV.setOrientation(
+                LinearLayout.VERTICAL);
+        robotBrainModeBoxV.setPadding(dp(2), dp(6), dp(2),
+                dp(2));
+        TextView robotBrainModeLabel = new TextView(this);
+        robotBrainModeLabel.setText("供血模式");
+        robotBrainModeLabel.setTextColor(
+                Color.rgb(51, 65, 85));
+        robotBrainModeLabel.setTextSize(13);
+        robotBrainModeLabel.getPaint().setFakeBoldText(true);
+        robotBrainModeBoxV.addView(robotBrainModeLabel);
+        TextView robotBrainModeSub = new TextView(this);
+        robotBrainModeSub.setText("免费：借 Aicy 的识图"
+                + "通道决策。自带 Key：用自带 Key 的视觉"
+                + "模型决策（模型同手动识别），失败自动"
+                + "回退免费借道。");
+        robotBrainModeSub.setTextColor(Color.rgb(100, 116, 139));
+        robotBrainModeSub.setTextSize(11.5f);
+        robotBrainModeSub.setPadding(0, dp(2), 0, dp(6));
+        robotBrainModeBoxV.addView(robotBrainModeSub);
+        LinearLayout robotBrainModeRow =
+                new LinearLayout(this);
+        robotBrainModeRow.setOrientation(
+                LinearLayout.HORIZONTAL);
+        robotBrainModeChips.clear();
+        robotBrainModeRow.addView(
+                buildRobotBrainModeChip("free", "免费"));
+        robotBrainModeRow.addView(
+                buildRobotBrainModeChip("paid", "自带 Key"));
+        robotBrainModeBoxV.addView(robotBrainModeRow);
+        robotBrainModeBox = robotBrainModeBoxV;
+        lightAiSubViews.put("robotBrainModeBox",
+                robotBrainModeBoxV);
+        aiSuperFoldBlock.addView(robotBrainModeBoxV);
+        refreshRobotBrainLinkage();
+        refreshRobotBrainModeChips();
+        refreshAgentSwapChips();
+        refreshAgentSwapLinkage();
+        // v960: 供血灯按现有见证先上一遍色（展开触
+        // 发会再走带 nudging 的检测编排）。
+        evaluateSupplyLamps();
         // v805: 手动识别四行（wei 定：从轻气泡卡搬
         // 进 AI 卡——它本来就是 AI 功能；再拆成文
         // 字/图片两个入口、各带一个快速思考开关，
@@ -4980,6 +6491,34 @@ public class MainActivity extends Activity {
         colorRow.addView(buildLightColorChip("orange", "橙"));
         colorRow.addView(buildLightColorChip("pink", "粉"));
         colorRow.addView(buildLightColorChip("cyan", "青"));
+        // v969: 「流转」色点（wei 点名）——细边呼吸灯
+        // 走六色渐变流动；底纹就是一段横向六色渐变，
+        // 选中写键值 "flow"（解析口在 FeatureFlags）。
+        // 颜色行两形态常显，细边下也选得到。
+        lightFlowChip = buildRecallTtlChip("流转");
+        fixLightColorChipLayout(lightFlowChip);
+        lightFlowChip.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        setLightDotFlow();
+                    }
+                });
+        colorRow.addView(lightFlowChip);
+        // v970: 「变色」色点（wei 点名）——整条呼吸灯
+        // 同一时刻只有一个颜色、跟着呼吸节奏在六色里
+        // 平滑轮换（细边/小签都吃）；选中写键值
+        // "shift"（解析口在 FeatureFlags）。
+        lightShiftChip = buildRecallTtlChip("变色");
+        fixLightColorChipLayout(lightShiftChip);
+        lightShiftChip.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        setLightDotShift();
+                    }
+                });
+        colorRow.addView(lightShiftChip);
         // v819: 自定义色点——底色 = 当前生效色，点开
         // 取色弹窗；选中态（当前色不是六预设之一）由
         // refreshLightColorChips 一并描边。
@@ -4995,6 +6534,15 @@ public class MainActivity extends Activity {
         colorRow.addView(lightCustomChip);
         dotFoldBlock.addView(colorRow);
         refreshLightColorChips();
+
+        // v969: 呼吸周期滑杆（wei 点名）——紧挨颜色行
+        // 下方，显隐与颜色行一致（呼吸灯组内常显、两
+        // 形态都出现）；量程 = 全程周期 1.2–6.0 秒，
+        // 默认 3.2 秒 = 现行周期。细边/小签共用同一
+        // 台呼吸动画、两形态同吃；流转速度随周期等
+        // 比缩放。
+        lightBreathRow = buildLightBreathRow();
+        dotFoldBlock.addView(lightBreathRow);
 
         // v911: 角标样式二选一（wei 定：原版数字角标
         // 加回来、默认数字，v869 红点留作另一档）——
@@ -5315,6 +6863,17 @@ public class MainActivity extends Activity {
                 null));
         lightInfoSubViews.put("infoRemind", infoRemindRow);
         infoFoldBlock.addView(infoRemindRow);
+        // v980: 实时天气背景（wei 预览定版）——信息
+        // 卡整个框铺按天气 + 昼夜自动切的动态背景，
+        // 默认开；渲染在 SystemUI 侧（FeatureFlags.
+        // infoWxBg，镜像 + FEATURE_TOGGLE 通道）。
+        infoFoldBlock.addView(hairline());
+        infoWxBgRow = buildSubSwitch(new Feature(
+                "infoWxBg", "实时天气背景",
+                "信息卡整个框铺实时天气背景，晴雨雪与昼夜自动变，带轻动画",
+                "", Color.rgb(2, 132, 199), "景", true,
+                null));
+        infoFoldBlock.addView(infoWxBgRow);
         // v805: 「手动识别入口」行已搬去 AI 卡并
         // 拆成文字/图片两个入口开关 + 各自快速思
         // 考开关（wei 定：它本来就是 AI 功能）；
@@ -5793,6 +7352,26 @@ public class MainActivity extends Activity {
         // 走 30 秒节流；搜索跳转展开也走这里）。
         if (open) {
             maybeAutoProbeAi(false);
+            // v960: 供血灯同触发（被动见证）。
+            maybeRefreshSupplyLamps(false);
+        }
+    }
+
+    /** v974: 「超级Aicy」大类头展开/收起——点头与搜
+     * 索跳转（expandCard "aisuperfold"）共用；默认
+     * 收起。展开顺手按现有见证刷一遍供血灯（同
+     * v960「展开触发检测编排」口径：被动见证、不
+     * 烧额度；供血小节自本版起套在本大类内，展开
+     * 落点随之移到这里）。 */
+    private void setAiSuperFoldExpanded(boolean open) {
+        aiSuperFoldOpen[0] = open;
+        if (aiSuperFoldBlock != null) {
+            aiSuperFoldBlock.setVisibility(open
+                    ? View.VISIBLE : View.GONE);
+        }
+        setChevronExpanded(aiSuperFoldChev, open);
+        if (open) {
+            maybeRefreshSupplyLamps(false);
         }
     }
 
@@ -5836,8 +7415,31 @@ public class MainActivity extends Activity {
      * 的青绿药丸着色已回滚，恢复 v833 口径；v838: 外观
      * 卡统一收尾，选中改青绿 PILL_TEAL 实底白字，未选
      * 浅灰底灰字不变）。 */
+    /** v923: infoLeadMin 类型安全读 + 存量毒值自愈（与
+     * badgeStylePref 同款）——全盘审计实锤第四例同族毒
+     * 值：restoreToPrefs 旧白名单没有 infoLeadMin（int
+     * 键），恢复把 f.infoLeadMin=60 写成布尔，此后
+     * paintInfoLeadChips 的 getInt 必 ClassCastException、
+     * 每次打开 App 必崩。先看 getAll 的实际类型：是
+     * Integer 才用；是 Boolean 等异类就 remove 清掉并按
+     * 默认 60 走（remove 后 SettingsStore 下次恢复按声
+     * 明类型表写回 int 正型），绝不让 getInt 直抛。 */
+    private int infoLeadMinPref() {
+        try {
+            Object v = prefs.getAll().get("infoLeadMin");
+            if (v instanceof Integer) {
+                return ((Integer) v).intValue();
+            }
+            if (v != null) {
+                prefs.edit().remove("infoLeadMin").commit();
+            }
+        } catch (Throwable ignored) {
+        }
+        return 60;
+    }
+
     private void paintInfoLeadChips() {
-        int cur = prefs.getInt("infoLeadMin", 60);
+        int cur = infoLeadMinPref();
         for (java.util.Map.Entry<Integer, TextView> e
                 : infoLeadChips.entrySet()) {
             boolean sel = e.getKey() == cur;
@@ -6192,6 +7794,171 @@ public class MainActivity extends Activity {
         refreshBadgeStyleChips();
     }
 
+    // v928: Agent 供血模式读取（类型安全自愈，同
+    // badgeStylePref 口径）：毒值清掉回默认 free。
+    private String agentSwapModePref() {
+        try {
+            String s = prefs.getString("agentSwapMode",
+                    null);
+            if (s != null) {
+                return "key".equals(s) ? "key" : "free";
+            }
+        } catch (ClassCastException poison) {
+            prefs.edit().remove("agentSwapMode").commit();
+            SettingsStore.saveAll(this);
+        }
+        return "free";
+    }
+
+    private void refreshAgentSwapChips() {
+        String cur = agentSwapModePref();
+        for (java.util.Map.Entry<String, TextView> e
+                : agentSwapModeChips.entrySet()) {
+            paintAiShowChip(e.getValue(),
+                    e.getKey().equals(cur));
+        }
+    }
+
+    private TextView buildAgentSwapModeChip(
+            final String id, String label) {
+        TextView chip = buildRecallTtlChip(label);
+        agentSwapModeChips.put(id, chip);
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setAgentSwapMode(id);
+            }
+        });
+        return chip;
+    }
+
+    /** v928: Agent 供血模式落盘（prefs + 镜像 +
+     * FEATURE_TOGGLE 的 show extra），键
+     * agentSwapMode，默认 free。NS 的 prefs 监听
+     * 会把新配置整包推给 Aicy 进程。 */
+    private void setAgentSwapMode(String mode) {
+        String value = "key".equals(mode) ? "key" : "free";
+        prefs.edit().putString("agentSwapMode", value)
+                .commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "agentSwapMode");
+        i.putExtra("enabled", true);
+        i.putExtra("show", value);
+        sendBroadcast(i);
+        // v953: 模式拨动同款外科同步镜像（src=app，
+        // 理由见开关拨动处）。
+        SettingsStore.syncAgentSwapMirror(this,
+                isOn("agentSwap"), value, "app");
+        refreshAgentSwapChips();
+    }
+
+    // v928: 供血模式 chips 依附供血开关与 AI 总开
+    // 关：任一关时整盒置灰不可点。
+    private void refreshAgentSwapLinkage() {
+        if (agentSwapModeBox != null) {
+            boolean on = isOn("aiEnabled")
+                    && isOn("agentSwap");
+            agentSwapModeBox.setAlpha(on ? 1f : 0.45f);
+            setViewTreeEnabled(agentSwapModeBox, on);
+        }
+    }
+
+    // v955: 「Aicy 任务机器人」行同 chips 的从属口
+    // 径：AI 总开关关 || 供血关 -> 整行置灰不可点
+    // （机器人工具的门 = agentSwap && aicyRobot-
+    // Tool，见 Aicy 侧 RobotTool）。
+    private void refreshRobotToolLinkage() {
+        if (aicyRobotToolRow != null) {
+            boolean on = isOn("aiEnabled")
+                    && isOn("agentSwap");
+            aicyRobotToolRow.setAlpha(on ? 1f : 0.45f);
+            setViewTreeEnabled(aicyRobotToolRow, on);
+        }
+    }
+
+    // v956: 机器人换供血模式读取（类型安全自愈，
+    // 同 agentSwapModePref 口径）：毒值清掉回默认
+    // free。
+    private String robotBrainModePref() {
+        try {
+            String s = prefs.getString("robotBrainMode",
+                    null);
+            if (s != null) {
+                return "paid".equals(s) ? "paid" : "free";
+            }
+        } catch (ClassCastException poison) {
+            prefs.edit().remove("robotBrainMode")
+                    .commit();
+            SettingsStore.saveAll(this);
+        }
+        return "free";
+    }
+
+    private void refreshRobotBrainModeChips() {
+        String cur = robotBrainModePref();
+        for (java.util.Map.Entry<String, TextView> e
+                : robotBrainModeChips.entrySet()) {
+            paintAiShowChip(e.getValue(),
+                    e.getKey().equals(cur));
+        }
+    }
+
+    private TextView buildRobotBrainModeChip(
+            final String id, String label) {
+        TextView chip = buildRecallTtlChip(label);
+        robotBrainModeChips.put(id, chip);
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setRobotBrainMode(id);
+            }
+        });
+        return chip;
+    }
+
+    /** v956: 机器人换供血模式落盘（prefs + 镜像 +
+     * FEATURE_TOGGLE 的 show extra），键
+     * robotBrainMode，默认 free。NS 的 prefs 监听
+     * 会把新配置整包推给 Aicy 与 taskagent。 */
+    private void setRobotBrainMode(String mode) {
+        String value = "paid".equals(mode)
+                ? "paid" : "free";
+        prefs.edit().putString("robotBrainMode", value)
+                .commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "robotBrainMode");
+        i.putExtra("enabled", true);
+        i.putExtra("show", value);
+        sendBroadcast(i);
+        // v956: 模式拨动同款外科同步镜像（src=app，
+        // 理由见开关拨动处）。
+        SettingsStore.syncRobotBrainMirror(this,
+                isOn("robotBrainSwap"), value, "app");
+        refreshRobotBrainModeChips();
+    }
+
+    // v956: 「任务机器人换供血」行 + 模式 chips 盒
+    // 的从属口径：AI 总开关关 || 供血关 -> 整段置
+    // 灰不可点（换供血的门 = 本开关开，但配置走供
+    // 血整包通道，供血关时 Aicy 侧收不到配置，按
+    // wei 定的主从口径整段置灰）。
+    private void refreshRobotBrainLinkage() {
+        boolean on = isOn("aiEnabled")
+                && isOn("agentSwap");
+        if (robotBrainSwapRow != null) {
+            robotBrainSwapRow.setAlpha(on ? 1f : 0.45f);
+            setViewTreeEnabled(robotBrainSwapRow, on);
+        }
+        if (robotBrainModeBox != null) {
+            robotBrainModeBox.setAlpha(on ? 1f : 0.45f);
+            setViewTreeEnabled(robotBrainModeBox, on);
+        }
+    }
+
     /** 小签位置落盘：prefs + 备份 + 广播给 SystemUI 对齐
      * （字符串键走 FEATURE_TOGGLE 的 pos extra 通道）。 */
     private void setLightDotPos(String pos) {
@@ -6275,6 +8042,112 @@ public class MainActivity extends Activity {
         boolean slim = prefs.getBoolean("lightSlimDot", true);
         lightSlimLenRow.setAlpha(slim ? 1f : 0.45f);
         setViewTreeEnabled(lightSlimLenRow, slim);
+    }
+
+    /** v969: 呼吸周期滑杆行——样式照细条长度行（浅
+     * 色轨行）：拖动只改数字（x.x 秒），松手落盘广
+     * 播。量程存全程周期 1200–6000ms、步进 200ms，
+     * 默认 3200 = 现行周期；动画半程 = 周期 / 2。 */
+    private View buildLightBreathRow() {
+        final int min = 1200;
+        final int step = 200;
+        final int max = 6000;
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(10), 0, dp(10));
+        LinearLayout.LayoutParams blp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(8);
+        box.setLayoutParams(blp);
+        LinearLayout labelRow = new LinearLayout(this);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText("呼吸周期");
+        label.setTextSize(14);
+        label.setTextColor(L_INK);
+        label.setTypeface(label.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        labelRow.addView(label);
+        final TextView val = new TextView(this);
+        val.setTextSize(13);
+        val.setTextColor(PILL_TEAL);
+        val.setTypeface(val.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        final int cur = FeatureFlags
+                .parseLightBreathPeriodMs(
+                        prefs.getString(
+                                "lightBreathPeriodMs",
+                                "3200"));
+        val.setText(String.format(java.util.Locale.US,
+                "%.1f 秒", cur / 1000f));
+        labelRow.addView(val);
+        box.addView(labelRow);
+        final SeekBar seek = new SeekBar(this);
+        seek.setMax((max - min) / step);
+        seek.setProgress((cur - min) / step);
+        try {
+            android.content.res.ColorStateList accent =
+                    android.content.res.ColorStateList.valueOf(
+                            PILL_TEAL);
+            seek.setProgressTintList(accent);
+            seek.setThumbTintList(accent);
+            seek.setProgressBackgroundTintList(
+                    android.content.res.ColorStateList.valueOf(
+                            L_LINE));
+        } catch (Throwable ignored) {
+        }
+        LinearLayout.LayoutParams slp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        seek.setLayoutParams(slp);
+        box.addView(seek);
+        seek.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb,
+                            int progress, boolean fromUser) {
+                        val.setText(String.format(
+                                java.util.Locale.US,
+                                "%.1f 秒",
+                                (min + progress * step)
+                                        / 1000f));
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(
+                            SeekBar sb) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(
+                            SeekBar sb) {
+                        setLightBreathPeriodMs(min
+                                + sb.getProgress() * step);
+                    }
+                });
+        return box;
+    }
+
+    /** v969: 呼吸周期落盘：prefs + 备份 + 广播给
+     * SystemUI 即时改呼吸节奏（走 FEATURE_TOGGLE 的
+     * period extra 通道，同细条长度 len 口径）。 */
+    private void setLightBreathPeriodMs(int ms) {
+        prefs.edit().putString("lightBreathPeriodMs",
+                String.valueOf(ms)).commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "lightBreathPeriodMs");
+        i.putExtra("enabled", true);
+        i.putExtra("period", String.valueOf(ms));
+        sendBroadcast(i);
     }
 
     /** v706: 细条长度滑杆行——样式照面板外观滑条
@@ -6882,14 +8755,18 @@ public class MainActivity extends Activity {
      * 距/间距略收（14→10dp、8→6dp）。原口径下七点
      * 自然宽超过卡内宽，横排 LinearLayout 把行尾的
      * 「自定义」挤窄、三字竖排撑成高药丸（wei：「都
-     * 变形了」）；收口后七点同高同形、文字横排居中。 */
+     * 变形了」）；收口后七点同高同形、文字横排居中。
+     * v969: 加「流转」点后共八点，横向内边距/间距再
+     * 各收一档（10→8dp、6→5dp），仍同高同形单行。
+     * v970: 再加「变色」点共九点，照例再各收一档
+     * （8→7dp、5→4dp）。 */
     private void fixLightColorChipLayout(TextView chip) {
         chip.setSingleLine(true);
-        chip.setPadding(dp(10), dp(7), dp(10), dp(7));
+        chip.setPadding(dp(7), dp(7), dp(7), dp(7));
         LinearLayout.LayoutParams lp =
                 (LinearLayout.LayoutParams)
                         chip.getLayoutParams();
-        lp.rightMargin = dp(6);
+        lp.rightMargin = dp(4);
         chip.setLayoutParams(lp);
     }
 
@@ -6906,6 +8783,45 @@ public class MainActivity extends Activity {
         chip.setTextColor(Color.WHITE);
     }
 
+    /** v969: 「流转」色点着色——底纹 = 六色横向渐变
+     * （与细边上的纵向渐变同调色板），选中加青绿描
+     * 边圈，白字。 */
+    private void paintLightFlowChip(boolean sel) {
+        if (lightFlowChip == null) {
+            return;
+        }
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable(
+                        android.graphics.drawable
+                                .GradientDrawable.Orientation
+                                .LEFT_RIGHT,
+                        FeatureFlags.lightDotFlowColors());
+        bg.setCornerRadius(dp(999));
+        if (sel) {
+            bg.setStroke(dp(2), PILL_TEAL);
+        }
+        lightFlowChip.setBackground(bg);
+        lightFlowChip.setTextColor(Color.WHITE);
+    }
+
+    /** v970: 「变色」色点着色——底色 = 此刻呼吸相位
+     * 采样到的轮换色（打开设置页时定格一帧），选中
+     * 加青绿描边圈，白字。 */
+    private void paintLightShiftChip(boolean sel) {
+        if (lightShiftChip == null) {
+            return;
+        }
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setColor(FeatureFlags.lightShiftColorNow());
+        bg.setCornerRadius(dp(999));
+        if (sel) {
+            bg.setStroke(dp(2), PILL_TEAL);
+        }
+        lightShiftChip.setBackground(bg);
+        lightShiftChip.setTextColor(Color.WHITE);
+    }
+
     /** v833: 外观卡头右侧摘要标——「<颜色>色 · 面板
      * <行数> 行」（预览定稿样式）；自定义色显示「自
      * 定义」。颜色变化（refreshLightColorChips）与面
@@ -6918,12 +8834,28 @@ public class MainActivity extends Activity {
                 "blue");
         int cur = FeatureFlags.resolveDotColorInt(raw);
         String name = "自定义";
+        // v969: 流转不是单色，摘要直接写「流转」（其
+        // 解析色回落蓝，不能让它冒充蓝色）。
+        boolean flowName = raw != null
+                && "flow".equals(raw.trim());
+        if (flowName) {
+            name = "流转";
+        }
+        // v970: 变色同理——摘要直接写「变色」，不让它
+        // 的采样色冒充某个预设色名。
+        boolean shiftName = raw != null
+                && "shift".equals(raw.trim());
+        if (shiftName) {
+            name = "变色";
+            flowName = true;
+        }
         String[][] presets = new String[][]{
                 {"blue", "蓝"}, {"green", "绿"},
                 {"purple", "紫"}, {"orange", "橙"},
                 {"pink", "粉"}, {"cyan", "青"}};
         for (String[] p : presets) {
-            if (FeatureFlags.lightDotColorValue(p[0]) == cur) {
+            if (!flowName && FeatureFlags
+                    .lightDotColorValue(p[0]) == cur) {
                 name = p[1] + "色";
                 break;
             }
@@ -6942,17 +8874,28 @@ public class MainActivity extends Activity {
         String raw = prefs.getString("lightDotColor",
                 "blue");
         int cur = FeatureFlags.resolveDotColorInt(raw);
-        boolean custom = true;
+        // v969: 流转选中时预设点与自定义点都不亮（它
+        // 的解析色回落蓝，不许把蓝点误亮成选中）。
+        boolean flowSel = raw != null
+                && "flow".equals(raw.trim());
+        // v970: 变色选中时同理，预设/流转/自定义都不
+        // 亮，只亮变色点本身。
+        boolean shiftSel = raw != null
+                && "shift".equals(raw.trim());
+        boolean custom = !flowSel && !shiftSel;
         for (java.util.Map.Entry<String, TextView> e
                 : lightColorChips.entrySet()) {
-            boolean sel = FeatureFlags.lightDotColorValue(
-                    e.getKey()) == cur;
+            boolean sel = !flowSel && !shiftSel
+                    && FeatureFlags.lightDotColorValue(
+                            e.getKey()) == cur;
             if (sel) {
                 custom = false;
             }
             paintLightColorChip(e.getValue(), e.getKey(),
                     sel);
         }
+        paintLightFlowChip(flowSel);
+        paintLightShiftChip(shiftSel);
         if (lightCustomChip != null) {
             // v839: 自定义点着色定版——当前生效色就是
             // 自定义色时：填该色 + 青绿选中环 + 白字；
@@ -6994,6 +8937,40 @@ public class MainActivity extends Activity {
         i.putExtra("key", "lightDotColor");
         i.putExtra("enabled", true);
         i.putExtra("color", val);
+        sendBroadcast(i);
+        refreshLightColorChips();
+    }
+
+    /** v969: 「流转」落盘——与预设同一键、同一
+     * FEATURE_TOGGLE color 通道，只是值是字面
+     * "flow"（FeatureFlags.parseLightDotColor 认这
+     * 个值；SystemUI 细边据此走六色渐变流转）。 */
+    private void setLightDotFlow() {
+        prefs.edit().putString("lightDotColor", "flow")
+                .commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "lightDotColor");
+        i.putExtra("enabled", true);
+        i.putExtra("color", "flow");
+        sendBroadcast(i);
+        refreshLightColorChips();
+    }
+
+    /** v970: 「变色」落盘——与流转同一键、同一通道，
+     * 值是字面 "shift"（FeatureFlags.parseLightDot
+     * Color 认这个值；SystemUI 两形态据此走底色随呼
+     * 吸相位轮换）。 */
+    private void setLightDotShift() {
+        prefs.edit().putString("lightDotColor", "shift")
+                .commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "lightDotColor");
+        i.putExtra("enabled", true);
+        i.putExtra("color", "shift");
         sendBroadcast(i);
         refreshLightColorChips();
     }
@@ -7611,7 +9588,22 @@ public class MainActivity extends Activity {
                     + dst.getAbsolutePath();
             Process p = Runtime.getRuntime().exec(
                     new String[]{"su", "-c", cmd});
-            p.waitFor();
+            // v923: 补 10 秒超时（全盘审计候选 4：这是主
+            // 线程上最后一个无超时等待——su 授权框没人理
+            // 时形象图导入能把主线程永久挂住）。超时杀进
+            // 程、按失败处理并留日志，与 SettingsStore 的
+            // su 路 10 秒口径对齐。
+            boolean done = p.waitFor(10,
+                    java.util.concurrent.TimeUnit.SECONDS);
+            if (!done) {
+                try {
+                    p.destroy();
+                } catch (Throwable ignored) {
+                }
+                FileLog.i("soundCopyViaSu timeout 10s dst="
+                        + dst.getAbsolutePath());
+                return false;
+            }
             return dst.isFile() && dst.length() > 0;
         } catch (Throwable ignored) {
             return false;
@@ -8817,6 +10809,16 @@ public class MainActivity extends Activity {
             setAiChannelFoldExpanded(true);
             return;
         }
+        if ("aisuperfold".equals(key)) {
+            // v974: 供血小节各行在「AI 通道」组内又套
+            // 了一层「超级Aicy」大类折叠——先展开父
+            // 卡、再展开通道组、再展开大类，落点才定
+            // 位得到（同 "cardalpha" 三层口径）。
+            expandCard("ai");
+            setAiChannelFoldExpanded(true);
+            setAiSuperFoldExpanded(true);
+            return;
+        }
         if ("remind".equals(key)) {
             // v907: 提醒卡整卡改折叠卡（卡头「早报与消
             // 息提醒」）——搜索跳转先展开整卡，同
@@ -8873,8 +10875,12 @@ public class MainActivity extends Activity {
                     "呼吸灯 位置 左边 右边 靠上 中间 靠下 拖动",
                     lightCardView, "dotfold");
             addSearch("呼吸灯颜色", "呼吸灯与面板 › 呼吸灯 › 呼吸灯颜色",
-                    "呼吸灯 颜色 呼吸灯颜色 发光 边缘发光 光晕 常亮",
+                    "呼吸灯 颜色 呼吸灯颜色 发光 边缘发光 光晕 常亮 流转 渐变 彩色 变色 呼吸变色",
                     lightCardView, "dotfold");
+            // v969: 呼吸周期滑杆（颜色行正下方）。
+            addSearch("呼吸周期", "呼吸灯与面板 › 呼吸灯 › 呼吸周期",
+                    "呼吸灯 呼吸 周期 节奏 快慢 呼吸时间",
+                    lightBreathRow, "dotfold");
             // v876: 呼吸灯形态（细边 / 小签）。
             addSearch("呼吸灯形态", "呼吸灯与面板 › 呼吸灯 › 呼吸灯形态",
                     "呼吸灯 形态 细边 小签 切换",
@@ -8950,6 +10956,31 @@ public class MainActivity extends Activity {
                     "Ai › AI 通道 › 来源标签",
                     "来源 标签 免费 付费 通道 摘要 心语 识别 标明",
                     aiSrcTagRow, "aichannelfold");
+            // v928: Agent 供血（AI 通道组内小节）。
+            addSearch("超级Aicy供血",
+                    "Ai › AI 通道 › 超级Aicy供血",
+                    "agent 供血 aicy 换供血 超级Aicy换供血 免费 自带key 对话 agentSwap",
+                    agentSwapRow, "aisuperfold");
+            addSearch("供血模式",
+                    "Ai › AI 通道 › 超级Aicy供血 › 供血模式",
+                    "供血 模式 免费 自带key 通道 agentSwapMode",
+                    agentSwapModeBox, "aisuperfold");
+            // v955: Aicy 任务机器人（AI 通道组内，
+            // Agent 供血小节）。
+            addSearch("Aicy 任务机器人",
+                    "Ai › AI 通道 › 超级Aicy供血 › Aicy 任务机器人",
+                    "任务机器人 机器人 派活 aicy dispatch aicyRobotTool",
+                    aicyRobotToolRow, "aisuperfold");
+            // v956: 任务机器人换供血（AI 通道组内，
+            // Agent 供血小节）。
+            addSearch("任务机器人换供血",
+                    "Ai › AI 通道 › 超级Aicy供血 › 任务机器人换供血",
+                    "任务机器人 换供血 换脑 大脑 决策 predict robotBrainSwap",
+                    robotBrainSwapRow, "aisuperfold");
+            addSearch("供血模式",
+                    "Ai › AI 通道 › 超级Aicy供血 › 供血模式",
+                    "换供血 模式 免费 自带 Key 视觉 决策 robotBrainMode",
+                    robotBrainModeBox, "aisuperfold");
         }
         // v832: 总开关已升「常用」板块平铺行（行名「轻气泡」）。
         addSearch("轻气泡总开关", "常用",
@@ -9002,6 +11033,11 @@ public class MainActivity extends Activity {
         addSearch("通知叠加", "常用 › 通知叠加",
                 "通知 叠加 药丸 同时 多条 边缘",
                 pillStackRow, null);
+        // v983: 锁屏显示通知（「常用」卡平铺行，
+        // 无折叠键）。
+        addSearch("锁屏显示通知", "常用 › 锁屏显示通知",
+                "锁屏 显示 通知 原通知 留在锁屏 锁屏上",
+                lockShowNotifRow, null);
         // v907: 提醒卡整卡改折叠卡后补齐整卡索引（此
         // 前整卡缺失）——路径用卡头名「早报与消息提
         // 醒」，展开键 "remind"（跳转自动展开整卡）。
@@ -9046,6 +11082,12 @@ public class MainActivity extends Activity {
                 "面板卡片 › 通知卡 › 通知卡大卡模式",
                 "通知卡 大卡 大字 滚动 一条一张卡 普通通知 放大",
                 notifBigCardRow, "notiffold");
+        // v980: 实时天气背景（面板卡片 › 信息卡组内，
+        // 展开键 "infofold"）。
+        addSearch("实时天气背景",
+                "面板卡片 › 信息卡 › 实时天气背景",
+                "实时 天气 背景 信息卡 天空 晴 雨 雪 夜晚 动画 云",
+                infoWxBgRow, "infofold");
         // v879: 飘音符两开关（音乐卡片一节；v891 飘
         // 歌词已删）。
         addSearch("飘音符 · 音乐卡", "面板卡片 › 音乐卡 › 飘音符 · 音乐卡",
@@ -9059,6 +11101,15 @@ public class MainActivity extends Activity {
         addSearch("飘音符 · 歌词", "面板卡片 › 音乐卡 › 飘音符 · 歌词",
                 "飘 音符 歌词 边缘 跟随 词",
                 lightMusicSubViews.get("lyricPillFloat"), "music");
+        // v969: 歌词渐变流转（歌词邻座，同音乐区）。
+        addSearch("歌词渐变流转", "面板卡片 › 音乐卡 › 歌词渐变流转",
+                "歌词 渐变 流转 彩色 呼吸 边缘 跟随 词",
+                lightMusicSubViews.get("lyricFlow"), "music");
+        // v970: 歌词胶囊流光边框（歌词渐变流转邻座，
+        // 同音乐区）。
+        addSearch("歌词胶囊流光边框", "面板卡片 › 音乐卡 › 歌词胶囊流光边框",
+                "歌词 胶囊 边框 流光 渐变 彩色 呼吸 边缘 跟随 词",
+                lightMusicSubViews.get("lyricBorderFlow"), "music");
         addSearch("视频App", "面板卡片 › 音乐卡 › 视频App",
                 "视频 B站 哔哩哔哩 播放",
                 lightMusicSubViews.get("musicVideo"), "music");
@@ -9137,8 +11188,8 @@ public class MainActivity extends Activity {
         addSearch("导入配置", "数据与关于 › 导入配置",
                 "导入 恢复 配置 文件 还原 迁移", "importcfg", null);
         // v908: 页脚「功能引导」链接已删（wei 定），其搜
-        // 索条目随之摘除（showGuide 本体保留，首启自动
-        // 引导照旧）。
+        // 索条目随之摘除。v924: showGuide 本体与首启自动
+        // 引导整套摘除。
     }
 
     private void runSearch(String q) {
@@ -9342,10 +11393,13 @@ public class MainActivity extends Activity {
      * 卡：三行之后以发丝线相隔，作卡内可展开行（点行
      * 头在卡内展开原内容），五段之间全以发丝线分隔；
      * 两段的段落视图仍按 TOP_FEATURES 同序登记进
-     * topCardViews（功能引导/搜索定位用）。
+     * topCardViews（搜索定位用）。
      * v895: wei 令——通知叠加（原「提醒」卡末行）迁
      * 入本卡：平铺开关组排第四行（呼吸灯常亮之后、
-     * 可展开段之前），键/副文案/默认关不变。 */
+     * 可展开段之前），键/副文案/默认关不变。
+     * v983: wei 定——锁屏显示通知入本卡：平铺开关
+     * 组排第五行（通知叠加之后、可展开段之前），
+     * 默认关。 */
     private View buildCommonCard() {
         LinearLayout card = flatCard();
         card.setPadding(dp(16), dp(6), dp(16), dp(6));
@@ -9381,6 +11435,18 @@ public class MainActivity extends Activity {
                 "", Color.rgb(59, 130, 246), "叠", false,
                 null));
         card.addView(pillStackRow);
+        card.addView(hairline());
+        // v983: 锁屏显示通知（wei 定：常用组，默认
+        // 关）——开时锁屏期间到达的通知原通知保留在
+        // 锁屏上显示（NS 不撤、钩子不降可见性，收纳
+        // 照常）；关 = 现行行为，锁屏干净。排在通知
+        // 叠加之后、可展开段之前，同平铺开关组。
+        lockShowNotifRow = buildSubSwitch(new Feature(
+                "lockShowNotif", "锁屏显示通知",
+                "锁屏时到达的通知，原通知留在锁屏上显示（照样收进面板）",
+                "", Color.rgb(59, 130, 246), "锁", false,
+                null));
+        card.addView(lockShowNotifRow);
         // v835: 下载与安装 / 验证码与隐私——卡内可展开
         // 段（buildFeatureCard 已改成段落形态：行头 +
         // 卡内展开区），内容与接线原样。
@@ -9500,6 +11566,14 @@ public class MainActivity extends Activity {
                         paintMorning.run();
                         MorningReceiver.reschedule(
                                 MainActivity.this);
+                        // v935: 开早报且天气位置是自动定位
+                        // 时，缺定位权限借 v916 通道申请一
+                        // 次（拒了不扰、走城市兜底）。
+                        if (!on && !"city".equals(
+                                morningPrefs.getString(
+                                        "locMode", "auto"))) {
+                            maybeRequestLocationPermission();
+                        }
                     }
                 });
         body.addView(morningRow);
@@ -9511,10 +11585,16 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 if (morningNavValue != null) {
+                    // v935: 自动定位时右侧值显示「自动
+                    // 定位」，手动模式仍显示设置城市。
+                    boolean auto = !"city".equals(
+                            morningPrefs.getString(
+                                    "locMode", "auto"));
                     morningNavValue.setText(morningPrefs
                             .getString("time", "07:30")
-                            + " · " + morningPrefs.getString(
-                                    "city", "重庆"));
+                            + " · " + (auto ? "自动定位"
+                                    : morningPrefs.getString(
+                                            "city", "重庆")));
                 }
             }
         };
@@ -9625,6 +11705,53 @@ public class MainActivity extends Activity {
                     }
                 });
         morningEditor.addView(morningTimeRow);
+        // v935: 天气位置二选一（wei 定：默认自动定位
+        // ——按城市太大；手动城市保留，自动模式下城市
+        // 仍作兜底）。存 flymebobo_morning 的 locMode；
+        // 切到自动且缺权限时借 v916 通道申请一次。
+        android.widget.LinearLayout morningLocRow =
+                new android.widget.LinearLayout(this);
+        morningLocRow.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        morningLocRow.setGravity(
+                android.view.Gravity.CENTER_VERTICAL);
+        android.widget.LinearLayout.LayoutParams mlRowLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlRowLp.topMargin = dp(8);
+        morningLocRow.setLayoutParams(mlRowLp);
+        TextView morningLocLabel = new TextView(this);
+        morningLocLabel.setText("天气位置");
+        morningLocLabel.setTextSize(14);
+        morningLocLabel.setTextColor(L_INK);
+        morningLocRow.addView(morningLocLabel);
+        SegControl morningLocSeg = new SegControl(
+                new String[]{"自动定位", "手动城市"},
+                "city".equals(morningPrefs.getString(
+                        "locMode", "auto")) ? 1 : 0,
+                PILL_TEAL);
+        android.widget.LinearLayout.LayoutParams mlSegLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f);
+        mlSegLp.leftMargin = dp(10);
+        morningLocSeg.box.setLayoutParams(mlSegLp);
+        morningLocSeg.listener = new SegListener() {
+            @Override
+            public void onSelect(int idx) {
+                morningPrefs.edit()
+                        .putString("locMode",
+                                idx == 0 ? "auto" : "city")
+                        .apply();
+                paintMorningNav.run();
+                if (idx == 0) {
+                    maybeRequestLocationPermission();
+                }
+            }
+        };
+        morningLocRow.addView(morningLocSeg.box);
+        morningEditor.addView(morningLocRow);
         // 城市行（输入 + 保存，逻辑与旧版一字未动；保存后
         // 同步导航行右侧值）。
         android.widget.LinearLayout morningCityRow =
@@ -9681,6 +11808,163 @@ public class MainActivity extends Activity {
                 });
         morningCityRow.addView(morningCitySave);
         morningEditor.addView(morningCityRow);
+        // v977: 天气接口二选一（wei 定：正式包默认
+        // Open-Meteo 免费无 Key；「自定义」是用户自
+        // 己选了才生效——粘贴完整接口地址，里面可带
+        // 他自己的 Token、可用 {lat}/{lon} 占位符、
+        // 顺序自己在地址里排，彩云就是经度在前）。
+        // 选择存 flymebobo_morning 的 wxSrc 并外科同
+        // 步镜像 f.wxSrc；地址整串走 AiKey 加密存
+        // wxApiUrl（不进日志、不进备份导出）。
+        android.widget.LinearLayout morningWxRow =
+                new android.widget.LinearLayout(this);
+        morningWxRow.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        morningWxRow.setGravity(
+                android.view.Gravity.CENTER_VERTICAL);
+        android.widget.LinearLayout.LayoutParams mwRowLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        mwRowLp.topMargin = dp(8);
+        morningWxRow.setLayoutParams(mwRowLp);
+        TextView morningWxLabel = new TextView(this);
+        morningWxLabel.setText("天气接口");
+        morningWxLabel.setTextSize(14);
+        morningWxLabel.setTextColor(L_INK);
+        morningWxRow.addView(morningWxLabel);
+        final android.widget.LinearLayout morningWxUrlBox =
+                new android.widget.LinearLayout(this);
+        SegControl morningWxSeg = new SegControl(
+                new String[]{"Open-Meteo（默认）", "自定义"},
+                MorningReceiver.WX_SRC_CUSTOM.equals(
+                        MorningReceiver.wxSource(this))
+                        ? 1 : 0,
+                PILL_TEAL);
+        android.widget.LinearLayout.LayoutParams mwSegLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f);
+        mwSegLp.leftMargin = dp(10);
+        morningWxSeg.box.setLayoutParams(mwSegLp);
+        morningWxSeg.listener = new SegListener() {
+            @Override
+            public void onSelect(int idx) {
+                String src = idx == 1
+                        ? MorningReceiver.WX_SRC_CUSTOM
+                        : MorningReceiver.WX_SRC_OPENMETEO;
+                morningPrefs.edit()
+                        .putString(
+                                MorningReceiver.PREF_WX_SRC,
+                                src)
+                        .apply();
+                SettingsStore.syncWxSrcMirror(
+                        MainActivity.this, src, "app");
+                morningWxUrlBox.setVisibility(idx == 1
+                        ? View.VISIBLE : View.GONE);
+                // 切源后旧源的天气缓存作废，别让今日
+                // 卡吃上一源的数据（缓存源标记是第二
+                // 道防线）。
+                try {
+                    new java.io.File(
+                            SettingsStore.DIR_PUBLIC
+                                    + "/weather_live.txt")
+                            .delete();
+                } catch (Throwable ignored) {
+                }
+            }
+        };
+        morningWxRow.addView(morningWxSeg.box);
+        morningEditor.addView(morningWxRow);
+        // 自定义地址展开区：输入框 + 示例说明 + 保存
+        // （只在选了「自定义」时展开）。
+        morningWxUrlBox.setOrientation(
+                LinearLayout.VERTICAL);
+        android.widget.LinearLayout.LayoutParams mwBoxLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        mwBoxLp.topMargin = dp(8);
+        morningWxUrlBox.setLayoutParams(mwBoxLp);
+        android.widget.LinearLayout morningWxUrlRow =
+                new android.widget.LinearLayout(this);
+        morningWxUrlRow.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        morningWxUrlRow.setGravity(
+                android.view.Gravity.CENTER_VERTICAL);
+        final EditText morningWxUrlIn = new EditText(this);
+        morningWxUrlIn.setHint("粘贴完整的接口地址，"
+                + "可用 {lat}、{lon} 占位符");
+        morningWxUrlIn.setSingleLine(true);
+        morningWxUrlIn.setTextSize(14);
+        morningWxUrlIn.setText(
+                MorningReceiver.wxApiUrl(this));
+        morningWxUrlIn.setBackground(rounded(
+                Color.rgb(243, 244, 246), dp(10)));
+        morningWxUrlIn.setPadding(dp(10), dp(7), dp(10),
+                dp(7));
+        morningWxUrlRow.addView(morningWxUrlIn,
+                new android.widget.LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        TextView morningWxUrlSave = buildWhitePillButton(
+                "保存", PILL_TEAL);
+        android.widget.LinearLayout.LayoutParams mwSaveLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        mwSaveLp.leftMargin = dp(8);
+        morningWxUrlSave.setLayoutParams(mwSaveLp);
+        morningWxUrlSave.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        String u = morningWxUrlIn.getText()
+                                .toString().trim();
+                        morningPrefs.edit()
+                                .putString(
+                                        MorningReceiver
+                                                .PREF_WX_URL,
+                                        AiKey.encrypt(u))
+                                .apply();
+                        // 日志只打长度，地址本串绝不落。
+                        FileLog.i("Weather custom url "
+                                + "saved len=" + u.length());
+                        try {
+                            new java.io.File(
+                                    SettingsStore.DIR_PUBLIC
+                                            + "/weather_live.txt")
+                                    .delete();
+                        } catch (Throwable ignored) {
+                        }
+                        Toast.makeText(MainActivity.this,
+                                u.isEmpty()
+                                        ? "接口地址已清空"
+                                        : "接口地址已保存",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+        morningWxUrlRow.addView(morningWxUrlSave);
+        morningWxUrlBox.addView(morningWxUrlRow);
+        TextView morningWxUrlHint = new TextView(this);
+        morningWxUrlHint.setText("例：https://api.caiyunapp.com/v2.6/你的Token/{lon},{lat}/weather"
+                + "（彩云经度在前，占位符顺序按接口要求"
+                + "自己排；地址含你的 Token，加密保存在"
+                + "本机）");
+        morningWxUrlHint.setTextSize(12);
+        morningWxUrlHint.setTextColor(L_SUB);
+        android.widget.LinearLayout.LayoutParams mwHintLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        mwHintLp.topMargin = dp(6);
+        morningWxUrlHint.setLayoutParams(mwHintLp);
+        morningWxUrlBox.addView(morningWxUrlHint);
+        morningWxUrlBox.setVisibility(
+                MorningReceiver.WX_SRC_CUSTOM.equals(
+                        MorningReceiver.wxSource(this))
+                        ? View.VISIBLE : View.GONE);
+        morningEditor.addView(morningWxUrlBox);
         paintMorningNav.run();
         body.addView(hairline());
         // v639: 昨日回顾——跟早报并列（原在呼吸灯与
@@ -10539,6 +12823,35 @@ public class MainActivity extends Activity {
             refreshMusicLedCounter();
             row.addView(musicLedCounter);
         }
+        // v960: 两个供血行的自动检测灯挂在开关右侧
+        // （标题行右端，与通道卡头灯同款 10dp 圆点、
+        // 共用 setAiLamp 上色）；灯体是整行子视图，
+        // 行的从属置灰（refreshAgentSwapLinkage /
+        // refreshRobotBrainLinkage 按 wrap 设 alpha）
+        // 会带着它一起灰。状态由 evaluateSupply-
+        // Lamps 按 SupplyWitness 见证裁决。
+        if ("agentSwap".equals(sub.key)) {
+            agentSupplyLamp = new View(this);
+            LinearLayout.LayoutParams llp =
+                    new LinearLayout.LayoutParams(
+                            dp(10), dp(10));
+            llp.leftMargin = dp(8);
+            agentSupplyLamp.setLayoutParams(llp);
+            row.addView(agentSupplyLamp);
+            setAiLamp(agentSupplyLamp,
+                    agentSupplyLampState);
+        }
+        if ("robotBrainSwap".equals(sub.key)) {
+            brainSupplyLamp = new View(this);
+            LinearLayout.LayoutParams llp =
+                    new LinearLayout.LayoutParams(
+                            dp(10), dp(10));
+            llp.leftMargin = dp(8);
+            brainSupplyLamp.setLayoutParams(llp);
+            row.addView(brainSupplyLamp);
+            setAiLamp(brainSupplyLamp,
+                    brainSupplyLampState);
+        }
         // v536: 气泡提示音已升为独立展开卡（buildSoundCard），
         // 不再作为通知气泡卡的子行出现，这里没有它的特殊处理了。
         if ("maskLock".equals(sub.key)
@@ -10654,12 +12967,17 @@ public class MainActivity extends Activity {
                 || "musicLed".equals(f.key)
                 || "infoCards".equals(f.key)
                 || "infoRemind".equals(f.key)
+                // v980: 实时天气背景同组口径换青绿。
+                || "infoWxBg".equals(f.key)
                 || "digestOn".equals(f.key)
                 || "msgRemind".equals(f.key)
                 || "msgRemindContent".equals(f.key)
                 // v877: 通知叠加同口径换青绿（v895
                 // 迁「常用」卡，圈定按键名走、不受影响）。
                 || "pillStack".equals(f.key)
+                // v983: 锁屏显示通知同在「常用」卡平铺，
+                // 同口径换青绿。
+                || "lockShowNotif".equals(f.key)
                 // v900: 通知卡大卡模式同口径换青绿。
                 || "lightNotifBigCard".equals(f.key)
                 || "aiEnabled".equals(f.key)
@@ -10681,6 +12999,16 @@ public class MainActivity extends Activity {
                 || "aiFlashSceneFollow".equals(f.key)
                 // v914: 来源标签同卡口径换青绿。
                 || "aiSrcTag".equals(f.key)
+                // v929: Agent 供血同节口径换青绿
+                // （wei 点名：开关蓝与下方供血模式
+                // chip 青绿不统一，只补这一行）。
+                || "agentSwap".equals(f.key)
+                // v955: Aicy 任务机器人同节口径换青绿
+                // （与供血开关同小节，同色）。
+                || "aicyRobotTool".equals(f.key)
+                // v956: 任务机器人换供血同节口径换青绿
+                // （与供血开关同小节，同色）。
+                || "robotBrainSwap".equals(f.key)
                 // v873: 呼吸灯与面板卡新开关（弹出通知
                 // 跟随呼吸灯）同卡口径换青绿。
                 || "pillFollowDot".equals(f.key)
@@ -10784,6 +13112,29 @@ public class MainActivity extends Activity {
                 i.putExtra("key", f.key);
                 i.putExtra("enabled", now);
                 sendBroadcast(i);
+                // v953: Agent 供血拨动即外科同步镜像两
+                // 行（src=app）——镜像是探针等文件侧读
+                // 者的门控事实源，此前拨开关只 commit +
+                // 全量 saveAll，镜像值由随后任意进程的
+                // 快照决定、能长期与 UI 不一致。
+                if ("agentSwap".equals(f.key)) {
+                    SettingsStore.syncAgentSwapMirror(
+                            MainActivity.this, now,
+                            agentSwapModePref(), "app");
+                }
+                // v955: 机器人开关同 v953 口径——拨动即
+                // 外科同步镜像一行（src=app）。
+                if ("aicyRobotTool".equals(f.key)) {
+                    SettingsStore.syncRobotToolMirror(
+                            MainActivity.this, now, "app");
+                }
+                // v956: 机器人换供血开关同 v953 口径——
+                // 拨动即外科同步镜像两行（src=app）。
+                if ("robotBrainSwap".equals(f.key)) {
+                    SettingsStore.syncRobotBrainMirror(
+                            MainActivity.this, now,
+                            robotBrainModePref(), "app");
+                }
                 sw.setBackground(rounded(now
                         ? (swAccent)
                         : (Color.rgb(203, 213, 225)),
@@ -10841,6 +13192,15 @@ public class MainActivity extends Activity {
                     // v805: 手动识别快速行的置灰还
                     // 叠一层 AI 总开关，一并刷新。
                     refreshManualLinkage();
+                    // v928: 供血模式 chips 也叠 AI
+                    // 总开关，一并刷新。
+                    refreshAgentSwapLinkage();
+                    // v955: 机器人开关行同样叠 AI 总
+                    // 开关，一并刷新。
+                    refreshRobotToolLinkage();
+                    // v956: 机器人换供血行 + 模式盒同
+                    // 样叠 AI 总开关，一并刷新。
+                    refreshRobotBrainLinkage();
                     // v612: 开启前的 Toast 已被风险告知
                     // 书弹窗取代（每次开启必弹；v916 起
                     // 无倒计时），这里不再重复提示。
@@ -10876,6 +13236,25 @@ public class MainActivity extends Activity {
                         || "manualRecognizeImage"
                                 .equals(f.key)) {
                     refreshManualLinkage();
+                }
+                // v928: Agent 供血开关——拨它时供血
+                // 模式 chips 跟着置灰/恢复（联动）。
+                if ("agentSwap".equals(f.key)) {
+                    refreshAgentSwapLinkage();
+                    // v955: 机器人开关行同 chips 的从
+                    // 属口径，一并刷新。
+                    refreshRobotToolLinkage();
+                    // v956: 机器人换供血行 + 模式盒同
+                    // 从属口径，一并刷新。
+                    refreshRobotBrainLinkage();
+                }
+                // v960: 拨动任一供血开关后直测它的灯
+                // （force 跳节流；拨动本身会让 NS 整
+                // 包重推、新见证几秒内落盘，延迟评估
+                // 定色）。
+                if ("agentSwap".equals(f.key)
+                        || "robotBrainSwap".equals(f.key)) {
+                    maybeRefreshSupplyLamps(true);
                 }
                 // v540: 「验证码与隐私」是自动复制的总开关——
                 // 拨它时同步刷新自动复制行的置灰/可点状态。
@@ -10922,6 +13301,19 @@ public class MainActivity extends Activity {
         // 值（true）做默认，恒默认关；子开关默认开只
         // 决定用户打开总开关后的初始配置。
         if ("aiEnabled".equals(key)) return false;
+        // v953: Agent 供血默认关（v928 定版；行直建、
+        // 不在 FEATURES 表里——不特判会落到函数尾的
+        // 默认 true，prefs 缺键时 UI 假开、与镜像的
+        // 缺省 false 长期对不上，正是 v953 要修的
+        // 「UI 开、镜像关」的一半）。
+        if ("agentSwap".equals(key)) return false;
+        // v955: Aicy 任务机器人默认关（与 agentSwap
+        // 同口径：不在 FEATURES 表里，必须在此钉死，
+        // 否则 defaultFor 的 switch 会给 true）。
+        if ("aicyRobotTool".equals(key)) return false;
+        // v956: 任务机器人换供血默认关（与 agentSwap
+        // 同口径：不在 FEATURES 表里，必须在此钉死）。
+        if ("robotBrainSwap".equals(key)) return false;
         if ("msgRemindContent".equals(key)) return true;
         if ("digestAi".equals(key)) return true;
         if ("morningAi".equals(key)) return true;
@@ -10959,6 +13351,13 @@ public class MainActivity extends Activity {
         // FEATURES 表里，同 pillStack 必须特判钉死，
         // 不然落到函数尾默认 true 会默认开）。
         if ("lightNotifBigCard".equals(key)) return false;
+        // v980: 实时天气背景默认开（wei 预览定版；
+        // 行直建、不在 FEATURES 表里，特判钉明）。
+        if ("infoWxBg".equals(key)) return true;
+        // v983: 锁屏显示通知默认关（行直建、不在
+        // FEATURES 表里，同 pillStack 必须特判钉死，
+        // 不然落到函数尾默认 true 会默认开）。
+        if ("lockShowNotif".equals(key)) return false;
         for (Feature f : FEATURES) {
             if (f.key.equals(key)) return f.def;
         }

@@ -18,6 +18,8 @@ import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
 
 import java.io.File;
 import java.lang.reflect.Field;
@@ -96,6 +98,36 @@ import io.github.libxposed.api.XposedModule;
  * "Explain recognize selected len=<n>"。
  * 会话标记钩子与等字链随之删除（其唯一
  * 消费者就是旧 explain 取字链）。
+ *
+ * v968 修「没拿到文字」（真机
+ * BubbleNotify_48，v966 场次四连点全死
+ * "explain selector view not found"）。
+ * 对照 v921 HEAD 逐行核查定责：
+ * findSelectorView / onExplainRecognizeTap
+ * 本体 v963 一字未动（与 HEAD 逐字一致）；
+ * 坏在 v963 给 hookExtraClickCallbacks 放
+ * 宽的准入门——新门把 inflate 栈帧里的框
+ * 架包装类 DecorView$ActionModeCallback2
+ * Wrapper 也补了点击钩。点击时框架先调包
+ * 装者的 onActionItemClicked，我们的钩子
+ * 在这一层先触发：this 是包装者（只持有
+ * 被包装的真回调、没有选字控件），旧腿扫
+ * 字段扑空，且钩子直接吞掉点击 + finish，
+ * 内层真回调（K0.a）的钩子根本轮不到。
+ * v968 两手修：① 准入门恢复旧口径的一半
+ * ——框架类（android./com.android./java.
+ * 等）永不补点击钩（v963 对宿主类的放宽
+ * 保留，K0.a 仍靠它 + hookK0Click 双保险）；
+ * ② 取字改多腿形状解析（fetchSelectedText）：
+ * 腿1 沿回调链解包（字段值是 ActionMode
+ * .Callback 形状者逐层剥）到真回调，在链
+ * 上对象里找带选区的 TextView / Editor 形
+ * 状对象切选区；腿2 当前窗口视图树按形状
+ * 找带选区的 TextView/EditText；腿3 旧
+ * selector view + getSelectedText 兜底保
+ * 留。每腿自报命中/扑空、末尾汇总一行。
+ * 红线不变：只认选中段、取不到明说、绝
+ * 不拿整屏/整页冒充、不走 OCR。
  *
  * 设置里「手动识别入口」（manualRecognize）
  * 关掉时不替换（解释保持原样），与该开关
@@ -583,12 +615,49 @@ public class AiBarButtonHook {
      * 且还没补过，就补一个与 h 版同口径的
      * 点击截获 hook（h 本人已在
      * hookExplainMenu 挂好，跳过）。没声明
-     * 该方法/类找不到的静默跳过，不硬猜。 */
+     * 该方法/类找不到的静默跳过，不硬猜。
+     * v968：框架类（android./com.android.
+     * 等）永不补钩——见方法内注释（v963 放
+     * 宽误钩 DecorView 包装者是「没拿到文
+     * 字」的元凶）。 */
     private void hookExtraClickCallbacks(
             StackTraceElement[] st) {
         for (StackTraceElement e : st) {
             String cn = e.getClassName();
-            if (!cn.startsWith("com.meizu.picker.")
+            // v963 形状放宽：真回调类 K0.a 不在
+            // com.meizu.picker. 包下（顶层混淆名），
+            // 旧前缀门会把它漏掉。凡栈帧方法就是
+            // onCreateActionMode 的类（建菜单者本人）
+            // 一律纳入候选——点钩仍以声明了
+            // onActionItemClicked 精确签名为准入门。
+            boolean inPicker = cn.startsWith(
+                    "com.meizu.picker.");
+            boolean isCreator = "onCreateActionMode"
+                    .equals(e.getMethodName());
+            // v968：框架类永不补点击钩（恢复
+            // v963 之前的旧口径这一半）。v963
+            // 放宽把 DecorView$ActionMode-
+            // Callback2Wrapper 也钩了：点击时
+            // 它在真回调外层先触发，this 里没
+            // 有选字控件，旧腿扑空且点击被吞、
+            // 内层真回调轮不到——「没拿到文
+            // 字」的元凶。框架包装层只许放行
+            // 穿透，不许截获。
+            boolean isFramework = cn.startsWith(
+                            "android.")
+                    || cn.startsWith("com.android.")
+                    || cn.startsWith("java.")
+                    || cn.startsWith("javax.")
+                    || cn.startsWith("kotlin.")
+                    || cn.startsWith("dalvik.");
+            if (isFramework) {
+                if (extraClickHooked.add(cn)) {
+                    log("explain click hook extra"
+                            + " skip framework " + cn);
+                }
+                continue;
+            }
+            if ((!inPicker && !isCreator)
                     || cn.equals(
                             "com.meizu.picker.textselector.view.h")
                     || extraClickHooked.contains(cn)) {
@@ -606,7 +675,8 @@ public class AiBarButtonHook {
                 module.hook(m).intercept(
                         makeClickHooker());
                 log("explain click hook extra "
-                        + cn);
+                        + cn + (inPicker ? ""
+                                : " via stack shape"));
             } catch (NoSuchMethodException nsme) {
                 // 该类不处理菜单点击，跳过。
             } catch (Throwable t) {
@@ -889,6 +959,351 @@ public class AiBarButtonHook {
         }
     }
 
+    // ---- v968 多腿取字（只认形状） ----
+
+    /** 沿 ActionMode 回调链解包：从外层对
+     * 象起，字段值里凡是 ActionMode.Callback
+     * 形状（Callback / Callback2 都算）、且
+     * 不是本人、没收过的，逐层剥进去，最多
+     * 5 层。返回外→内顺序的候选列表（含起
+     * 点本人）。框架包装者（DecorView 的
+     * ActionModeCallback2Wrapper 之类）就是
+     * 这样被剥掉的——它的字段里只有被包装
+     * 的真回调。 */
+    private static java.util.List<Object>
+            unwrapCallbackChain(Object callback) {
+        java.util.List<Object> chain =
+                new java.util.ArrayList<>();
+        Object cur = callback;
+        while (cur != null && chain.size() < 6) {
+            chain.add(cur);
+            Object next = null;
+            Class<?> c = cur.getClass();
+            while (c != null && next == null) {
+                Field[] fields;
+                try {
+                    fields = c.getDeclaredFields();
+                } catch (Throwable t) {
+                    break;
+                }
+                for (Field f : fields) {
+                    try {
+                        f.setAccessible(true);
+                        Object v = f.get(cur);
+                        if (v != null && v != cur
+                                && v instanceof
+                                        ActionMode.Callback
+                                && !chain.contains(v)) {
+                            next = v;
+                            break;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                c = c.getSuperclass();
+            }
+            cur = next;
+        }
+        return chain;
+    }
+
+    /** TextView 上切当前选区：selectionStart
+     * /End 是公开框架 API、形状稳定。没有有
+     * 效选区（光标未选/范围为空）返回 null
+     * ——绝不退而取全文。 */
+    private static String sliceSelection(
+            TextView tv) {
+        try {
+            int s = tv.getSelectionStart();
+            int e = tv.getSelectionEnd();
+            CharSequence t = tv.getText();
+            if (s < 0 || e <= s || t == null
+                    || e > t.length()) {
+                return null;
+            }
+            return t.subSequence(s, e).toString();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** Editor 形状对象（类层级里同时有无参
+     * getSelectionStart/getSelectionEnd（返
+     * int）与 getText（返 CharSequence）的
+     * 对象）反射切选区。认方法签名形状，不
+     * 认类名。任一环对不上返回 null。 */
+    private static String sliceEditorShape(
+            Object o) {
+        if (o == null || o instanceof TextView) {
+            return null;
+        }
+        try {
+            Method ms = findNoArgMethod(o.getClass(),
+                    "getSelectionStart");
+            Method me = findNoArgMethod(o.getClass(),
+                    "getSelectionEnd");
+            Method mt = findNoArgMethod(o.getClass(),
+                    "getText");
+            if (ms == null || me == null
+                    || mt == null) {
+                return null;
+            }
+            if (!isIntLike(ms.getReturnType())
+                    || !isIntLike(me.getReturnType())
+                    || !CharSequence.class
+                            .isAssignableFrom(
+                                    mt.getReturnType())) {
+                return null;
+            }
+            Object so = ms.invoke(o);
+            Object eo = me.invoke(o);
+            Object to = mt.invoke(o);
+            if (!(so instanceof Number)
+                    || !(eo instanceof Number)
+                    || !(to instanceof CharSequence)) {
+                return null;
+            }
+            int s = ((Number) so).intValue();
+            int e = ((Number) eo).intValue();
+            CharSequence t = (CharSequence) to;
+            if (s < 0 || e <= s || e > t.length()) {
+                return null;
+            }
+            return t.subSequence(s, e).toString();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static boolean isIntLike(Class<?> c) {
+        return c == int.class || c == Integer.class
+                || c == long.class || c == Long.class;
+    }
+
+    /** 沿类层级找无参方法（公开优先，私有
+     * 退而 setAccessible）。 */
+    private static Method findNoArgMethod(
+            Class<?> cls, String name) {
+        try {
+            return cls.getMethod(name);
+        } catch (Throwable ignored) {
+        }
+        Class<?> c = cls;
+        while (c != null) {
+            try {
+                Method m = c.getDeclaredMethod(name);
+                m.setAccessible(true);
+                return m;
+            } catch (Throwable t) {
+                c = c.getSuperclass();
+            }
+        }
+        return null;
+    }
+
+    /** 在一个宿主对象的字段（沿类层级）里
+     * 按形状找带选区的文本持有者：TextView
+     * 本人、或 Editor 形状对象。命中返回切
+     * 出的选中文字，并把来源类名写进
+     * srcOut[0]。 */
+    private String findSelectionInFields(
+            Object host, String[] srcOut) {
+        if (host == null) {
+            return null;
+        }
+        Class<?> c = host.getClass();
+        while (c != null) {
+            Field[] fields;
+            try {
+                fields = c.getDeclaredFields();
+            } catch (Throwable t) {
+                return null;
+            }
+            for (Field f : fields) {
+                try {
+                    f.setAccessible(true);
+                    Object v = f.get(host);
+                    if (v == null || v == host) {
+                        continue;
+                    }
+                    String hit = null;
+                    if (v instanceof TextView) {
+                        hit = sliceSelection(
+                                (TextView) v);
+                    } else {
+                        hit = sliceEditorShape(v);
+                    }
+                    if (hit != null
+                            && !hit.trim().isEmpty()) {
+                        srcOut[0] = v.getClass()
+                                .getName();
+                        return hit;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            c = c.getSuperclass();
+        }
+        return null;
+    }
+
+    /** 视图树里按形状找带选区的 TextView
+     * （EditText 是其子类、天然覆盖）：深度
+     * 优先、节点上限 3000 防爆。只认有有效
+     * 选区的，普通展示文本一概不取。 */
+    private String findSelectionInTree(
+            View root, String[] srcOut) {
+        if (root == null) {
+            return null;
+        }
+        java.util.ArrayDeque<View> stack =
+                new java.util.ArrayDeque<>();
+        stack.push(root);
+        int budget = 3000;
+        while (!stack.isEmpty() && budget-- > 0) {
+            View v = stack.pop();
+            if (v instanceof TextView) {
+                String hit = sliceSelection(
+                        (TextView) v);
+                if (hit != null
+                        && !hit.trim().isEmpty()) {
+                    srcOut[0] = v.getClass()
+                            .getName();
+                    return hit;
+                }
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = g.getChildCount() - 1;
+                        i >= 0; i--) {
+                    View ch = g.getChildAt(i);
+                    if (ch != null) {
+                        stack.push(ch);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** v968 多腿取字总入口：逐腿自报命中/
+     * 扑空，末尾汇总一行。任一腿命中即返回
+     * （返回前不 trim——下游统一处理）；全
+     * 扑空返回 null，下游照旧明说「没拿到
+     * 文字」。腿序：1 解包回调链→链上对象字
+     * 段里的 TextView/Editor 选区；2 当前窗
+     * 口视图树里的带选区 TextView；3 旧
+     * selector view + getSelectedText 兜底
+     * （v789 原腿，含对解包后真回调的重试）。 */
+    private String fetchSelectedText(
+            Object callback, Activity act) {
+        java.util.List<Object> chain =
+                unwrapCallbackChain(callback);
+        StringBuilder chainDesc = new StringBuilder();
+        for (Object o : chain) {
+            if (chainDesc.length() > 0) {
+                chainDesc.append(">");
+            }
+            chainDesc.append(o.getClass().getName());
+        }
+        String[] src = new String[1];
+
+        // 腿 1：解包链（内→外）字段形状找选区。
+        for (int i = chain.size() - 1; i >= 0; i--) {
+            Object host = chain.get(i);
+            String hit = findSelectionInFields(
+                    host, src);
+            if (hit == null) {
+                // 链上对象持有的选字控件若本身
+                // 是 TextView 形状，也归腿 1。
+                Object sel = findSelectorView(host);
+                if (sel instanceof TextView) {
+                    hit = sliceSelection(
+                            (TextView) sel);
+                    if (hit != null) {
+                        src[0] = sel.getClass()
+                                .getName();
+                    }
+                }
+            }
+            if (hit != null) {
+                log("explain fetch leg1 hit via "
+                        + src[0] + " len="
+                        + hit.length());
+                log("explain fetch summary leg=1"
+                        + " chain=" + chainDesc);
+                return hit;
+            }
+        }
+        log("explain fetch leg1 miss chain="
+                + chainDesc);
+
+        // 腿 2：当前窗口视图树。
+        View root = null;
+        try {
+            if (act != null && act.getWindow()
+                    != null) {
+                root = act.getWindow()
+                        .getDecorView();
+            }
+        } catch (Throwable ignored) {
+        }
+        if (root == null) {
+            View cv = findCallbackView(callback);
+            if (cv != null) {
+                try {
+                    root = cv.getRootView();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        String hit2 = findSelectionInTree(root, src);
+        if (hit2 != null) {
+            log("explain fetch leg2 hit via "
+                    + src[0] + " len=" + hit2.length());
+            log("explain fetch summary leg=2 chain="
+                    + chainDesc);
+            return hit2;
+        }
+        log("explain fetch leg2 miss root="
+                + (root == null ? "null"
+                        : root.getClass().getName()));
+
+        // 腿 3：旧 selector view 腿兜底（解包
+        // 后的真回调逐个试，最后才是原始对象）。
+        for (int i = chain.size() - 1; i >= 0; i--) {
+            Object selector = findSelectorView(
+                    chain.get(i));
+            if (selector == null) {
+                continue;
+            }
+            try {
+                Method m = selector.getClass()
+                        .getMethod("getSelectedText");
+                Object r = m.invoke(selector);
+                if (r instanceof String
+                        && !((String) r).trim()
+                                .isEmpty()) {
+                    log("explain fetch leg3 hit via "
+                            + selector.getClass()
+                                    .getName()
+                            + " len="
+                            + ((String) r).length());
+                    log("explain fetch summary leg=3"
+                            + " chain=" + chainDesc);
+                    return (String) r;
+                }
+            } catch (Throwable t) {
+                log("explain getSelectedText fail "
+                        + t);
+            }
+        }
+        log("explain fetch leg3 miss");
+        log("explain fetch summary leg=none chain="
+                + chainDesc);
+        return null;
+    }
+
     /** 点了「识别」（v789）：复用 Aicy 原
      * explain 的取字点——从回调持有的选字
      * 控件反射调 getSelectedText() 取当前
@@ -907,26 +1322,15 @@ public class AiBarButtonHook {
      * 借管线现成的「没拿到文字」提示反馈，
      * 绝不回退整屏 OCR 冒充；取到记
      * "Explain recognize selected
-     * len=<n>"，送出后关栏露出结果。 */
+     * len=<n>"，送出后关栏露出结果。
+     * v968：取字点改为 fetchSelectedText 多
+     * 腿形状解析（解包回调链→视图树→旧
+     * selector 腿兜底），本方法的下游（广
+     * 播/反馈/关栏）一字未动。 */
     private void onExplainRecognizeTap(
             Object callback, Activity act) {
-        String selected = null;
-        Object selector = findSelectorView(callback);
-        if (selector == null) {
-            log("explain selector view not found");
-        } else {
-            try {
-                Method m = selector.getClass()
-                        .getMethod("getSelectedText");
-                Object r = m.invoke(selector);
-                if (r instanceof String) {
-                    selected = (String) r;
-                }
-            } catch (Throwable t) {
-                log("explain getSelectedText fail "
-                        + t);
-            }
-        }
+        String selected = fetchSelectedText(
+                callback, act);
         if (selected != null) {
             selected = selected.trim();
         }
@@ -979,15 +1383,93 @@ public class AiBarButtonHook {
      * index 与功能关着时一律原样放行，Aicy 自
      * 家行为不动。fail-open：类/方法对不上只
      * 记日志，菜单保持原样。 */
+    /** v963: 图片菜单回调类定位——本名 view.j 优
+     *  先；漂移时 dex 扫 com.meizu.ai.picker.view
+     *  包，按构造形状 (int, ImageMenuLayout) 认
+     *  （ImageMenuLayout 是可读名死锚点）。 */
+    private Class<?> resolveImageMenuJ(
+            Class<?> layoutCls) throws Exception {
+        try {
+            Class<?> j = Class.forName(
+                    "com.meizu.ai.picker.view.j",
+                    false, cl);
+            log("image menu anchor ok: j class via"
+                    + " name");
+            return j;
+        } catch (Throwable ignored) {
+        }
+        for (String name : enumerateClassNames()) {
+            if (!name.startsWith(
+                    "com.meizu.ai.picker.view.")
+                    || name.contains("$")) {
+                continue;
+            }
+            try {
+                Class<?> c = Class.forName(name,
+                        false, cl);
+                c.getDeclaredConstructor(int.class,
+                        layoutCls);
+                log("image menu anchor ok: j class = "
+                        + name + " via ctor shape"
+                        + " (int, ImageMenuLayout)");
+                return c;
+            } catch (Throwable ignored) {
+            }
+        }
+        log("image menu anchor miss: j class (name"
+                + " + ctor shape both failed)");
+        throw new ClassNotFoundException(
+                "image menu j unresolved");
+    }
+
+    private java.util.List<String>
+            enumerateClassNames() throws Exception {
+        java.util.List<String> out =
+                new java.util.ArrayList<>();
+        Class<?> bdl = Class.forName(
+                "dalvik.system.BaseDexClassLoader",
+                false, cl);
+        Field pathListF = bdl.getDeclaredField(
+                "pathList");
+        pathListF.setAccessible(true);
+        Object pathList = pathListF.get(cl);
+        Field elementsF = pathList.getClass()
+                .getDeclaredField("dexElements");
+        elementsF.setAccessible(true);
+        Object[] elements = (Object[]) elementsF
+                .get(pathList);
+        for (Object el : elements) {
+            if (el == null) {
+                continue;
+            }
+            Field dfF = el.getClass().getDeclaredField(
+                    "dexFile");
+            dfF.setAccessible(true);
+            Object df = dfF.get(el);
+            if (df == null) {
+                continue;
+            }
+            Method entriesM = df.getClass().getMethod(
+                    "entries");
+            @SuppressWarnings("unchecked")
+            java.util.Enumeration<String> en =
+                    (java.util.Enumeration<String>)
+                            entriesM.invoke(df);
+            while (en.hasMoreElements()) {
+                out.add(en.nextElement());
+            }
+        }
+        return out;
+    }
+
     private void hookImageMenu() {
         try {
             final Class<?> layoutCls = Class.forName(
                     "com.meizu.ai.picker.view"
                             + ".ImageMenuLayout",
                     false, cl);
-            Class<?> jCls = Class.forName(
-                    "com.meizu.ai.picker.view.j",
-                    false, cl);
+            Class<?> jCls = resolveImageMenuJ(
+                    layoutCls);
             java.lang.reflect.Constructor<?> ctor =
                     jCls.getDeclaredConstructor(
                             int.class, layoutCls);
@@ -1156,8 +1638,32 @@ public class AiBarButtonHook {
             }
             android.graphics.Bitmap bmp = null;
             try {
-                Method y = a0.getClass()
-                        .getMethod("y");
+                Method y = null;
+                try {
+                    y = a0.getClass().getMethod("y");
+                } catch (Throwable ignored) {
+                }
+                if (y == null) {
+                    // v963 形状兜底：y 漂移时扫无参
+                    // 返回 Bitmap 的方法。
+                    for (Method cand : a0.getClass()
+                            .getDeclaredMethods()) {
+                        if (cand.getParameterTypes()
+                                        .length == 0
+                                && cand.getReturnType()
+                                        == android.graphics
+                                                .Bitmap.class) {
+                            cand.setAccessible(true);
+                            y = cand;
+                            break;
+                        }
+                    }
+                }
+                if (y == null) {
+                    throw new NoSuchMethodException(
+                            "bitmap getter (name y +"
+                                    + " shape both failed)");
+                }
                 Object r = y.invoke(a0);
                 if (r instanceof
                         android.graphics.Bitmap) {
@@ -1321,11 +1827,50 @@ public class AiBarButtonHook {
      * 段值的 a 字段；最后兜底经 Activity 的
      * FragmentManager 找类名为
      * com.meizu.ai.picker.A0 的 Fragment。 */
+    /** v963: 识屏 Fragment 认人——本名 A0 优先；
+     *  漂移时按形状：类在 com.meizu.ai.picker 包
+     *  下、是 Fragment 子类、且声明了无参返回
+     *  Bitmap 的方法（取图口）。 */
+    private static boolean isPickerFragment(
+            Object o) {
+        if (o == null) {
+            return false;
+        }
+        Class<?> c = o.getClass();
+        if ("com.meizu.ai.picker.A0".equals(
+                c.getName())) {
+            return true;
+        }
+        if (!c.getName().startsWith(
+                "com.meizu.ai.picker.")) {
+            return false;
+        }
+        boolean isFragment = false;
+        for (Class<?> k = c; k != null;
+                k = k.getSuperclass()) {
+            if (k.getName().contains("Fragment")) {
+                isFragment = true;
+                break;
+            }
+        }
+        if (!isFragment) {
+            return false;
+        }
+        for (Method m : c.getDeclaredMethods()) {
+            if (m.getParameterTypes().length == 0
+                    && m.getReturnType()
+                            == android.graphics.Bitmap
+                                    .class) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private Object findPickerFragment(Object layout) {
         Object f = readField(layout, "f");
         Object a = readField(f, "a");
-        if (a != null && "com.meizu.ai.picker.A0"
-                .equals(a.getClass().getName())) {
+        if (isPickerFragment(a)) {
             return a;
         }
         Class<?> c = layout.getClass();
@@ -1341,12 +1886,24 @@ public class AiBarButtonHook {
                     fld.setAccessible(true);
                     Object v = fld.get(layout);
                     Object cand = readField(v, "a");
-                    if (cand != null
-                            && "com.meizu.ai.picker.A0"
-                                    .equals(cand
-                                            .getClass()
-                                            .getName())) {
+                    if (isPickerFragment(cand)) {
                         return cand;
+                    }
+                    // v963: 内层字段名 a 漂移时，再
+                    // 扫 v 的字段值按形状认。
+                    if (v != null) {
+                        for (Field vf : v.getClass()
+                                .getDeclaredFields()) {
+                            try {
+                                vf.setAccessible(true);
+                                Object vv = vf.get(v);
+                                if (isPickerFragment(
+                                        vv)) {
+                                    return vv;
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
@@ -1369,11 +1926,7 @@ public class AiBarButtonHook {
                             java.util.List) {
                         for (Object fr
                                 : (java.util.List) list) {
-                            if (fr != null
-                                    && "com.meizu.ai.picker.A0"
-                                            .equals(fr
-                                                    .getClass()
-                                                    .getName())) {
+                            if (isPickerFragment(fr)) {
                                 return fr;
                             }
                         }

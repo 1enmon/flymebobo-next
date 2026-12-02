@@ -2,3 +2,5 @@ com.android.systemui
 com.meizu.media.music
 com.meizu.voiceassistant
 com.meizu.flyme.launcher
+com.flyme.sceneengine
+com.flyme.ai.taskagent

@@ -139,9 +139,15 @@ public final class ConfigBackup {
             settings.put("sound", prefsToJson(
                     ctx.getSharedPreferences(SoundRules.PREFS,
                             Context.MODE_PRIVATE), false));
-            settings.put("morning", prefsToJson(
+            // v977: morning 组装后剥掉自定义天气接口
+            // 地址键——地址里含用户自己的天气 Token、
+            // 密文存 prefs，与 aiKey 同级红线：不进备
+            // 份导出（自检里另有键名+密文全文双保险）。
+            JSONObject morningJson = prefsToJson(
                     ctx.getSharedPreferences(MorningReceiver.PREFS,
-                            Context.MODE_PRIVATE), false));
+                            Context.MODE_PRIVATE), false);
+            morningJson.remove(MorningReceiver.PREF_WX_URL);
+            settings.put("morning", morningJson);
             root.put("settings", settings);
             JSONObject prompts = new JSONObject();
             for (String[] kv : promptKeysAndDefaults()) {
@@ -193,6 +199,11 @@ public final class ConfigBackup {
                     if (g.has(AI_KEY_PREF)) {
                         return false;
                     }
+                    // v977: 自定义天气接口地址键同理，
+                    // 任何一组里出现即不合格。
+                    if (g.has(MorningReceiver.PREF_WX_URL)) {
+                        return false;
+                    }
                 }
             }
             JSONObject prompts = root.optJSONObject("prompts");
@@ -208,6 +219,22 @@ public final class ConfigBackup {
             }
             if (stored != null && stored.length() >= 8
                     && json.contains(stored)) {
+                return false;
+            }
+            // v977: 自定义天气接口地址的密文同理全文
+            // 扫描（只比对、不解密、不打印）。
+            String wxStored = "";
+            try {
+                wxStored = ctx.getSharedPreferences(
+                        MorningReceiver.PREFS,
+                        Context.MODE_PRIVATE)
+                        .getString(
+                                MorningReceiver.PREF_WX_URL,
+                                "");
+            } catch (Throwable ignored) {
+            }
+            if (wxStored != null && wxStored.length() >= 8
+                    && json.contains(wxStored)) {
                 return false;
             }
             return true;
@@ -317,10 +344,19 @@ public final class ConfigBackup {
                 jsonToPrefs(ctx.getSharedPreferences(
                         SoundRules.PREFS, Context.MODE_PRIVATE),
                         settings.optJSONObject("sound"), false);
+                // v977: 导入同理剥掉自定义天气接口地址
+                // 键——外来文件就算塞了也丢掉，本机地址
+                // 纹丝不动（与 aiKey 的双保险同口径）。
+                JSONObject morningIn =
+                        settings.optJSONObject("morning");
+                if (morningIn != null) {
+                    morningIn.remove(
+                            MorningReceiver.PREF_WX_URL);
+                }
                 jsonToPrefs(ctx.getSharedPreferences(
                         MorningReceiver.PREFS,
                         Context.MODE_PRIVATE),
-                        settings.optJSONObject("morning"), false);
+                        morningIn, false);
             }
             JSONObject prompts = root.optJSONObject("prompts");
             if (prompts != null) {

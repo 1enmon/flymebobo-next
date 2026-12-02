@@ -95,6 +95,17 @@ public final class NotifCollectionHook {
         return liveFeature("keepOriginal", false);
     }
 
+    /** v983: 锁屏保留（与 NS 裁决同输入同公式）：
+     * 开关「锁屏显示通知」现读镜像 + 这一刻的锁屏
+     * 状态（PrivacyMask.isLocked，SystemUI 进程内
+     * Keyguard 口径）。成立时原通知按保留走——
+     * visibility 不降、补播门不开，与 NS 随广播带
+     * 出的 origCancelled 裁决构造上一致。 */
+    private boolean liveLockKeep() {
+        return liveFeature("lockShowNotif", false)
+                && PrivacyMask.isLocked(app);
+    }
+
     public void install() {
         if (done) {
             return;
@@ -141,10 +152,16 @@ public final class NotifCollectionHook {
                         if (sbn != null
                                 && sbn.getNotification() != null) {
                             String pkg = sbn.getPackageName();
+                            // v983: 保留判定再或锁屏保留
+                            // （开关开 + 此刻锁屏）——与
+                            // v829 keepOriginal 同理：保留
+                            // 下来的原通知 visibility 不动，
+                            // 锁屏上按应用自己的设置显示。
                             boolean keep = pkg != null
                                     && KeepDecision.keepShade(
                                             liveKeepOriginal(),
-                                            AppRules.modeFor(pkg) == 3);
+                                            AppRules.modeFor(pkg) == 3,
+                                            liveLockKeep());
                             if (pkg != null
                                     && liveMasterOn()
                                     && !keep
@@ -834,14 +851,18 @@ public final class NotifCollectionHook {
             boolean koLive = liveKeepOriginal();
             boolean released = FeatureFlags.lightMode
                     && AppRules.modeFor(pkg) == 3;
+            // v983: 锁屏保留同入公式（与 NS 裁决同
+            // 输入，见 liveLockKeep）。
+            boolean lkLive = liveLockKeep();
             data.origCancelled = KeepDecision.origCancelled(
                     masterLive, koLive, released,
-                    isMusic, isDownload);
+                    isMusic, isDownload, lkLive);
             FileLog.i("KeepDecide src=hook key=" + sbn.getKey()
                     + " pkg=" + pkg
                     + " keep=" + (!data.origCancelled)
                     + " ko=" + koLive
                     + " rel=" + released
+                    + " lk=" + lkLive
                     + " master=" + masterLive);
         } catch (Throwable ignored) {
         }

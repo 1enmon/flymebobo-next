@@ -29,8 +29,8 @@ import io.github.libxposed.api.XposedInterface;
  * 不支持主动领取——没有领取按钮，不收领取广播，只在打开 QQ 音乐时自动补时长。
  *
  * 行为：每次打开 QQ 音乐 Flyme 版（进程启动），5 秒后查一次剩余免费时长；
- * 低于 2 小时才领，补到 4 小时；两次领取间隔不得低于 4 小时。
- * 领满弹“已免费领取4小时听歌时长”；本来就 ≥2 小时弹“大于2小时无法领取”。
+ * 低于 2 小时才领，补到 99 小时；两次领取间隔不得低于 4 小时（领取冷却，与时长口径分开）。
+ * 领满弹“已免费领取99小时听歌时长”；本来就 ≥2 小时弹“大于2小时无法领取”。
  * 打开一次只检测一次，不反复检测、不监听 Activity 回到前台。
  * 点免费页的“看视频”不打开广告，直接领（同样受开关管）。
  *
@@ -44,13 +44,14 @@ public final class QQFreeMode {
     private static final String LOG_PATH_ALT2 = "/sdcard/Android/data/com.meizu.media.music/files/QQFreeMode.log";
     // v345: 共享文件已去掉（开关没了，永远打开，不用跨进程同步状态）。
 
-    // v341: 低于 2 小时才触发（TRIGGER），补到 4 小时（TARGET）；
-    // 两次领取间隔不得低于 4 小时（COOLDOWN）。每次领 20 分钟，无日上限。
+    // v961（wei 自用版专属，正式版须剥离）: 低于 2 小时才触发（TRIGGER 不动），补到 99 小时（TARGET）；
+    // 两次领取间隔不得低于 4 小时（COOLDOWN，领取冷却、与时长口径分开）。每次领 20 分钟，无日上限。
     private static final long TRIGGER_SECONDS = 7200L;
-    private static final long TARGET_SECONDS = 14400L;
+    private static final long TARGET_SECONDS = 356400L;
     private static final long COOLDOWN_MILLIS = 4L * 3600L * 1000L;
     private static final String LAST_CLAIM_PATH = "/data/local/tmp/flymebobo_qqfree_last";
-    private static final int MAX_ATTEMPTS = 12;
+    // v961: 每次领 20 分钟，从 0 补满 99 小时需 297 次，尝试上限放宽到 350。
+    private static final int MAX_ATTEMPTS = 350;
 
     private final XposedInterface bridge;
     private final Application app;
@@ -366,7 +367,7 @@ public final class QQFreeMode {
                 toast("当前可用免费听歌时长大于2小时无法领取");
                 return;
             }
-            // v341: 两次领取间隔不得低于 4 小时。
+            // v341: 两次领取间隔不得低于 4 小时（领取冷却，与时长口径无关）。
             long sinceLast = System.currentTimeMillis() - lastClaimTimeMillis;
             if (sinceLast < COOLDOWN_MILLIS) {
                 log(4, "autoTopUp: cooldown, sinceLast=" + (sinceLast / 60000) + "min < 4h, skip");
@@ -384,24 +385,24 @@ public final class QQFreeMode {
         }
     }
 
-    /** 补时链：循环领直到 4 小时。停：补满 / 连续 3 次领到 0 / 尝试 12 次。 */
+    /** 补时链：循环领直到 99 小时。停：补满 / 连续 3 次领到 0（服务端给 0 即停，属服务端上限）/ 尝试 350 次。 */
     private void autoClaimNext(long remain) {
         remainSec = remain;
         if (remain >= TARGET_SECONDS) {
-            log(4, "autoTopUp DONE: remain=" + remain + "s (>= 4h)");
-            toast("已免费领取4小时听歌时长");
+            log(4, "autoTopUp DONE: remain=" + remain + "s (>= 99h)");
+            toast("已免费领取99小时听歌时长");
             topUpActive = false;
             return;
         }
         if (attempts >= MAX_ATTEMPTS) {
             log(4, "autoTopUp DONE: attempt cap, remain=" + remain + "s");
-            toast("剩余" + (remain / 60) + "分钟，未能补满4小时");
+            toast("剩余" + (remain / 60) + "分钟，未能补满99小时");
             topUpActive = false;
             return;
         }
         if (zeroStreak >= 3) {
             log(4, "autoTopUp DONE: all gave 0, remain=" + remain + "s");
-            toast("剩余" + (remain / 60) + "分钟，未能补满4小时");
+            toast("剩余" + (remain / 60) + "分钟，未能补满99小时");
             topUpActive = false;
             return;
         }

@@ -130,6 +130,8 @@ public class NotificationService extends NotificationListenerService {
     public static final String ACTION_SET_MUSIC_SCREEN_LYRIC = "com.chenan.flymebobo.SET_MUSIC_SCREEN_LYRIC";
     public static final String ACTION_LIGHT_OPEN = "com.chenan.flymebobo.LIGHT_OPEN";
     public static final String ACTION_LIGHT_RECALL_OPEN = "com.chenan.flymebobo.LIGHT_RECALL_OPEN";
+    // v925: App 主页快捷入口开面板（extra "recall"=true 时直达时光机页）。
+    public static final String ACTION_LIGHT_PANEL_OPEN = "com.chenan.flymebobo.LIGHT_PANEL_OPEN";
     public static final String ACTION_MUSIC_GONE = "com.chenan.flymebobo.MUSIC_GONE";
     public static final String ACTION_SCENE_EXC = "com.chenan.flymebobo.SCENE_EXC";
     public static final String ACTION_SOUND_RULES = "com.chenan.flymebobo.SOUND_RULES";
@@ -193,7 +195,14 @@ public class NotificationService extends NotificationListenerService {
 
     private String netLyricSource = "";
     private long netLyricStartTime;
+    // v951 诊断：applySyncedLrc 最近一次拒绝原因，
+    // 调用点回读打日志（只写不读业务逻辑）。
+    private static String lastLrcReject = "";
     private String downloadKey;
+    // v957: 与 downloadKey 同步维护的包名——完成通知
+    // 换 key 时靠它判定「还是同一个下载」，好把 100%
+    // 翻回旧卡（见 onNotificationPosted 完成分支）。
+    private String downloadPkg;
     private Handler downloadTickHandler;
     private Runnable downloadTickRunnable;
     private String downloadTickKey;
@@ -1580,14 +1589,18 @@ public class NotificationService extends NotificationListenerService {
         try {
             if (!getSharedPreferences("flymebobo_features", 0)
                     .getBoolean("lyricNet", true)) {
+                FileLog.i("Lyric net skip: lyricNet off song=" + song);
                 return;
             }
             if (this.netLyricFetching) {
+                FileLog.i("Lyric net skip: fetch in flight song=" + song);
                 return;
             }
             String fetchKey = song + "\u0000" + (artist == null
                     ? "" : artist);
             if (fetchKey.equals(this.netLyricFetchingFor)) {
+                FileLog.i("Lyric net skip: same key fetched song=" + song
+                        + " artist=" + artist);
                 return;
             }
             if (song.equals(this.netLyricSong)) {
@@ -1596,9 +1609,13 @@ public class NotificationService extends NotificationListenerService {
                         : artist.equals(this.netLyricArtist);
                 if (sameArtist && this.netLyricTimes != null
                         && this.netLyricTimes.length > 0) {
+                    FileLog.i("Lyric net skip: in-memory cached song="
+                            + song);
                     return;
                 }
             }
+            FileLog.i("Lyric net fetch start song=" + song + " artist="
+                    + artist + " dur=" + durationMs);
             this.netLyricFetching = true;
             this.netLyricFetchingFor = fetchKey;
             new Thread(new Runnable() {
@@ -1758,22 +1775,39 @@ public class NotificationService extends NotificationListenerService {
             long lastTs = lastLrcTimestamp(cached);
             if (lastTs > 0 && lastTs < (j * 3) / 5) {
                 cacheOk = false;
+                FileLog.i("Lyric net cache stale song=" + str
+                        + " lastTs=" + lastTs + " dur=" + j
+                        + ", refetch");
             }
         }
         if (cacheOk) {
+            FileLog.i("Lyric net cache hit song=" + str);
             applyCachedLyrics(cached, str, str2);
+            FileLog.i("Lyric net fetch done song=" + str
+                    + " result=cache");
             return;
         }
         if (tryLrclib(str, str2, j)
                 || tryNeteaseLyrics(str, str2, j)
                 || tryQqLyrics(str, str2, j)) {
+            FileLog.i("Lyric net fetch done song=" + str + " result="
+                    + this.netLyricSource);
             return;
         }
         if (cached != null && !cached.isEmpty()) {
+            FileLog.i("Lyric net stale cache fallback song=" + str);
             applyCachedLyrics(cached, str, str2);
+            FileLog.i("Lyric net fetch done song=" + str
+                    + " result=cache");
             return;
         }
+        long[] timesBeforeAi = this.netLyricTimes;
         tryAiLyrics(str, str2, j);
+        boolean aiOk = this.netLyricTimes != null
+                && this.netLyricTimes != timesBeforeAi
+                && "ai".equals(this.netLyricSource);
+        FileLog.i("Lyric net fetch done song=" + str + " result="
+                + (aiOk ? "ai" : "EMPTY"));
     }
 
     /** v618: 一份 LRC 里最大的时间戳（毫秒），认不出
@@ -1862,14 +1896,19 @@ public class NotificationService extends NotificationListenerService {
 
     private boolean applySyncedLrc(String str, long j, String str2, String str3, long j2, boolean z) {
         int indexOf;
+        lastLrcReject = "";
         if (str == null) {
+            lastLrcReject = "null lrc";
             return false;
         }
         try {
             if (str.isEmpty()) {
+                lastLrcReject = "empty lrc";
                 return false;
             }
             if (j2 > 0 && j > 0 && Math.abs(j - j2) > GROUP_WINDOW_MS) {
+                lastLrcReject = "duration mismatch srcDur=" + j
+                        + " songDur=" + j2;
                 return false;
             }
             ArrayList arrayList = new ArrayList();
@@ -1892,6 +1931,7 @@ public class NotificationService extends NotificationListenerService {
                 }
             }
             if (arrayList.isEmpty()) {
+                lastLrcReject = "no valid lines";
                 return false;
             }
             if (z) {
@@ -1923,6 +1963,7 @@ public class NotificationService extends NotificationListenerService {
             refreshLyricFromActive();
             return true;
         } catch (Throwable th2) {
+            lastLrcReject = "exception " + th2.getClass().getSimpleName();
             return false;
         }
     }
@@ -1935,7 +1976,14 @@ public class NotificationService extends NotificationListenerService {
                 str3 = str3 + "&duration=" + (j / MUSIC_TICK_MS);
             }
             String httpGetText = httpGetText(str3, null);
-            if (httpGetText == null || (extractJsonString = extractJsonString(httpGetText, "syncedLyrics")) == null || extractJsonString.isEmpty()) {
+            if (httpGetText == null) {
+                FileLog.i("Lyric net lrclib fail: no http response"
+                        + " song=" + str);
+                return false;
+            }
+            if ((extractJsonString = extractJsonString(httpGetText, "syncedLyrics")) == null || extractJsonString.isEmpty()) {
+                FileLog.i("Lyric net lrclib fail: no syncedLyrics"
+                        + " song=" + str);
                 return false;
             }
             boolean okLrc = applySyncedLrc(extractJsonString,
@@ -1943,9 +1991,16 @@ public class NotificationService extends NotificationListenerService {
                     str2, j, true);
             if (okLrc) {
                 this.netLyricSource = "lrclib";
+                FileLog.i("Lyric net lrclib ok song=" + str + " lines="
+                        + (this.netLyricTexts == null ? 0
+                                : this.netLyricTexts.length));
+            } else {
+                FileLog.i("Lyric net lrclib fail: apply rejected ("
+                        + lastLrcReject + ") song=" + str);
             }
             return okLrc;
         } catch (Throwable th) {
+            FileLog.i("Lyric net lrclib fail: exception song=" + str);
             return false;
         }
     }
@@ -1956,11 +2011,15 @@ public class NotificationService extends NotificationListenerService {
         try {
             String httpGetText2 = httpGetText("https://music.163.com/api/search/get/web?type=1&limit=5&s=" + URLEncoder.encode(str + " " + (str2 == null ? "" : str2), "UTF-8"), "https://music.163.com");
             if (httpGetText2 == null) {
+                FileLog.i("Lyric net netease fail: search no http"
+                        + " response song=" + str);
                 return false;
             }
             JSONObject optJSONObject2 = new JSONObject(httpGetText2).optJSONObject("result");
             JSONArray optJSONArray = optJSONObject2 == null ? null : optJSONObject2.optJSONArray("songs");
             if (optJSONArray == null) {
+                FileLog.i("Lyric net netease fail: no match in search"
+                        + " song=" + str);
                 return false;
             }
             long j2 = -1;
@@ -1977,20 +2036,36 @@ public class NotificationService extends NotificationListenerService {
                     }
                 }
             }
-            if (j2 < 0 || (httpGetText = httpGetText("https://music.163.com/api/song/lyric?id=" + j2 + "&lv=1&tv=1", "https://music.163.com")) == null || (optJSONObject = new JSONObject(httpGetText).optJSONObject("lrc")) == null) {
+            if (j2 < 0) {
+                FileLog.i("Lyric net netease fail: no song within"
+                        + " duration window song=" + str);
+                return false;
+            }
+            if ((httpGetText = httpGetText("https://music.163.com/api/song/lyric?id=" + j2 + "&lv=1&tv=1", "https://music.163.com")) == null || (optJSONObject = new JSONObject(httpGetText).optJSONObject("lrc")) == null) {
+                FileLog.i("Lyric net netease fail: lyric fetch failed"
+                        + " song=" + str);
                 return false;
             }
             String optString2 = optJSONObject.optString("lyric", "");
             if (optString2.isEmpty() || optString2.contains("纯音乐，请欣赏")) {
+                FileLog.i("Lyric net netease fail: empty lyric or"
+                        + " instrumental song=" + str);
                 return false;
             }
             boolean okNe = applySyncedLrc(optString2, 0L, str,
                     str2, j, true);
             if (okNe) {
                 this.netLyricSource = "netease";
+                FileLog.i("Lyric net netease ok song=" + str + " lines="
+                        + (this.netLyricTexts == null ? 0
+                                : this.netLyricTexts.length));
+            } else {
+                FileLog.i("Lyric net netease fail: apply rejected ("
+                        + lastLrcReject + ") song=" + str);
             }
             return okNe;
         } catch (Throwable th) {
+            FileLog.i("Lyric net netease fail: exception song=" + str);
             return false;
         }
     }
@@ -2000,12 +2075,16 @@ public class NotificationService extends NotificationListenerService {
         try {
             String httpGetText2 = httpGetText("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&n=5&w=" + URLEncoder.encode(str + " " + (str2 == null ? "" : str2), "UTF-8"), "https://y.qq.com");
             if (httpGetText2 == null) {
+                FileLog.i("Lyric net qq fail: search no http response"
+                        + " song=" + str);
                 return false;
             }
             JSONObject optJSONObject = new JSONObject(httpGetText2).optJSONObject("data");
             JSONObject optJSONObject2 = optJSONObject == null ? null : optJSONObject.optJSONObject("song");
             JSONArray optJSONArray = optJSONObject2 == null ? null : optJSONObject2.optJSONArray("list");
             if (optJSONArray == null) {
+                FileLog.i("Lyric net qq fail: no match in search song="
+                        + str);
                 return false;
             }
             String str3 = null;
@@ -2022,11 +2101,19 @@ public class NotificationService extends NotificationListenerService {
                     }
                 }
             }
-            if (str3 == null || str3.isEmpty() || (httpGetText = httpGetText("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?format=json&nobase64=1&songmid=" + str3, "https://y.qq.com")) == null) {
+            if (str3 == null || str3.isEmpty()) {
+                FileLog.i("Lyric net qq fail: no song within duration"
+                        + " window song=" + str);
+                return false;
+            }
+            if ((httpGetText = httpGetText("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?format=json&nobase64=1&songmid=" + str3, "https://y.qq.com")) == null) {
+                FileLog.i("Lyric net qq fail: lyric fetch failed song="
+                        + str);
                 return false;
             }
             String optString2 = new JSONObject(httpGetText).optString("lyric", "");
             if (optString2.isEmpty()) {
+                FileLog.i("Lyric net qq fail: empty lyric song=" + str);
                 return false;
             }
             boolean okQq = applySyncedLrc(optString2
@@ -2038,18 +2125,27 @@ public class NotificationService extends NotificationListenerService {
                     true);
             if (okQq) {
                 this.netLyricSource = "qq";
+                FileLog.i("Lyric net qq ok song=" + str + " lines="
+                        + (this.netLyricTexts == null ? 0
+                                : this.netLyricTexts.length));
+            } else {
+                FileLog.i("Lyric net qq fail: apply rejected ("
+                        + lastLrcReject + ") song=" + str);
             }
             return okQq;
         } catch (Throwable th) {
+            FileLog.i("Lyric net qq fail: exception song=" + str);
             return false;
         }
     }
 
     private void tryAiLyrics(String str, String str2, long j) {
+        FileLog.i("Lyric net ai start song=" + str + " artist=" + str2);
         try {
             SharedPreferences sharedPreferences = getSharedPreferences("flymebobo_ai", 0);
             String decrypt = AiKey.decrypt(sharedPreferences.getString("aiKey", ""));
             if (decrypt == null || decrypt.isEmpty()) {
+                FileLog.i("Lyric net ai fail: no ai key song=" + str);
                 return;
             }
             String string = sharedPreferences.getString("aiBase", "https://api.deepseek.com");
@@ -2077,7 +2173,10 @@ public class NotificationService extends NotificationListenerService {
             OutputStream outputStream = httpURLConnection.getOutputStream();
             outputStream.write(jSONObject.toString().getBytes(StandardCharsets.UTF_8));
             outputStream.close();
-            if (httpURLConnection.getResponseCode() != 200) {
+            int aiHttpCode = httpURLConnection.getResponseCode();
+            if (aiHttpCode != 200) {
+                FileLog.i("Lyric net ai fail: http " + aiHttpCode
+                        + " song=" + str);
                 return;
             }
             BufferedReader bufferedReader = new BufferedReader(new InputStreamReader(httpURLConnection.getInputStream(), StandardCharsets.UTF_8));
@@ -2093,6 +2192,8 @@ public class NotificationService extends NotificationListenerService {
             bufferedReader.close();
             String string3 = new JSONObject(sb.toString()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
             if (string3 == null || string3.contains("不知道")) {
+                FileLog.i("Lyric net ai fail: model no answer song="
+                        + str);
                 return;
             }
             ArrayList arrayList = new ArrayList();
@@ -2103,6 +2204,8 @@ public class NotificationService extends NotificationListenerService {
                 }
             }
             if (arrayList.size() < 4) {
+                FileLog.i("Lyric net ai fail: too few lines n="
+                        + arrayList.size() + " song=" + str);
                 return;
             }
             long j2 = j > 0 ? j : 240000L;
@@ -2117,9 +2220,14 @@ public class NotificationService extends NotificationListenerService {
             }
             if (applySyncedLrc(sb2.toString(), 0L, str, str2, 0L, false)) {
                 this.netLyricSource = "ai";
-                FileLog.i("Lyric ai fallback song=" + str);
+                FileLog.i("Lyric net ai ok song=" + str + " lines="
+                        + arrayList.size());
+            } else {
+                FileLog.i("Lyric net ai fail: apply rejected ("
+                        + lastLrcReject + ") song=" + str);
             }
         } catch (Throwable th) {
+            FileLog.i("Lyric net ai fail: exception song=" + str);
         }
     }
 
@@ -2634,7 +2742,7 @@ public class NotificationService extends NotificationListenerService {
                             if (NotificationService.this.downloadKey == null) {
                                 try {
                                     if (NotificationService.this.downloadKey != null && NotificationService.this.downloadTickHandler != null && NotificationService.this.downloadTickRunnable != null) {
-                                        NotificationService.this.downloadTickHandler.postDelayed(NotificationService.this.downloadTickRunnable, 500L);
+                                        NotificationService.this.downloadTickHandler.postDelayed(NotificationService.this.downloadTickRunnable, 250L);
                                     }
                                     return;
                                 } catch (Throwable th) {
@@ -2644,14 +2752,14 @@ public class NotificationService extends NotificationListenerService {
                             NotificationService.this.refreshDownloadProgress();
                             try {
                                 if (NotificationService.this.downloadKey != null && NotificationService.this.downloadTickHandler != null && NotificationService.this.downloadTickRunnable != null) {
-                                    NotificationService.this.downloadTickHandler.postDelayed(NotificationService.this.downloadTickRunnable, 500L);
+                                    NotificationService.this.downloadTickHandler.postDelayed(NotificationService.this.downloadTickRunnable, 250L);
                                 }
                             } catch (Throwable th2) {
                             }
                         } catch (Throwable th3) {
                             try {
                                 if (NotificationService.this.downloadKey != null && NotificationService.this.downloadTickHandler != null && NotificationService.this.downloadTickRunnable != null) {
-                                    NotificationService.this.downloadTickHandler.postDelayed(NotificationService.this.downloadTickRunnable, 500L);
+                                    NotificationService.this.downloadTickHandler.postDelayed(NotificationService.this.downloadTickRunnable, 250L);
                                 }
                             } catch (Throwable th4) {
                             }
@@ -2659,7 +2767,7 @@ public class NotificationService extends NotificationListenerService {
                         }
                     }
                 };
-                this.downloadTickHandler.postDelayed(this.downloadTickRunnable, 500L);
+                this.downloadTickHandler.postDelayed(this.downloadTickRunnable, 250L);
             }
         } catch (Throwable th) {
         }
@@ -3124,9 +3232,21 @@ public class NotificationService extends NotificationListenerService {
     @Override // android.service.notification.NotificationListenerService
     public void onListenerConnected() {
         FileLog.i("Listener connected, FileLog ready");
+        // v922: 进程被监听拉起时看门狗也要在岗
+        // （与 AppCrashGuard 并列；进程级只启一
+        // 次，静态守卫防重复）。
+        AppWatchdog.install();
         ensureMorningReceiver();
         ensureManualReceiver();
         ensureOcrAiReceiver();
+        // v928: Agent 换供血配置推送器 + 借识图
+        // 回包接收（与借道同路，NS 侧）。
+        ensureAgentSwapPusher();
+        // v975: 更新后自动收尾（版本变化才跑序
+        // 列：推配置 + 重启宿主 + 重启 SystemUI；
+        // 同版本只补推一次）。推送器已就位，
+        // AutoSetup 的 SWAPREQ nudging 有人接。
+        AutoSetup.check(this);
         FileLog.i("Version: " + appVersion());
         startUpdateCheck();
         try {
@@ -3151,6 +3271,9 @@ public class NotificationService extends NotificationListenerService {
             }
         }
         FeatureFlags.load(this);
+        // v932: load 已给 NS 内存灌入 fileOrPrefs 初值，
+        // 此后供血推送以内存活值为准（见 pushAgentSwapConfig）。
+        agentSwapFlagsLoaded = true;
         try {
             Context.class.getMethod("registerReceiver", BroadcastReceiver.class, IntentFilter.class, Integer.TYPE).invoke(this, new BroadcastReceiver() { // from class: com.chenan.flymebobo.NotificationService.11
                 @Override // android.content.BroadcastReceiver
@@ -3167,6 +3290,87 @@ public class NotificationService extends NotificationListenerService {
                     // 「Light keepOriginal ->」，两边对照看）。
                     if ("keepOriginal".equals(intent.getStringExtra("key"))) {
                         FileLog.i("NS keepOriginal -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                    }
+                    // v983: 锁屏显示通知的见证行（同
+                    // keepOriginal 口径：裁决点现读 prefs，
+                    // 这行只作广播送达见证）。
+                    if ("lockShowNotif".equals(intent.getStringExtra("key"))) {
+                        FileLog.i("NS lockShowNotif -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                    }
+                    // v932: Agent 供血两键拨动即推——见证行
+                    // 仿 keepOriginal（广播没进 NS 时这两行
+                    // 恒不出现，本身即证据）；agentSwapMode
+                    // 是字符串、FeatureFlags.set 只吃布尔管
+                    // 不到它，NS 内存靠 show extra 更新
+                    // （SystemUI 侧 XposedEntry 同口径），
+                    // 紧接着的推送才读得到活值。
+                    if ("agentSwap".equals(intent.getStringExtra("key"))) {
+                        FileLog.i("NS agentSwap -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                        pushAgentSwapConfig();
+                        // v953: 广播活值外科同步镜像两行
+                        // （src=ns-toggle）——镜像是文件侧
+                        // 读者的门控事实源，此前拨动只更
+                        // 内存+推送，镜像靠别的进程的快照
+                        // 全量重写、能长期停在旧值。
+                        SettingsStore.syncAgentSwapMirror(
+                                context,
+                                intent.getBooleanExtra(
+                                        "enabled", true),
+                                FeatureFlags.agentSwapMode,
+                                "ns-toggle");
+                    } else if ("agentSwapMode".equals(intent.getStringExtra("key"))) {
+                        String show = intent.getStringExtra("show");
+                        if (show != null) {
+                            FeatureFlags.agentSwapMode =
+                                    FeatureFlags.parseAgentSwapMode(show);
+                        }
+                        FileLog.i("NS agentSwapMode -> " + FeatureFlags.agentSwapMode);
+                        pushAgentSwapConfig();
+                        // v953: 同上（模式已按 show 更新
+                        // 内存活值，两行一起同步）。
+                        SettingsStore.syncAgentSwapMirror(
+                                context, FeatureFlags.agentSwap,
+                                FeatureFlags.agentSwapMode,
+                                "ns-toggle");
+                    } else if ("aicyRobotTool".equals(intent.getStringExtra("key"))) {
+                        // v955: 机器人开关拨动即推（内存
+                        // 活值已由 FeatureFlags.set 先行
+                        // 更新）+ 外科同步镜像一行
+                        // （src=ns-toggle，v953 同法）。
+                        FileLog.i("NS aicyRobotTool -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                        pushAgentSwapConfig();
+                        SettingsStore.syncRobotToolMirror(
+                                context,
+                                intent.getBooleanExtra(
+                                        "enabled", true),
+                                "ns-toggle");
+                    } else if ("robotBrainSwap".equals(intent.getStringExtra("key"))) {
+                        // v956: 机器人换供血开关拨动即推
+                        // （内存活值已由 FeatureFlags.set
+                        // 先行更新）+ 外科同步镜像两行
+                        // （src=ns-toggle，v953 同法）。
+                        FileLog.i("NS robotBrainSwap -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                        pushAgentSwapConfig();
+                        SettingsStore.syncRobotBrainMirror(
+                                context,
+                                intent.getBooleanExtra(
+                                        "enabled", true),
+                                FeatureFlags.robotBrainMode,
+                                "ns-toggle");
+                    } else if ("robotBrainMode".equals(intent.getStringExtra("key"))) {
+                        String show = intent.getStringExtra("show");
+                        if (show != null) {
+                            FeatureFlags.robotBrainMode =
+                                    FeatureFlags.parseRobotBrainMode(show);
+                        }
+                        FileLog.i("NS robotBrainMode -> " + FeatureFlags.robotBrainMode);
+                        pushAgentSwapConfig();
+                        // v956: 同上（模式已按 show 更新
+                        // 内存活值，两行一起同步）。
+                        SettingsStore.syncRobotBrainMirror(
+                                context, FeatureFlags.robotBrainSwap,
+                                FeatureFlags.robotBrainMode,
+                                "ns-toggle");
                     }
                 }
             }, new IntentFilter(ACTION_FEATURE_TOGGLE), 2);
@@ -3187,6 +3391,75 @@ public class NotificationService extends NotificationListenerService {
                     // 「Light keepOriginal ->」，两边对照看）。
                     if ("keepOriginal".equals(intent.getStringExtra("key"))) {
                         FileLog.i("NS keepOriginal -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                    }
+                    // v983: 锁屏显示通知见证行（与反射
+                    // 注册的那份接收器同口径，注释见彼处）。
+                    if ("lockShowNotif".equals(intent.getStringExtra("key"))) {
+                        FileLog.i("NS lockShowNotif -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                    }
+                    // v932: Agent 供血两键拨动即推（与反射
+                    // 注册的那份接收器同口径，注释见彼处）。
+                    if ("agentSwap".equals(intent.getStringExtra("key"))) {
+                        FileLog.i("NS agentSwap -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                        pushAgentSwapConfig();
+                        // v953: 广播活值外科同步镜像（与
+                        // 反射注册的那份接收器同口径，注释
+                        // 见彼处）。
+                        SettingsStore.syncAgentSwapMirror(
+                                context,
+                                intent.getBooleanExtra(
+                                        "enabled", true),
+                                FeatureFlags.agentSwapMode,
+                                "ns-toggle");
+                    } else if ("agentSwapMode".equals(intent.getStringExtra("key"))) {
+                        String show = intent.getStringExtra("show");
+                        if (show != null) {
+                            FeatureFlags.agentSwapMode =
+                                    FeatureFlags.parseAgentSwapMode(show);
+                        }
+                        FileLog.i("NS agentSwapMode -> " + FeatureFlags.agentSwapMode);
+                        pushAgentSwapConfig();
+                        // v953: 同上（两行一起同步）。
+                        SettingsStore.syncAgentSwapMirror(
+                                context, FeatureFlags.agentSwap,
+                                FeatureFlags.agentSwapMode,
+                                "ns-toggle");
+                    } else if ("aicyRobotTool".equals(intent.getStringExtra("key"))) {
+                        // v955: 机器人开关拨动即推 + 镜像
+                        // 一行外科同步（与反射注册的那份
+                        // 接收器同口径，注释见彼处）。
+                        FileLog.i("NS aicyRobotTool -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                        pushAgentSwapConfig();
+                        SettingsStore.syncRobotToolMirror(
+                                context,
+                                intent.getBooleanExtra(
+                                        "enabled", true),
+                                "ns-toggle");
+                    } else if ("robotBrainSwap".equals(intent.getStringExtra("key"))) {
+                        // v956: 机器人换供血开关拨动即推
+                        // + 镜像两行外科同步（与反射注册
+                        // 的那份接收器同口径，注释见彼
+                        // 处）。
+                        FileLog.i("NS robotBrainSwap -> " + (intent.getBooleanExtra("enabled", true) ? "on" : "off"));
+                        pushAgentSwapConfig();
+                        SettingsStore.syncRobotBrainMirror(
+                                context,
+                                intent.getBooleanExtra(
+                                        "enabled", true),
+                                FeatureFlags.robotBrainMode,
+                                "ns-toggle");
+                    } else if ("robotBrainMode".equals(intent.getStringExtra("key"))) {
+                        String show = intent.getStringExtra("show");
+                        if (show != null) {
+                            FeatureFlags.robotBrainMode =
+                                    FeatureFlags.parseRobotBrainMode(show);
+                        }
+                        FileLog.i("NS robotBrainMode -> " + FeatureFlags.robotBrainMode);
+                        pushAgentSwapConfig();
+                        SettingsStore.syncRobotBrainMirror(
+                                context, FeatureFlags.robotBrainSwap,
+                                FeatureFlags.robotBrainMode,
+                                "ns-toggle");
                     }
                     }
                 }, new IntentFilter(ACTION_FEATURE_TOGGLE));
@@ -3472,6 +3745,12 @@ public class NotificationService extends NotificationListenerService {
     // 收场（调用线程内对账）——手动识别文字链
     // 靠它把付费腿 15 秒超时单独归因记账。
     private final ThreadLocal<Boolean> manualPaidTimedOut =
+            new ThreadLocal<>();
+    // v927: aiChatOnceVisionTimed 本次等待是否
+    // 以超时收场（调用线程内对账）——图片链靠
+    // 它把 25 秒超时与普通失败分开：超时按未
+    // 识别结算，普通失败仍走 aiFail 提示。
+    private final ThreadLocal<Boolean> manualVisionTimedOut =
             new ThreadLocal<>();
     // v914: 来源标签的 provenance——aiChatOnce 在
     // 本线程内记下本次实际生成者（"free"=借道出、
@@ -4065,10 +4344,15 @@ public class NotificationService extends NotificationListenerService {
             String[] w = MorningReceiver.fetchWeatherNow(
                     this);
             if (w == null || w.length < 6) {
-                FileLog.i("Today weather fetch fail");
+                // v971: 失败行带原因后缀（逐腿细节在
+                // MorningReceiver 的 Weather … 行里）。
+                FileLog.i("Today weather fetch fail: "
+                        + MorningReceiver.lastWeatherError);
                 return;
             }
-            String city = MorningReceiver.cityOf(this);
+            // v935: 标注用最近一次取数实际地名（自动
+            // 定位时是区县名），与早报卡同口径。
+            String city = MorningReceiver.placeOf(this);
             String cur = w.length > 6 ? w[6] : w[2];
             try {
                 java.io.FileWriter wr =
@@ -4078,11 +4362,27 @@ public class NotificationService extends NotificationListenerService {
                                                 .DIR_PUBLIC
                                                 + "/weather_live.txt"),
                                 false);
+                // v977: 尾字段（下标 7）加数据源标记
+                // ——SystemUI 侧解析只读 0..6、尾巴加
+                // 字段不破下标；切换天气接口后旧源缓
+                // 存靠它识别、不再被吃。
+                // v980: 再尾加三字段（下标 8/9/10）：
+                // 内部天气代码 + 日出/日落分钟数——信
+                // 息卡实时天气背景映射状态/判昼夜用；
+                // SystemUI 侧旧下标 0..7 解析不破。
                 wr.write(city + "\u0001" + w[0]
                         + "\u0001" + w[1] + "\u0001"
                         + w[2] + "\u0001" + w[4]
                         + "\u0001" + cur + "\u0001"
-                        + System.currentTimeMillis());
+                        + System.currentTimeMillis()
+                        + "\u0001"
+                        + MorningReceiver.lastWeatherSrc
+                        + "\u0001"
+                        + (w.length > 5 ? w[5] : "")
+                        + "\u0001"
+                        + MorningReceiver.lastWxSunriseMin
+                        + "\u0001"
+                        + MorningReceiver.lastWxSunsetMin);
                 wr.close();
             } catch (Throwable ignored) {
             }
@@ -4097,6 +4397,14 @@ public class NotificationService extends NotificationListenerService {
             out.putExtra("tmax", w[2]);
             out.putExtra("aqi", w[4]);
             out.putExtra("cur", cur);
+            // v980: 天气代码 + 日出日落随行（信息卡
+            // 实时天气背景用）。
+            out.putExtra("code",
+                    w.length > 5 ? w[5] : "");
+            out.putExtra("sr",
+                    MorningReceiver.lastWxSunriseMin);
+            out.putExtra("ss",
+                    MorningReceiver.lastWxSunsetMin);
             sendBroadcast(out);
             FileLog.i("Today weather sent city=" + city
                     + " cond=" + w[0] + " cur=" + cur);
@@ -5148,6 +5456,327 @@ public class NotificationService extends NotificationListenerService {
         sendBroadcast(out);
     }
 
+    // ------------------------------------------------------------
+    // v928: Agent 换供血配置推送 + 借识图等待槽。
+    // 与借道同路：NS 把当前设置整包广播给 Aicy
+    // 进程（SWAPCFG），Aicy 装好后发 SWAPREQ 索
+    // 取；两个 prefs 文件任一变更立即重推。Key
+    // 只在广播内存里过一手，不落盘、不进日志
+    // （日志只记 keyLen）。
+    // ------------------------------------------------------------
+
+    private final java.util.concurrent.ConcurrentHashMap<
+            String, Object[]> aicyVisionPending =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private boolean agentSwapPusherReady = false;
+    // v932: FeatureFlags.load 已在本进程跑过——此后
+    // pushAgentSwapConfig 以 NS 内存活值为准（内存
+    // 还没灌初值时才退回镜像→prefs 链）。
+    private boolean agentSwapFlagsLoaded = false;
+    private android.content.SharedPreferences
+            .OnSharedPreferenceChangeListener
+            agentSwapPrefsListener;
+
+    private synchronized void ensureAgentSwapPusher() {
+        if (agentSwapPusherReady) {
+            return;
+        }
+        agentSwapPusherReady = true;
+        try {
+            BroadcastReceiver rcv = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context ctx,
+                        Intent it) {
+                    if (it == null
+                            || it.getAction() == null) {
+                        return;
+                    }
+                    if (AicyBorrow.ACTION_AICY_LOG
+                            .equals(it.getAction())) {
+                        // v931: Aicy 侧 SwapLog 的统一日志
+                        // 口——原样落进 NS 侧 FileLog，此前
+                        // 两份可导出日志里都收不到 SWAP2
+                        // 行、线上无处可查。
+                        String msg = it.getStringExtra(
+                                "msg");
+                        if (msg != null) {
+                            FileLog.i(msg);
+                            // v960: 供血灯的被动见证摘录
+                            // （只摘现成日志行落盘，不发
+                            // 任何请求；失败不影响中继）。
+                            SupplyWitness.noteLine(
+                                    NotificationService.this,
+                                    msg);
+                        }
+                        return;
+                    }
+                    if (AicyBorrow.ACTION_AICY_SWAPREQ
+                            .equals(it.getAction())) {
+                        pushAgentSwapConfig();
+                        return;
+                    }
+                    if (AicyBorrow.ACTION_AICY_VISION_REPLY
+                            .equals(it.getAction())) {
+                        String id = it.getStringExtra("id");
+                        if (id == null) {
+                            return;
+                        }
+                        Object[] slot =
+                                aicyVisionPending.get(id);
+                        if (slot == null) {
+                            return;
+                        }
+                        if (slot[1] == null
+                                && slot[2] == null) {
+                            slot[1] = it.getStringExtra(
+                                    "text");
+                            slot[2] = it.getStringExtra(
+                                    "err");
+                        }
+                        ((java.util.concurrent
+                                .CountDownLatch) slot[0])
+                                .countDown();
+                    }
+                }
+            };
+            IntentFilter f = new IntentFilter();
+            f.addAction(AicyBorrow.ACTION_AICY_LOG);
+            f.addAction(AicyBorrow.ACTION_AICY_SWAPREQ);
+            f.addAction(AicyBorrow.ACTION_AICY_VISION_REPLY);
+            try {
+                Context.class.getMethod("registerReceiver",
+                        BroadcastReceiver.class,
+                        IntentFilter.class, Integer.TYPE)
+                        .invoke(this, rcv, f, 2);
+            } catch (Throwable t) {
+                registerReceiver(rcv, f);
+            }
+        } catch (Throwable t) {
+            FileLog.i("AgentSwap pusher register fail "
+                    + t);
+        }
+        try {
+            android.content.SharedPreferences
+                    .OnSharedPreferenceChangeListener l =
+                    new android.content.SharedPreferences
+                            .OnSharedPreferenceChangeListener() {
+                        @Override
+                        public void onSharedPreferenceChanged(
+                                SharedPreferences sp,
+                                String k) {
+                            pushAgentSwapConfig();
+                        }
+                    };
+            getSharedPreferences("flymebobo_features", 0)
+                    .registerOnSharedPreferenceChangeListener(
+                            l);
+            getSharedPreferences("flymebobo_ai", 0)
+                    .registerOnSharedPreferenceChangeListener(
+                            l);
+            // 监听器是弱引用持有——挂实例字段保活。
+            agentSwapPrefsListener = l;
+        } catch (Throwable t) {
+            FileLog.i("AgentSwap prefs listener fail "
+                    + t);
+        }
+        pushAgentSwapConfig();
+    }
+
+    /** v928: 整包推送当前供血配置给 Aicy 进程。 */
+    private void pushAgentSwapConfig() {
+        try {
+            SharedPreferences features =
+                    getSharedPreferences(
+                            "flymebobo_features", 0);
+            SharedPreferences ai = getSharedPreferences(
+                    "flymebobo_ai", 0);
+            // v932: enabled/mode 以 FeatureFlags 的 NS
+            // 内存活值为准——load 的 fileOrPrefs 初值打
+            // 底、FEATURE_TOGGLE 广播实时更新（agentSwap
+            // 走 FeatureFlags.set、agentSwapMode 走接收
+            // 器里的 show extra，见 onListenerConnected）。
+            // v931 改读镜像仍恒 false 的根源：agentSwap
+            // 从没进镜像（写镜像进程的 prefs 快照里缺这
+            // 个键、fileFeature 恒 null），退回的还是 NS
+            // 旧 prefs 缓存。内存还没 load 过（本进程刚
+            // 起、赶在 load 前的首推）才退回 v931 的
+            // 镜像→prefs 链。
+            boolean enabled;
+            String mode;
+            // v955: 机器人开关同包推送（门控第二位，
+            // 取值口径与 enabled/mode 完全同路）。
+            boolean robotTool;
+            // v956: 机器人换供血两位同包推送（开关 +
+            // 免费/自费档，取值口径与 enabled/mode 完
+            // 全同路——内存活值优先、未 load 时镜像→
+            // prefs）；与 aicyRobotTool 互不从属。
+            boolean brainSwap;
+            String brainMode;
+            if (agentSwapFlagsLoaded) {
+                enabled = FeatureFlags.agentSwap;
+                mode = FeatureFlags.agentSwapMode;
+                robotTool = FeatureFlags.agentRobotTool;
+                brainSwap = FeatureFlags.robotBrainSwap;
+                brainMode = FeatureFlags.robotBrainMode;
+            } else {
+                Boolean swapFile = SettingsStore
+                        .fileFeature("agentSwap");
+                enabled = swapFile != null
+                        ? swapFile.booleanValue()
+                        : features.getBoolean(
+                                "agentSwap", false);
+                mode = SettingsStore
+                        .fileFeatureString("agentSwapMode");
+                if (mode == null) {
+                    mode = features.getString(
+                            "agentSwapMode", "free");
+                }
+                Boolean robotFile = SettingsStore
+                        .fileFeature("aicyRobotTool");
+                robotTool = robotFile != null
+                        ? robotFile.booleanValue()
+                        : features.getBoolean(
+                                "aicyRobotTool", false);
+                Boolean brainFile = SettingsStore
+                        .fileFeature("robotBrainSwap");
+                brainSwap = brainFile != null
+                        ? brainFile.booleanValue()
+                        : features.getBoolean(
+                                "robotBrainSwap", false);
+                brainMode = SettingsStore
+                        .fileFeatureString("robotBrainMode");
+                if (brainMode == null) {
+                    brainMode = features.getString(
+                            "robotBrainMode", "free");
+                }
+            }
+            if (!"key".equals(mode)) {
+                mode = "free";
+            }
+            if (!"paid".equals(brainMode)) {
+                brainMode = "free";
+            }
+            String key = AiKey.decrypt(
+                    ai.getString("aiKey", ""));
+            String base = ai.getString("aiBase",
+                    "https://api.siliconflow.cn/v1");
+            String model = ai.getString("aiModel",
+                    "deepseek-chat");
+            // v956: 自费腿的视觉模型口径（v795 既有
+            // 口径：优先 aiManualModel、空回退
+            // aiModel）——不新开第二个模型字段。
+            String visionModel = ai.getString(
+                    "aiManualModel", "");
+            if (visionModel == null
+                    || visionModel.trim().isEmpty()) {
+                visionModel = model == null ? ""
+                        : model;
+            } else {
+                visionModel = visionModel.trim();
+            }
+            Intent it = new Intent(
+                    AicyBorrow.ACTION_AICY_SWAPCFG);
+            it.setPackage("com.meizu.voiceassistant");
+            it.putExtra("enabled", enabled);
+            it.putExtra("mode", mode);
+            it.putExtra("key", key == null ? "" : key);
+            it.putExtra("base", base == null ? "" : base);
+            it.putExtra("model",
+                    model == null ? "" : model);
+            it.putExtra("robotTool", robotTool);
+            it.putExtra("brainSwap", brainSwap);
+            it.putExtra("brainMode", brainMode);
+            it.putExtra("visionModel", visionModel);
+            sendBroadcast(it);
+            // v956: 同份配置给 taskagent 进程一份
+            // （PredictBrain 的 BRAIN_CFG，volatile：
+            // 机器人进程重启后靠下一次整包推送补达；
+            // 其镜像兜底在 install 时读文件）。
+            try {
+                Intent bc = new Intent(
+                        AicyBorrow.ACTION_BRAIN_CFG);
+                bc.setPackage("com.flyme.ai.taskagent");
+                bc.putExtra("enabled", brainSwap);
+                bc.putExtra("mode", brainMode);
+                // 录像开关无设置 UI（v956 默认关）：
+                // 只认镜像键 robotBrainRec（手动置真
+                // 才开），缺省关。
+                Boolean recFile = SettingsStore
+                        .fileFeature("robotBrainRec");
+                bc.putExtra("rec", recFile != null
+                        && recFile.booleanValue());
+                sendBroadcast(bc);
+            } catch (Throwable ignored) {
+            }
+            FileLog.i("AgentSwap cfg push enabled="
+                    + enabled + " mode=" + mode
+                    + " keyLen="
+                    + (key == null ? 0 : key.length())
+                    + " model=" + model
+                    + " robotTool=" + robotTool
+                    + " brainSwap=" + brainSwap
+                    + " brainMode=" + brainMode
+                    + " visionModel=" + visionModel);
+        } catch (Throwable t) {
+            FileLog.i("AgentSwap cfg push fail " + t);
+        }
+    }
+
+    /**
+     * v928: 借 Aicy 多模态识图。图字节随广播直达
+     * Aicy 主进程（data_url 在那边组装、流式收流
+     * 拼正文），回包经 VISION_REPLY 落槽。awaitSec
+     * 到点没回 -> null，上层回退 BYOK；Aicy 不在
+     * 时先 ping 秒判，不白等满程。
+     */
+    private String aicyVisionBorrowTimed(String system,
+            String user, byte[] img, long awaitSec) {
+        ensureAgentSwapPusher();
+        if (!aicyPing()) {
+            FileLog.i("Pick image borrow skip"
+                    + " (aicy not alive)");
+            return null;
+        }
+        String id = "vis-" + java.util.UUID.randomUUID();
+        Object[] slot = new Object[]{
+                new java.util.concurrent.CountDownLatch(1),
+                null, null};
+        aicyVisionPending.put(id, slot);
+        try {
+            Intent it = new Intent(
+                    AicyBorrow.ACTION_AICY_VISION_ASK);
+            it.setPackage("com.meizu.voiceassistant");
+            it.putExtra("id", id);
+            it.putExtra("system", system);
+            it.putExtra("user", user);
+            it.putExtra("img", img);
+            sendBroadcast(it);
+            FileLog.i("Pick image borrow ask bytes="
+                    + (img == null ? 0 : img.length));
+            boolean done = ((java.util.concurrent
+                    .CountDownLatch) slot[0]).await(
+                    awaitSec,
+                    java.util.concurrent.TimeUnit.SECONDS);
+            if (!done) {
+                FileLog.i("Pick image borrow timeout "
+                        + awaitSec + "s -> fallback");
+                return null;
+            }
+            String text = (String) slot[1];
+            if (text == null || text.trim().isEmpty()) {
+                FileLog.i("Pick image borrow fail err="
+                        + slot[2]);
+                return null;
+            }
+            return text;
+        } catch (Throwable t) {
+            FileLog.i("Pick image borrow exc " + t);
+            return null;
+        } finally {
+            aicyVisionPending.remove(id);
+        }
+    }
+
     private boolean aicyPing() {
         ensureAicyReceiver();
         String id = "ping-" + java.util.UUID.randomUUID();
@@ -5303,6 +5932,63 @@ public class NotificationService extends NotificationListenerService {
             if (!done) {
                 detached.set(true);
                 manualPaidTimedOut.set(Boolean.TRUE);
+                return null;
+            }
+        } catch (Throwable t) {
+            detached.set(true);
+            return null;
+        }
+        return (String) slot[1];
+    }
+
+    /** v927: 图片链视觉调用带上限版（wei 定图
+     * 片 25 秒）——与文字链 aiChatOnceTimed 同
+     * 款：aiChatOnceVision 挪到工作线程跑，本
+     * 腿只等 awaitSec 秒；超时即摘槽返回 null
+     * 并置 manualVisionTimedOut，调用方按未识
+     * 别结算。迟到回包只写已摘除的槽、无人读
+     * 取，且结果回执已被超时结果占位结算
+     * （claimManualSend），永不二出。这是图
+     * 片链唯一的超时口径——SystemUI 35 秒看
+     * 门狗不给图片链设防，两边不并存。 */
+    private String aiChatOnceVisionTimed(
+            final String base, final String key,
+            final String model, final String prompt,
+            final String dataUri, final boolean noThink,
+            long awaitSec) {
+        manualVisionTimedOut.set(Boolean.FALSE);
+        final Object[] slot = new Object[]{
+                new java.util.concurrent.CountDownLatch(1),
+                null};
+        final java.util.concurrent.atomic.AtomicBoolean
+                detached = new java.util.concurrent
+                        .atomic.AtomicBoolean(false);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String r = null;
+                try {
+                    r = aiChatOnceVision(base, key,
+                            model, prompt, dataUri,
+                            noThink);
+                } catch (Throwable ignored) {
+                }
+                if (!detached.get()) {
+                    slot[1] = r;
+                }
+                ((java.util.concurrent.CountDownLatch)
+                        slot[0]).countDown();
+            }
+        }, "manual-vision").start();
+        try {
+            boolean done =
+                    ((java.util.concurrent.CountDownLatch)
+                            slot[0]).await(awaitSec,
+                            java.util.concurrent.TimeUnit
+                                    .SECONDS);
+            if (!done) {
+                detached.set(true);
+                manualVisionTimedOut.set(Boolean.TRUE);
                 return null;
             }
         } catch (Throwable t) {
@@ -6813,17 +7499,11 @@ public class NotificationService extends NotificationListenerService {
                 getSharedPreferences("flymebobo_ai", 0);
         final String key = AiKey.decrypt(
                 aiPrefs.getString("aiKey", ""));
-        if (key == null || key.isEmpty()) {
-            // 图片链直连 BYOK：借道（系统 AI 通
-            // 道）是纯文本、带不了图，没 Key 就没
-            // 有能识图的通道——明确回 noKey 让
-            // SystemUI 提示去设置，不降级借道。
-            FileLog.i("Pick image no key (byok only)");
-            sendPickImageResult("none", "", null,
-                    null, false, false, true, "",
-                    -1L, false, reqId);
-            return;
-        }
+        // v928: 图片链双通道化——Key 判空挪进工
+        // 作线程、排在借道腿之后：先借 Aicy 多模
+        // 态识图（探针 v0.35 验通），借道失败且没
+        // Key 才回 noKey。v805–v927 的「借道带不
+        // 了图、没 Key 不降级」旧口径随之作废。
         final String base = aiPrefs.getString(
                 "aiBase", "https://api.deepseek.com");
         final String manualModelPref =
@@ -6870,21 +7550,97 @@ public class NotificationService extends NotificationListenerService {
                                     AiPrompts.KEY_MANUAL,
                                     AiPrompts.MANUAL_DEFAULT)
                             + "\n图片已附在下方。\n";
-                    // v805: 图片链关思考按开关
-                    // manualImageFast（默认开）；
-                    // send 行带本次 fast 取值，
-                    // 回包 ms 一并对账。
-                    FileLog.i("Pick image send model="
-                            + model
-                            + " fast=" + imageFast);
                     long aiT0 = System
                             .currentTimeMillis();
-                    // v914: 图片链恒走自带 Key——药丸
-                    // 标=付费（本链唯一的腿）。
-                    sendManualLeg(reqId, "paid");
-                    out = aiChatOnceVision(base, key,
-                            model, prompt, fDataUri,
-                            imageFast);
+                    // v952: 识图通道跟随全局通道
+                    // 选择（wei 定：同步一下，万一
+                    // 有人不要免费）——与文字链同
+                    // 口径 aiUseAicy() 读 aiChannel：
+                    // 选 aicy 时保持 v928 双通道原
+                    // 样（借道第一腿、失败回退
+                    // Key、药丸标先免费后付费）；
+                    // 选 byok（自带 Key）时跳过借
+                    // 道腿、直落下面付费视觉链，
+                    // 药丸来源标一开始就发 paid。
+                    final boolean imgByok =
+                            !aiUseAicy();
+                    if (!imgByok) {
+                        // v928: 双通道第一腿——借
+                        // Aicy 多模态（图走
+                        // data_url 内联；系统词与
+                        // BYOK 链同句「只输出
+                        // JSON」，user 词同
+                        // prompt）。25 秒硬超时与
+                        // BYOK 腿同口径；Aicy 不
+                        // 在/没捕获到客户端时秒回
+                        // null。药丸来源标先按免
+                        // 费腿发。
+                        sendManualLeg(reqId, "free");
+                        out = aicyVisionBorrowTimed(
+                                "你是通知整理助手，只输出 JSON。",
+                                prompt, imgBytes, 25L);
+                    } else {
+                        FileLog.i("Pick image"
+                                + " channel=byok"
+                                + " -> direct paid"
+                                + " vision");
+                    }
+                    if (out != null
+                            && !out.trim().isEmpty()) {
+                        aiProvTl.set("free");
+                        FileLog.i("Pick image borrow"
+                                + " ok len="
+                                + out.length());
+                    } else {
+                        out = null;
+                        if (key == null
+                                || key.isEmpty()) {
+                            // 借道没成（v952：byok
+                            // 时借道腿已跳过）且没
+                            // Key——回 noKey 让
+                            // SystemUI 提示去设置
+                            // （判空点自 v928 起挪
+                            // 到借道之后）。
+                            FileLog.i("Pick image "
+                                    + (imgByok
+                                            ? "channel=byok"
+                                            : "borrow failed")
+                                    + " + no key -> noKey");
+                            sendPickImageResult("none",
+                                    "", null, null, false,
+                                    false, true, "",
+                                    -1L, false, reqId);
+                            return;
+                        }
+                        // v928: 双通道第二腿——回退
+                        // 自带 Key 视觉链（v927 行
+                        // 为原样：25 秒硬超时、迟到
+                        // 回包丢弃）。药丸标翻付费。
+                        FileLog.i("Pick image send"
+                                + " model=" + model
+                                + " fast=" + imageFast);
+                        sendManualLeg(reqId, "paid");
+                        out = aiChatOnceVisionTimed(
+                                base, key, model, prompt,
+                                fDataUri, imageFast, 25L);
+                        if (Boolean.TRUE.equals(
+                                manualVisionTimedOut
+                                        .get())) {
+                            manualVisionTimedOut
+                                    .remove();
+                            FileLog.i("Pick image vision"
+                                    + " timeout25s"
+                                    + " -> none");
+                            sendPickImageResult("none",
+                                    "", null, null, false,
+                                    false, false,
+                                    "vision-timeout25s",
+                                    25000L, imageFast,
+                                    reqId);
+                            return;
+                        }
+                        manualVisionTimedOut.remove();
+                    }
                     aiMs = System.currentTimeMillis()
                             - aiT0;
                     if (out == null) {
@@ -7103,7 +7859,11 @@ public class NotificationService extends NotificationListenerService {
      * 鉴权/回包解析与 aiChatOnce 的 BYOK 段同
      * 款；不走借道优先分支（借道纯文本会吞
      * 图），直连 BYOK。识图回包慢，读取超时放
-     * 宽到 60s（只放这一处）。失败返回 null。 */
+     * 宽到 60s（只放这一处）。失败返回 null。
+     * v927: 调用方一律走 aiChatOnceVisionTimed
+     * 以 25 秒硬顶结算——这里的 60 秒读超时只
+     * 决定超时摘槽后那条线程的最长存活，迟到
+     * 回包写进已摘除的槽、无人读取。 */
     private String aiChatOnceVision(String apiBase,
             String apiKey, String model,
             String userText, String imageDataUri,
@@ -7817,17 +8577,63 @@ public class NotificationService extends NotificationListenerService {
                         String[] normalizeDownload = normalizeDownload(text, text2, i3, j, j2, parseSpeedFromText, parseEtaSeconds);
                         text = normalizeDownload[0];
                         text2 = normalizeDownload[1];
+                        // v957: 同包同下载换了新 key（旧进度
+                        // 通知被顶替等）——先撤旧卡再采用新
+                        // key，防旧卡残留在面板等 stale 清扫。
+                        if (this.downloadKey != null
+                                && !this.downloadKey.equals(statusBarNotification.getKey())
+                                && this.downloadPkg != null
+                                && this.downloadPkg.equals(statusBarNotification.getPackageName())) {
+                            sendDownloadRemove(this.downloadKey);
+                        }
                         this.downloadKey = statusBarNotification.getKey();
+                        this.downloadPkg = statusBarNotification.getPackageName();
                         this.lastDownloadPct = i3;
                         this.lastDownloadSpeed = -1L;
                         this.lastDownloadEta = -1L;
                         startDownloadTick();
                     } else if (i3 < 0 && hasDownloadSignal(statusBarNotification.getPackageName(), notification.getChannelId(), text, text2) && isDownloadComplete(text, text2)) {
-                        this.downloadKey = statusBarNotification.getKey();
-                        this.lastDownloadPct = 100;
-                        this.lastDownloadSpeed = -1L;
-                        this.lastDownloadEta = -1L;
-                        startDownloadTick();
+                        String completeKey = statusBarNotification.getKey();
+                        // v957: 完成通知另起新 key、旧进度卡还
+                        // 在跟踪时——以旧 key 原地翻 100% 完
+                        // 成（标题/文案与 tick 完成口径一致），
+                        // 不采用新 key。旧路把 downloadKey 覆
+                        // 盖成新 key 后，旧进度通知被撤时 key
+                        // 对不上不发 REMOVE，tick 又以新 key
+                        // 广播 100% 落到新卡，旧卡冻在 90 几 %
+                        // 只能等 SystemUI stale 清扫。
+                        if (this.downloadKey != null
+                                && !this.downloadKey.equals(completeKey)
+                                && this.downloadPkg != null
+                                && this.downloadPkg.equals(statusBarNotification.getPackageName())) {
+                            String[] flipTitle = normalizeDownload(text, text2, 100, -1L, -1L, -1L, -1L);
+                            String flipText = (text == null || !text.contains("安装")) ? "下载完成" : "安装完成";
+                            Intent flipIntent = new Intent(ACTION_DOWNLOAD);
+                            flipIntent.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
+                            flipIntent.putExtra("key", this.downloadKey);
+                            flipIntent.putExtra("title", flipTitle[0]);
+                            flipIntent.putExtra("text", flipText);
+                            flipIntent.putExtra("pct", 100);
+                            flipIntent.putExtra("completed", true);
+                            try {
+                                sendBroadcast(flipIntent);
+                            } catch (Throwable th) {
+                            }
+                            FileLog.i("Download complete flip oldKey=" + this.downloadKey + " newKey=" + completeKey + " pkg=" + this.downloadPkg);
+                            stopDownloadTick();
+                            this.downloadKey = null;
+                            this.downloadPkg = null;
+                            this.lastDownloadPct = 100;
+                            this.lastDownloadSpeed = -1L;
+                            this.lastDownloadEta = -1L;
+                        } else {
+                            this.downloadKey = completeKey;
+                            this.downloadPkg = statusBarNotification.getPackageName();
+                            this.lastDownloadPct = 100;
+                            this.lastDownloadSpeed = -1L;
+                            this.lastDownloadEta = -1L;
+                            startDownloadTick();
+                        }
                     }
                 }
                 String str3 = null;
@@ -7962,8 +8768,20 @@ public class NotificationService extends NotificationListenerService {
                 final boolean nsKo = freshFeatureBool(
                         "keepOriginal",
                         FeatureFlags.keepOriginal);
+                // v983: 锁屏显示通知（wei 定，常用组，
+                // 默认关）——开关现读 + 裁决这一刻的锁屏
+                // 状态（PrivacyMask.isLocked，Keyguard
+                // 口径与 v829 一致）：两者都成立，本条
+                // 按保留走（原通知留在锁屏上，收纳栈照
+                // 常进）。撤除是到达即执行的即时动作，
+                // 锁屏判定就取裁决这一刻，与「锁屏期间
+                // 到达」同义；解锁后不补撤。
+                final boolean nsLockKeep = freshFeatureBool(
+                        "lockShowNotif",
+                        FeatureFlags.lockShowNotif)
+                        && PrivacyMask.isLocked(this);
                 final boolean nsKeepShade = KeepDecision
-                        .keepShade(nsKo, nsRel);
+                        .keepShade(nsKo, nsRel, nsLockKeep);
                 if ((text == null || text.isEmpty()) && (text2 == null || text2.isEmpty())) {
                     if (z6 || z10 || !nsNotifOn || nsKeepShade) {
                         return;
@@ -8216,10 +9034,15 @@ public class NotificationService extends NotificationListenerService {
                     if (z14) {
                         FileLog.i("Light release keep shade pkg=" + statusBarNotification.getPackageName());
                     }
+                    // v983: 本条是靠锁屏保留留下来的
+                    // （其余两路都没保留它）时单独留痕。
+                    if (nsLockKeep && !keepOrigShade && !z14) {
+                        FileLog.i("LockShow keep shade pkg=" + statusBarNotification.getPackageName());
+                    }
                 }
                 final boolean origCancelled = KeepDecision
                         .origCancelled(nsNotifOn, keepOrigShade,
-                                z14, z6, z13);
+                                z14, z6, z13, nsLockKeep);
                 FileLog.i("KeepDecide src=ns key="
                         + statusBarNotification.getKey()
                         + " pkg="
@@ -8227,6 +9050,7 @@ public class NotificationService extends NotificationListenerService {
                         + " keep=" + (!origCancelled)
                         + " ko=" + keepOrigShade
                         + " rel=" + z14
+                        + " lk=" + nsLockKeep
                         + " master=" + nsNotifOn);
                 // v842 诊断：裁决为保留时挂 KeepAlive
                 // 探针——+800ms / +2500ms 各查一次这条

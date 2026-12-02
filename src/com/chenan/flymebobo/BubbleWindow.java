@@ -549,6 +549,14 @@ public class BubbleWindow {
                             handler.post(new Runnable() {
                                 @Override
                                 public void run() {
+                                    // v957: 概览让位兜底恢复
+                                    // ——息屏/亮屏/解锁任一切
+                                    // 换到达即退出让位（rea-
+                                    // son=screenoff/screenon/
+                                    // present），再重评窗口类
+                                    // 型；未在让位时恢复是无
+                                    // 操作。
+                                    restoreOverviewDown(reason);
                                     applyPersistentWindowTypes(
                                             reason);
                                 }
@@ -731,6 +739,14 @@ public class BubbleWindow {
     public void onNotification(final NotifData data) {
         if (data == null || app == null) {
             return;
+        }
+        // v957: 概览让位兜底恢复——看门狗不再定时恢复
+        // 后，新通知到达是恢复路之一：先经统一出口退出
+        // 让位（reason=notif），本条通知的到达闪再照常
+        // 往下走。未在让位时 restoreOverviewDown 是无
+        // 操作，这里用标志门控省掉无谓调用。
+        if (lightShellDown) {
+            restoreOverviewDown("notif");
         }
         // v555: 安静规则突破判定（连发 / @我）——只影响下面
         // 场景、静默两个排队闸门的决定：本要排队的，命中突破
@@ -1070,6 +1086,26 @@ public class BubbleWindow {
     private android.widget.LinearLayout lightDotBody;
     private View lightDotTab;
     private android.graphics.drawable.GradientDrawable lightTabBg;
+    // v969: 「流转」渐变底纹（仅细边）——与 lightTabBg
+    // 并列：流转生效时 lightDotTab 换挂它，呼吸动画逐
+    // 帧平移六色渐变相位；退出流转/切小签时换回
+    // lightTabBg 单色底。
+    private android.graphics.drawable.GradientDrawable lightFlowBg;
+    // v969: 歌词药丸渐变流转是否已给 lightPillLabel
+    // 挂上渐变 paint（收尾/切药丸时摘干净用）。
+    private boolean lyricFlowPainted;
+    // v970: 歌词胶囊流光边框——药丸本底（ensureLight
+    // Dot 建的那张单色底，退出流光时换回它）、流光
+    // 图层（外层渐变描边 + 内层本底填充的 Layer
+    // Drawable，边框画在药丸现有边界内侧）与已挂标
+    // 记。药丸重建时图层一并作废重造。
+    private android.graphics.drawable.GradientDrawable
+            lightPillFillBg;
+    private android.graphics.drawable.GradientDrawable
+            lyricBorderBg;
+    private android.graphics.drawable.LayerDrawable
+            lyricBorderLayer;
+    private boolean lyricBorderPainted;
     private android.widget.LinearLayout lightPill;
     private android.widget.ImageView lightPillIcon;
     private android.widget.TextView lightPillLabel;
@@ -1188,13 +1224,29 @@ public class BubbleWindow {
     // 5 秒自动恢复（每次新的 down 重置计时），另有
     // shelltop / reload 两条更快的恢复路（见
     // restoreOverviewDown）。
+    // v957: 到期恢复退役（回归修复）——wei 在多任务里
+    // 停留超过 5 秒是常态，旧口径到期无条件把呼出带/
+    // 呼吸灯挂回，细边带监听随即 pilfer 抢走切卡左右
+    // 滑（卡片露一条缝弹回、summon 又被 lightShellDown
+    // 挡下，画面上什么都不弹）。新口径：到期只保持让
+    // 位、打一行 hold 日志、重新武装继续守；恢复全走
+    // 信号路——hidden 边 / shelltop / reload / 新通知
+    // 到达（reason=notif）/ 息屏亮屏切换（reason=
+    // screenoff|screenon|present），任一到达经
+    // restoreOverviewDown 统一恢复并打日志，不会让呼
+    // 吸灯永久消失。
     private static final long OVERVIEW_DOWN_WATCHDOG_MS =
             5000L;
     private final Runnable lightOverviewWatchdog =
             new Runnable() {
                 @Override
                 public void run() {
-                    restoreOverviewDown("timeout");
+                    if (!lightShellDown) {
+                        return;
+                    }
+                    FileLog.i("Light overview watchdog hold"
+                            + " (still down)");
+                    armOverviewWatchdog();
                 }
             };
     // v719: 药丸看门狗——治「孤儿药丸」（wei 2026-11-29
@@ -1540,9 +1592,27 @@ public class BubbleWindow {
     // （后台随机自刷新，落盘 today_line.txt）、今
     // 日已处理计数（落盘 today_handled.txt）。
     private String[] lightTodayWx;
+    // v984: 本次今日卡构建是否真挂了天气背景层
+    // （= buildLightTodayCard 里的 wxBgOn：开关开
+    // 且有天气、末尾组装出 InfoWxBgView）。分页区
+    // 在同一构建内先于组装生成，ticketHalf 产色时
+    // 读此位决定票面是否改半透明；每次建卡刷新。
+    private boolean todayWxBgActive;
     private long lightTodayWxAt;
     private long lightTodayWxReqAt;
     private boolean lightTodayWxLoaded;
+    // v977: 内存里这份天气的数据源（openmeteo /
+    // custom）——设置里切换接口后与当前设置对不上
+    // 就作废，不吃旧源缓存。
+    private String lightTodayWxSrc = "openmeteo";
+    // v980: 与 lightTodayWx 同行同寿的天气代码
+    // （WMO 口径，彩云经 skyconCode 归一）与日出/
+    // 日落分钟数（-1 = 无）——实时天气背景映射状
+    // 态/判昼夜用，随广播与 weather_live 尾字段
+    // （下标 8/9/10）进出。
+    private int lightTodayWxCode = -1;
+    private int lightTodayWxSr = -1;
+    private int lightTodayWxSs = -1;
     private String lightTodayLine;
     private long lightTodayLineAt;
     private boolean lightTodayLineLoaded;
@@ -3339,13 +3409,14 @@ public class BubbleWindow {
     }
 
     private void dismissLightCodeStage() {
-        if (lightStageRoot != null && wm != null) {
-            try {
-                wm.removeViewImmediate(lightStageRoot);
-            } catch (Throwable ignored) {
-            }
+        // v957: 摘窗成功才扔句柄（removeOverlayView 纪
+        // 律）——失败打 FAIL 日志并保留 lightStageRoot
+        // 待下次再试，不再吞异常后无条件置 null
+        // （2026-11-26 同款事故写法）。
+        if (removeOverlayView(lightStageRoot,
+                "codestage")) {
+            lightStageRoot = null;
         }
-        lightStageRoot = null;
     }
 
     /** v564: 从收纳栈摘一条（引用或同 key）。摘到才刷新。 */
@@ -3532,6 +3603,24 @@ public class BubbleWindow {
     }
 
     /** v575: App 时光机页点行（广播按 key 转入）。 */
+    /** v925: App 主页快捷入口——呼出面板；recall=true
+     * 时直达时光机页（与面板底条时光机段同口径：先置
+     * 模式再重排）。面板已开时同样切到目标页。 */
+    public void lightOpenPanelFromApp(final boolean recall) {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (recall) {
+                    lightPanelRecallMode = true;
+                }
+                showLightPanelSummoned();
+                if (recall) {
+                    rebuildLightPanelRows();
+                }
+            }
+        });
+    }
+
     public void lightRecallOpenByKey(final String key) {
         handler.post(new Runnable() {
             @Override
@@ -5916,6 +6005,197 @@ public class BubbleWindow {
                         Color.blue(dc))});
     }
 
+    /** v969: 流转是否正在细边上生效——只认细边形态
+     * + 颜色选了「流转」；小签不扩围（wei 定），小签
+     * 下 flow 值照旧经 lightDotColorInt 回落蓝。 */
+    private boolean lightFlowActive() {
+        return FeatureFlags.lightSlimDot
+                && FeatureFlags.lightDotFlow();
+    }
+
+    private void ensureLightFlowBg() {
+        if (lightFlowBg != null) {
+            return;
+        }
+        lightFlowBg = new GradientDrawable();
+        lightFlowBg.setGradientType(
+                GradientDrawable.LINEAR_GRADIENT);
+        // 细条是竖条，渐变沿条长方向 = 竖直铺开。
+        lightFlowBg.setOrientation(
+                GradientDrawable.Orientation.TOP_BOTTOM);
+        applyLightFlowFrame();
+    }
+
+    /** v969: 细边流转一帧——六色调色板沿条长铺成 7
+     * 色标渐变，相位按流转周期平移（相位采样口径与
+     * 歌词渐变共用 FeatureFlags.lightFlowColorAt，
+     * 两处流转同款；周期由 lightFlowCycleMs 按呼吸
+     * 周期等比给出）。 */
+    private void applyLightFlowFrame() {
+        if (lightFlowBg == null) {
+            return;
+        }
+        int cycle = FeatureFlags.lightFlowCycleMs();
+        float shift = (System.currentTimeMillis() % cycle)
+                / (float) cycle * 6f;
+        int n = 7;
+        int[] cols = new int[n];
+        for (int i = 0; i < n; i++) {
+            cols[i] = FeatureFlags.lightFlowColorAt(
+                    shift + i * (6f / (n - 1)));
+        }
+        lightFlowBg.setColors(cols);
+    }
+
+    /** v969: 歌词药丸渐变流转一帧——文字 paint 挂横
+     * 向六色渐变（沿文字宽铺开、相位随流转周期平
+     * 移），明暗按呼吸动画当前值缩放（与呼吸灯同周
+     * 期同相位，流转+呼吸双叠加）。只染歌词药丸文
+     * 字；面板歌词行与光幕卡歌词行不走这里。 */
+    private void applyLyricFlowFrame(float breathValue) {
+        if (lightPillLabel == null) {
+            return;
+        }
+        try {
+            android.text.TextPaint p =
+                    lightPillLabel.getPaint();
+            CharSequence cs = lightPillLabel.getText();
+            float w = cs == null ? 0
+                    : p.measureText(cs.toString());
+            if (w <= 0) {
+                w = dp(80);
+            }
+            int cycle = FeatureFlags.lightFlowCycleMs();
+            float shift = (System.currentTimeMillis()
+                    % cycle) / (float) cycle * 6f;
+            int n = 7;
+            int[] cols = new int[n];
+            float[] pos = new float[n];
+            float bright = 0.45f + 0.55f * breathValue;
+            for (int i = 0; i < n; i++) {
+                float t = i / (float) (n - 1);
+                pos[i] = t;
+                int c = FeatureFlags.lightFlowColorAt(
+                        shift + t * 6f);
+                cols[i] = Color.rgb(
+                        (int) (Color.red(c) * bright),
+                        (int) (Color.green(c) * bright),
+                        (int) (Color.blue(c) * bright));
+            }
+            p.setShader(new android.graphics.LinearGradient(
+                    0, 0, w, 0, cols, pos,
+                    android.graphics.Shader.TileMode.CLAMP));
+            lightPillLabel.invalidate();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v969: 摘掉歌词药丸文字上的渐变 paint，恢复单
+     * 色字（textColor 口径）。 */
+    private void clearLyricFlowPaint() {
+        lyricFlowPainted = false;
+        if (lightPillLabel != null) {
+            try {
+                lightPillLabel.getPaint().setShader(null);
+                lightPillLabel.invalidate();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /** v970: 歌词胶囊流光边框的图层——外层六色渐变
+     * （即边框本体）+ 内层本底填充（向内缩边框宽，
+     * 边框画在药丸现有边界内侧、药丸尺寸与布局不
+     * 变）。圆角与药丸本底同口径（dp(999) 全圆）；
+     * 内层填充色取本底的实色（白色模式下本底自带的
+     * 黑描边不带进来，流光边框就是那圈边）。 */
+    private void ensureLyricBorderLayer() {
+        if (lyricBorderLayer != null) {
+            return;
+        }
+        int bw = Math.max(1, Math.round(1.5f
+                * app.getResources().getDisplayMetrics()
+                        .density));
+        lyricBorderBg = new GradientDrawable();
+        lyricBorderBg.setGradientType(
+                GradientDrawable.LINEAR_GRADIENT);
+        lyricBorderBg.setOrientation(
+                GradientDrawable.Orientation.LEFT_RIGHT);
+        lyricBorderBg.setCornerRadius(dp(999));
+        GradientDrawable fill = new GradientDrawable();
+        int fc = Color.argb(240, 20, 24, 38);
+        if (lightPillFillBg != null) {
+            try {
+                android.content.res.ColorStateList csl =
+                        lightPillFillBg.getColor();
+                if (csl != null) {
+                    fc = csl.getDefaultColor();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        fill.setColor(fc);
+        fill.setCornerRadius(dp(999));
+        lyricBorderLayer =
+                new android.graphics.drawable.LayerDrawable(
+                        new android.graphics.drawable
+                                .Drawable[]{
+                                lyricBorderBg, fill});
+        lyricBorderLayer.setLayerInset(1, bw, bw, bw, bw);
+    }
+
+    /** v970: 歌词胶囊流光边框一帧——边框渐变沿药丸
+     * 长方向铺六色、相位随流转周期平移（采样口径与
+     * 歌词文字渐变共用 FeatureFlags.lightFlowColorAt，
+     * 两处流光同款），明暗按呼吸动画当前值缩放（同
+     * 周期同相位，流转+呼吸双叠加）。与歌词渐变流
+     * 转（染文字）互相独立，这里只换药丸背景。 */
+    private void applyLyricBorderFrame(float breathValue) {
+        if (lightPill == null || lightPillFillBg == null) {
+            return;
+        }
+        try {
+            ensureLyricBorderLayer();
+            if (lightPill.getBackground()
+                    != lyricBorderLayer) {
+                lightPill.setBackground(lyricBorderLayer);
+            }
+            int cycle = FeatureFlags.lightFlowCycleMs();
+            float shift = (System.currentTimeMillis()
+                    % cycle) / (float) cycle * 6f;
+            int n = 7;
+            int[] cols = new int[n];
+            float bright = 0.45f + 0.55f * breathValue;
+            for (int i = 0; i < n; i++) {
+                float t = i / (float) (n - 1);
+                int c = FeatureFlags.lightFlowColorAt(
+                        shift + t * 6f);
+                cols[i] = Color.rgb(
+                        (int) (Color.red(c) * bright),
+                        (int) (Color.green(c) * bright),
+                        (int) (Color.blue(c) * bright));
+            }
+            lyricBorderBg.setColors(cols);
+            lyricBorderPainted = true;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v970: 摘掉歌词胶囊流光边框，药丸背景换回本
+     * 底（单色底口径）。 */
+    private void clearLyricBorder() {
+        lyricBorderPainted = false;
+        if (lightPill != null && lightPillFillBg != null) {
+            try {
+                if (lightPill.getBackground()
+                        == lyricBorderLayer) {
+                    lightPill.setBackground(lightPillFillBg);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     private void ensureLightGlow() {
         if (lightGlowRoot != null) {
             return;
@@ -6158,6 +6438,12 @@ public class BubbleWindow {
                 // 路径会顺手调本函数）；退出场景清标记后
                 // 由其余自守卫条件决定是否重挂。
                 || lightSceneHidden
+                // v957: 概览让位中同理不许回来——
+                // dismissLightPanel 的尾巴会无条件调本函
+                // 数，面板开着进多任务时刚撤的带曾被它重
+                // 新武装/挂回（洞 B）；让位期间一律挡下，
+                // 恢复走 restoreOverviewDown 的 refresh。
+                || lightShellDown
                 || lightDotAdded || lightPanelAdded
                 || !isScreenInteractive()
                 || !lightStack.isEmpty()
@@ -6224,14 +6510,15 @@ public class BubbleWindow {
         // 靠 gate 自守卫；实体带窗口在场时照旧摘窗）。
         lightBandArmed = false;
         lightBandRect = null;
-        if (lightSwipeZoneAdded && lightSwipeZone != null
-                && wm != null) {
-            try {
-                wm.removeViewImmediate(lightSwipeZone);
-            } catch (Throwable ignored) {
-            }
+        // v957: 摘窗成功才清标志（removeOverlayView 纪
+        // 律）——失败打 FAIL 日志并保留 lightSwipe-
+        // ZoneAdded 待下次再试，不再吞异常后无条件清
+        // （2026-11-26 同款事故写法）。
+        if (lightSwipeZoneAdded
+                && removeOverlayView(lightSwipeZone,
+                        "swipezone")) {
+            lightSwipeZoneAdded = false;
         }
-        lightSwipeZoneAdded = false;
     }
 
     /** v915: 细边带判定区（wei 定：宽 40dp、高跟
@@ -6307,8 +6594,13 @@ public class BubbleWindow {
                 new BandSwipeMonitor.Host() {
                     @Override
                     public boolean gateOpen() {
+                        // v957: 概览让位中绝不 pilfer（双保
+                        // 险——让位时 lightBandArmed 本应已
+                        // 解武装，这里再挡一道，防任何回挂
+                        // 路径漏网后带在多任务里抢手势）。
                         return lightBandArmed
-                                && !lightPanelAdded;
+                                && !lightPanelAdded
+                                && !lightShellDown;
                     }
 
                     @Override
@@ -6384,10 +6676,13 @@ public class BubbleWindow {
 
     /** v718: 让位恢复统一出口（须在主线程调用）：清标
      * 记、撤看门狗、按当前栈状态重显呼吸灯。reason 记
-     * 进日志对账：hook = 真 hidden 边到了 / timeout =
-     * 看门狗 / shelltop = 顶层已离开壳界面 / reload =
-     * 设置重载或手动切开关。没在让位时调用是无操作
-     * （不打日志、不刷新）。 */
+     * 进日志对账：hook = 真 hidden 边到了 / shelltop =
+     * 顶层已离开壳界面 / reload = 设置重载或手动切开
+     * 关 / notif = 新通知到达（v957）/ screenoff、
+     * screenon、present = 息屏亮屏切换（v957）。没在
+     * 让位时调用是无操作（不打日志、不刷新）。v957 起
+     * 看门狗到期不再走本出口（旧 reason=timeout 退
+     * 役，只保持让位打 hold 日志）。 */
     private void restoreOverviewDown(String reason) {
         if (!lightShellDown) {
             handler.removeCallbacks(lightOverviewWatchdog);
@@ -6447,13 +6742,16 @@ public class BubbleWindow {
             }
             lightBreath = null;
         }
-        if (lightDotAdded && lightDotRoot != null && wm != null) {
-            try {
-                wm.removeViewImmediate(lightDotRoot);
-            } catch (Throwable ignored) {
-            }
+        // v957: 摘窗成功才清标志（removeOverlayView 纪
+        // 律）——失败打 FAIL 日志并保留 lightDotAdded
+        // 待下次 hide/refresh 再试，不再吞异常后无条件
+        // 清（2026-11-26 同款事故写法）。句柄 light-
+        // DotRoot 本就不在此置 null（留作重挂）。
+        if (lightDotAdded
+                && removeOverlayView(lightDotRoot,
+                        "lightdot")) {
+            lightDotAdded = false;
         }
-        lightDotAdded = false;
     }
 
     /** v761: 当前主药丸是不是歌词/摘要占着——只有这
@@ -6826,6 +7124,12 @@ public class BubbleWindow {
         }
         pillBg.setCornerRadius(dp(999));
         lightPill.setBackground(pillBg);
+        // v970: 本底存一份引用——歌词胶囊流光边框退
+        // 出时换回它；药丸重建时流光图层一并作废。
+        lightPillFillBg = pillBg;
+        lyricBorderBg = null;
+        lyricBorderLayer = null;
+        lyricBorderPainted = false;
         lightPill.setPadding(dp(8), dp(5), dp(10), dp(5));
         lightPill.setVisibility(View.GONE);
         // v893: 图标位改牌堆容器——正面仍是
@@ -7812,6 +8116,28 @@ public class BubbleWindow {
                 lightTabBg.setColor(
                         FeatureFlags.lightDotColorInt());
             }
+            // v969: 流转（仅细边）——签底换六色渐变纹
+            // 并当场刷一帧相位；退出流转/切小签时换回
+            // 单色底（上面的写色已按所选色落好，flow
+            // 值回落蓝）。渐变圆角与 slim 分支给
+            // lightTabBg 的口径一致（dp(2) 全圆）。
+            if (lightFlowActive()) {
+                ensureLightFlowBg();
+                float fr = dp(2);
+                lightFlowBg.setCornerRadii(new float[]{
+                        fr, fr, fr, fr, fr, fr, fr, fr});
+                applyLightFlowFrame();
+                if (lightDotTab != null
+                        && lightDotTab.getBackground()
+                                != lightFlowBg) {
+                    lightDotTab.setBackground(lightFlowBg);
+                }
+            } else if (lightDotTab != null
+                    && lightFlowBg != null
+                    && lightDotTab.getBackground()
+                            == lightFlowBg) {
+                lightDotTab.setBackground(lightTabBg);
+            }
         }
         // v629: 角标位置统一走 positionLightBadge
         // （药丸展开时挪到外侧那头，不压头像）。
@@ -8085,7 +8411,12 @@ public class BubbleWindow {
         }
         lightBreath = android.animation.ValueAnimator.ofFloat(
                 0.25f, 1f);
-        lightBreath.setDuration(1600);
+        // v969: 半程时长 = 呼吸周期 / 2（周期键
+        // lightBreathPeriodMs，默认 3200 → 半程 1600，
+        // 与改前现行一致；细边/小签共用这一台动画、
+        // 同吃新周期）。
+        lightBreath.setDuration(
+                FeatureFlags.lightBreathPeriodMs / 2);
         lightBreath.setRepeatCount(
                 android.animation.ValueAnimator.INFINITE);
         lightBreath.setRepeatMode(
@@ -8099,6 +8430,38 @@ public class BubbleWindow {
                         if (lightDotBody != null) {
                             lightDotBody.setAlpha(
                                     (Float) a.getAnimatedValue());
+                        }
+                        // v969: 细边流转同拍——逐帧平移
+                        // 渐变相位（呼吸明暗由上面的 body
+                        // 透明度同拍管，天然双叠加）。
+                        if (lightFlowActive()
+                                && lightFlowBg != null) {
+                            applyLightFlowFrame();
+                        }
+                        // v969: 歌词渐变流转同拍——药丸正
+                        // 亮歌词且开关开时逐帧刷文字渐变，
+                        // 明暗直接吃本动画的呼吸值（同周
+                        // 期同相位）；不是歌词行就把渐变摘
+                        // 干净（逐帧自检防僵尸）。
+                        if (FeatureFlags.lyricFlow
+                                && lyricPillShowing()) {
+                            applyLyricFlowFrame(
+                                    (Float) a.getAnimatedValue());
+                            lyricFlowPainted = true;
+                        } else if (lyricFlowPainted) {
+                            clearLyricFlowPaint();
+                        }
+                        // v970: 歌词胶囊流光边框同拍——药
+                        // 丸正亮歌词且开关开时逐帧刷边框
+                        // 渐变（与文字渐变同相位/同明暗，
+                        // 两开关互相独立）；不是歌词行就
+                        // 把边框摘干净（逐帧自检防僵尸）。
+                        if (FeatureFlags.lyricBorderFlow
+                                && lyricPillShowing()) {
+                            applyLyricBorderFrame(
+                                    (Float) a.getAnimatedValue());
+                        } else if (lyricBorderPainted) {
+                            clearLyricBorder();
                         }
                         // v591: 光晕同拍——透明度跟签身，
                         // 放歌时颜色跟签一起流转。
@@ -8129,6 +8492,24 @@ public class BubbleWindow {
                                                 Color.red(hc),
                                                 Color.green(hc),
                                                 Color.blue(hc))});
+                            }
+                        }
+                        // v970: 「变色」同拍——非放歌时逐帧
+                        // 把当前呼吸相位采样色写进签底与光
+                        // 晕（lightDotColorInt 在变色下就是
+                        // 采样口；整灯同刻一色、每周期平滑
+                        // 过渡到下一色，细边/小签同吃）。放
+                        // 歌时上面的放歌流转优先，停歌回到
+                        // 这里继续轮换。
+                        if (!lightMusicPlaying
+                                && FeatureFlags.lightDotShift()
+                                && lightTabBg != null) {
+                            lightTabBg.setColor(
+                                    FeatureFlags
+                                            .lightDotColorInt());
+                            if (lightGlowBg != null
+                                    && lightGlowAdded) {
+                                applyLightGlowColors();
                             }
                         }
                     }
@@ -11600,6 +11981,34 @@ public class BubbleWindow {
                             FeatureFlags.lightDotColorInt());
                 }
                 applyLightGlowColors();
+                // v969: 流转选/退都要当场换挂底纹（渐变
+                // ↔ 单色）——换挂收口在落位函数里，这里
+                // 喊一遍立即生效，不等下次通知。
+                applyLightDotPos();
+            }
+        });
+    }
+
+    /** v969: 呼吸周期翻动（XposedEntry 转发）——正在
+     * 跑的呼吸动画当场改半程时长；没在跑时下次
+     * startLightBreathing 按新周期起。流转一圈时长
+     * 由 FeatureFlags.lightFlowCycleMs 按周期现算，
+     * 自动等比跟随，不用另喊。 */
+    public void onLightBreathPeriodChanged() {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                FileLog.i("Light breathPeriod applied -> "
+                        + FeatureFlags.lightBreathPeriodMs);
+                if (lightBreath != null) {
+                    try {
+                        lightBreath.setDuration(
+                                FeatureFlags
+                                        .lightBreathPeriodMs
+                                        / 2);
+                    } catch (Throwable ignored) {
+                    }
+                }
             }
         });
     }
@@ -16270,10 +16679,34 @@ public class BubbleWindow {
 
     private static final long TODAY_WX_TTL = 30 * 60000L;
 
+    /** v977: 当前设置里的天气接口（镜像 f.wxSrc；
+     * 镜像里没有退回出厂默认——正式包 openmeteo，
+     * 自用包的默认由构建 patch 改，与 App 侧
+     * MorningReceiver 同一份常量）。 */
+    private static String wxConfiguredSrc() {
+        String s = SettingsStore.fileFeatureString(
+                "wxSrc");
+        if (MorningReceiver.WX_SRC_CUSTOM.equals(s)
+                || MorningReceiver.WX_SRC_OPENMETEO
+                        .equals(s)) {
+            return s;
+        }
+        return MorningReceiver.WX_SRC_BUILTIN;
+    }
+
     /** 今日卡天气：内存 → 落盘缓存 → 托 NS 代拉。
      * 过期先用旧值顶着，拉回来自会重建面板。 */
     private String[] todayWeather() {
         long now = System.currentTimeMillis();
+        // v977: 接口切换后旧源的内存缓存直接作废。
+        if (lightTodayWx != null
+                && !wxConfiguredSrc().equals(
+                        lightTodayWxSrc)) {
+            lightTodayWx = null;
+            lightTodayWxCode = -1;
+            lightTodayWxSr = -1;
+            lightTodayWxSs = -1;
+        }
         if (lightTodayWx != null
                 && now - lightTodayWxAt < TODAY_WX_TTL) {
             return lightTodayWx;
@@ -16287,11 +16720,43 @@ public class BubbleWindow {
                 if (s != null) {
                     String[] p = s.trim().split("\u0001", -1);
                     if (p.length >= 7) {
-                        lightTodayWx = new String[]{p[0],
-                                p[1], p[2], p[3], p[4],
-                                p[5]};
-                        lightTodayWxAt = Long.parseLong(
-                                p[6].trim());
+                        // v977: 尾字段（下标 7）是数据源
+                        // 标记；旧文件没这字段 = 内置
+                        // Open-Meteo 时代的缓存。与当
+                        // 前设置接口不一致就不吃这份。
+                        String fileSrc = p.length >= 8
+                                ? p[7].trim()
+                                : "openmeteo";
+                        if (fileSrc.equals(
+                                wxConfiguredSrc())) {
+                            lightTodayWx =
+                                    new String[]{p[0],
+                                            p[1], p[2],
+                                            p[3], p[4],
+                                            p[5]};
+                            lightTodayWxAt =
+                                    Long.parseLong(
+                                            p[6].trim());
+                            lightTodayWxSrc = fileSrc;
+                            // v980: 尾字段 8/9/10 =
+                            // 天气代码/日出/日落（旧
+                            // 文件没有就留 -1）。
+                            lightTodayWxCode =
+                                    p.length > 8
+                                            ? parseWxInt(
+                                                    p[8])
+                                            : -1;
+                            lightTodayWxSr =
+                                    p.length > 9
+                                            ? parseWxInt(
+                                                    p[9])
+                                            : -1;
+                            lightTodayWxSs =
+                                    p.length > 10
+                                            ? parseWxInt(
+                                                    p[10])
+                                            : -1;
+                        }
                     }
                 }
             } catch (Throwable ignored) {
@@ -16315,10 +16780,121 @@ public class BubbleWindow {
         return lightTodayWx;
     }
 
+    /** v980: 天气尾字段安全解析（坏值回 -1）。 */
+    private static int parseWxInt(String s) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** v980: 实时天气背景状态映射——优先天气代码
+     * （WMO 口径：Open-Meteo 的 weather_code、彩云
+     * 经 skyconCode 归一到同一张表），代码缺失时
+     * 按状况文字兜底，再缺归多云。
+     * v982: 新增三态，代码与文字两路优先级一致：
+     * 冰雹 > 雷阵雨 > 雨夹雪 > 雨/雪。代码侧：WMO
+     * 96/99 归冰雹、95 归雷阵雨、冻雨组 56/57/66/
+     * 67 归雨夹雪，彩云雨夹雪经 skyconCode 归一到
+     * 内部码 100；文字侧同序先判雹/雷/雨夹雪/冻雨。 */
+    private int wxBgStateOf(String[] w) {
+        int code = lightTodayWxCode;
+        if (code >= 0) {
+            switch (code) {
+                case 0:
+                    return InfoWxBgView.ST_CLEAR;
+                case 1:
+                case 2:
+                    return InfoWxBgView.ST_PARTLY;
+                case 3:
+                    return InfoWxBgView.ST_CLOUDY;
+                case 45:
+                case 48:
+                    return InfoWxBgView.ST_FOG;
+                case 96: case 99:
+                    return InfoWxBgView.ST_HAIL;
+                case 95:
+                    return InfoWxBgView.ST_THUNDER;
+                case 100:
+                case 56: case 57:
+                case 66: case 67:
+                    return InfoWxBgView.ST_SLEET;
+                case 51: case 53: case 55:
+                case 61: case 63: case 65:
+                case 80: case 81: case 82:
+                    return InfoWxBgView.ST_RAIN;
+                case 71: case 73: case 75:
+                case 77: case 85: case 86:
+                    return InfoWxBgView.ST_SNOW;
+                default:
+                    break;
+            }
+        }
+        String c = w == null ? null : w[1];
+        if (c == null) {
+            return InfoWxBgView.ST_PARTLY;
+        }
+        if (c.contains("雹")) {
+            return InfoWxBgView.ST_HAIL;
+        }
+        if (c.contains("雷")) {
+            return InfoWxBgView.ST_THUNDER;
+        }
+        if (c.contains("雨夹雪")
+                || c.contains("冻雨")) {
+            return InfoWxBgView.ST_SLEET;
+        }
+        if (c.contains("雪")) {
+            return InfoWxBgView.ST_SNOW;
+        }
+        if (c.contains("雨")) {
+            return InfoWxBgView.ST_RAIN;
+        }
+        if (c.contains("雾") || c.contains("霾")
+                || c.contains("尘")) {
+            return InfoWxBgView.ST_FOG;
+        }
+        if (c.contains("阴")) {
+            return InfoWxBgView.ST_CLOUDY;
+        }
+        if (c.contains("多云")) {
+            return InfoWxBgView.ST_PARTLY;
+        }
+        if (c.contains("晴")) {
+            return InfoWxBgView.ST_CLEAR;
+        }
+        return InfoWxBgView.ST_PARTLY;
+    }
+
+    /** v980: 昼夜判定——天气自带日出日落优先（与
+     * lightTodayWx 同份），没有就 6:00–18:30 粗判。 */
+    private boolean wxBgNightNow() {
+        java.util.Calendar cal =
+                java.util.Calendar.getInstance();
+        int nowMin = cal.get(
+                java.util.Calendar.HOUR_OF_DAY) * 60
+                + cal.get(java.util.Calendar.MINUTE);
+        if (lightTodayWxSr >= 0
+                && lightTodayWxSs > lightTodayWxSr) {
+            return nowMin < lightTodayWxSr
+                    || nowMin >= lightTodayWxSs;
+        }
+        return nowMin < 360 || nowMin >= 1110;
+    }
+
+    /** v980: 「实时天气背景」开关翻动——面板开着
+     * 就整排重建（背景层随卡重建挂/摘）。 */
+    public void onInfoWxBgChanged() {
+        if (lightPanelAdded && !lightPanelRecallMode) {
+            rebuildLightPanelRows();
+        }
+    }
+
     /** NS 代拉的天气回送——存内存，面板开着就重建。 */
     public void onTodayWeather(String city, String cond,
             String tmin, String tmax, String aqi,
-            String cur) {
+            String cur, String code, int sr, int ss) {
         if (cond == null || cond.isEmpty()) {
             return;
         }
@@ -16326,6 +16902,14 @@ public class BubbleWindow {
                 tmax, aqi, cur};
         lightTodayWxAt = System.currentTimeMillis();
         lightTodayWxLoaded = true;
+        // v980: 代码/日出日落随行存下（背景用）。
+        lightTodayWxCode = parseWxInt(
+                code == null ? "" : code);
+        lightTodayWxSr = sr;
+        lightTodayWxSs = ss;
+        // v977: 刚回来的这份就是按当前设置接口拉的，
+        // 源标记记当前设置值。
+        lightTodayWxSrc = wxConfiguredSrc();
         FileLog.i("Today weather in city=" + city
                 + " cond=" + cond + " cur=" + cur);
         if (lightPanelAdded && !lightPanelRecallMode) {
@@ -18973,6 +19557,16 @@ public class BubbleWindow {
         // 不透明度同行（填充与描边按同比例压 alpha）。
         int pct = FeatureFlags.lightInfoCardAlphaPct();
         int fillA = Math.round(255f * pct / 100f);
+        // v984（wei 点版）：天气背景开且本卡真挂了
+        // 背景层时，票面填充再乘 0.60 半透出背景
+        // （默认信息卡不透明度 100% 时填充 alpha
+        // =153/255 ≈ 60%）；只透填充——描边是结
+        // 构线保持原值，票面文字/存根另走 ink 入
+        // 参全不透明、一字不动。背景关时不进此支，
+        // 回 v896/v765 实色原值。
+        if (todayWxBgActive) {
+            fillA = Math.round(fillA * 0.60f);
+        }
         if (lpWhite()) {
             return new TicketHalfDrawable(
                     Color.argb(fillA, 248, 250, 252),
@@ -18993,6 +19587,25 @@ public class BubbleWindow {
             ticketFace() {
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(14));
+        // v984: 与 ticketHalf 同口径——天气背景在
+        // 场时填充按信息卡不透明度 ×0.60 半透（本
+        // 方法 v765 后仅备查，口径先对齐防复活走样）。
+        if (todayWxBgActive) {
+            int pct = FeatureFlags
+                    .lightInfoCardAlphaPct();
+            int fillA = Math.round(255f * pct / 100f
+                    * 0.60f);
+            if (lpWhite()) {
+                bg.setColor(Color.argb(fillA,
+                        248, 250, 252));
+                bg.setStroke(dp(1),
+                        Color.argb(31, 0, 0, 0));
+            } else {
+                bg.setColor(Color.argb(fillA,
+                        25, 35, 55));
+            }
+            return bg;
+        }
         if (lpWhite()) {
             bg.setColor(Color.rgb(248, 250, 252));
             bg.setStroke(dp(1),
@@ -22934,7 +23547,7 @@ public class BubbleWindow {
         }
     }
 
-    private android.widget.LinearLayout buildLightTodayCard() {
+    private View buildLightTodayCard() {
         android.widget.LinearLayout card =
                 new android.widget.LinearLayout(app);
         card.setOrientation(
@@ -22962,6 +23575,29 @@ public class BubbleWindow {
         }
         // 天气：实时口径（过期自动托 NS 代拉）。
         String[] w = todayWeather();
+        // v980: 实时天气背景（wei 预览定版）——开关
+        // 开且有天气时，整卡改走「背景层 + 内容层」
+        // 叠放：背景按状况 + 昼夜自绘整框（含摘要
+        // 槽），文字切白色系压在背景上（下方各处颜
+        // 色/阴影按 wxBgOn 分流）；关或无天气时完全
+        // 回现行黑/白双模式。背景层在函数末尾组装。
+        final boolean wxBgOn = FeatureFlags.infoWxBg
+                && w != null;
+        // v984: 票面半透分流位（ticketHalf 读）。
+        todayWxBgActive = wxBgOn;
+        final int wxBgState = wxBgOn
+                ? wxBgStateOf(w) : -1;
+        final boolean wxBgNight = wxBgOn
+                && wxBgNightNow();
+        final InfoWxBgView wxBgView = wxBgOn
+                ? new InfoWxBgView(app, wxBgState,
+                        wxBgNight,
+                        FeatureFlags
+                                .lightInfoCardAlphaPct())
+                : null;
+        if (wxBgOn) {
+            ink = Color.WHITE;
+        }
         InfoParse.Card trip = nearestTripCard();
         NotifData pickup = nearestPickup();
         // v743: wei 定版——今日卡常驻完整形态，不再
@@ -23028,11 +23664,22 @@ public class BubbleWindow {
             bg.setStroke(dp(1),
                     Color.argb(infoBgA, 25, 28, 32));
         }
-        card.setBackground(bg);
+        // v980: 背景开启时卡面底色让位给自绘天气背
+        // 景层（末尾组装），内容层自身透明。
+        if (!wxBgOn) {
+            card.setBackground(bg);
+        }
         card.setPadding(dp(16), dp(14), dp(16), dp(12));
         int faint = lpFaintC();
         int chipBg = lpWhite() ? Color.argb(14, 0, 0, 0)
                 : Color.argb(24, 255, 255, 255);
+        if (wxBgOn) {
+            // v980: 背景上文字白色系——次级文字用高
+            // 透明白，摘要槽底衬改白色微透（压在天
+            // 气背景上仍可读）。
+            faint = Color.argb(195, 255, 255, 255);
+            chipBg = Color.argb(38, 255, 255, 255);
+        }
         // 头部：左时间/日期，右天气。
         android.widget.LinearLayout topRow =
                 new android.widget.LinearLayout(app);
@@ -23054,6 +23701,16 @@ public class BubbleWindow {
         clock.setTextColor(ink);
         clock.setTypeface(
                 android.graphics.Typeface.DEFAULT_BOLD);
+        // v979: 时钟恒单行（列宽已按实测字宽留够，
+        // 此为保险——极端窄面板下宁可贴边也不折成
+        // 「05:2」/「1」两行）。
+        clock.setSingleLine(true);
+        if (wxBgOn) {
+            // v980: 压在天气背景上的文字加一层淡阴
+            // 影保可读（晴天亮底色上尤其需要）。
+            clock.setShadowLayer(dp(2), 0, dp(1),
+                    Color.argb(110, 0, 0, 0));
+        }
         leftCol.addView(clock);
         android.widget.TextView date =
                 new android.widget.TextView(app);
@@ -23068,6 +23725,10 @@ public class BubbleWindow {
                                 .LayoutParams.WRAP_CONTENT);
         dateLp.topMargin = dp(3);
         date.setLayoutParams(dateLp);
+        if (wxBgOn) {
+            date.setShadowLayer(dp(2), 0, dp(1),
+                    Color.argb(110, 0, 0, 0));
+        }
         leftCol.addView(date);
         topRow.addView(leftCol);
         if (w != null) {
@@ -23076,13 +23737,46 @@ public class BubbleWindow {
             wxCol.setOrientation(
                     android.widget.LinearLayout.VERTICAL);
             wxCol.setGravity(Gravity.RIGHT);
+            // v979: 天气列定界（修 v978 布局回归）——
+            // v978 把地名行 place 改 MATCH_PARENT 后，
+            // 它在 WRAP_CONTENT 的天气列里按整行可用宽
+            // 测量，把天气列撑宽、加权时钟列被压到只剩
+            // 一截，「05:21」折成「05:2」/「1」两行。
+            // 这里把天气列宽钉死：卡内宽 = 面板宽 −
+            // 盒 padding 20dp − 卡 padding 32dp；时钟
+            // 列留时钟实测字宽 + 8dp 余量（加权列恰好
+            // 拿回这份，时钟恒一行），余下全归天气列。
+            // place 仍 MATCH_PARENT + 单行跑马灯，只
+            // 是界被钉回天气列内（恢复 v977 两列关系）。
+            int innerW979 = dp(
+                    FeatureFlags.lightPanelWidthDp() - 52);
+            int clockW979 = (int) Math.ceil(
+                    clock.getPaint().measureText(hhmm));
+            int wxW979 = innerW979 - clockW979 - dp(8);
+            if (wxW979 < dp(80)) {
+                wxW979 = Math.max(dp(40), innerW979 / 2);
+            }
+            wxCol.setLayoutParams(
+                    new android.widget.LinearLayout
+                            .LayoutParams(wxW979,
+                            android.widget.LinearLayout
+                                    .LayoutParams
+                                    .WRAP_CONTENT));
             android.widget.TextView temp =
                     new android.widget.TextView(app);
             temp.setText(w[5] + "°");
             temp.setTextSize(26);
-            temp.setTextColor(lpWhite()
-                    ? Color.rgb(217, 147, 13)
-                    : Color.rgb(255, 217, 138));
+            // v980: 背景开启时温度恒用亮琥珀（压在天
+            // 气背景上，白色模式的深橙会沉进亮天色）。
+            temp.setTextColor(wxBgOn
+                    ? Color.rgb(255, 217, 138)
+                    : (lpWhite()
+                            ? Color.rgb(217, 147, 13)
+                            : Color.rgb(255, 217, 138)));
+            if (wxBgOn) {
+                temp.setShadowLayer(dp(2), 0, dp(1),
+                        Color.argb(110, 0, 0, 0));
+            }
             temp.setTypeface(
                     android.graphics.Typeface.DEFAULT_BOLD);
             temp.setGravity(Gravity.RIGHT);
@@ -23101,6 +23795,10 @@ public class BubbleWindow {
                                     .LayoutParams.WRAP_CONTENT);
             condLp.topMargin = dp(3);
             cond.setLayoutParams(condLp);
+            if (wxBgOn) {
+                cond.setShadowLayer(dp(2), 0, dp(1),
+                        Color.argb(110, 0, 0, 0));
+            }
             wxCol.addView(cond);
             android.widget.TextView place =
                     new android.widget.TextView(app);
@@ -23109,14 +23807,31 @@ public class BubbleWindow {
             place.setTextSize(11.5f);
             place.setTextColor(faint);
             place.setGravity(Gravity.RIGHT);
+            // v978: 地名行改单行滚动播放（wei 定）——
+            // 街区级全名整段折行占三行太难看，内容不
+            // 截断、全文保留：单行 + 面板通用跑马灯口
+            // 径（applyLightScroll，与站名
+            // ticketNameTv 同款：超宽自动滚、放得下
+            // 静止、随面板拆建停滚）。地名与温度区间
+            // 本就是同一个 TextView，整行一起滚。
+            // v979: MATCH_PARENT 的界改由天气列钉死
+            // 的列宽给出（见 wxCol 创建处）——此前直
+            // 接 MATCH_PARENT 会按整行宽测量、撑宽天
+            // 气列压坏时钟列。
+            place.setSingleLine(true);
+            applyLightScroll(place);
             android.widget.LinearLayout.LayoutParams placeLp =
                     new android.widget.LinearLayout.LayoutParams(
                             android.widget.LinearLayout
-                                    .LayoutParams.WRAP_CONTENT,
+                                    .LayoutParams.MATCH_PARENT,
                             android.widget.LinearLayout
                                     .LayoutParams.WRAP_CONTENT);
             placeLp.topMargin = dp(2);
             place.setLayoutParams(placeLp);
+            if (wxBgOn) {
+                place.setShadowLayer(dp(2), 0, dp(1),
+                        Color.argb(110, 0, 0, 0));
+            }
             wxCol.addView(place);
             topRow.addView(wxCol);
         }
@@ -23136,9 +23851,14 @@ public class BubbleWindow {
             // 西（今日一句或分页区）时才挂；全空时连
             // 线也不留，卡缩到只剩头部（空态口径）。
             View div = new View(app);
-            div.setBackgroundColor(lpWhite()
-                    ? Color.argb(26, 0, 0, 0)
-                    : Color.argb(26, 255, 255, 255));
+            // v980: 背景开启时分隔线改白色系（同卡其
+            // 余文字口径）。
+            div.setBackgroundColor(wxBgOn
+                    ? Color.argb(46, 255, 255, 255)
+                    : (lpWhite()
+                            ? Color.argb(26, 0, 0, 0)
+                            : Color.argb(26, 255, 255,
+                                    255)));
             android.widget.LinearLayout.LayoutParams divLp =
                     new android.widget.LinearLayout.LayoutParams(
                             android.widget.LinearLayout
@@ -23264,6 +23984,12 @@ public class BubbleWindow {
                 lv.setLayoutParams(lvLp);
                 slotLv = lv;
             }
+            // v980: 摘要槽文字压在天气背景上时同样
+            // 加淡阴影（两分支共用出口，在此统一加）。
+            if (wxBgOn && slotLv != null) {
+                slotLv.setShadowLayer(dp(2), 0, dp(1),
+                        Color.argb(110, 0, 0, 0));
+            }
             // v914: 来源标贴槽区右上角（开关开且本
             // 句来源已知才挂，样式照预览）；挂标时
             // 正文右内距让出标宽，首行字不被压。
@@ -23324,7 +24050,79 @@ public class BubbleWindow {
         // 在面板底板上的一行（v740 起只留今日已处
         // 理），见 rebuildLightPanelRows。卡身随之
         // 收矮，那行不带卡面、直接落在底板上。
+        if (wxBgOn) {
+            // v980: 组装「背景层 + 内容层」——根
+            // FrameLayout 接原卡的布局参数（底边距
+            // 等一字不动），背景层 MATCH_PARENT 铺
+            // 满整框（高度由内容层定，FrameLayout
+            // 二次测量会把背景层拉到同高），内容层
+            // 即原卡（自身已透明）。背景层随卡
+            // attach 启画、detach 停画。
+            // v981: 二次测量成立的前提是背景层零参
+            // 与首遍测量——InfoWxBgView.onMeasure
+            // 已钉死（非 EXACTLY 报 0）；v980 时它
+            // 是普通 View，AT_MOST 默认返回可用全
+            // 高，首遍就把根容器顶满面板（高度回归
+            // 根因），勿再让背景层参与测量。
+            android.widget.FrameLayout wxRoot =
+                    new android.widget.FrameLayout(app);
+            wxRoot.setLayoutParams(cardLp);
+            wxBgView.setLayoutParams(
+                    new android.widget.FrameLayout
+                            .LayoutParams(
+                                    android.widget
+                                            .FrameLayout
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    android.widget
+                                            .FrameLayout
+                                            .LayoutParams
+                                            .MATCH_PARENT));
+            wxRoot.addView(wxBgView);
+            card.setLayoutParams(
+                    new android.widget.FrameLayout
+                            .LayoutParams(
+                                    android.widget
+                                            .FrameLayout
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    android.widget
+                                            .FrameLayout
+                                            .LayoutParams
+                                            .WRAP_CONTENT));
+            wxRoot.addView(card);
+            FileLog.i("Today wxbg on state="
+                    + wxBgViewStateName(wxBgState)
+                    + " night=" + wxBgNight);
+            return wxRoot;
+        }
         return card;
+    }
+
+    /** v980: 背景状态名（日志对账用）。 */
+    private static String wxBgViewStateName(int s) {
+        switch (s) {
+            case InfoWxBgView.ST_CLEAR:
+                return "clear";
+            case InfoWxBgView.ST_PARTLY:
+                return "partly";
+            case InfoWxBgView.ST_CLOUDY:
+                return "cloudy";
+            case InfoWxBgView.ST_RAIN:
+                return "rain";
+            case InfoWxBgView.ST_SNOW:
+                return "snow";
+            case InfoWxBgView.ST_FOG:
+                return "fog";
+            case InfoWxBgView.ST_SLEET:
+                return "sleet";
+            case InfoWxBgView.ST_HAIL:
+                return "hail";
+            case InfoWxBgView.ST_THUNDER:
+                return "thunder";
+            default:
+                return "?";
+        }
     }
 
     /** v611: AI 摘要药丸（wei 定：摘要完成就闪、一
@@ -23625,6 +24423,16 @@ public class BubbleWindow {
     private void setLightPillLyricMode(boolean lyric) {
         if (lightPillLabel == null || app == null) {
             return;
+        }
+        // v969: 切回非歌词模式时先把歌词渐变 paint 摘
+        // 干净（呼吸动画里的逐帧自检是第二道，这里是
+        // 模式入口收口）。
+        if (!lyric && lyricFlowPainted) {
+            clearLyricFlowPaint();
+        }
+        // v970: 流光边框同理在模式入口收口。
+        if (!lyric && lyricBorderPainted) {
+            clearLyricBorder();
         }
         if (lyric) {
             lightPillLabel.setSingleLine(false);
@@ -26369,7 +27177,13 @@ public class BubbleWindow {
      * 「图片识别」；已落卡时主按钮只关卡、不重
      * 复收）。验证码类只展示不落卡。没 Key 回
      * noKey 出明确提示卡，指去设置填 Key 与手
-     * 动识别模型。 */
+     * 动识别模型。v927: 出口与文字链完全统一
+     * （wei 定）——落卡成功不再弹结果卡（只通
+     * 知 + 新卡自动开面板，没落成才回落结果卡
+     * 兜底）；无卡结果（AI 概括/未识别）不再出
+     * 「识别结果·图片识别」面板式卡，改走便签
+     * （与文字链同形态，图片链无原文：正文放
+     * 概括文/未识别文案、不出再试一次）。 */
     public void onPickImageResult(Intent intent) {
         String stage = intent.getStringExtra("stage");
         String reqId = intent.getStringExtra("reqId");
@@ -26404,7 +27218,11 @@ public class BubbleWindow {
             if (FeatureFlags.manualRecognizeImage) {
                 // v856: 图片链 SystemUI 侧没有原
                 // 文，快照置空——看门狗不给图片
-                // 链设防（行为与旧版一致）。
+                // 链设防。v927: 此为定版而非遗
+                // 留——图片链超时由 NS 侧 25 秒
+                // 硬顶单独结算（到点必回未识别
+                // 结果），SystemUI 不再并存第二
+                // 套计时（合并成一套）。
                 manualBusyPending = null;
                 showManualBusyPill();
             }
@@ -26458,8 +27276,30 @@ public class BubbleWindow {
                 return;
             }
             if (intent.getBooleanExtra("aiFail", false)) {
-                showManualPill("识别没成功，再试一次",
-                        false);
+                // v964: 识图失败提示改走便签（wei
+                // 03:09-03:12 定：和识字一样的结果
+                // 呈现）——不再弹药丸，与本链 none
+                // 未识别同路：未识别便签（manualNote
+                // =2、正文 = 失败文案、manualNote-
+                // NoRetry 无原文不出再试一次按钮），
+                // 悬浮呈现、不自动进面板；便签构建
+                // 失败时 showManualCard 回落面板式
+                // 卡面（ftv 承接正文），与文字链同
+                // 款兜底。
+                String failText = "识别没成功，再试一次";
+                android.widget.TextView ftv =
+                        new android.widget.TextView(app);
+                ftv.setText(failText);
+                ftv.setTextSize(14.5f);
+                ftv.setTextColor(lpTitleC());
+                ftv.setLineSpacing(0, 1.25f);
+                NotifData failEntry = manualEntry("",
+                        "识别结果");
+                failEntry.manualNote = 2;
+                failEntry.manualNoteText = failText;
+                failEntry.manualNoteNoRetry = true;
+                showManualCard(ftv, failEntry,
+                        MANUAL_SRC_NONE, false);
                 return;
             }
             if ("vcode".equals(kind)) {
@@ -26507,12 +27347,15 @@ public class BubbleWindow {
                 card.fp = intent.getStringExtra("cFp");
                 card.ai = true;
                 card.source = "image";
-                boolean landed = false;
+                // v927: 与文字链完全一致——落卡
+                // 成功只发通知（新卡自动开面
+                // 板），不再弹结果卡；没落成才
+                // 回落结果卡兜底（收进行程）。
+                int landRc = 0;
                 if (FeatureFlags.lightMode
                         && FeatureFlags.infoCards) {
-                    int landRc = landOcrInfoCard(card);
-                    landed = landRc > 0;
-                    if (landed) {
+                    landRc = landOcrInfoCard(card);
+                    if (landRc > 0) {
                         sendOcrCardNotice("识别到"
                                 + infoKindName(kind)
                                 + "，已添加到面板");
@@ -26521,13 +27364,14 @@ public class BubbleWindow {
                         }
                     }
                 }
-                showManualCard(
-                        buildManualInfoContent(card),
-                        landed ? null
-                                : manualEntry("",
-                                        card.title),
-                        MANUAL_SRC_IMAGE,
-                        isManualTicketKind(kind));
+                if (landRc == 0) {
+                    showManualCard(
+                            buildManualInfoContent(card),
+                            manualEntry("",
+                                    card.title),
+                            MANUAL_SRC_IMAGE,
+                            isManualTicketKind(kind));
+                }
                 return;
             }
             if ("code".equals(kind)) {
@@ -26550,6 +27394,10 @@ public class BubbleWindow {
                         "cabinet");
                 d.isPickupCode =
                         "取件码".equals(d.codeLabel);
+                // v927: 与文字链完全一致——落卡
+                // 成功只发通知（新码自动开面
+                // 板），不再弹结果卡；非轻气泡
+                // 形态才回落结果卡兜底。
                 boolean landed = false;
                 if (FeatureFlags.lightMode) {
                     boolean codeNew = landOcrCodeEntry(d);
@@ -26561,12 +27409,21 @@ public class BubbleWindow {
                         autoOpenPanelForPickLand("code");
                     }
                 }
-                showManualCard(buildLightCodeCard(d),
-                        landed ? null : d,
-                        MANUAL_SRC_IMAGE, false);
+                if (!landed) {
+                    showManualCard(
+                            buildLightCodeCard(d), d,
+                            MANUAL_SRC_IMAGE, false);
+                }
                 return;
             }
-            // none：AI 对这张图的一句话概括出卡。
+            // none：AI 对这张图的一句话概括。
+            // v927: 与文字链统一走便签——概括存
+            // 概括文、未识别存未识别文案（图片
+            // 链无原文）；便签不出再试一次
+            // （manualNoteNoRetry：没原文可重
+            // 跑）。便签构建失败时 showManual-
+            // Card 回落面板式卡面（tv 承接正
+            // 文），与文字链同款兜底。
             String reply = intent.getStringExtra(
                     "reply");
             boolean hasReply = reply != null
@@ -26584,9 +27441,15 @@ public class BubbleWindow {
             tv.setTextSize(14.5f);
             tv.setTextColor(lpTitleC());
             tv.setLineSpacing(0, 1.25f);
-            showManualCard(tv,
-                    manualEntry("", "识别结果"),
-                    MANUAL_SRC_IMAGE, false);
+            NotifData noteEntry = manualEntry("",
+                    "识别结果");
+            noteEntry.manualNote = hasReply ? 1 : 2;
+            noteEntry.manualNoteText = reply;
+            noteEntry.manualNoteNoRetry = true;
+            showManualCard(tv, noteEntry,
+                    hasReply ? MANUAL_SRC_AI_TEXT
+                            : MANUAL_SRC_NONE,
+                    false);
         } catch (Throwable t) {
             FileLog.i("Pick image result err " + t);
         }
@@ -27914,6 +28777,14 @@ public class BubbleWindow {
             } else {
                 String orig = pending != null
                         ? pending.fullText() : null;
+                if (orig == null || orig.isEmpty()) {
+                    // v927: 无原文便签（图片链）——
+                    // 正文回落 manualNoteText（未
+                    // 识别文案），不让便签空着。
+                    orig = pending != null
+                            ? pending.manualNoteText
+                            : null;
+                }
                 body.setText(orig != null ? orig : "");
                 body.setMaxLines(3);
                 body.setEllipsize(
@@ -28062,10 +28933,14 @@ public class BubbleWindow {
                 primary.setLayoutParams(pLp);
                 btns.addView(primary);
             }
-            if (noteKind == 2) {
+            if (noteKind == 2
+                    && (pending == null
+                            || !pending.manualNoteNoRetry)) {
                 // v854: 未识别便签独有「再试一次」
                 // ——关卡、亮识别中药丸，用便签原
                 // 文重发 ACTION_MANUAL_RECOGNIZE，
+                // v927: 无原文便签（图片链，
+                // manualNoteNoRetry）不出此按钮。
                 // 整条文字链（NS 侧本地门 → 借道
                 // 15 秒 → 付费 15 秒）原样重跑；
                 // 原文拿不到就只关卡。
@@ -28619,11 +29494,12 @@ public class BubbleWindow {
     }
 
     private void dismissManualCard() {
-        if (manualOverlay != null) {
-            try {
-                wm.removeView(manualOverlay);
-            } catch (Throwable ignored) {
-            }
+        // v957: 摘窗成功才扔句柄（removeOverlayView 纪
+        // 律）——失败打 FAIL 日志并保留 manualOverlay
+        // 待下次再试，不再吞异常后无条件置 null
+        // （2026-11-26 同款事故写法）。
+        if (removeOverlayView(manualOverlay,
+                "manualcard")) {
             manualOverlay = null;
         }
         manualPending = null;

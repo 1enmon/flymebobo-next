@@ -110,6 +110,12 @@ public class NotifData {
     /** v851: 便签正文：概括 = AI 摘要文，未识别 =
      * 原文全文（显示时按便签口径截断）。 */
     public String manualNoteText;
+    /** v927: 无原文便签标记（图片链）——未识别
+     * 便签的「再试一次」靠原文重跑文字链，图片
+     * 链没有原文可重跑（图字节不留存），置此标
+     * 记时便签不出再试一次按钮，正文用
+     * manualNoteText（未识别文案）兜底。 */
+    public boolean manualNoteNoRetry;
     /** Current lyric line for music (null for non-music). Shown
      * enlarged + scrolling when the music capsule is pinned; falls
      * back to the song name when unavailable. Mutable: the live

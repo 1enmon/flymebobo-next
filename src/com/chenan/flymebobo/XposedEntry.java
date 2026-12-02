@@ -86,6 +86,27 @@ public class XposedEntry extends XposedModule {
             // （识屏栏塞钮渲染期崩栈在此落盘）。
             AicyCrashGuard.installEarly();
             hookAppOnCreateAicy();
+        } else if ("com.flyme.sceneengine".equals(pkg)) {
+            // v955: 瘦身派发线（RobotDispatch）——机器
+            // 人工具 dispatch_task_robot 的执行手，只
+            // 在场景引擎进程里装一个模块自家广播的极
+            // 简接收器，收到就调 AppOperationAction-
+            // Ability.Companion.doAppOperation 直发。
+            // 无 UI、无分诊、无队列（决策全在 Aicy）。
+            log(4, TAG, "flymebobo 2.0 loaded in sceneengine");
+            sceneClassLoader = param.getDefaultClassLoader();
+            hookAppOnCreateSceneengine();
+        } else if ("com.flyme.ai.taskagent".equals(pkg)) {
+            // v956: 任务机器人换供血的执行器侧
+            // （PredictBrain）——模块首次进驻机器人
+            // 进程，只装 predict 替换钩 + 可选录像
+            // （默认关）；决策层在 Aicy 进程的
+            // RobotBrain，本进程只递问 + 原地改写回读
+            // 校验，任何失败 fail-open 原样放行原装
+            // predict。
+            log(4, TAG, "flymebobo 2.0 loaded in taskagent");
+            taskagentClassLoader = param.getDefaultClassLoader();
+            hookAppOnCreateTaskagent();
         } else if ("com.meizu.flyme.launcher".equals(pkg)) {
             // v693: 概览（最近任务）探针——Flyme 系统界
             // 面里没有 AOSP 的 OverviewProxy 类（v691 实
@@ -111,6 +132,12 @@ public class XposedEntry extends XposedModule {
     // v620: Aicy 借道（同 QQ 套路：onCreate 钩子 + 立即初始化）。
     private static volatile boolean aicyInitialized = false;
     private static ClassLoader aicyClassLoader;
+    // v955: 瘦身派发线（同套路）。
+    private static volatile boolean sceneInitialized = false;
+    private static ClassLoader sceneClassLoader;
+    // v956: 机器人换供血执行器侧（同套路）。
+    private static volatile boolean taskagentInitialized = false;
+    private static ClassLoader taskagentClassLoader;
 
     private void hookAppOnCreateAicy() {
         try {
@@ -148,6 +175,14 @@ public class XposedEntry extends XposedModule {
         } catch (Throwable t) {
             log(6, TAG, "AicyBorrow install failed", t);
         }
+        // v928: Agent 换供血 + 借识图（探针 v0.35 验通
+        // 后移植；只装 Aicy 主进程，类内自判进程名）。
+        try {
+            new AgentSwap(this, app, aicyClassLoader)
+                    .install();
+        } catch (Throwable t) {
+            log(6, TAG, "AgentSwap install failed", t);
+        }
         // v728: 识屏取字探针（方案 A 直调
         // PlatformOcrEngine + 方案 B 广播中继）。
         try {
@@ -182,6 +217,102 @@ public class XposedEntry extends XposedModule {
             Object app = m.invoke(null);
             if (app instanceof Application) {
                 tryInitAicy((Application) app);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // v955: 瘦身派发线装机（同 Aicy 套路：onCreate
+    // 钩子 + 立即初始化）。
+    private void hookAppOnCreateSceneengine() {
+        try {
+            Method onCreate = Application.class.getMethod("onCreate");
+            hook(onCreate).intercept(new XposedInterface.Hooker() {
+                @Override
+                public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    Object result = chain.proceed();
+                    Object thiz = chain.getThisObject();
+                    if (thiz instanceof Application) {
+                        tryInitSceneengine((Application) thiz);
+                    }
+                    return result;
+                }
+            });
+            tryInitSceneengineNow();
+        } catch (Throwable t) {
+            log(6, TAG, "sceneengine onCreate hook failed", t);
+        }
+    }
+
+    private void tryInitSceneengine(Application app) {
+        if (sceneInitialized) {
+            return;
+        }
+        sceneInitialized = true;
+        try {
+            new RobotDispatch(this, app, sceneClassLoader)
+                    .install();
+        } catch (Throwable t) {
+            log(6, TAG, "RobotDispatch install failed", t);
+        }
+    }
+
+    private void tryInitSceneengineNow() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Method m = at.getMethod("currentApplication");
+            Object app = m.invoke(null);
+            if (app instanceof Application) {
+                tryInitSceneengine((Application) app);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // v956: 机器人换供血执行器侧装机（同 Aicy 套
+    // 路：onCreate 钩子 + 立即初始化）。PredictBrain
+    // 类内自判主进程（机器人本体可能分主/辅进程，
+    // 只认主进程）。
+    private void hookAppOnCreateTaskagent() {
+        try {
+            Method onCreate = Application.class.getMethod("onCreate");
+            hook(onCreate).intercept(new XposedInterface.Hooker() {
+                @Override
+                public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                    Object result = chain.proceed();
+                    Object thiz = chain.getThisObject();
+                    if (thiz instanceof Application) {
+                        tryInitTaskagent((Application) thiz);
+                    }
+                    return result;
+                }
+            });
+            tryInitTaskagentNow();
+        } catch (Throwable t) {
+            log(6, TAG, "taskagent onCreate hook failed", t);
+        }
+    }
+
+    private void tryInitTaskagent(Application app) {
+        if (taskagentInitialized) {
+            return;
+        }
+        taskagentInitialized = true;
+        try {
+            new PredictBrain(this, app, taskagentClassLoader)
+                    .install();
+        } catch (Throwable t) {
+            log(6, TAG, "PredictBrain install failed", t);
+        }
+    }
+
+    private void tryInitTaskagentNow() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Method m = at.getMethod("currentApplication");
+            Object app = m.invoke(null);
+            if (app instanceof Application) {
+                tryInitTaskagent((Application) app);
             }
         } catch (Throwable ignored) {
         }
@@ -561,6 +692,7 @@ public class XposedEntry extends XposedModule {
                 MorningReceiver.ACTION_TODAY_LINE_ASK);
         filter.addAction(NotificationService.ACTION_LIGHT_OPEN);
         filter.addAction(NotificationService.ACTION_LIGHT_RECALL_OPEN);
+        filter.addAction(NotificationService.ACTION_LIGHT_PANEL_OPEN);
         filter.addAction(NotificationService.ACTION_APP_RULES);
         filter.addAction(NotificationService.ACTION_SCENE_EXC);
         filter.addAction(NotificationService.ACTION_SOUND_RULES);
@@ -848,6 +980,14 @@ public class XposedEntry extends XposedModule {
                                     intent.getStringExtra("key"));
                     return;
                 }
+                if (NotificationService.ACTION_LIGHT_PANEL_OPEN
+                        .equals(intent.getAction())) {
+                    BubbleWindow.getInstance()
+                            .lightOpenPanelFromApp(
+                                    intent.getBooleanExtra(
+                                            "recall", false));
+                    return;
+                }
                 if (NotificationService.ACTION_CANCEL_DIAG.equals(
                         intent.getAction())) {
                     FileLog.i("CancelDiag key=" + intent.getStringExtra("key")
@@ -875,6 +1015,14 @@ public class XposedEntry extends XposedModule {
                         BubbleWindow bw = BubbleWindow.getInstance();
                         if (bw != null) {
                             bw.onLightModeChanged(FeatureFlags.lightMode);
+                        }
+                    }
+                    // v980: 实时天气背景开关翻动——面板
+                    // 开着就整排重建，背景层随卡挂/摘。
+                    if ("infoWxBg".equals(fkey)) {
+                        BubbleWindow bw = BubbleWindow.getInstance();
+                        if (bw != null) {
+                            bw.onInfoWxBgChanged();
                         }
                     }
                     // v572: 轻气泡黑/白模式翻动——小签与面板
@@ -1100,6 +1248,23 @@ public class XposedEntry extends XposedModule {
                             }
                         }
                     }
+                    // v928: Agent 供血模式二选一——同
+                    // 通道（字符串走 show extra），只更
+                    // 新镜像状态（真正的供血在 Aicy 进
+                    // 程，配置由 NS 整包推送，不经这里）。
+                    if ("agentSwapMode".equals(fkey)) {
+                        String show = intent.getStringExtra(
+                                "show");
+                        if (show != null) {
+                            FeatureFlags.agentSwapMode =
+                                    FeatureFlags
+                                            .parseAgentSwapMode(
+                                                    show);
+                            FileLog.i("Light agentSwapMode"
+                                    + " -> " + FeatureFlags
+                                            .agentSwapMode);
+                        }
+                    }
                     // v877: 通知叠加翻动——FeatureFlags
                     // .set 已在上面统一置位，这里只喊
                     // BubbleWindow：关掉时槽与排队当场
@@ -1162,6 +1327,28 @@ public class XposedEntry extends XposedModule {
                                     BubbleWindow.getInstance();
                             if (bw != null) {
                                 bw.refreshLightDot();
+                            }
+                        }
+                    }
+                    // v969: 呼吸周期是数字字符串——设置页
+                    // 滑杆借这条广播带 period extra，SystemUI
+                    // 当场给呼吸动画改半程时长（流转一圈时
+                    // 长按周期现算、自动等比跟随）。
+                    if ("lightBreathPeriodMs".equals(fkey)) {
+                        String per = intent.getStringExtra(
+                                "period");
+                        if (per != null) {
+                            FeatureFlags.lightBreathPeriodMs =
+                                    FeatureFlags
+                                            .parseLightBreathPeriodMs(
+                                                    per);
+                            FileLog.i("Light breathPeriod -> "
+                                    + FeatureFlags
+                                            .lightBreathPeriodMs);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.onLightBreathPeriodChanged();
                             }
                         }
                     }
@@ -1525,7 +1712,10 @@ public class XposedEntry extends XposedModule {
                                 intent.getStringExtra("tmin"),
                                 intent.getStringExtra("tmax"),
                                 intent.getStringExtra("aqi"),
-                                intent.getStringExtra("cur"));
+                                intent.getStringExtra("cur"),
+                                intent.getStringExtra("code"),
+                                intent.getIntExtra("sr", -1),
+                                intent.getIntExtra("ss", -1));
                     }
                     return;
                 }

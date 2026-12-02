@@ -45,7 +45,16 @@ import java.util.Set;
  * v913：全沉浸（去系统标题栏大黑边、状态栏透明沉
  * 浸 + 顶部补状态栏高、页头补返回箭头）+ 进入动画
  * （整页上滑 12dp/淡入 280ms，页内元素自 30ms 起
- * 每张延迟 45ms 上浮 8dp 淡入，只播首次创建）。 */
+ * 每张延迟 45ms 上浮 8dp 淡入，只播首次创建）。
+ * v926：按预览 ji-yi-ben-ke-shi-hua-yu-lan 在页头
+ * 下加总览卡「它眼里的你」（五组分布横条 / 作息
+ * 时间带 / 常去地点 chips / 记住的人物，全读真数
+ * 据，推不出就整段隐藏）。「新学」口径：条目本身
+ * 无可靠时间戳可比对，不硬造「本周」——本地存一
+ * 份上次打开本页时的条目集合快照（flymebobo_
+ * memview/baseline_v1），与快照比对出的新增条目
+ * 计入「新学 N 条」并在条目行带「新」小标；首次
+ * 打开只建快照、徽标显「共 N 条」。 */
 public class MemoryActivity extends Activity {
 
     private static final int TEAL = Color.rgb(13, 159, 138);
@@ -82,6 +91,20 @@ public class MemoryActivity extends Activity {
     private String teachDraft = "";
     private EditText teachInput;
     private TextView[] chipViews;
+
+    // v926 总览卡「新学」基线：baselineIds = 上次打
+    // 开本页时的条目集合（render 首次计算时载入并
+    // 立即以当前集合覆写存盘）；sessionNewIds = 本
+    // 次打开内经「教它记一句」新加的条目（覆写后
+    // 它们已在新基线里，靠这个集合在本页内继续带
+    // 「新」标）。条目 id = 组键 + \u0001 + 正文。
+    private boolean baselineLoaded;
+    private boolean baselineExisted;
+    private final Set<String> baselineIds =
+            new HashSet<>();
+    private final Set<String> sessionNewIds =
+            new HashSet<>();
+    private final Set<String> newIds = new HashSet<>();
 
     private int dp(int v) {
         return Math.round(v * getResources()
@@ -199,6 +222,65 @@ public class MemoryActivity extends Activity {
         return n;
     }
 
+    // ————— v926 新学基线 —————
+
+    private static String entryId(String key,
+            String text) {
+        return key + "" + text;
+    }
+
+    private Set<String> currentIdSet() {
+        Set<String> out = new HashSet<>();
+        for (String k : AiMemory.KEYS) {
+            JSONArray a = mem.optJSONArray(k);
+            if (a == null) {
+                continue;
+            }
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject e = a.optJSONObject(i);
+                if (e != null) {
+                    out.add(entryId(k,
+                            e.optString("text", "")));
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 首次 render 时：载入上次打开存下的集合快照
+     * 作基线，随即把当前集合覆写存盘作下次基线；
+     * 本页后续 render 沿用同一基线，只重算 newIds。
+     * newIds = 当前有而基线没有的条目，加上本次打
+     * 开内手动教记的新条目。 */
+    private void refreshBaseline() {
+        Set<String> cur = currentIdSet();
+        if (!baselineLoaded) {
+            baselineLoaded = true;
+            try {
+                SharedPreferences p =
+                        getSharedPreferences(
+                                "flymebobo_memview",
+                                MODE_PRIVATE);
+                Set<String> stored = p.getStringSet(
+                        "baseline_v1", null);
+                baselineExisted = stored != null;
+                if (stored != null) {
+                    baselineIds.addAll(stored);
+                }
+                p.edit().putStringSet("baseline_v1",
+                        new HashSet<>(cur)).commit();
+            } catch (Throwable ignored) {
+            }
+        }
+        newIds.clear();
+        for (String id : cur) {
+            if (!baselineIds.contains(id)
+                    || sessionNewIds.contains(id)) {
+                newIds.add(id);
+            }
+        }
+    }
+
     private void render() {
         if (teachInput != null) {
             teachDraft = teachInput.getText().toString();
@@ -206,10 +288,12 @@ public class MemoryActivity extends Activity {
         box.removeAllViews();
         mem = AiMemory.load(this);
         memOn = readMemOn();
+        refreshBaseline();
         buildHeader();
         body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         box.addView(body);
+        buildOverviewCard();
         buildTeachCard();
         buildSourcesCard();
         for (int g = 0; g < AiMemory.KEYS.length; g++) {
@@ -401,6 +485,447 @@ public class MemoryActivity extends Activity {
         return h;
     }
 
+    // ————— v926 总览卡：它眼里的你 —————
+
+    /** 数据全读真口径：五组条数 = ai_memory.json；
+     * 作息段读 usage_facts 昨日 span/night，推不出
+     * 整段隐藏；地点/人物取对应组条目。整本为空时
+     * 不出卡（分组卡已有空态文案）。卡在 body 内，
+     * 记忆本关时随整页置灰（applyGrey 同口径）。 */
+    private void buildOverviewCard() {
+        int total = totalCount();
+        if (total == 0) {
+            return;
+        }
+        LinearLayout card = whiteCard();
+        card.setPadding(0, 0, 0, dp(8));
+        // 卡头：标题 + 徽标（首次只建基线 → 共 N 条；
+        // 之后有新增 → 新学 N 条，无新增回落共 N 条）。
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(16), dp(12), dp(16), 0);
+        TextView title = new TextView(this);
+        title.setText("它眼里的你");
+        title.setTextSize(15);
+        title.setTextColor(INK);
+        title.setTypeface(Typeface.DEFAULT,
+                Typeface.BOLD);
+        head.addView(title, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f));
+        TextView badge = new TextView(this);
+        badge.setText(baselineExisted && !newIds.isEmpty()
+                ? "新学 " + newIds.size() + " 条"
+                : "共 " + total + " 条");
+        badge.setTextSize(11.5f);
+        badge.setTextColor(TEAL);
+        badge.setTypeface(Typeface.DEFAULT,
+                Typeface.BOLD);
+        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        GradientDrawable bbg = new GradientDrawable();
+        bbg.setColor(TINT);
+        bbg.setCornerRadius(dp(999));
+        badge.setBackground(bbg);
+        head.addView(badge);
+        card.addView(head);
+        TextView sub = new TextView(this);
+        sub.setText("它从你的通知、日常使用里慢慢记住的"
+                + "这些事，哪条不对，删掉就行。");
+        sub.setTextSize(12.5f);
+        sub.setTextColor(SUB);
+        sub.setPadding(dp(16), dp(5), dp(16), 0);
+        card.addView(sub);
+        buildBarsSection(card);
+        buildRoutineSection(card);
+        buildPlacesSection(card);
+        buildPeopleSection(card);
+        body.addView(card);
+    }
+
+    private TextView sectionLabel(String text) {
+        TextView h = new TextView(this);
+        h.setText(text);
+        h.setTextSize(13);
+        h.setTextColor(INK);
+        h.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        h.setPadding(dp(16), dp(14), dp(16), dp(6));
+        return h;
+    }
+
+    /** 五组分布横条：长度按条数占最大组的比例。 */
+    private void buildBarsSection(LinearLayout card) {
+        card.addView(sectionLabel("记住了什么"));
+        int max = 1;
+        for (String k : AiMemory.KEYS) {
+            max = Math.max(max, AiMemory.count(mem, k));
+        }
+        for (int g = 0; g < AiMemory.KEYS.length; g++) {
+            int n = AiMemory.count(mem,
+                    AiMemory.KEYS[g]);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(16), dp(3), dp(16), dp(3));
+            TextView lab = new TextView(this);
+            lab.setText(SHORT_LABELS[g]);
+            lab.setTextSize(13);
+            lab.setTextColor(INK);
+            lab.setLayoutParams(
+                    new LinearLayout.LayoutParams(dp(80),
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT));
+            row.addView(lab);
+            LinearLayout track = new LinearLayout(this);
+            track.setOrientation(
+                    LinearLayout.HORIZONTAL);
+            GradientDrawable tbg = new GradientDrawable();
+            tbg.setColor(CHIP_OFF);
+            tbg.setCornerRadius(dp(4));
+            track.setBackground(tbg);
+            LinearLayout.LayoutParams tlp =
+                    new LinearLayout.LayoutParams(0,
+                            dp(8), 1f);
+            track.setLayoutParams(tlp);
+            View fill = new View(this);
+            GradientDrawable fbg = new GradientDrawable();
+            fbg.setColor(TEAL);
+            fbg.setCornerRadius(dp(4));
+            fill.setBackground(fbg);
+            fill.setLayoutParams(
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams
+                                    .MATCH_PARENT,
+                            n));
+            track.addView(fill);
+            View rest = new View(this);
+            rest.setLayoutParams(
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams
+                                    .MATCH_PARENT,
+                            max - n));
+            track.addView(rest);
+            row.addView(track);
+            TextView cnt = new TextView(this);
+            cnt.setText(String.valueOf(n));
+            cnt.setTextSize(12.5f);
+            cnt.setTextColor(SUB);
+            cnt.setGravity(Gravity.END);
+            cnt.setLayoutParams(
+                    new LinearLayout.LayoutParams(dp(28),
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT));
+            row.addView(cnt);
+            card.addView(row);
+        }
+    }
+
+    /** 作息时间带：只用 usage_facts 昨日 span（首末
+     * 活跃）与 night（23–05 还在用的应用）两项真数
+     * 据；两项都空 → 整段不出。 */
+    private void buildRoutineSection(LinearLayout card) {
+        String span = "", night = "";
+        try {
+            String yday = new SimpleDateFormat(
+                    "yyyy-MM-dd", Locale.US)
+                    .format(new Date(
+                            System.currentTimeMillis()
+                                    - 86400000L));
+            String s = SettingsStore.readTextRobust(
+                    UsageFacts.path());
+            if (s != null && s.startsWith(
+                    "date=" + yday)) {
+                for (String ln : s.split("\n")) {
+                    if (ln.startsWith("span=")) {
+                        span = ln.substring(5).trim();
+                    } else if (ln.startsWith(
+                            "night=")) {
+                        night = ln.substring(6).trim();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (span.isEmpty() && night.isEmpty()) {
+            return;
+        }
+        card.addView(sectionLabel("你的作息"));
+        float startH = -1, endH = -1;
+        if (!span.isEmpty()) {
+            String[] parts = span.split("[–-]");
+            if (parts.length == 2) {
+                startH = hourOf(parts[0].trim());
+                endH = hourOf(parts[1].trim());
+            }
+        }
+        LinearLayout band = new LinearLayout(this);
+        band.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams blp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        dp(14));
+        blp.leftMargin = dp(16);
+        blp.rightMargin = dp(16);
+        band.setLayoutParams(blp);
+        for (int h = 0; h < 24; h++) {
+            boolean on = false;
+            if (startH >= 0 && endH > startH) {
+                on = h >= Math.floor(startH)
+                        && h < Math.ceil(endH);
+            }
+            if (!night.isEmpty()
+                    && (h >= 23 || h < 5)) {
+                on = true;
+            }
+            View seg = new View(this);
+            GradientDrawable sg = new GradientDrawable();
+            sg.setColor(on ? TEAL : CHIP_OFF);
+            sg.setCornerRadius(dp(3));
+            seg.setBackground(sg);
+            LinearLayout.LayoutParams slp =
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams
+                                    .MATCH_PARENT, 1f);
+            slp.leftMargin = h == 0 ? 0 : dp(1);
+            seg.setLayoutParams(slp);
+            band.addView(seg);
+        }
+        card.addView(band);
+        LinearLayout ticks = new LinearLayout(this);
+        ticks.setOrientation(LinearLayout.HORIZONTAL);
+        ticks.setPadding(dp(16), dp(3), dp(16), 0);
+        String[] tickTexts = {
+                "0 点", "6 点", "12 点", "18 点", "24 点"};
+        int[] tickGrav = {Gravity.START, Gravity.CENTER,
+                Gravity.CENTER, Gravity.CENTER,
+                Gravity.END};
+        for (int i = 0; i < tickTexts.length; i++) {
+            TextView t = new TextView(this);
+            t.setText(tickTexts[i]);
+            t.setTextSize(10.5f);
+            t.setTextColor(SUB);
+            t.setGravity(tickGrav[i]);
+            t.setLayoutParams(
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT, 1f));
+            ticks.addView(t);
+        }
+        card.addView(ticks);
+        StringBuilder cap = new StringBuilder();
+        if (!span.isEmpty()) {
+            cap.append("昨日活动时段约 ").append(span)
+                    .append("。");
+        }
+        if (!night.isEmpty()) {
+            cap.append("深夜（23 点到 5 点）还在用：")
+                    .append(night).append("。");
+        }
+        TextView capTv = new TextView(this);
+        capTv.setText(cap.toString());
+        capTv.setTextSize(12.5f);
+        capTv.setTextColor(SUB);
+        capTv.setPadding(dp(16), dp(5), dp(16), dp(2));
+        card.addView(capTv);
+    }
+
+    private float hourOf(String hm) {
+        try {
+            String[] p = hm.split(":");
+            return Integer.parseInt(p[0])
+                    + Integer.parseInt(p[1]) / 60f;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** 地点 chips：取 places 组条目，「：」前作短名，
+     * 没有就整条截断；最多 6 个。 */
+    private void buildPlacesSection(LinearLayout card) {
+        JSONArray a = mem.optJSONArray("places");
+        if (a == null || a.length() == 0) {
+            return;
+        }
+        card.addView(sectionLabel("常去的地方"));
+        FlowLayout flow = new FlowLayout(this,
+                dp(8), dp(8));
+        flow.setPadding(dp(16), 0, dp(16), dp(2));
+        int n = Math.min(a.length(), 6);
+        for (int i = 0; i < n; i++) {
+            JSONObject e = a.optJSONObject(i);
+            if (e == null) {
+                continue;
+            }
+            TextView chip = new TextView(this);
+            chip.setText(shortPlace(
+                    e.optString("text", "")));
+            chip.setTextSize(12.5f);
+            chip.setTextColor(INK);
+            chip.setPadding(dp(10), dp(5), dp(10),
+                    dp(5));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(TINT);
+            bg.setCornerRadius(dp(999));
+            chip.setBackground(bg);
+            flow.addView(chip);
+        }
+        card.addView(flow);
+    }
+
+    private static String shortPlace(String text) {
+        String t = text == null ? "" : text.trim();
+        int cut = t.length();
+        int i1 = t.indexOf('：');
+        int i2 = t.indexOf(':');
+        if (i1 > 0) {
+            cut = i1;
+        }
+        if (i2 > 0 && i2 < cut) {
+            cut = i2;
+        }
+        String s = t.substring(0, cut);
+        if (s.length() > 12) {
+            s = s.substring(0, 12) + "…";
+        }
+        return s;
+    }
+
+    /** 人物：取 people 组条目，首字圆圈头像 + 短名
+     * （「：」前），最多 6 个，横滑兜底。 */
+    private void buildPeopleSection(LinearLayout card) {
+        JSONArray a = mem.optJSONArray("people");
+        if (a == null || a.length() == 0) {
+            return;
+        }
+        card.addView(sectionLabel("记住的人"));
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(dp(16), dp(2), dp(16), dp(2));
+        int n = Math.min(a.length(), 6);
+        for (int i = 0; i < n; i++) {
+            JSONObject e = a.optJSONObject(i);
+            if (e == null) {
+                continue;
+            }
+            String name = shortPlace(
+                    e.optString("text", ""));
+            if (name.length() > 6) {
+                name = name.substring(0, 6);
+            }
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams clp =
+                    new LinearLayout.LayoutParams(
+                            dp(52),
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            if (i > 0) {
+                clp.leftMargin = dp(6);
+            }
+            col.setLayoutParams(clp);
+            TextView av = new TextView(this);
+            av.setText(name.isEmpty() ? "?"
+                    : name.substring(0, 1));
+            av.setTextSize(16);
+            av.setTextColor(TEAL);
+            av.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            av.setGravity(Gravity.CENTER);
+            av.setLayoutParams(
+                    new LinearLayout.LayoutParams(
+                            dp(40), dp(40)));
+            GradientDrawable abg = new GradientDrawable();
+            abg.setColor(TINT);
+            abg.setCornerRadius(dp(999));
+            av.setBackground(abg);
+            col.addView(av);
+            TextView nm = new TextView(this);
+            nm.setText(name);
+            nm.setTextSize(11);
+            nm.setTextColor(SUB);
+            nm.setSingleLine(true);
+            nm.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams nlp =
+                    new LinearLayout.LayoutParams(
+                            dp(52),
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            nlp.topMargin = dp(4);
+            nm.setLayoutParams(nlp);
+            col.addView(nm);
+            row.addView(col);
+        }
+        android.widget.HorizontalScrollView hs =
+                new android.widget.HorizontalScrollView(
+                        this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(row);
+        card.addView(hs);
+    }
+
+    /** 简单换行流式布局（地点 chips 用）。 */
+    private static class FlowLayout extends ViewGroup {
+        private final int hGap;
+        private final int vGap;
+
+        FlowLayout(android.content.Context ctx,
+                int hGap, int vGap) {
+            super(ctx);
+            this.hGap = hGap;
+            this.vGap = vGap;
+        }
+
+        @Override
+        protected void onMeasure(int wSpec, int hSpec) {
+            int avail = MeasureSpec.getSize(wSpec)
+                    - getPaddingLeft() - getPaddingRight();
+            int x = 0, y = 0, lineH = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View c = getChildAt(i);
+                measureChild(c, wSpec, hSpec);
+                int cw = c.getMeasuredWidth();
+                int ch = c.getMeasuredHeight();
+                if (x > 0 && x + cw > avail) {
+                    x = 0;
+                    y += lineH + vGap;
+                    lineH = 0;
+                }
+                x += cw + hGap;
+                lineH = Math.max(lineH, ch);
+            }
+            setMeasuredDimension(
+                    MeasureSpec.getSize(wSpec),
+                    y + lineH + getPaddingTop()
+                            + getPaddingBottom());
+        }
+
+        @Override
+        protected void onLayout(boolean changed, int l,
+                int t, int r, int b) {
+            int avail = r - l - getPaddingLeft()
+                    - getPaddingRight();
+            int x = getPaddingLeft();
+            int y = getPaddingTop();
+            int lineH = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View c = getChildAt(i);
+                int cw = c.getMeasuredWidth();
+                int ch = c.getMeasuredHeight();
+                if (x > getPaddingLeft()
+                        && x - getPaddingLeft() + cw
+                                > avail) {
+                    x = getPaddingLeft();
+                    y += lineH + vGap;
+                    lineH = 0;
+                }
+                c.layout(x, y, x + cw, y + ch);
+                x += cw + hGap;
+                lineH = Math.max(lineH, ch);
+            }
+        }
+    }
+
     // ————— 教它记一句 —————
 
     private void buildTeachCard() {
@@ -469,6 +994,8 @@ public class MemoryActivity extends Activity {
                             "yyyy-MM-dd", Locale.US)
                             .format(new Date()));
                     a.put(e);
+                    sessionNewIds.add(
+                            entryId(teachKey, t));
                     AiMemory.save(MemoryActivity.this,
                             mem);
                     teachDraft = "";
@@ -728,7 +1255,10 @@ public class MemoryActivity extends Activity {
                 if (i > 0) {
                     entries.addView(hairline());
                 }
-                entries.addView(buildEntryRow(key, i, e));
+                entries.addView(buildEntryRow(key, i, e,
+                        newIds.contains(entryId(key,
+                                e.optString("text",
+                                        "")))));
             }
         }
         card.addView(entries);
@@ -759,7 +1289,7 @@ public class MemoryActivity extends Activity {
     }
 
     private View buildEntryRow(final String key,
-            final int idx, JSONObject e) {
+            final int idx, JSONObject e, boolean isNew) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -774,6 +1304,29 @@ public class MemoryActivity extends Activity {
         row.addView(t, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT,
                 1f));
+        if (isNew) {
+            // v926: 与上次打开基线比对出的新增条目。
+            TextView nb = new TextView(this);
+            nb.setText("新");
+            nb.setTextSize(10.5f);
+            nb.setTextColor(Color.WHITE);
+            nb.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            nb.setPadding(dp(6), dp(1), dp(6), dp(1));
+            GradientDrawable nbg = new GradientDrawable();
+            nbg.setColor(TEAL);
+            nbg.setCornerRadius(dp(999));
+            nb.setBackground(nbg);
+            LinearLayout.LayoutParams nlp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            nlp.leftMargin = dp(6);
+            nb.setLayoutParams(nlp);
+            row.addView(nb);
+        }
         TextView del = new TextView(this);
         del.setText("删除");
         del.setTextSize(13);

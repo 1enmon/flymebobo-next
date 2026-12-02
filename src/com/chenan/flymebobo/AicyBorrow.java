@@ -7,16 +7,27 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Handler;
 import android.os.Looper;
+import dalvik.system.InMemoryDexClassLoader;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -48,6 +59,48 @@ import org.json.JSONObject;
  * ACTION_AICY_PING → ACTION_AICY_PONG（id/ok）供存活检测。
  * 日志经 ACTION_AICY_LOG 广播回 SystemUI 落 FileLog（本进程
  * FileLog 不落盘）。
+ *
+ * v958（2.5.6）：Aicy 升级重洗混淆名后借道断链修复。
+ * 旧版在 Aicy 侧的三处定位全认死名字：routing.k 构造钩
+ * 截客户端、d7.b0 合成构造拼消息、客户端方法 a + Flow
+ * 方法 b 直调收流——新版 Aicy 上全落空（clients 恒空、
+ * NS 每次超时回退付费）。本版把 Aicy 侧定位/构造/收流
+ * 整体迁到已在现行超级 Aicy 上验通的机器上，口径=
+ * 认形状+认字符串、不认类名（类名只作快速路径提示）：
+ * - 客户端捕获：绑定（routing.l 同族）物化方法钩 +
+ *   绑定表扫描 + 路由器构造钩三条腿按 ModelFunction
+ *   枚举值（字段类型认人）分 fn 截获；旧 routing.k
+ *   构造钩降为兜底腿；
+ * - 请求/消息构造：走 AicyVision 同款主构造路径
+ *   （槽位按参数类型定位：caller 枚举槽、float 温度
+ *   槽、ThinkingMode 槽），旧合成 mask 构造降为兜底；
+ *   消息优先 d7.Z 工厂（借识图同款），旧 b0 合成构造
+ *   兜底；
+ * - 收流：走 AicyVision 同款 StreamDriver 路径
+ *   （assets/stream_driver.bin 定义进宿主 loader +
+ *   自有 collector，宿主机造续体），chunk 字段按老
+ *   口径读 a=正文 / b=思考 / h·i·j=模型信息，字段名
+ *   读不到时退回行为挑选（最长且变化的 String 缓冲）；
+ * - 每个关键锚点解析失败打 BORROW anchor miss 自报
+ *   行并回 err 给 NS（走既有付费回退），绝不崩宿主。
+ * 借道语义一字未动：广播协议、温度 0.1、v809
+ * direct ask、NS 侧 15 秒腿与付费回退全在 NS 侧、
+ * 本类不碰。
+ *
+ * v959（2.5.6）：修 v958 最后一处断点（真机日志
+ * 28 实锤：锚点全命中、只断收流 setup）——v958
+ * 新写的收流 setup 向驱动类反射找无参 getEmit，
+ * 与驱动真实 API 对不上（NoSuchMethodException，
+ * 自检灯红、文字回退付费；同日志借识图用同一
+ * stream_driver.bin 收流正常）。本版把收流整段
+ * （FlowShape/resolveFlowShape/findEmit/
+ * CollectorHandler/CompletionHandler/
+ * streamCollect）换成与 AicyVision 逐字同款的驱
+ * 动交互：驱动是单参构造 + flow/collector/
+ * collectMethod 三个公开字段，emit 长在
+ * FlowCollector 接口上由 collector 代理认口喂
+ * sink。setup 失败的自报行写明所查类名+方法名+
+ * 签名（BORROW 前缀）。其余 v958 部分一字未动。
  */
 public class AicyBorrow {
     public static final String ACTION_AICY_LOG =
@@ -60,7 +113,31 @@ public class AicyBorrow {
             "com.chenan.flymebobo.AICY_PING";
     public static final String ACTION_AICY_PONG =
             "com.chenan.flymebobo.AICY_PONG";
-
+    // v928: Agent 换供血配置整包推送（App -> Aicy，
+    // extras: enabled/mode/key/base/model；Key 只在
+    // 内存里过广播，不落盘）与 Aicy 装好后的索取。
+    public static final String ACTION_AICY_SWAPCFG =
+            "com.chenan.flymebobo.AICY_SWAPCFG";
+    public static final String ACTION_AICY_SWAPREQ =
+            "com.chenan.flymebobo.AICY_SWAPREQ";
+    // v928: 借识图（App -> Aicy 发 id/system/user/
+    // img 字节；Aicy -> App 回 id/text 或 err）。
+    public static final String ACTION_AICY_VISION_ASK =
+            "com.chenan.flymebobo.AICY_VISION_ASK";
+    public static final String ACTION_AICY_VISION_REPLY =
+            "com.chenan.flymebobo.AICY_VISION_REPLY";
+    // v956: 任务机器人换供血的跨进程三件（自探针
+    // BRAIN_CFG/ASK/REPLY 移植）：CFG = NS 整包推
+    // 送时同发 taskagent 进程的一份（enabled/mode/
+    // rec，易失）；ASK = taskagent 决策层递问
+    // （step/token/图路径/指令上下文）；REPLY =
+    // Aicy 决策层回包（step/token/ok/result|error）。
+    public static final String ACTION_BRAIN_CFG =
+            "com.chenan.flymebobo.BRAIN_CFG";
+    public static final String ACTION_BRAIN_ASK =
+            "com.chenan.flymebobo.BRAIN_ASK";
+    public static final String ACTION_BRAIN_REPLY =
+            "com.chenan.flymebobo.BRAIN_REPLY";
     private static final String ROUTER_CLASS =
             "com.flyme.agentos.llm.impl.routing.k";
 
@@ -69,6 +146,13 @@ public class AicyBorrow {
     private final ClassLoader cl;
     private final Map<String, Object> clients =
             new ConcurrentHashMap<>();
+    // v958: 绑定表截获（fn -> routing 绑定对象），ask
+    // 时可按需物化客户端；路由器截获（router 腿用）。
+    private final Map<String, Object> bindings =
+            new ConcurrentHashMap<>();
+    private volatile Object router;
+    private volatile boolean bindingAnchorLogged;
+    private volatile boolean routerAnchorLogged;
 
     public AicyBorrow(XposedModule module, Application app,
             ClassLoader cl) {
@@ -96,6 +180,23 @@ public class AicyBorrow {
     }
 
     public void install() {
+        // v958: 捕获腿改多路（见类头注释）——绑定物化
+        // / 绑定表 / 路由器三条结构腿为主，旧 routing.k
+        // 构造钩降兜底。每条腿独立 fail-open + BORROW
+        // 锚点自报，一条断不断其他腿。
+        installBindingCaptures();
+        installRouterCapture();
+        installLegacyImplCapture();
+        registerAskReceiver();
+        installCatalogExport();
+        // v648: OCR 探针钩子撤下（诊断已完结，
+        // 不留无谓的拦截面）。
+    }
+
+    /** 兜底腿（旧路）：routing.k 构造钩。类名只作提
+     *  示——解析不到就打 miss 行收工，不再像旧版那样
+     *  让整个 install 失败。截获后 fn 改结构读法。 */
+    private void installLegacyImplCapture() {
         try {
             Class<?> kClass = Class.forName(ROUTER_CLASS, false, cl);
             Constructor<?> ctor = kClass.getDeclaredConstructors()[0];
@@ -105,21 +206,277 @@ public class AicyBorrow {
                         throws Throwable {
                     Object result = chain.proceed();
                     try {
-                        capture(chain.getThisObject());
+                        capture(chain.getThisObject(),
+                                "legacy-impl-ctor");
                     } catch (Throwable t) {
                         log("capture err " + t);
                     }
                     return result;
                 }
             });
-            log("hook installed on " + ROUTER_CLASS);
+            log("BORROW anchor ok: legacy impl class "
+                    + ROUTER_CLASS + " (hint leg)");
         } catch (Throwable t) {
-            log("install failed " + t);
+            log("BORROW anchor miss: legacy impl class "
+                    + ROUTER_CLASS + " (" + rootCause(t)
+                    + ") — legacy leg off, binding/router"
+                    + " legs carry");
         }
-        registerAskReceiver();
-        installCatalogExport();
-        // v648: OCR 探针钩子撤下（诊断已完结，
-        // 不留无谓的拦截面）。
+    }
+
+    /** 绑定类解析（与 AgentSwap.installVisionCaptures
+     *  同口径）：直名 routing.l 优先，续体 this$0 兜底。 */
+    private Class<?> resolveBindingClass() {
+        try {
+            return Class.forName(
+                    "com.flyme.agentos.llm.impl.routing.l",
+                    false, cl);
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> cont = Class.forName(
+                    "com.flyme.agentos.llm.impl.routing"
+                            + ".LlmBindings$LlmClientBinding"
+                            + "$delegateSlot$2",
+                    false, cl);
+            Field f0 = cont.getDeclaredField("this$0");
+            return f0.getType();
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 主力捕获腿：绑定物化方法钩（返回值即该 fn 的
+     *  a7.f 客户端）+ 绑定表方法钩（扫表按 fn 记绑定，
+     *  供 ask 时按需物化）。过滤条件与 AgentSwap 的
+     *  VISION-BORROW 捕获同口径（已在现行版验通）。 */
+    private void installBindingCaptures() {
+        Class<?> bindingCls = resolveBindingClass();
+        if (bindingCls == null) {
+            log("BORROW anchor miss: binding class"
+                    + " (routing.l name + delegate this$0"
+                    + " both failed) — binding capture legs"
+                    + " off");
+            return;
+        }
+        if (!bindingAnchorLogged) {
+            bindingAnchorLogged = true;
+            log("BORROW anchor ok: binding class = "
+                    + bindingCls.getName());
+        }
+        // 腿 1：物化方法（无参、非 void、返回类型不是
+        // a7.h 配置）跑完后按 fn 记客户端 + 记绑定。
+        try {
+            int hooked = 0;
+            for (Method m : bindingCls.getDeclaredMethods()) {
+                if (m.getParameterTypes().length != 0
+                        || m.getReturnType() == void.class
+                        || m.getReturnType().getName()
+                                .equals("a7.h")) {
+                    continue;
+                }
+                module.hook(m).intercept(
+                        new XposedInterface.Hooker() {
+                            @Override
+                            public Object intercept(
+                                    XposedInterface.Chain chain)
+                                    throws Throwable {
+                                Object out = chain.proceed();
+                                try {
+                                    Object self =
+                                            chain.getThisObject();
+                                    if (self != null) {
+                                        noteBinding(self);
+                                        if (out != null) {
+                                            capture(out,
+                                                    "binding-materialise");
+                                        }
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                                return out;
+                            }
+                        });
+                hooked++;
+            }
+            log("BORROW capture hook: binding materialise"
+                    + " methods x" + hooked + " on "
+                    + bindingCls.getName());
+        } catch (Throwable t) {
+            log("BORROW anchor miss: binding materialise"
+                    + " hook (" + rootCause(t) + ")");
+        }
+        // 腿 2：绑定表方法（父类链上无参返回 Map）跑完
+        // 后扫表，key 枚举名 = fn。
+        try {
+            Method mapM = null;
+            for (Class<?> c = bindingCls.getSuperclass();
+                    c != null && mapM == null;
+                    c = c.getSuperclass()) {
+                for (Method m : c.getDeclaredMethods()) {
+                    if (m.getParameterTypes().length == 0
+                            && Map.class.isAssignableFrom(
+                                    m.getReturnType())) {
+                        mapM = m;
+                        break;
+                    }
+                }
+            }
+            if (mapM != null) {
+                final Method mm = mapM;
+                module.hook(mm).intercept(
+                        new XposedInterface.Hooker() {
+                            @Override
+                            public Object intercept(
+                                    XposedInterface.Chain chain)
+                                    throws Throwable {
+                                Object out = chain.proceed();
+                                try {
+                                    if (out instanceof Map) {
+                                        for (Object e : ((Map<?, ?>) out)
+                                                .entrySet()) {
+                                            Object k = ((Map.Entry<?, ?>) e)
+                                                    .getKey();
+                                            Object v = ((Map.Entry<?, ?>) e)
+                                                    .getValue();
+                                            if (k instanceof Enum
+                                                    && v != null) {
+                                                bindings.put(
+                                                        ((Enum<?>) k).name(),
+                                                        v);
+                                            }
+                                        }
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                                return out;
+                            }
+                        });
+                log("BORROW capture hook: bindings map"
+                        + " method " + mm.getName() + " on "
+                        + mm.getDeclaringClass().getName());
+            } else {
+                log("BORROW anchor miss: bindings map"
+                        + " method on " + bindingCls.getName()
+                        + " superclass chain");
+            }
+        } catch (Throwable t) {
+            log("BORROW anchor miss: bindings map hook ("
+                    + rootCause(t) + ")");
+        }
+    }
+
+    /** 路由器构造钩（router 腿的截获点；类名提示，
+     *  miss 不致命——ask 时还有其他腿）。 */
+    private void installRouterCapture() {
+        try {
+            Class<?> routerCls = Class.forName(
+                    "com.flyme.agentos.llm.impl.routing.b",
+                    false, cl);
+            int hooked = 0;
+            for (Constructor<?> ctor
+                    : routerCls.getDeclaredConstructors()) {
+                module.hook(ctor).intercept(
+                        new XposedInterface.Hooker() {
+                            @Override
+                            public Object intercept(
+                                    XposedInterface.Chain chain)
+                                    throws Throwable {
+                                Object r = chain.proceed();
+                                try {
+                                    if (router == null) {
+                                        router = chain
+                                                .getThisObject();
+                                        if (!routerAnchorLogged) {
+                                            routerAnchorLogged = true;
+                                            log("BORROW capture:"
+                                                    + " router="
+                                                    + router.getClass()
+                                                            .getName());
+                                        }
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                                return r;
+                            }
+                        });
+                hooked++;
+            }
+            log("BORROW anchor ok: router class = "
+                    + routerCls.getName() + " ctor x" + hooked);
+        } catch (Throwable t) {
+            log("BORROW anchor miss: router class"
+                    + " (routing.b name failed: "
+                    + rootCause(t) + ") — router leg off");
+        }
+    }
+
+    private void noteBinding(Object binding) {
+        String fn = fnOfBinding(binding);
+        if (fn != null && !"?".equals(fn)) {
+            bindings.put(fn, binding);
+        }
+    }
+
+    /** 结构读 fn：绑定对象上找 ModelFunction 类型的
+     *  字段（按类型全名认，不认字段字母），读枚举名。 */
+    private static String fnOfBinding(Object binding) {
+        if (binding == null) {
+            return null;
+        }
+        Class<?> c = binding.getClass();
+        while (c != null) {
+            for (Field f : c.getDeclaredFields()) {
+                if (!"com.flyme.agentos.core.ModelFunction"
+                        .equals(f.getType().getName())) {
+                    continue;
+                }
+                try {
+                    f.setAccessible(true);
+                    Object v = f.get(binding);
+                    if (v instanceof Enum) {
+                        return ((Enum<?>) v).name();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            c = c.getSuperclass();
+        }
+        return null;
+    }
+
+    /** 结构读客户端的 fn：先看客户端自身有没有
+     *  ModelFunction 字段，再看它持有的绑定状字段
+     *  （字段值类上有 ModelFunction 字段）。旧版写死
+     *  a→a 两跳，新版 Aicy 字段字母已变，故按形状找。 */
+    private static String fnOfClient(Object client) {
+        String fn = fnOfBinding(client);
+        if (fn != null) {
+            return fn;
+        }
+        Class<?> c = client.getClass();
+        while (c != null) {
+            for (Field f : c.getDeclaredFields()) {
+                if (f.getType().isPrimitive()
+                        || f.getType().getName()
+                                .startsWith("java.")) {
+                    continue;
+                }
+                try {
+                    f.setAccessible(true);
+                    Object v = f.get(client);
+                    if (v != null && v != client) {
+                        String sub = fnOfBinding(v);
+                        if (sub != null) {
+                            return sub;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            c = c.getSuperclass();
+        }
+        return null;
     }
 
     /** v646: 识屏 OCR 探针（验证包）——在 Aicy 进程
@@ -239,25 +596,19 @@ public class AicyBorrow {
         }
     }
 
-    private void capture(Object client) {
+    private void capture(Object client, String via) {
         String fn = "?";
         try {
-            Field fa = client.getClass().getDeclaredField("a");
-            fa.setAccessible(true);
-            Object binding = fa.get(client);
-            if (binding != null) {
-                Field ff = binding.getClass().getDeclaredField("a");
-                ff.setAccessible(true);
-                Object fnObj = ff.get(binding);
-                if (fnObj instanceof Enum) {
-                    fn = ((Enum<?>) fnObj).name();
-                }
+            String read = fnOfClient(client);
+            if (read != null) {
+                fn = read;
             }
         } catch (Throwable t) {
             log("fn read err " + t);
         }
         clients.put(fn, client);
-        log("capture fn=" + fn + " total=" + clients.size());
+        log("capture fn=" + fn + " total=" + clients.size()
+                + " via=" + via);
     }
 
     // ---- 服务模式：ASK / PING 广播 ----
@@ -347,226 +698,1511 @@ public class AicyBorrow {
             return;
         }
         try {
-            Object client = clients.get("CHAT");
-            if (client == null && !clients.isEmpty()) {
-                client = clients.values().iterator().next();
-            }
+            // v958 新发送链（旧链认死方法名 a/b 与类名，
+            // 新版 Aicy 上全落空，见类头注释）：
+            // 1) 客户端多路解析。
+            Object client = resolveChatClient();
             if (client == null) {
                 reply(id, null, "no-client");
                 return;
             }
-            Method a = null;
-            for (Method m : client.getClass().getDeclaredMethods()) {
-                if ("a".equals(m.getName())
-                        && m.getParameterTypes().length == 1) {
-                    a = m;
-                    break;
-                }
-            }
-            if (a == null) {
-                reply(id, null, "no-method-a");
+            // 2) 请求类 + caller 枚举（结构解析）。
+            Class<?> reqCls = resolveRequestClass();
+            if (reqCls == null) {
+                reply(id, null, "no-request-class");
                 return;
             }
-            a.setAccessible(true);
-            Object request = buildRequest(system, user,
-                    a.getParameterTypes()[0], fast);
-            Object flow = a.invoke(client, request);
-            final StringBuilder content = new StringBuilder();
-            final int[] thinkChunks = new int[1];
-            final CountDownLatch done = new CountDownLatch(1);
-            final String[] error = new String[1];
-            // v723: 实际模型名收集（chunk 字段 h=actualModelId /
-            // i=degradeReason / j=tierId，见 makeCollector）。
-            final String[] modelInfo = new String[3];
-            Object collector = makeCollector(content, thinkChunks,
-                    modelInfo);
-            Object continuation =
-                    makeContinuation(done, error);
-            Method collect = null;
-            for (Method m : flow.getClass().getMethods()) {
-                if ("b".equals(m.getName())
-                        && m.getParameterTypes().length == 2) {
-                    collect = m;
-                    break;
-                }
-            }
-            if (collect == null) {
-                reply(id, null, "no-collect");
+            Class<?> callerCls = resolveCallerClass(reqCls);
+            Object caller = callerCls == null ? null
+                    : enumByName(callerCls, "QUICKPASS_SUMMARY");
+            if (caller == null) {
+                log("BORROW anchor miss: caller enum"
+                        + " QUICKPASS_SUMMARY (api name +"
+                        + " request-field derivation both"
+                        + " failed)");
+                reply(id, null, "no-caller");
                 return;
             }
-            collect.setAccessible(true);
-            collect.invoke(flow, collector, continuation);
-            boolean finished = done.await(120, TimeUnit.SECONDS);
-            if (!finished) {
-                reply(id, null, "timeout");
+            log("BORROW anchor ok: caller = QUICKPASS_SUMMARY"
+                    + " via " + callerCls.getName());
+            // 3) 消息 + 请求构造（主路径 AicyVision 同款，
+            //    旧合成构造兜底）。
+            List<Object> messages = buildMessages(reqCls,
+                    system, user);
+            if (messages == null) {
+                reply(id, null, "no-message");
                 return;
             }
-            if (error[0] != null) {
-                log("ask err " + error[0]);
-                reply(id, null, error[0]);
+            Object request = buildRequest(reqCls, messages,
+                    callerCls, caller, fast);
+            if (request == null) {
+                reply(id, null, "no-request");
                 return;
             }
+            // 4) 流式发送 + StreamDriver 收流（借识图
+            //    同款，模块代码不自造续体）。
+            Method streamM = findStreamMethod(
+                    client.getClass(), reqCls);
+            if (streamM == null) {
+                log("BORROW anchor miss: stream method on "
+                        + client.getClass().getName());
+                reply(id, null, "no-stream-method");
+                return;
+            }
+            log("BORROW anchor ok: stream method "
+                    + streamM.getName() + " on "
+                    + client.getClass().getName());
+            Object flow;
+            try {
+                flow = streamM.invoke(client, request);
+            } catch (Throwable t) {
+                Throwable cause = rootCause(t);
+                log("ask fail stream-invoke " + cause);
+                reply(id, null, String.valueOf(cause));
+                return;
+            }
+            if (flow == null) {
+                reply(id, null, "null-flow");
+                return;
+            }
+            BorrowSink sink = new BorrowSink();
+            long t0 = System.currentTimeMillis();
+            String sendError = streamCollect(flow, sink);
+            long ms = System.currentTimeMillis() - t0;
+            if (sendError != null) {
+                log("ask err " + sendError);
+                reply(id, null, sendError);
+                return;
+            }
+            log("BORROW stream: collected " + sink.chunks
+                    + " chunk(s) in " + ms + "ms");
+            String content = sink.content();
             log("ask ok len=" + content.length()
-                    + " thinkChunks=" + thinkChunks[0]
+                    + " thinkChunks=" + sink.thinkChunks
                     + " fast=" + fast
-                    + " model=" + (modelInfo[0] != null
-                            ? modelInfo[0] : "?")
-                    + (modelInfo[2] != null
-                            ? " tier=" + modelInfo[2] : "")
-                    + (modelInfo[1] != null
-                            ? " degrade=" + modelInfo[1] : ""));
-            reply(id, content.toString(), null);
+                    + " model=" + (sink.model != null
+                            ? sink.model : "?")
+                    + (sink.tier != null
+                            ? " tier=" + sink.tier : "")
+                    + (sink.degrade != null
+                            ? " degrade=" + sink.degrade : ""));
+            reply(id, content, null);
         } catch (Throwable t) {
-            Throwable cause = t;
-            while (cause.getCause() != null
-                    && cause.getCause() != cause) {
-                cause = cause.getCause();
-            }
+            Throwable cause = rootCause(t);
             log("ask fail " + cause);
             reply(id, null, String.valueOf(cause));
         }
     }
 
-    // ---- Proxy collector / continuation ----
+    // ---- v958: 客户端解析（多路，任一命中即用） ----
 
-    private Object makeCollector(final StringBuilder content,
-            final int[] thinkChunks, final String[] modelInfo)
-            throws Exception {
-        Class<?> collectorClass = Class.forName(
-                "kotlinx.coroutines.flow.i", false, cl);
-        Class<?> unitClass = Class.forName("kotlin.Unit", false, cl);
-        final Object unit = unitClass.getField("INSTANCE").get(null);
-        InvocationHandler handler = new InvocationHandler() {
-            private Field contentField;
-            private Field thinkField;
-            private Field modelField;
-            private Field degradeField;
-            private Field tierField;
-            private boolean modelFieldsTried;
+    private volatile Class<?> msgClsCache;
 
-            @Override
-            public Object invoke(Object proxy, Method method,
-                    Object[] args) {
-                if ("emit".equals(method.getName())
-                        && args != null && args.length >= 1
-                        && args[0] != null) {
+    /** ask 时的客户端解析顺序（与 AicyVision 的 route
+     *  顺序同构）：① 已截获的 CHAT 客户端；② 已截获
+     *  的 CHAT 绑定按需物化；③ 路由器按 CHAT key 取
+     *  绑定再物化；④ 借识图的 shared 原始客户端
+     *  （AgentSwap 在主进程截获，caller 由请求自带）；
+     *  ⑤ 任一已截获客户端（旧版兜底口径）。 */
+    private Object resolveChatClient() {
+        Object client = clients.get("CHAT");
+        if (client != null) {
+            log("BORROW route: captured-chat client="
+                    + client.getClass().getName());
+            return client;
+        }
+        Object binding = bindings.get("CHAT");
+        if (binding != null) {
+            client = materialiseClient(binding);
+            if (client != null) {
+                clients.put("CHAT", client);
+                log("BORROW route: binding-materialise"
+                        + " client="
+                        + client.getClass().getName());
+                return client;
+            }
+            log("BORROW anchor miss: CHAT binding"
+                    + " materialise (no client-shaped"
+                    + " 0-arg method result)");
+        }
+        if (router != null) {
+            client = clientViaRouter(router);
+            if (client != null) {
+                clients.put("CHAT", client);
+                log("BORROW route: router client="
+                        + client.getClass().getName());
+                return client;
+            }
+        }
+        if (AicyVision.sharedClient != null) {
+            log("BORROW route: shared-raw client="
+                    + AicyVision.sharedClient.getClass()
+                            .getName()
+                    + " (caller carried by request)");
+            return AicyVision.sharedClient;
+        }
+        if (!clients.isEmpty()) {
+            client = clients.values().iterator().next();
+            log("BORROW route: any-captured client="
+                    + client.getClass().getName());
+            return client;
+        }
+        log("BORROW anchor miss: chat client (captured/"
+                + "binding/router/shared all empty)");
+        return null;
+    }
+
+    /** 绑定 -> 客户端：遍历无参方法，返回第一个结果
+     *  带流式发送方法的（与 AicyVision.materialiseClient
+     *  同口径，判据用本类的 findStreamMethod 形状）。 */
+    private Object materialiseClient(Object binding) {
+        try {
+            for (Method m : binding.getClass()
+                    .getDeclaredMethods()) {
+                if (m.getParameterTypes().length != 0
+                        || m.getReturnType() == void.class) {
+                    continue;
+                }
+                Object v = null;
+                try {
+                    m.setAccessible(true);
+                    v = m.invoke(binding);
+                } catch (Throwable ignored) {
+                }
+                if (v != null && findStreamMethod(
+                        v.getClass(), null) != null) {
+                    return v;
+                }
+            }
+        } catch (Throwable t) {
+            log("BORROW binding materialise failed: "
+                    + rootCause(t));
+        }
+        return null;
+    }
+
+    /** 路由器腿：构造 CHAT 的绑定 key（key 类按形状
+     *  解析，构造签名 (ModelFunction, ModelClientKind)），
+     *  先走具体类的 1 参查表方法拿绑定再物化，再走
+     *  a7.i 默认 a(key)（类名提示兜底）。 */
+    private Object clientViaRouter(Object r) {
+        try {
+            Class<?> keyCls = resolveKeyClass(r);
+            if (keyCls == null) {
+                log("BORROW anchor miss: router key class");
+                return null;
+            }
+            Class<?> mfCls = Class.forName(
+                    "com.flyme.agentos.core.ModelFunction",
+                    false, cl);
+            Class<?> kindCls = Class.forName(
+                    "com.flyme.agentos.core.ModelClientKind",
+                    false, cl);
+            Object fn = enumByName(mfCls, "CHAT");
+            Object kind = enumByName(kindCls, "LLM");
+            if (fn == null || kind == null) {
+                log("BORROW anchor miss: router key enums"
+                        + " (CHAT/LLM)");
+                return null;
+            }
+            Constructor<?> kc = keyCls.getDeclaredConstructor(
+                    mfCls, kindCls);
+            kc.setAccessible(true);
+            Object key = kc.newInstance(fn, kind);
+            for (Method m : r.getClass()
+                    .getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (p.length == 1
+                        && p[0].isAssignableFrom(keyCls)
+                        && m.getReturnType() != void.class) {
                     try {
-                        if (contentField == null) {
-                            contentField = args[0].getClass()
-                                    .getDeclaredField("a");
-                            contentField.setAccessible(true);
-                            thinkField = args[0].getClass()
-                                    .getDeclaredField("b");
-                            thinkField.setAccessible(true);
-                        }
-                        Object v = contentField.get(args[0]);
-                        if (v instanceof String) {
-                            content.append((String) v);
-                        }
-                        Object rv = thinkField.get(args[0]);
-                        if (rv instanceof String
-                                && !((String) rv).isEmpty()) {
-                            thinkChunks[0]++;
-                        }
-                        // v723: chunk（d7.f / ChatChunk）序列化
-                        // 描述符实证的字段序：h=actualModelId、
-                        // i=degradeReason、j=tierId（C6331d 描述
-                        // 符 10 项与字段 a–j 一一对应）。服务端
-                        // 实际用的模型名在 h 里——快速模式下到底
-                        // 是深度档模型关思考、轻量档模型还是独立
-                        // 通道，看这行日志对目录 modelIds 即可
-                        // 定性。取最后一个非空值（通常只在首/尾
-                        // chunk 带）。
-                        if (!modelFieldsTried) {
-                            modelFieldsTried = true;
-                            try {
-                                modelField = args[0].getClass()
-                                        .getDeclaredField("h");
-                                modelField.setAccessible(true);
-                            } catch (Throwable ignored) {
-                            }
-                            try {
-                                degradeField = args[0].getClass()
-                                        .getDeclaredField("i");
-                                degradeField.setAccessible(true);
-                            } catch (Throwable ignored) {
-                            }
-                            try {
-                                tierField = args[0].getClass()
-                                        .getDeclaredField("j");
-                                tierField.setAccessible(true);
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                        if (modelField != null) {
-                            Object mv = modelField.get(args[0]);
-                            if (mv instanceof String
-                                    && !((String) mv).isEmpty()) {
-                                modelInfo[0] = (String) mv;
-                            }
-                        }
-                        if (degradeField != null) {
-                            Object dv = degradeField.get(args[0]);
-                            if (dv instanceof String
-                                    && !((String) dv).isEmpty()) {
-                                modelInfo[1] = (String) dv;
-                            }
-                        }
-                        if (tierField != null) {
-                            Object tv = tierField.get(args[0]);
-                            if (tv instanceof String
-                                    && !((String) tv).isEmpty()) {
-                                modelInfo[2] = (String) tv;
+                        m.setAccessible(true);
+                        Object b = m.invoke(r, key);
+                        if (b != null) {
+                            Object c = materialiseClient(b);
+                            if (c != null) {
+                                return c;
                             }
                         }
                     } catch (Throwable ignored) {
                     }
                 }
-                return unit;
             }
-        };
-        return Proxy.newProxyInstance(cl,
-                new Class<?>[]{collectorClass}, handler);
+            try {
+                Class<?> iCls = Class.forName("a7.i", false, cl);
+                Method a = iCls.getMethod("a",
+                        Class.forName("a7.j", false, cl));
+                Object c = a.invoke(r, key);
+                if (c != null) {
+                    return c;
+                }
+            } catch (Throwable t) {
+                log("BORROW router a(key) failed: "
+                        + rootCause(t));
+            }
+        } catch (Throwable t) {
+            log("BORROW router leg failed: " + rootCause(t));
+        }
+        return null;
     }
 
-    private Object makeContinuation(final CountDownLatch done,
-            final String[] error) throws Exception {
-        Class<?> contClass = Class.forName(
-                "kotlin.coroutines.Continuation", false, cl);
-        Class<?> emptyClass = Class.forName(
-                "kotlin.coroutines.EmptyCoroutineContext", false, cl);
-        final Object emptyContext =
-                emptyClass.getField("INSTANCE").get(null);
-        InvocationHandler handler = new InvocationHandler() {
-            @Override
-            public Object invoke(Object proxy, Method method,
-                    Object[] args) {
-                String name = method.getName();
-                if ("getContext".equals(name)) {
-                    return emptyContext;
+    /** 绑定 key 类：① 路由器 1 参方法中参数带
+     *  (ModelFunction, ModelClientKind) 构造者（形状）；
+     *  ② a7.n 类名提示兜底。 */
+    private Class<?> resolveKeyClass(Object r) {
+        try {
+            Class<?> mfCls = Class.forName(
+                    "com.flyme.agentos.core.ModelFunction",
+                    false, cl);
+            Class<?> kindCls = Class.forName(
+                    "com.flyme.agentos.core.ModelClientKind",
+                    false, cl);
+            for (Method m : r.getClass()
+                    .getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (p.length != 1) {
+                    continue;
                 }
-                if ("resumeWith".equals(name)) {
-                    Object r = args == null || args.length == 0
-                            ? null : args[0];
-                    if (r != null && r.getClass().getName().equals(
-                            "kotlin.Result$Failure")) {
-                        try {
-                            Field fe = r.getClass()
-                                    .getDeclaredField("exception");
-                            fe.setAccessible(true);
-                            error[0] = String.valueOf(fe.get(r));
-                        } catch (Throwable t) {
-                            error[0] = "failure-dump-err";
+                try {
+                    p[0].getDeclaredConstructor(mfCls, kindCls);
+                    return p[0];
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            return Class.forName("a7.n", false, cl);
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    // ---- v958: 请求/枚举/消息类解析（结构优先） ----
+
+    /** 请求类：d7.i 类名提示优先；兜底从原始客户端
+     *  （openai.j 同族）的方法参数里按 caller 枚举
+     *  形状认（SwapCore.hasCallerEnum）。 */
+    private Class<?> resolveRequestClass() {
+        try {
+            Class<?> c = Class.forName("d7.i", false, cl);
+            log("BORROW anchor ok: request class = "
+                    + c.getName() + " via name");
+            return c;
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> clientCls = resolveRawClientClass();
+            if (clientCls != null) {
+                for (Method m : clientCls
+                        .getDeclaredMethods()) {
+                    Class<?>[] p = m.getParameterTypes();
+                    if (p.length == 1
+                            && SwapCore.hasCallerEnum(p[0])) {
+                        log("BORROW anchor ok: request class"
+                                + " = " + p[0].getName()
+                                + " via client-shape");
+                        return p[0];
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        log("BORROW anchor miss: request class (d7.i name"
+                + " + raw-client shape both failed)");
+        return null;
+    }
+
+    /** 原始客户端类（openai.j）：直名优先，chatStream
+     *  / chat 续体 this$0 兜底（与 AgentSwap Leg 3 同
+     *  口径）。 */
+    private Class<?> resolveRawClientClass() {
+        try {
+            return Class.forName(
+                    "com.flyme.agentos.llm.impl.openai.j",
+                    false, cl);
+        } catch (Throwable ignored) {
+        }
+        String[] contNames = {
+                "com.flyme.agentos.llm.impl.openai"
+                        + ".OpenAiCompatibleClient$chatStream$1",
+                "com.flyme.agentos.llm.impl.openai"
+                        + ".OpenAiCompatibleClient$chat$1",
+        };
+        for (String cn : contNames) {
+            try {
+                Class<?> cont = Class.forName(cn, false, cl);
+                Field f0 = cont.getDeclaredField("this$0");
+                return f0.getType();
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** caller 枚举类：api 名优先；兜底从请求类的枚举
+     *  字段里按常量集（AGENT_CHAT + QUICKPASS_SUMMARY）
+     *  认。 */
+    private Class<?> resolveCallerClass(Class<?> reqCls) {
+        try {
+            Class<?> c = Class.forName(
+                    "com.flyme.agentos.llm.api.model.ChatCaller",
+                    false, cl);
+            return c;
+        } catch (Throwable ignored) {
+        }
+        if (reqCls != null) {
+            try {
+                for (Field f : reqCls.getDeclaredFields()) {
+                    Class<?> t = f.getType();
+                    if (!t.isEnum()) {
+                        continue;
+                    }
+                    boolean agent = false, quick = false;
+                    for (Object e : t.getEnumConstants()) {
+                        String n = ((Enum<?>) e).name();
+                        if ("AGENT_CHAT".equals(n)) {
+                            agent = true;
+                        }
+                        if ("QUICKPASS_SUMMARY".equals(n)) {
+                            quick = true;
                         }
                     }
-                    done.countDown();
-                    return null;
+                    if (agent && quick) {
+                        log("BORROW anchor ok: caller enum"
+                                + " via request field = "
+                                + t.getName());
+                        return t;
+                    }
                 }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Object enumByName(Class<?> enumCls,
+            String name) {
+        try {
+            for (Object e : enumCls.getEnumConstants()) {
+                if (((Enum<?>) e).name().equals(name)) {
+                    return e;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 消息类：d7.b0 类名提示优先；兜底在请求类同包
+     *  里按构造形状（首参为含 SYSTEM/USER 的枚举、次
+     *  参 String）扫 dex 类名认。结果缓存。 */
+    private Class<?> resolveMessageClass(Class<?> reqCls) {
+        Class<?> cached = msgClsCache;
+        if (cached != null) {
+            return cached;
+        }
+        Class<?> found = null;
+        try {
+            found = Class.forName("d7.b0", false, cl);
+            log("BORROW anchor ok: message class = "
+                    + found.getName() + " via name");
+        } catch (Throwable ignored) {
+        }
+        if (found == null) {
+            try {
+                String pkg = reqCls == null
+                        || reqCls.getPackage() == null ? null
+                        : reqCls.getPackage().getName();
+                if (pkg != null) {
+                    for (String name : enumerateClassNames()) {
+                        if (!name.startsWith(pkg + ".")) {
+                            continue;
+                        }
+                        try {
+                            Class<?> c = Class.forName(name,
+                                    false, cl);
+                            if (hasMessageShape(c)) {
+                                found = c;
+                                log("BORROW anchor ok: message"
+                                        + " class = " + name
+                                        + " via package-scan");
+                                break;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (found == null) {
+            log("BORROW anchor miss: message class (d7.b0"
+                    + " name + package scan both failed)");
+            return null;
+        }
+        msgClsCache = found;
+        return found;
+    }
+
+    private static boolean hasMessageShape(Class<?> c) {
+        try {
+            for (Constructor<?> ctor
+                    : c.getDeclaredConstructors()) {
+                Class<?>[] pt = ctor.getParameterTypes();
+                if (pt.length >= 2 && pt[0].isEnum()
+                        && pt[1] == String.class) {
+                    boolean sys = false, usr = false;
+                    for (Object e : pt[0].getEnumConstants()) {
+                        String n = ((Enum<?>) e).name();
+                        if ("SYSTEM".equals(n)) {
+                            sys = true;
+                        }
+                        if ("USER".equals(n)) {
+                            usr = true;
+                        }
+                    }
+                    if (sys && usr) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    // ---- v958: 消息/请求构造 ----
+
+    /** 消息构造：主路径 d7.Z 工厂（借识图同款）；
+     *  兜底旧 b0 合成构造（槽位按类型定位）。 */
+    private List<Object> buildMessages(Class<?> reqCls,
+            String system, String user) {
+        Class<?> msgCls = resolveMessageClass(reqCls);
+        if (msgCls == null) {
+            return null;
+        }
+        try {
+            List<Object> out = new ArrayList<>();
+            if (system != null && !system.isEmpty()) {
+                out.add(callMsgFactory(msgCls, "d",
+                        new Class<?>[]{String.class},
+                        new Object[]{system}));
+            }
+            out.add(callMsgFactory(msgCls, "g",
+                    new Class<?>[]{String.class, List.class},
+                    new Object[]{user,
+                            new ArrayList<Object>()}));
+            log("BORROW build messages via=factory count="
+                    + out.size());
+            return out;
+        } catch (Throwable t) {
+            log("BORROW build messages factory failed: "
+                    + rootCause(t)
+                    + " — falling back to ctor");
+        }
+        try {
+            Class<?> roleCls = resolveRoleClass(msgCls);
+            if (roleCls == null) {
+                log("BORROW anchor miss: message role enum");
                 return null;
             }
-        };
-        return Proxy.newProxyInstance(cl,
-                new Class<?>[]{contClass}, handler);
+            List<Object> out = new ArrayList<>();
+            if (system != null && !system.isEmpty()) {
+                out.add(buildMessageViaCtor(msgCls, roleCls,
+                        "SYSTEM", system));
+            }
+            out.add(buildMessageViaCtor(msgCls, roleCls,
+                    "USER", user));
+            log("BORROW build messages via=ctor count="
+                    + out.size());
+            return out;
+        } catch (Throwable t) {
+            log("BORROW build messages ctor failed: "
+                    + rootCause(t));
+            return null;
+        }
+    }
+
+    /** d7.Z 工厂调用（照 AicyVision.callMsgFactory）：
+     *  先试消息类上的静态转发，再试 Companion 实例；
+     *  companion 字段先按类型全名 d7.Z 认，漂移时退
+     *  回「静态字段类型名以 .Z 结尾」的形状认。 */
+    private Object callMsgFactory(Class<?> msgCls,
+            String name, Class<?>[] sig, Object[] args)
+            throws Exception {
+        try {
+            Method m = msgCls.getMethod(name, sig);
+            if (Modifier.isStatic(m.getModifiers())) {
+                return m.invoke(null, args);
+            }
+        } catch (NoSuchMethodException ignored) {
+        }
+        Field comp = null;
+        for (Field f : msgCls.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers())
+                    && f.getType().getName().equals("d7.Z")) {
+                comp = f;
+                break;
+            }
+        }
+        if (comp == null) {
+            for (Field f : msgCls.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers())
+                        && f.getType().getName()
+                                .endsWith(".Z")) {
+                    comp = f;
+                    break;
+                }
+            }
+        }
+        if (comp == null) {
+            throw new IllegalStateException(
+                    "message companion not found on "
+                            + msgCls.getName());
+        }
+        comp.setAccessible(true);
+        Object companion = comp.get(null);
+        Method m = companion.getClass().getMethod(name, sig);
+        return m.invoke(companion, args);
+    }
+
+    /** Role 枚举：api 名优先，消息构造首参类型兜底。 */
+    private Class<?> resolveRoleClass(Class<?> msgCls) {
+        try {
+            return Class.forName(
+                    "com.flyme.agentos.llm.api.model"
+                            + ".Message$Role",
+                    false, cl);
+        } catch (Throwable ignored) {
+        }
+        try {
+            for (Constructor<?> ctor
+                    : msgCls.getDeclaredConstructors()) {
+                Class<?>[] pt = ctor.getParameterTypes();
+                if (pt.length >= 2 && pt[0].isEnum()
+                        && pt[1] == String.class) {
+                    return pt[0];
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 旧路消息构造：b0 合成构造（默认参数语义，
+     *  mask 0b111100 与旧版一致），构造按形状找
+     *  （首参 Role、末参 int）。 */
+    private Object buildMessageViaCtor(Class<?> msgCls,
+            Class<?> roleCls, String roleName, String text)
+            throws Exception {
+        Object role = enumByName(roleCls, roleName);
+        if (role == null) {
+            throw new NoSuchFieldException("role " + roleName);
+        }
+        Constructor<?> ctor = null;
+        for (Constructor<?> c : msgCls.getDeclaredConstructors()) {
+            Class<?>[] pt = c.getParameterTypes();
+            if (pt.length >= 3 && pt[0] == roleCls
+                    && pt[pt.length - 1] == int.class) {
+                ctor = c;
+                break;
+            }
+        }
+        if (ctor == null) {
+            throw new NoSuchMethodException(
+                    "message synthetic ctor");
+        }
+        ctor.setAccessible(true);
+        Class<?>[] pt = ctor.getParameterTypes();
+        Object[] args = new Object[pt.length];
+        args[0] = role;
+        args[1] = text;
+        for (int i = 2; i < pt.length - 1; i++) {
+            args[i] = defaultFor(pt[i]);
+        }
+        args[pt.length - 1] = Integer.valueOf(0b111100);
+        return ctor.newInstance(args);
+    }
+
+    /** 请求构造：主路径主构造（AicyVision 同款形状
+     *  校验，槽位按参数类型定位）；兜底旧合成 mask
+     *  构造（槽位同样按类型定位，不再写死 6/16）。 */
+    private Object buildRequest(Class<?> reqCls,
+            List<Object> messages, Class<?> callerCls,
+            Object caller, boolean fast) {
+        try {
+            Object r = buildRequestPrimary(reqCls, messages,
+                    callerCls, caller, fast);
+            if (r != null) {
+                return r;
+            }
+        } catch (Throwable t) {
+            log("BORROW build request primary failed: "
+                    + rootCause(t)
+                    + " — falling back to synthetic");
+        }
+        try {
+            Object r = buildRequestSynthetic(reqCls, messages,
+                    callerCls, caller, fast);
+            if (r != null) {
+                return r;
+            }
+        } catch (Throwable t) {
+            log("BORROW build request synthetic failed: "
+                    + rootCause(t));
+        }
+        log("BORROW anchor miss: request ctor (primary +"
+                + " synthetic both failed)");
+        return null;
+    }
+
+    private Object buildRequestPrimary(Class<?> reqCls,
+            List<Object> messages, Class<?> callerCls,
+            Object caller, boolean fast) throws Exception {
+        for (Constructor<?> c : reqCls
+                .getDeclaredConstructors()) {
+            Class<?>[] p = c.getParameterTypes();
+            if (p.length != 23) {
+                continue;
+            }
+            int callerIdx = -1, tempIdx = -1, thinkIdx = -1,
+                    msgIdx = -1, toolsIdx = -1, boolIdx = -1;
+            int listSeen = 0;
+            for (int i = 0; i < p.length; i++) {
+                if (p[i] == callerCls) {
+                    callerIdx = i;
+                } else if (p[i] == float.class
+                        || p[i] == Float.class) {
+                    if (tempIdx < 0) {
+                        tempIdx = i;
+                    }
+                } else if (p[i].getName()
+                        .contains("ThinkingMode")) {
+                    thinkIdx = i;
+                } else if (List.class.isAssignableFrom(p[i])) {
+                    if (listSeen == 0) {
+                        msgIdx = i;
+                    } else if (listSeen == 1) {
+                        toolsIdx = i;
+                    }
+                    listSeen++;
+                } else if (p[i] == boolean.class) {
+                    boolIdx = i;
+                }
+            }
+            if (callerIdx < 0 || thinkIdx < 0 || msgIdx < 0) {
+                continue;
+            }
+            c.setAccessible(true);
+            Object[] a = new Object[p.length];
+            a[msgIdx] = messages;
+            if (toolsIdx >= 0) {
+                a[toolsIdx] = Collections.emptyList();
+            }
+            a[callerIdx] = caller;
+            if (tempIdx >= 0) {
+                // 借道语义：温度 0.1（旧合成路径靠类
+                // 默认，主构造路径必须显式给）。
+                a[tempIdx] = Float.valueOf(0.1f);
+            }
+            Object think = null;
+            if (fast) {
+                think = resolveThinkingOff(p[thinkIdx]);
+                if (think == null) {
+                    log("BORROW anchor miss: ThinkingMode"
+                            + " OFF constant on "
+                            + p[thinkIdx].getName());
+                }
+            }
+            a[thinkIdx] = think;
+            if (boolIdx >= 0) {
+                a[boolIdx] = Boolean.FALSE;
+            }
+            // modalities 槽留 null：CHAT 路由不需要覆盖。
+            Object req = c.newInstance(a);
+            log("BORROW build request via=primary-ctor"
+                    + " callerIdx=" + callerIdx
+                    + " tempIdx=" + tempIdx
+                    + " thinking="
+                    + (fast ? String.valueOf(think)
+                            : "default(null)")
+                    + " caller=QUICKPASS_SUMMARY temp=0.1");
+            return req;
+        }
+        return null;
+    }
+
+    private Object resolveThinkingOff(Class<?> tmCls) {
+        try {
+            Class<?> c = tmCls;
+            if (c == null || !c.isEnum()) {
+                c = Class.forName(
+                        "com.flyme.agentos.llm.api.model"
+                                + ".ThinkingMode",
+                        false, cl);
+            }
+            for (Object e : c.getEnumConstants()) {
+                if (((Enum<?>) e).name()
+                        .equalsIgnoreCase("off")) {
+                    return e;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private Object buildRequestSynthetic(Class<?> reqCls,
+            List<Object> messages, Class<?> callerCls,
+            Object caller, boolean fast) throws Exception {
+        Constructor<?> ctor = null;
+        for (Constructor<?> c : reqCls
+                .getDeclaredConstructors()) {
+            Class<?>[] pt = c.getParameterTypes();
+            if (pt.length >= 2 && pt[0] == int.class) {
+                ctor = c;
+                break;
+            }
+        }
+        if (ctor == null) {
+            throw new NoSuchMethodException(
+                    "request synthetic ctor");
+        }
+        ctor.setAccessible(true);
+        Class<?>[] pt = ctor.getParameterTypes();
+        // 真实参数从下标 1 起，mask 位 = 真实下标；
+        // 槽位按类型定位（旧版写死 caller=6/thinking
+        // =16，类一漂移就错位）。
+        int callerIdx = -1, thinkIdx = -1, msgIdx = -1;
+        for (int i = 1; i < pt.length; i++) {
+            if (pt[i] == callerCls) {
+                callerIdx = i;
+            } else if (pt[i].getName()
+                    .contains("ThinkingMode")) {
+                thinkIdx = i;
+            } else if (msgIdx < 0
+                    && List.class.isAssignableFrom(pt[i])) {
+                msgIdx = i;
+            }
+        }
+        if (callerIdx < 0 || msgIdx < 0) {
+            throw new NoSuchMethodException(
+                    "synthetic slots (caller/msg) not located");
+        }
+        Object[] args = new Object[pt.length];
+        int mask = (1 << (msgIdx - 1)) | (1 << (callerIdx - 1));
+        Object think = null;
+        if (fast && thinkIdx >= 0) {
+            think = resolveThinkingOff(pt[thinkIdx]);
+            if (think != null) {
+                mask |= (1 << (thinkIdx - 1));
+            }
+        }
+        args[0] = Integer.valueOf(mask);
+        for (int i = 1; i < pt.length; i++) {
+            args[i] = defaultFor(pt[i]);
+        }
+        args[msgIdx] = messages;
+        args[callerIdx] = caller;
+        if (think != null) {
+            args[thinkIdx] = think;
+        }
+        Object req = ctor.newInstance(args);
+        log("BORROW build request via=synthetic-ctor"
+                + " callerIdx=" + callerIdx + " msgIdx="
+                + msgIdx + " thinkIdx=" + thinkIdx
+                + " thinking="
+                + (fast ? String.valueOf(think) : "default")
+                + " caller=QUICKPASS_SUMMARY");
+        return req;
+    }
+
+    // ---- v958: 流式发送定位 + StreamDriver 收流 ----
+    // 与 AicyVision 同款实现（探针 v0.35 起验通至今）：
+    // 发送方法按形状找；collect 由 assets 里的手写
+    // StreamDriver（宿主 ContinuationImpl 子类）驱动，
+    // 模块代码绝不自造宿主续体。日志前缀 BORROW。
+
+    /** 发送方法：1 参、参数带 caller 枚举（或与已知
+     *  请求类同型）、接口/父类上的非 void 方法，返回
+     *  类型名含 flow 的优先。 */
+    private Method findStreamMethod(Class<?> cls,
+            Class<?> reqCls) {
+        Method fallback = null;
+        for (Class<?> c = cls; c != null;
+                c = c.getSuperclass()) {
+            for (Method m : c.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if (p.length != 1
+                        || m.getReturnType() == void.class) {
+                    continue;
+                }
+                if (reqCls != null && p[0] != reqCls
+                        && !SwapCore.hasCallerEnum(p[0])) {
+                    continue;
+                }
+                if (reqCls == null
+                        && !SwapCore.hasCallerEnum(p[0])) {
+                    continue;
+                }
+                if (!m.getDeclaringClass().isInterface()
+                        && c != cls) {
+                    continue;
+                }
+                if (m.getReturnType().getName().toLowerCase()
+                        .contains("flow")) {
+                    return m;
+                }
+                if (fallback == null) {
+                    fallback = m;
+                }
+            }
+            for (Class<?> i : c.getInterfaces()) {
+                for (Method m : i.getDeclaredMethods()) {
+                    Class<?>[] p = m.getParameterTypes();
+                    if (p.length != 1
+                            || m.getReturnType() == void.class) {
+                        continue;
+                    }
+                    if (reqCls != null && p[0] != reqCls
+                            && !SwapCore.hasCallerEnum(p[0])) {
+                        continue;
+                    }
+                    if (reqCls == null
+                            && !SwapCore.hasCallerEnum(p[0])) {
+                        continue;
+                    }
+                    if (m.getReturnType().getName().toLowerCase()
+                            .contains("flow")) {
+                        return m;
+                    }
+                    if (fallback == null) {
+                        fallback = m;
+                    }
+                }
+            }
+        }
+        return fallback;
+    }
+
+    /** 收流汇聚（老借道 collector 语义）：chunk 的
+     *  String 字段按字段名分缓冲——a=正文、b=思考、
+     *  h=actualModelId、i=degradeReason、j=tierId
+     *  （v723 序列化描述符实证）。字段名读不到（类再
+     *  漂移）时 content() 退回行为挑选：最长且出现过
+     *  变化的缓冲，再退最长缓冲。 */
+    private final class BorrowSink {
+        int chunks;
+        int thinkChunks;
+        String model;
+        String degrade;
+        String tier;
+        private final Map<Field, StringBuilder> buffers =
+                new LinkedHashMap<>();
+        private final Map<Field, String> firstValues =
+                new HashMap<>();
+        private final Set<Field> varied = new HashSet<>();
+        private boolean shapeLogged;
+        private String contentCache;
+
+        synchronized void onChunk(Object chunk) {
+            chunks++;
+            List<Field> fields = instanceFields(
+                    chunk.getClass());
+            if (!shapeLogged) {
+                shapeLogged = true;
+                StringBuilder sb = new StringBuilder(
+                        "BORROW chunk shape: ");
+                sb.append(chunk.getClass().getName());
+                for (Field f : fields) {
+                    sb.append(' ').append(f.getName())
+                            .append(':')
+                            .append(f.getType()
+                                    .getSimpleName());
+                }
+                log(sb.length() > 420
+                        ? sb.substring(0, 420) : sb.toString());
+            }
+            for (Field f : fields) {
+                if (f.getType() != String.class) {
+                    continue;
+                }
+                String v;
+                try {
+                    f.setAccessible(true);
+                    v = (String) f.get(chunk);
+                } catch (Throwable t) {
+                    continue;
+                }
+                if (v == null || v.isEmpty()) {
+                    continue;
+                }
+                StringBuilder sb = buffers.get(f);
+                if (sb == null) {
+                    sb = new StringBuilder();
+                    buffers.put(f, sb);
+                }
+                sb.append(v);
+                if (!firstValues.containsKey(f)) {
+                    firstValues.put(f, v);
+                } else if (!firstValues.get(f).equals(v)) {
+                    varied.add(f);
+                }
+                String fn = f.getName();
+                if ("b".equals(fn)) {
+                    thinkChunks++;
+                } else if ("h".equals(fn)) {
+                    model = v;
+                } else if ("i".equals(fn)) {
+                    degrade = v;
+                } else if ("j".equals(fn)) {
+                    tier = v;
+                }
+            }
+        }
+
+        synchronized String content() {
+            if (contentCache != null) {
+                return contentCache;
+            }
+            for (Map.Entry<Field, StringBuilder> e
+                    : buffers.entrySet()) {
+                if ("a".equals(e.getKey().getName())
+                        && e.getValue().length() > 0) {
+                    contentCache = e.getValue().toString();
+                    return contentCache;
+                }
+            }
+            String best = null;
+            int bestLen = -1;
+            for (Map.Entry<Field, StringBuilder> e
+                    : buffers.entrySet()) {
+                if (varied.contains(e.getKey())
+                        && e.getValue().length() > bestLen) {
+                    bestLen = e.getValue().length();
+                    best = e.getValue().toString();
+                }
+            }
+            if (best == null) {
+                for (Map.Entry<Field, StringBuilder> e
+                        : buffers.entrySet()) {
+                    if (e.getValue().length() > bestLen) {
+                        bestLen = e.getValue().length();
+                        best = e.getValue().toString();
+                    }
+                }
+            }
+            contentCache = best == null ? "" : best;
+            return contentCache;
+        }
+    }
+
+    private static List<Field> instanceFields(Class<?> cls) {
+        List<Field> out = new ArrayList<>();
+        for (Class<?> c = cls; c != null
+                && c != Object.class; c = c.getSuperclass()) {
+            for (Field f : c.getDeclaredFields()) {
+                if (!Modifier.isStatic(f.getModifiers())) {
+                    out.add(f);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Flow / FlowCollector 一对（v959 起与
+     *  AicyVision.FlowShape 逐字同构）：flowIface =
+     *  带 collect(collector, cont) 的接口；collectM
+     *  = 该 collect 方法；collectorIface = collect
+     *  的首参类型；emitM = collector 上带
+     *  Continuation 参数的 2 参方法（驱动的
+     *  collectMethod 回调进来后，宿主流机器就是
+     *  往 collector 代理的这个口喂 chunk）。 */
+    private static final class FlowShape {
+        Class<?> flowIface;
+        Method collectM;
+        Class<?> collectorIface;
+        Method emitM;
+    }
+
+    /** 按形状解析 Flow/FlowCollector 接口（与
+     *  AicyVision.resolveFlowShape 逐字同款判据：
+     *  collect 须 2 参、返回 Object、两参均为接口；
+     *  emit 须 2 参、二参恰为 collect 的续体类型、
+     *  返回 Object）。 */
+    private static FlowShape resolveFlowShape(
+            Class<?> flowCls) {
+        Set<Class<?>> ifaces = new LinkedHashSet<>();
+        allInterfaces(flowCls, ifaces);
+        for (Class<?> iface : ifaces) {
+            Method[] methods;
+            try {
+                methods = iface.getMethods();
+            } catch (Throwable t) {
+                continue;
+            }
+            for (Method m : methods) {
+                Class<?>[] pt = m.getParameterTypes();
+                if (pt.length != 2
+                        || m.getReturnType() != Object.class
+                        || !pt[0].isInterface()
+                        || !pt[1].isInterface()) {
+                    continue;
+                }
+                Method emit = findEmit(pt[0], pt[1]);
+                if (emit == null) {
+                    continue;
+                }
+                FlowShape s = new FlowShape();
+                s.flowIface = iface;
+                s.collectM = m;
+                s.collectorIface = pt[0];
+                s.emitM = emit;
+                return s;
+            }
+        }
+        return null;
+    }
+
+    private static Method findEmit(Class<?> collectorIface,
+            Class<?> contType) {
+        Method[] methods;
+        try {
+            methods = collectorIface.getMethods();
+        } catch (Throwable t) {
+            return null;
+        }
+        for (Method m : methods) {
+            Class<?>[] pt = m.getParameterTypes();
+            if (pt.length == 2 && pt[1] == contType
+                    && m.getReturnType() == Object.class) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    /** 在流实例的类层级/接口上按名+签名找到 collect
+     *  的真实实现方法（与 AicyVision
+     *  .findInstanceMethod(Object, Method) 逐字
+     *  同款），供填驱动的 collectMethod 字段。 */
+    private static Method findInstanceMethod(Object obj,
+            Method ifaceM) {
+        String name = ifaceM.getName();
+        Class<?>[] pt = ifaceM.getParameterTypes();
+        Class<?> c = obj.getClass();
+        while (c != null) {
+            try {
+                Method m = c.getDeclaredMethod(name, pt);
+                m.setAccessible(true);
+                return m;
+            } catch (NoSuchMethodException ignored) {
+            }
+            c = c.getSuperclass();
+        }
+        Set<Class<?>> ifaces = new LinkedHashSet<>();
+        allInterfaces(obj.getClass(), ifaces);
+        for (Class<?> i : ifaces) {
+            try {
+                Method m = i.getMethod(name, pt);
+                m.setAccessible(true);
+                return m;
+            } catch (Throwable ignored) {
+            }
+        }
+        try {
+            ifaceM.setAccessible(true);
+        } catch (Throwable ignored) {
+        }
+        return ifaceM;
+    }
+
+    private static void allInterfaces(Class<?> cls,
+            Set<Class<?>> out) {
+        for (Class<?> c = cls; c != null;
+                c = c.getSuperclass()) {
+            collectInterfaces(c, out);
+        }
+    }
+
+    private static void collectInterfaces(Class<?> cls,
+            Set<Class<?>> out) {
+        for (Class<?> i : cls.getInterfaces()) {
+            if (out.add(i)) {
+                collectInterfaces(i, out);
+            }
+        }
+    }
+
+    /** FlowCollector 代理（与 AicyVision
+     *  .CollectorHandler 逐字同款）：emit 命中即喂
+     *  sink 并同步回宿主 Unit——递进来的续体从不
+     *  碰（我们永不挂起）。 */
+    private static final class CollectorHandler
+            implements InvocationHandler {
+        private final BorrowSink sink;
+        private final FlowShape shape;
+        private final Object unit;
+
+        CollectorHandler(BorrowSink sink, FlowShape shape,
+                Object unit) {
+            this.sink = sink;
+            this.shape = shape;
+            this.unit = unit;
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method,
+                Object[] args) throws Throwable {
+            if (isEmit(method)) {
+                sink.onChunk(args[0]);
+                return unit;
+            }
+            if ("toString".equals(method.getName())) {
+                return "BorrowCollector";
+            }
+            if ("hashCode".equals(method.getName())) {
+                return System.identityHashCode(proxy);
+            }
+            if ("equals".equals(method.getName())) {
+                return proxy == (args == null ? null
+                        : args[0]);
+            }
+            return null;
+        }
+
+        private boolean isEmit(Method method) {
+            Class<?>[] a = method.getParameterTypes();
+            Class<?>[] b = shape.emitM.getParameterTypes();
+            return a.length == 2 && b.length == 2
+                    && a[1] == b[1]
+                    && method.getName()
+                            .equals(shape.emitM.getName());
+        }
+    }
+
+    /** 交给流驱动的 completion（与 AicyVision
+     *  .CompletionHandler 逐字同款）：纯
+     *  kotlin.coroutines.Continuation 接口代理；
+     *  getContext 回调用方备好的宿主
+     *  EmptyCoroutineContext；首次 resumeWith 记
+     *  下原始 outcome（成功即值本身、失败即
+     *  Result$Failure）并放下等待方的 latch。 */
+    private static final class CompletionHandler
+            implements InvocationHandler {
+        private final Object emptyCtx;
+        private final CountDownLatch done;
+        final Object[] outcome = new Object[1];
+        private boolean fired;
+
+        CompletionHandler(Object emptyCtx,
+                CountDownLatch done) {
+            this.emptyCtx = emptyCtx;
+            this.done = done;
+        }
+
+        @Override
+        public Object invoke(Object proxy, Method method,
+                Object[] args) {
+            String name = method.getName();
+            if ("getContext".equals(name)) {
+                return emptyCtx;
+            }
+            if ("resumeWith".equals(name)) {
+                synchronized (this) {
+                    if (!fired) {
+                        fired = true;
+                        outcome[0] = args == null ? null
+                                : args[0];
+                    }
+                }
+                done.countDown();
+                return null;
+            }
+            if ("toString".equals(name)) {
+                return "BorrowStreamCompletion";
+            }
+            if ("hashCode".equals(name)) {
+                return System.identityHashCode(proxy);
+            }
+            if ("equals".equals(name)) {
+                return proxy == (args == null ? null
+                        : args[0]);
+            }
+            return null;
+        }
+    }
+
+    private static Class<?> driverClass;
+    private static InMemoryDexClassLoader driverLoader;
+
+    private Class<?> loadDriverClass() throws Exception {
+        synchronized (AicyBorrow.class) {
+            if (driverClass != null) {
+                return driverClass;
+            }
+            byte[] dex = readDriverBytes();
+            if (dex == null || dex.length == 0) {
+                log("BORROW anchor miss: stream driver"
+                        + " asset (stream_driver.bin) unreadable");
+                throw new IllegalStateException(
+                        "driver asset missing");
+            }
+            driverLoader = new InMemoryDexClassLoader(
+                    java.nio.ByteBuffer.wrap(dex), cl);
+            driverClass = driverLoader.loadClass(
+                    "com.kai.probe.driver.StreamDriver");
+            return driverClass;
+        }
+    }
+
+    private byte[] readDriverBytes() {
+        // 路线 1：PM 查本模块 APK 的 assets。
+        try {
+            Class<?> at = Class.forName(
+                    "android.app.ActivityThread");
+            Object app = at.getMethod(
+                    "currentApplication").invoke(null);
+            if (app instanceof android.content.Context) {
+                android.content.Context ctx =
+                        (android.content.Context) app;
+                android.content.pm.PackageInfo pi = ctx
+                        .getPackageManager().getPackageInfo(
+                                "com.chenan.flymebobo", 0);
+                String apk = pi.applicationInfo.sourceDir;
+                try (java.util.zip.ZipFile z =
+                        new java.util.zip.ZipFile(apk)) {
+                    byte[] b = readZipEntry(z,
+                            "assets/stream_driver.bin");
+                    if (b != null) {
+                        return b;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // 路线 2：自身 CodeSource 的 APK。
+        try {
+            java.security.CodeSource cs = AicyBorrow.class
+                    .getProtectionDomain().getCodeSource();
+            if (cs != null && cs.getLocation() != null) {
+                File f = new File(cs.getLocation().toURI());
+                try (java.util.zip.ZipFile z =
+                        new java.util.zip.ZipFile(f)) {
+                    return readZipEntry(z,
+                            "assets/stream_driver.bin");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static byte[] readZipEntry(
+            java.util.zip.ZipFile z, String name)
+            throws Exception {
+        java.util.zip.ZipEntry e = z.getEntry(name);
+        if (e == null) {
+            return null;
+        }
+        try (java.io.InputStream in = z.getInputStream(e);
+                ByteArrayOutputStream bos =
+                        new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        }
+    }
+
+    /** 驱动流收集（v959 起与 AicyVision.streamCollect
+     *  逐字同款的驱动交互）。驱动类 StreamDriver 的
+     *  真实 API（driver-src 源码实证）：单参构造
+     *  StreamDriver(Continuation)；公开字段 flow /
+     *  collector / collectMethod 由模块反射填到模板
+     *  实例上；再以 IntrinsicsKt
+     *  .createCoroutineUnintercepted(Function2,
+     *  Object, Continuation) 三参版造出状态机、在
+     *  守护线程里对它 resumeWith(Unit) 推进（Result
+     *  在运行时擦除为 Unit 本身，不装箱）。emit 不在
+     *  驱动上——它长在 FlowCollector 接口上，宿主流
+     *  机器往 collector 代理的 emit 口喂 chunk，
+     *  CollectorHandler 按 shape.emitM 认出、同步喂
+     *  sink 并回 Unit。v958 误写了驱动上不存在的静态
+     *  getEmit()/setEmit(Method) 与双参构造，真机断
+     *  在 collect setup 的 NoSuchMethodException
+     *  （日志 28）；本版整段换回验通实现。setup 再
+     *  失败时，自报行写明所查的类名+方法名+签名。
+     *  等待上限照 AicyVision 的 150 秒（NS 侧 15 秒
+     *  腿先行回退，此处仅是 Aicy 侧线程卫生上限）。 */
+    private String streamCollect(Object flow,
+            BorrowSink sink) {
+        FlowShape shape = resolveFlowShape(
+                flow.getClass());
+        if (shape == null) {
+            log("BORROW anchor miss: flow shape on "
+                    + flow.getClass().getName()
+                    + " (looked for: interface with"
+                    + " collect(FlowCollector,"
+                    + " Continuation): Object and"
+                    + " collector emit(Object,"
+                    + " Continuation): Object)");
+            return "no-flow-shape";
+        }
+        log("BORROW anchor ok: flow shape flow="
+                + shape.flowIface.getName()
+                + " collector="
+                + shape.collectorIface.getName());
+        final Object unit;
+        final Object emptyCtx;
+        final Class<?> contIface;
+        final Class<?> fn2Cls;
+        try {
+            unit = Class.forName("kotlin.Unit", false, cl)
+                    .getField("INSTANCE").get(null);
+            emptyCtx = Class.forName(
+                    "kotlin.coroutines"
+                            + ".EmptyCoroutineContext",
+                    false, cl).getField("INSTANCE")
+                    .get(null);
+            contIface = Class.forName(
+                    "kotlin.coroutines.Continuation",
+                    false, cl);
+            fn2Cls = Class.forName(
+                    "kotlin.jvm.functions.Function2",
+                    false, cl);
+        } catch (Throwable t) {
+            log("BORROW anchor miss: host kotlin types"
+                    + " (looked for: kotlin.Unit,"
+                    + " kotlin.coroutines"
+                    + ".EmptyCoroutineContext,"
+                    + " kotlin.coroutines.Continuation,"
+                    + " kotlin.jvm.functions.Function2"
+                    + " via host classloader): "
+                    + rootCause(t));
+            return "collect setup: host kotlin types: "
+                    + rootCause(t);
+        }
+        final Object collector;
+        try {
+            collector = Proxy.newProxyInstance(cl,
+                    new Class<?>[]{shape.collectorIface},
+                    new CollectorHandler(sink, shape,
+                            unit));
+        } catch (Throwable t) {
+            return "collect setup: collector proxy: "
+                    + rootCause(t);
+        }
+        final Class<?> driverCls;
+        try {
+            driverCls = loadDriverClass();
+        } catch (Throwable t) {
+            return "collect setup: driver load: "
+                    + rootCause(t);
+        }
+        final CountDownLatch done = new CountDownLatch(1);
+        final CompletionHandler completion =
+                new CompletionHandler(emptyCtx, done);
+        final Object machine;
+        final Method resumeWithM;
+        try {
+            Object completionProxy =
+                    Proxy.newProxyInstance(cl,
+                            new Class<?>[]{contIface},
+                            completion);
+            Object template = driverCls
+                    .getConstructor(contIface)
+                    .newInstance(completionProxy);
+            driverCls.getField("flow")
+                    .set(template, flow);
+            driverCls.getField("collector")
+                    .set(template, collector);
+            driverCls.getField("collectMethod")
+                    .set(template,
+                            findInstanceMethod(flow,
+                                    shape.collectM));
+            Class<?> intrCls = Class.forName(
+                    "kotlin.coroutines.intrinsics"
+                            + ".IntrinsicsKt",
+                    false, cl);
+            Method createM = intrCls.getMethod(
+                    "createCoroutineUnintercepted",
+                    fn2Cls, Object.class, contIface);
+            machine = createM.invoke(null, template, unit,
+                    completionProxy);
+            if (machine == null) {
+                return "collect setup:"
+                        + " createCoroutineUnintercepted"
+                        + " returned null";
+            }
+            resumeWithM = machine.getClass()
+                    .getMethod("resumeWith", Object.class);
+        } catch (Throwable t) {
+            log("BORROW anchor miss: stream driver setup"
+                    + " (looked for:"
+                    + " com.kai.probe.driver.StreamDriver"
+                    + ".<init>(kotlin.coroutines"
+                    + ".Continuation); fields flow /"
+                    + " collector / collectMethod;"
+                    + " kotlin.coroutines.intrinsics"
+                    + ".IntrinsicsKt"
+                    + ".createCoroutineUnintercepted"
+                    + "(kotlin.jvm.functions.Function2,"
+                    + " Object, kotlin.coroutines"
+                    + ".Continuation); machine"
+                    + ".resumeWith(Object)): "
+                    + rootCause(t));
+            return "collect setup: " + rootCause(t);
+        }
+        log("BORROW stream: flow="
+                + shape.flowIface.getName()
+                + " collector="
+                + shape.collectorIface.getName()
+                + " — collecting via StreamDriver in"
+                + " host loader"
+                + " (createCoroutineUnintercepted)");
+        final Throwable[] driveError = new Throwable[1];
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    resumeWithM.invoke(machine, unit);
+                } catch (Throwable e) {
+                    Throwable cause = e instanceof
+                            InvocationTargetException
+                            ? ((InvocationTargetException) e)
+                                    .getCause()
+                            : null;
+                    driveError[0] = cause != null ? cause
+                            : e;
+                    done.countDown();
+                }
+            }
+        }, "borrow-stream-drive");
+        t.setDaemon(true);
+        t.start();
+        try {
+            if (!done.await(150, TimeUnit.SECONDS)) {
+                return "stream did not complete within"
+                        + " 150s (chunks so far: "
+                        + sink.chunks + ")";
+            }
+        } catch (InterruptedException e) {
+            return "interrupted while collecting";
+        }
+        if (driveError[0] != null) {
+            return "stream failed: "
+                    + rootCause(driveError[0]);
+        }
+        Throwable ex = AgentSwapConfig.resultException(cl,
+                completion.outcome[0]);
+        if (ex != null) {
+            return "stream failed: " + rootCause(ex);
+        }
+        return null;
     }
 
     private Object coroutineSuspended() {
@@ -583,108 +2219,11 @@ public class AicyBorrow {
 
     // ---- 反射构造请求 ----
 
-    private Object buildMessage(String roleName, String text)
-            throws Exception {
-        Class<?> roleClass = Class.forName(
-                "com.flyme.agentos.llm.api.model.Message$Role", false,
-                cl);
-        Object role = null;
-        for (Object e : roleClass.getEnumConstants()) {
-            if (((Enum<?>) e).name().equals(roleName)) {
-                role = e;
-                break;
-            }
-        }
-        Class<?> b0 = Class.forName("d7.b0", false, cl);
-        // b0 合成构造 (Role, String, List, String, List, String,
-        // int mask)：默认参数语义，mask 位 2..5 置 1 = 其余取默认，
-        // 只给 role 与正文。
-        Constructor<?> ctor = null;
-        for (Constructor<?> c : b0.getDeclaredConstructors()) {
-            Class<?>[] pt = c.getParameterTypes();
-            if (pt.length >= 3 && pt[0] == roleClass
-                    && pt[pt.length - 1] == int.class) {
-                ctor = c;
-                break;
-            }
-        }
-        if (ctor == null) {
-            throw new NoSuchMethodException("b0 synthetic ctor");
-        }
-        ctor.setAccessible(true);
-        Class<?>[] pt = ctor.getParameterTypes();
-        Object[] args = new Object[pt.length];
-        args[0] = role;
-        args[1] = text;
-        for (int i = 2; i < pt.length - 1; i++) {
-            args[i] = defaultFor(pt[i]);
-        }
-        args[pt.length - 1] = Integer.valueOf(0b111100);
-        return ctor.newInstance(args);
-    }
-
-    private Object buildRequest(String system, String user,
-            Class<?> reqClass, boolean fast)
-            throws Exception {
-        List<Object> messages = new ArrayList<>();
-        if (system != null && !system.isEmpty()) {
-            messages.add(buildMessage("SYSTEM", system));
-        }
-        messages.add(buildMessage("USER", user));
-        // ChatRequest 合成构造 (int mask, 23 个真实参数)：
-        // @Serializable 序列化语义，bit 置 1 = 用传入值，
-        // messages(bit0) 必填。只给 messages 与 caller(bit5)。
-        Constructor<?> ctor = null;
-        for (Constructor<?> c : reqClass.getDeclaredConstructors()) {
-            Class<?>[] pt = c.getParameterTypes();
-            if (pt.length >= 2 && pt[0] == int.class) {
-                ctor = c;
-                break;
-            }
-        }
-        if (ctor == null) {
-            throw new NoSuchMethodException("request synthetic ctor");
-        }
-        ctor.setAccessible(true);
-        Class<?>[] pt = ctor.getParameterTypes();
-        Object[] args = new Object[pt.length];
-        int mask = (1 << 0) | (1 << 5);
-        if (fast) {
-            // v627: 快速模式——真实参数 15 = ThinkingMode，
-            // 置 bit15 并填 OFF，关掉思考过程提速。
-            mask |= (1 << 15);
-        }
-        args[0] = Integer.valueOf(mask);
-        for (int i = 1; i < pt.length; i++) {
-            args[i] = defaultFor(pt[i]);
-        }
-        args[1] = messages;
-        Class<?> callerClass = Class.forName(
-                "com.flyme.agentos.llm.api.model.ChatCaller", false,
-                cl);
-        Object caller = null;
-        for (Object e : callerClass.getEnumConstants()) {
-            if (((Enum<?>) e).name().equals("QUICKPASS_SUMMARY")) {
-                caller = e;
-                break;
-            }
-        }
-        args[6] = caller;
-        if (fast) {
-            Class<?> tmClass = Class.forName(
-                    "com.flyme.agentos.llm.api.model.ThinkingMode",
-                    false, cl);
-            Object off = null;
-            for (Object e : tmClass.getEnumConstants()) {
-                if (((Enum<?>) e).name().equalsIgnoreCase("off")) {
-                    off = e;
-                    break;
-                }
-            }
-            args[16] = off;
-        }
-        return ctor.newInstance(args);
-    }
+    // v958: 旧 buildMessage / buildRequest(String, String,
+    // Class, boolean) 已删除——消息/请求构造迁到上文
+    // buildMessages / buildRequest(Class, List, ...)（主
+    // 路径 AicyVision 同款 + 合成构造兜底，槽位按类型
+    // 定位）。defaultFor 保留供兜底构造用。
 
     private static Object defaultFor(Class<?> t) {
         if (t == int.class || t == Integer.class) {

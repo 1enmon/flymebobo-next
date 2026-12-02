@@ -140,6 +140,23 @@ public class FeatureFlags {
     // 音乐结束 = 才淡出消散。布尔键 "lyricPillFloat"，
     // 文件镜像同 lightMusicCard 口径。
     public static volatile boolean lyricPillFloat = false;
+    // v969: 歌词渐变流转（wei 点名，默认关）——词跟
+    // 随歌词药丸的文字改吃六色渐变流转着色（与细边
+    // 流转同调色板、同相位口径，节奏跟呼吸周期等
+    // 比），且明暗跟呼吸灯同周期起伏（流转+呼吸双
+    // 叠加）。只染歌词药丸文字；面板歌词行与光幕卡
+    // 歌词行不动。布尔键 "lyricFlow"，文件镜像同
+    // lightMusicCard 口径。
+    public static volatile boolean lyricFlow = false;
+    // v970: 歌词胶囊流光边框（wei 点名，默认关）——
+    // 词跟随歌词药丸的边框改吃六色渐变流光（与
+    // lyricFlow 同调色板、同相位口径，节奏跟呼吸
+    // 周期等比、明暗同周期起伏）。与歌词渐变流转
+    // （染文字）互相独立、可单独开也可同开。只动
+    // 歌词药丸边框；面板歌词行与光幕卡歌词行不
+    // 动。布尔键 "lyricBorderFlow"，文件镜像同
+    // lightMusicCard 口径。
+    public static volatile boolean lyricBorderFlow = false;
     // v873: 弹出通知跟随呼吸灯（wei 定，默认开）——
     // 开：所有边缘药丸（到达/AI 摘要/今日心语/主动
     // 提醒/早报/歌词/消息提醒/副药丸，共用 Bubble
@@ -272,6 +289,64 @@ public class FeatureFlags {
     // 默认开；关了两处标都不显示（判定在
     // BubbleWindow，NS 照常回传来源）。
     public static volatile boolean aiSrcTag = true;
+    // v980: 信息卡实时天气背景（wei 预览定版）——
+    // 信息卡整个框铺一层按天气状况 + 昼夜自动切的
+    // 自绘背景（晴/多云/阴/雨/雪/雾霾 × 昼/夜，带轻
+    // 动画），渲染在 SystemUI 侧（InfoWxBgView）。
+    // 键 "infoWxBg"，默认开；走镜像文件 +
+    // FEATURE_TOGGLE 通道（同本类其余开关口径）。
+    public static volatile boolean infoWxBg = true;
+    // v983: 锁屏显示通知（wei 定，设置「常用」组）——
+    // 开时锁屏期间到达的普通通知原通知保留在锁屏上
+    // 显示（NS 不撤、SystemUI 钩子不降 visibility），
+    // 关时完全现行行为。键 "lockShowNotif"，默认关；
+    // 消费在 NS 裁决点（freshFeatureBool 现读 prefs）
+    // 与 NotifCollectionHook（liveFeature 现读镜像），
+    // 本静态只剩 UI 显示/兜底（v841 口径）。
+    public static volatile boolean lockShowNotif = false;
+    // v928: Agent 换供血（wei 定双通道：免费走不通
+    // 就走 Key；本版按设置二选一、不做自动回退）——
+    // 给超级 Aicy 的 Agent 换数据源。开关键
+    // "agentSwap" 默认关；模式键 "agentSwapMode"
+    // 字符串（free/key）默认 free，走镜像文件 +
+    // FEATURE_TOGGLE 的 show extra 通道（同
+    // badgeStyle 口径）。真正的分叉/翻转在 Aicy
+    // 进程（AgentSwap/SwapCore），配置由 NS 整包
+    // 广播推送；本类是 App/SystemUI 侧的状态镜像。
+    public static volatile boolean agentSwap = false;
+    public static volatile String agentSwapMode = "free";
+    // v955: 「Aicy 任务机器人」开关——机器人工具
+    // dispatch_task_robot 的门控第二位（门 =
+    // agentSwap && agentRobotTool）。键
+    // "aicyRobotTool" 默认关；通道与 agentSwap 同
+    // 路（镜像文件 + FEATURE_TOGGLE），配置由 NS
+    // 随供血整包推送给 Aicy 进程（AgentSwapConfig
+    // .robotTool）。本类是 App/SystemUI/NS 侧的状
+    // 态镜像。
+    public static volatile boolean agentRobotTool = false;
+    // v956: 「任务机器人换供血」——机器人逐步决策
+    // 的原装 GUI 大脑改走我们的通道。开关键
+    // "robotBrainSwap" 默认关（与 aicyRobotTool 互
+    // 不从属）；模式键 "robotBrainMode" 字符串
+    // （free 免费借识图 / paid 自费 Key 视觉）默认
+    // free。通道与 agentSwap 同路（镜像文件 +
+    // FEATURE_TOGGLE 的 show extra），配置由 NS
+    // 随供血整包推送（AgentSwapConfig 三位）并同
+    // 发一份 BRAIN_CFG 给 taskagent 进程
+    // （PredictBrain）。本类是 App/SystemUI/NS 侧
+    // 的状态镜像。
+    public static volatile boolean robotBrainSwap = false;
+    public static volatile String robotBrainMode = "free";
+
+    /** v928: agentSwapMode 解析：key 之外一律 free。 */
+    public static String parseAgentSwapMode(String raw) {
+        return "key".equals(raw) ? "key" : "free";
+    }
+
+    /** v956: robotBrainMode 解析：paid 之外一律 free。 */
+    public static String parseRobotBrainMode(String raw) {
+        return "paid".equals(raw) ? "paid" : "free";
+    }
     // v798: v770 今日心语刷新间隔固定档的整条死
     // 链已摘除（原字段/原解析点/镜像键/广播对齐
     // 全部撤下）——v787 起刷新纯随机，排期在
@@ -318,6 +393,44 @@ public class FeatureFlags {
             }
         }
         return 61;
+    }
+
+    // v969: 呼吸周期（毫秒，wei 点名可调）——存的是
+    // 全程周期：现行呼吸动画半程 1600ms + REVERSE，
+    // 全程 3200ms 即默认值，老用户无感。呼吸动画本
+    // 体只有一台（BubbleWindow.startLightBreathing
+    // 驱动 lightDotBody 透明度），细边/小签两形态同
+    // 吃；动画半程 = 本值 / 2。字符串键
+    // "lightBreathPeriodMs"，镜像/FEATURE_TOGGLE 同
+    // lightSlimLen 口径（period extra）。
+    public static volatile int lightBreathPeriodMs = 3200;
+
+    /** v969: 呼吸周期解析：夹在 1200–6000，坏值回
+     * 默认 3200（现行周期）。 */
+    public static int parseLightBreathPeriodMs(
+            String raw) {
+        if (raw != null) {
+            try {
+                int v = Integer.parseInt(raw.trim());
+                if (v < 1200) {
+                    return 1200;
+                }
+                if (v > 6000) {
+                    return 6000;
+                }
+                return v;
+            } catch (Throwable ignored) {
+            }
+        }
+        return 3200;
+    }
+
+    /** v969: 渐变流转一圈时长——与呼吸周期成比例
+     * 缩放（周期慢、流转也慢）：默认周期 3200 时为
+     * 9000ms，与放歌色相流转一圈（现行 9 秒）同节
+     * 奏。细边渐变与歌词渐变共用。 */
+    public static int lightFlowCycleMs() {
+        return (int) (lightBreathPeriodMs * 45L / 16L);
     }
 
     /** v701: 摘要显示档解析：坏值回默认 always。 */
@@ -422,7 +535,9 @@ public class FeatureFlags {
             s = s.toLowerCase(java.util.Locale.US);
             if ("blue".equals(s) || "green".equals(s)
                     || "purple".equals(s) || "orange".equals(s)
-                    || "pink".equals(s) || "cyan".equals(s)) {
+                    || "pink".equals(s) || "cyan".equals(s)
+                    || "flow".equals(s)
+                    || "shift".equals(s)) {
                 return s;
             }
         }
@@ -468,7 +583,97 @@ public class FeatureFlags {
      * 是预设名（老存量）走名→色映射，老用户颜色不
      * 变。芯/辉光/软晕/药丸点缀/停歌回落色全从这里取。 */
     public static int lightDotColorInt() {
+        // v970: 变色模式下整灯底色 = 当前呼吸相位采样
+        // 色（全模块共用这个取值口，谁读到的都是此刻
+        // 的颜色；逐帧推进由 BubbleWindow 呼吸动画回
+        // 调把采样色写进签底/光晕）。
+        if (lightDotShift()) {
+            return lightShiftColorNow();
+        }
         return resolveDotColorInt(lightDotColor);
+    }
+
+    /** v970: 当前是否选了「变色」（wei 点名）——整条
+     * 呼吸灯同一时刻只有一个颜色，颜色跟着呼吸节奏
+     * 在六色调色板上轮换（细边/小签两形态同吃，它本
+     * 质就是底色随时间变）。与「流转」（同刻多色渐
+     * 变）是两个模式，键值同存 lightDotColor、字面
+     * "shift"。 */
+    public static boolean lightDotShift() {
+        return "shift".equals(lightDotColor);
+    }
+
+    /** v970: 「变色」当前色——以呼吸周期为步长在六
+     * 色调色板上连续采样：一个呼吸周期正好平滑过渡
+     * 到下一个颜色，呼吸慢变色也慢。采样口与流转共
+     * 用 lightFlowColorAt（只是步长不同：流转一圈 =
+     * 若干周期、变色一步 = 一周期）。纯时间函数、无
+     * 状态，设置页与 SystemUI 采样同口径；过渡由呼
+     * 吸动画逐帧写色驱动，不另起定时器。 */
+    public static int lightShiftColorNow() {
+        int period = lightBreathPeriodMs > 0
+                ? lightBreathPeriodMs : 3200;
+        // 整圈 = 6 个周期（六色各占一步）；先对整圈
+        // 取模再除周期得相位（直接拿毫秒除会丢小数
+        // 相位、颜色成段跳变）。
+        long circle = (long) period * 6L;
+        return lightFlowColorAt(
+                (System.currentTimeMillis() % circle)
+                        / (float) period);
+    }
+
+    /** v969: 当前是否选了「流转」（wei 点名）——细边
+     * 呼吸灯走六色渐变流动（BubbleWindow 细边分支消
+     * 费）；小签不扩围：flow 值在小签下经
+     * lightDotColorInt 回落默认蓝、照旧单色。歌词药
+     * 丸的渐变流转是另一个开关（lyricFlow），与本值
+     * 无关。 */
+    public static boolean lightDotFlow() {
+        return "flow".equals(lightDotColor);
+    }
+
+    /** v969: 流转渐变的六色调色板（按色相序：橙→绿
+     * →青→蓝→紫→粉，首尾色相邻接可闭环）——细边渐
+     * 变采样、歌词药丸渐变采样与设置页「流转」色点
+     * 底纹共用同一个口。 */
+    public static int[] lightDotFlowColors() {
+        return new int[]{
+                lightDotColorValue("orange"),
+                lightDotColorValue("green"),
+                lightDotColorValue("cyan"),
+                lightDotColorValue("blue"),
+                lightDotColorValue("purple"),
+                lightDotColorValue("pink")};
+    }
+
+    /** v969: 任意相位（调色板圈数，可带小数）处的流
+     * 转色——相邻两色线性插值，细边渐变色标与歌词
+     * 渐变色标共用，保证两处流转同款。 */
+    public static int lightFlowColorAt(float u) {
+        int[] pal = lightDotFlowColors();
+        int k = (int) u % pal.length;
+        if (k < 0) {
+            k += pal.length;
+        }
+        float f = u - (int) u;
+        if (f < 0) {
+            f += 1f;
+        }
+        int c0 = pal[k];
+        int c1 = pal[(k + 1) % pal.length];
+        return android.graphics.Color.argb(
+                (int) (android.graphics.Color.alpha(c0)
+                        + (android.graphics.Color.alpha(c1)
+                                - android.graphics.Color.alpha(c0)) * f),
+                (int) (android.graphics.Color.red(c0)
+                        + (android.graphics.Color.red(c1)
+                                - android.graphics.Color.red(c0)) * f),
+                (int) (android.graphics.Color.green(c0)
+                        + (android.graphics.Color.green(c1)
+                                - android.graphics.Color.green(c0)) * f),
+                (int) (android.graphics.Color.blue(c0)
+                        + (android.graphics.Color.blue(c1)
+                                - android.graphics.Color.blue(c0)) * f));
     }
 
     /** v819: 任意原始颜色值 → ARGB（App 进程读 prefs
@@ -770,6 +975,14 @@ public class FeatureFlags {
             lyricPillFloat = enabled;
             FileLog.i("Lyric pillFloat -> "
                     + (enabled ? "on" : "off"));
+        } else if ("lyricFlow".equals(key)) {
+            lyricFlow = enabled;
+            FileLog.i("Lyric flow -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("lyricBorderFlow".equals(key)) {
+            lyricBorderFlow = enabled;
+            FileLog.i("Lyric borderFlow -> "
+                    + (enabled ? "on" : "off"));
         } else if ("musicFloatCard".equals(key)) {
             musicFloatCard = enabled;
             FileLog.i("Music floatCard -> "
@@ -840,6 +1053,18 @@ public class FeatureFlags {
             aiSrcTag = enabled;
             FileLog.i("Light aiSrcTag -> "
                     + (enabled ? "on" : "off"));
+        } else if ("agentSwap".equals(key)) {
+            agentSwap = enabled;
+            FileLog.i("Light agentSwap -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("aicyRobotTool".equals(key)) {
+            agentRobotTool = enabled;
+            FileLog.i("Light aicyRobotTool -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("robotBrainSwap".equals(key)) {
+            robotBrainSwap = enabled;
+            FileLog.i("Light robotBrainSwap -> "
+                    + (enabled ? "on" : "off"));
         } else if ("aiFlashSceneFollow".equals(key)) {
             aiFlashSceneFollow = enabled;
             FileLog.i("Light aiFlashSceneFollow -> "
@@ -855,6 +1080,14 @@ public class FeatureFlags {
         } else if ("infoRemind".equals(key)) {
             infoRemind = enabled;
             FileLog.i("Light infoRemind -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("infoWxBg".equals(key)) {
+            infoWxBg = enabled;
+            FileLog.i("Light infoWxBg -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("lockShowNotif".equals(key)) {
+            lockShowNotif = enabled;
+            FileLog.i("Light lockShowNotif -> "
                     + (enabled ? "on" : "off"));
         }
     }
@@ -931,6 +1164,12 @@ public class FeatureFlags {
             // v886: 歌词药丸飘音符（默认关）。
             lyricPillFloat = fileOrPrefsBool(
                     "lyricPillFloat", prefs, false);
+            // v969: 歌词渐变流转（默认关）。
+            lyricFlow = fileOrPrefsBool(
+                    "lyricFlow", prefs, false);
+            // v970: 歌词胶囊流光边框（默认关）。
+            lyricBorderFlow = fileOrPrefsBool(
+                    "lyricBorderFlow", prefs, false);
             // v873: 弹出通知跟随呼吸灯（默认开）+ 独
             // 立位置（字符串，空 = 默认 0.122）。
             pillFollowDot = fileOrPrefsBool(
@@ -969,6 +1208,9 @@ public class FeatureFlags {
                     "msgRemindContent", prefs, true);
             keepOriginal = fileOrPrefsBool(
                     "keepOriginal", prefs, false);
+            // v983: 锁屏显示通知，默认关（=现行行为）。
+            lockShowNotif = fileOrPrefsBool(
+                    "lockShowNotif", prefs, false);
             // v896: 信息卡常驻默认开（开关已摘除）——
             // 不再读存值，存量关值一律按开走，共享槽
             // 与今日心语生成从此无开关可关。
@@ -981,11 +1223,26 @@ public class FeatureFlags {
                     "aiTodayLine", prefs, true);
             aiSrcTag = fileOrPrefsBool(
                     "aiSrcTag", prefs, true);
+            agentSwap = fileOrPrefsBool(
+                    "agentSwap", prefs, false);
+            agentSwapMode = parseAgentSwapMode(
+                    fileOrPrefsString("agentSwapMode",
+                            prefs, "free"));
+            agentRobotTool = fileOrPrefsBool(
+                    "aicyRobotTool", prefs, false);
+            robotBrainSwap = fileOrPrefsBool(
+                    "robotBrainSwap", prefs, false);
+            robotBrainMode = parseRobotBrainMode(
+                    fileOrPrefsString("robotBrainMode",
+                            prefs, "free"));
             aiFlashSceneFollow = fileOrPrefsBool(
                     "aiFlashSceneFollow", prefs, true);
             lightSlimLen = parseLightSlimLen(
                     fileOrPrefsString("lightSlimLen",
                             prefs, "61"));
+            lightBreathPeriodMs = parseLightBreathPeriodMs(
+                    fileOrPrefsString("lightBreathPeriodMs",
+                            prefs, "3200"));
             aiSummaryShow = parseAiSummaryShow(
                     fileOrPrefsString("aiSummaryShow",
                             prefs, "always"));
@@ -994,6 +1251,9 @@ public class FeatureFlags {
                     "infoCards", prefs, true);
             infoRemind = fileOrPrefsBool(
                     "infoRemind", prefs, true);
+            // v980: 信息卡实时天气背景，默认开。
+            infoWxBg = fileOrPrefsBool(
+                    "infoWxBg", prefs, true);
             lightDotPos = parseLightDotPos(
                     fileOrPrefsString("lightDotPos", prefs, "L0"));
             lightDotY = fileOrPrefsString(
