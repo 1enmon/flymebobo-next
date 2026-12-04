@@ -30330,8 +30330,12 @@ public class BubbleWindow {
             // 套锚点（pillFollowDot 跟随/独立、左右
             // 恒同边、横竖屏），从呼吸灯边长出来；
             // 升起时先清掉当前药丸占用（识别优先
-            // 级最高，谁也不许盖它）。边缘窗口不
-            // 在场（轻气泡没起）才回落旧居中窗口。
+            // 级最高，谁也不许盖它）。v1015: 边缘
+            // 窗口不在场时不再无声居中——先打
+            // edge miss 日志逐项归因；轻气泡开着
+            // 就按同一套锚点单独开窗贴边（见下
+            // 方回落块），只有经典模式（lightMode
+            // 关）才保留旧居中窗口。
             boolean edgeUp899 = false;
             if (FeatureFlags.lightMode) {
                 if (!lightDotAdded) {
@@ -30387,8 +30391,147 @@ public class BubbleWindow {
                 }
             }
             if (!edgeUp899) {
-                lp.gravity = android.view.Gravity.CENTER;
-                wm.addView(row, lp);
+                // v1015: 回落路径补日志（用户反馈药
+                // 丸「有时候在中间」，其日志里 at
+                // edge 一次都没出现、旧回落又一声
+                // 不吭，无从查起）——逐项打出：轻
+                // 气泡总开关 / refreshLightDot 后呼
+                // 吸灯窗口在不在场 / 药丸列 / 主药
+                // 丸，一眼定位是哪条腿没起来。
+                FileLog.i("Manual busy pill edge miss"
+                        + " lightMode="
+                        + FeatureFlags.lightMode
+                        + " dotAdded=" + lightDotAdded
+                        + " pillCol="
+                        + (lightPillCol != null)
+                        + " pill="
+                        + (lightPill != null));
+                if (FeatureFlags.lightMode) {
+                    // v1015: 轻气泡开着时不许居中
+                    // ——边缘列带不起来，就按
+                    // applyLightDotPos 同一套锚点
+                    // 单独开窗贴边：左右恒跟呼吸灯
+                    // 同边（横屏钉左）、纵向跟随开
+                    // =对呼吸灯竖向居中 / 关=独立
+                    // 锚 lightPillY、横向药丸外缘
+                    // 离屏边 14dp（列内落位同
+                    // 值）。样式与列内形态对齐
+                    // （黑/白双模 + 999 圆角）；
+                    // 置 manualBusyEdgeUp 走同路
+                    // 收尾（hideManualPill 对无父
+                    // 容器 view 走 wm.removeView、
+                    // 续场逻辑一致）。
+                    android.graphics.drawable
+                            .GradientDrawable eg2 =
+                                    new android.graphics
+                                            .drawable
+                                            .GradientDrawable();
+                    if (lpWhite()) {
+                        eg2.setColor(Color.argb(245,
+                                255, 255, 255));
+                        eg2.setStroke(dp(1),
+                                Color.BLACK);
+                        tv.setTextColor(
+                                Color.rgb(15, 23, 42));
+                    } else {
+                        eg2.setColor(Color.argb(240,
+                                20, 24, 38));
+                    }
+                    eg2.setCornerRadius(dp(999));
+                    row.setBackground(eg2);
+                    int mW = 0;
+                    int mH;
+                    if (android.os.Build.VERSION
+                            .SDK_INT >= 30
+                            && wm != null) {
+                        try {
+                            android.graphics.Rect b =
+                                    wm.getCurrentWindowMetrics()
+                                            .getBounds();
+                            mW = b.width();
+                            mH = b.height();
+                        } catch (Throwable e) {
+                            mH = app.getResources()
+                                    .getDisplayMetrics()
+                                    .heightPixels;
+                        }
+                    } else {
+                        mH = app.getResources()
+                                .getDisplayMetrics()
+                                .heightPixels;
+                    }
+                    if (mW <= 0) {
+                        mW = app.getResources()
+                                .getDisplayMetrics()
+                                .widthPixels;
+                    }
+                    boolean land899 = mW > mH;
+                    boolean right899 = !land899
+                            && FeatureFlags
+                                    .lightDotRight();
+                    float stripFrac899 = land899
+                            ? FeatureFlags
+                                    .lightDotYLandFrac()
+                            : FeatureFlags
+                                    .lightDotYFrac();
+                    int stripTop899 = Math.round(
+                            mH * stripFrac899);
+                    row.measure(
+                            android.view.View
+                                    .MeasureSpec
+                                    .makeMeasureSpec(mW,
+                                            android.view
+                                                    .View
+                                                    .MeasureSpec
+                                                    .AT_MOST),
+                            android.view.View
+                                    .MeasureSpec
+                                    .makeMeasureSpec(0,
+                                            android.view
+                                                    .View
+                                                    .MeasureSpec
+                                                    .UNSPECIFIED));
+                    int rowH899 = row
+                            .getMeasuredHeight();
+                    int pillTop899;
+                    if (FeatureFlags.pillFollowDot) {
+                        int tabH899 = FeatureFlags
+                                .lightSlimDot
+                                ? dp(FeatureFlags
+                                        .lightSlimLen)
+                                : dp(38);
+                        int bodyH899 = Math.max(
+                                tabH899, rowH899);
+                        pillTop899 = stripTop899
+                                + (bodyH899 - rowH899)
+                                        / 2;
+                    } else {
+                        pillTop899 = Math.round(mH
+                                * FeatureFlags
+                                        .lightPillYFrac());
+                    }
+                    lp.gravity = (right899
+                            ? android.view.Gravity.END
+                            : android.view.Gravity
+                                    .START)
+                            | android.view.Gravity.TOP;
+                    lp.x = dp(14);
+                    lp.y = Math.max(0, pillTop899);
+                    wm.addView(row, lp);
+                    manualBusyEdgeUp = true;
+                    manualBusyEdgeView = row;
+                    FileLog.i("Manual busy pill at edge"
+                            + " solo (top priority,"
+                            + " v1015) right="
+                            + right899 + " y="
+                            + lp.y);
+                } else {
+                    // 经典模式（lightMode 关）：旧
+                    // 居中回落保留不动。
+                    lp.gravity = android.view.Gravity
+                            .CENTER;
+                    wm.addView(row, lp);
+                }
             }
             manualPill = row;
             // v856: wei 定「给识别框也加上闪烁」

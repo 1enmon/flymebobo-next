@@ -131,6 +131,59 @@ import org.json.JSONObject;
  * 加 10 分钟总超时（FAILED 汇总 + 轮询降到
  * 60s 心跳，新证据 signalRegistrationRetry 复
  * 位重开窗）。
+ *
+ * v1013 补记（2.5.8 首条，BubbleNotify_11 真机
+ * 实锤）：登记/派发/ACK 全通、机器人真干活，但
+ * Aicy 恒念假失败话术。断点在回话腿：c0 本名
+ * 在 13.0.87 已被 ToolSelectionFunnel 顶名（首
+ * 字段 int、无 boolean 字段），resolveC0Class
+ * 照名直取从不过形状验收 -> 三路构造（14 参尾
+ * mask / 15 参前 mask / Unsafe）对着冒名类全
+ * 灭 -> 回 null -> Aicy 按调用失败处理（先重
+ * 复调用一次、任务派两遍，再念失败稿）。本版
+ * 改判：结果类一切来源先过位置形状验收（首字
+ * 段 boolean + 次字段 String），真类靠 tool
+ * 包 dex 形状扫描定（13.0.87 实锤为 a0：{a 布
+ * 尔, b 正文, c 元数据 Map, ...} 14 属性）；
+ * 构造路线改 克隆真结果（捕获钩偷原生工具的
+ * 真结果换芯）-> 前导 mask 序列化构造 -> 尾随
+ * mask 默认值构造（参数数/mask 按签名现算，
+ * 不再写死 14/15 参）-> 主构造智能默认 -> Unsafe
+ * 直写；形状类在手时验收不过也交裸实例，绝不
+ * 再回 null。另加 3 秒同指令成功保险丝防重复
+ * 派发复发（次生灾害，非根因）。
+ *
+ * v1018 补记（回话腿第二轮，13.0.87 反编译 +
+ * classes2.dex 定点验尸）：v1013 真机（v1015
+ * 段 23:04）形状扫描命中 a0、假失败稿已去，但
+ * 三条正经构造路仍全灭、只剩 Unsafe 裸实例，
+ * 模型没读到正文、19 秒后换个说法把工具又调
+ * 了一遍。消费方实锤（loop 包 AgentLoop 类 P）：
+ * 正文走 a0.c()/字段 b 直读、成功旗走字段 a，
+ * 其余经 k()/h() 等 getter 进 loop 的 Tool-
+ * Result 事件——该事件构造器对 structuredData
+ * （a0.e）/pixelUiActions（a0.n）/metadata/
+ * presentation/artifacts 做非空检查，且其
+ * hashCode 与 a0 自带序列化器都会解引用 e/n
+ * 的内层 Map。a0 的 e/n 是 kotlinx JsonObject
+ * （Xh.w），Kotlin 默认值是 L6.b 的空 Json-
+ * Object 单例——不在 Xh.w 自身字段里，v1013
+ * 的 singletonOf 找不到 -> Unsafe 实例 e/n
+ * 恒 null -> 转换处非空检查炸掉、结果被循环
+ * 按坏结果处理，模型只好重试。本版改判：
+ * (1) 模板加第二来源：钩 a0 自身全部构造器，
+ * 宿主在哪造出良构真结果就抄一份（良构门滤
+ * 掉咱们自己的裸实例）；(2) 构造路逐条补死
+ * 因日志（异常链/回读不符项），SER/DEF 各加
+ * 「全提供」变体（智能默认填满），mask 按签
+ * 名现算不变；(3) 智能默认与 Unsafe 填充学
+ * 会造 JsonObject 形空对象（(Map) 单参构造）
+ * 与无参构造对象——e/n 不再为 null；PRI 主
+ * 构造因此也第一次真能过非空检查。nullable
+ * 的 String 字段（f/g/h/j/l）保持 null：宿主
+ * 自己的兜底实例（Q.h「流式输出未产生结果」）
+ * 亦然，且 P.s（pixelUiJson 拼装）按 g 是否
+ * 为 null 分支，填 "" 反而会把它带进造卡路。
  */
 public final class RobotTool {
 
@@ -238,8 +291,40 @@ public final class RobotTool {
 
     private static volatile Constructor<?> c0Ctor;
     private static volatile int c0Mask;
-    private static volatile int c0Style; // 1=trailing mask, 2=leading mask, 3=unsafe
+    private static volatile int c0Style; // 1=DEF trailing mask, 2=SER leading mask, 3=PRI primary, 4=DEF+marker
     private static volatile Class<?> c0Cls;
+
+    // v1013: 结果类形状解析与克隆模板。c0 本名在
+    // 13.0.87 被 ToolSelectionFunnel 顶名（首字段
+    // int、无 boolean 字段），旧代码照名直取 ->
+    // 三路构造全灭、回 null、Aicy 恒报假失败。改
+    // 判：一切来源先过 isResultClassShape（首字段
+    // boolean + 次字段 String 的位置形状），本名
+    // 只作提示；真类靠 tool 包 dex 形状扫描定。
+    private static volatile List<Class<?>>
+            resultCandidatesCache;
+    private static volatile boolean
+            c0ImpostorLogged;
+    /** 原生工具真结果对象模板（捕获钩偷到的第
+     *  一个），克隆路线换芯用。 */
+    private static volatile Object resultTemplate;
+    private static volatile boolean
+            resultCaptureInstalled;
+    // v1018: 模板第二来源——结果类自身构造器捕
+    // 获到的良构实例（宿主自产，含错误结果）。
+    private static volatile Object
+            resultCtorTemplate;
+    private static final Set<String>
+            resultCtorHookedClasses =
+            Collections.synchronizedSet(
+                    new HashSet<String>());
+    // v1013 次生灾害保险丝：同 pkg+instruction
+    // 在 3 秒内重复调用且上次已派发成功 -> 不再
+    // 二次派发，回同一份成功结果（根因是回话腿
+    // 回 null，已在 buildC0 修；本丝只防复发）。
+    private static volatile String fuseKey;
+    private static volatile long fuseAt;
+    private static volatile String fuseText;
 
     private static volatile Object definitionCache;
 
@@ -1598,6 +1683,7 @@ public final class RobotTool {
                 return;
             }
             registeredInto = reg;
+            installResultCapture(reg);
             insertFailLogged = false;
             SwapLog.i("ROBOT-TOOL registered: "
                     + TOOL_NAME + " inserted into"
@@ -1782,8 +1868,59 @@ public final class RobotTool {
     private static volatile Class<?> resultClsSeen;
 
     static void noteResultClass(Class<?> rt) {
-        if (rt != null && resultClsSeen == null) {
+        // v1013: 挂起函数的声明返回类型恒是
+        // Object——不过形状验收的一律不记，免得
+        // 把 resultClsSeen 毒成 Object 类。
+        if (rt != null && resultClsSeen == null
+                && isResultClassShape(rt)) {
             resultClsSeen = rt;
+        }
+    }
+
+    /** v1013: 工具结果类的形状验收（位置形状）：
+     *  具体类、实例字段按声明序首个是 boolean
+     *  （成功旗）、次个是 String（正文），且至少
+     *  有一条 (boolean,String,...) 或
+     *  (int,boolean,String,...) 构造器。顶了 c0
+     *  本名的 ToolSelectionFunnel（首字段 int、
+     *  无 boolean 字段）在此被拒。 */
+    private static boolean isResultClassShape(
+            Class<?> c) {
+        try {
+            if (c == null || c.isInterface()
+                    || c.isEnum() || c.isPrimitive()
+                    || c.isArray()
+                    || Modifier.isAbstract(
+                            c.getModifiers())) {
+                return false;
+            }
+            List<Field> fs = instanceFields(c);
+            if (fs.size() < 2
+                    || fs.get(0).getType()
+                            != boolean.class
+                    || fs.get(1).getType()
+                            != String.class) {
+                return false;
+            }
+            for (Constructor<?> ct
+                    : c.getDeclaredConstructors()) {
+                Class<?>[] pt =
+                        ct.getParameterTypes();
+                if (pt.length >= 2
+                        && pt[0] == boolean.class
+                        && pt[1] == String.class) {
+                    return true;
+                }
+                if (pt.length >= 3
+                        && pt[0] == int.class
+                        && pt[1] == boolean.class
+                        && pt[2] == String.class) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -2160,54 +2297,417 @@ public final class RobotTool {
     }
 
     private static Class<?> resolveC0Class() {
-        if (c0Cls != null) {
-            return c0Cls;
+        List<Class<?>> cands = resultCandidates();
+        return cands.isEmpty() ? null : cands.get(0);
+    }
+
+    /** v1013: 结果类候选列（全部过形状验收，按
+     *  可信度排序，buildC0 逐个试构造）：
+     *  1) 执行分发时记下的返回类型（已形状门）；
+     *  2) c0 本名——过形状才认，不过形状就是顶
+     *     名的冒名类（如 13.0.87 的 ToolSelection-
+     *     Funnel），打一行 impostor 自报后跳过；
+     *  3) tool 包 dex 形状扫描（改名免疫）：位置
+     *     形状命中者里，第三字段是 Map（元数据槽）
+     *     的优先、带前导 mask 序列化构造的次之；
+     *  4) U 的 Map 参方法返回类型（形状验收后）。 */
+    private static List<Class<?>> resultCandidates() {
+        List<Class<?>> cached = resultCandidatesCache;
+        if (cached != null) {
+            return cached;
         }
+        List<Class<?>> out = new ArrayList<>();
         try {
-            c0Cls = Class.forName(C0_CLASS_NAME,
-                    false, hostCl);
-            return c0Cls;
-        } catch (Throwable ignored) {
-        }
-        Class<?> seen = resultClsSeen;
-        if (seen != null) {
-            c0Cls = seen;
-            SwapLog.i("ROBOT-TOOL anchor ok: c0 class"
-                    + " = " + seen.getName()
-                    + " via handler return type");
-            return c0Cls;
-        }
-        Class<?> u = resolveUClass();
-        if (u != null) {
-            for (Method m : u.getDeclaredMethods()) {
-                boolean hasMap = false;
-                for (Class<?> p
-                        : m.getParameterTypes()) {
-                    if (Map.class.isAssignableFrom(p)) {
-                        hasMap = true;
+            Class<?> seen = resultClsSeen;
+            if (seen != null
+                    && isResultClassShape(seen)
+                    && !out.contains(seen)) {
+                out.add(seen);
+                SwapLog.i("ROBOT-TOOL anchor ok:"
+                        + " result class = "
+                        + seen.getName()
+                        + " via handler return type");
+            }
+            try {
+                Class<?> named = Class.forName(
+                        C0_CLASS_NAME, false, hostCl);
+                if (isResultClassShape(named)) {
+                    if (!out.contains(named)) {
+                        out.add(named);
+                    }
+                } else if (!c0ImpostorLogged) {
+                    c0ImpostorLogged = true;
+                    SwapLog.i("ROBOT-TOOL anchor:"
+                            + " c0 name hit "
+                            + named.getName()
+                            + " fails result shape"
+                            + " (impostor / renamed"
+                            + " occupant) — shape"
+                            + " routes take over");
+                }
+            } catch (Throwable ignored) {
+            }
+            List<Class<?>> scanned =
+                    new ArrayList<>();
+            try {
+                for (String name
+                        : enumerateClassNames(
+                                hostCl)) {
+                    if (!name.startsWith(TOOL_PKG
+                                    + ".")
+                            || name.indexOf('.',
+                                    TOOL_PKG.length()
+                                            + 1) >= 0
+                            || name.contains("$")) {
+                        continue;
+                    }
+                    try {
+                        Class<?> c = Class.forName(
+                                name, false, hostCl);
+                        if (isResultClassShape(c)) {
+                            scanned.add(c);
+                        }
+                    } catch (Throwable ignored) {
                     }
                 }
-                Class<?> rt = m.getReturnType();
-                if (hasMap && rt != null
-                        && !rt.isPrimitive()
-                        && rt != String.class
-                        && !Map.class.isAssignableFrom(rt)
-                        && !java.util.Collection.class
-                                .isAssignableFrom(rt)) {
-                    c0Cls = rt;
-                    SwapLog.i("ROBOT-TOOL anchor ok:"
-                            + " c0 class = "
-                            + rt.getName()
-                            + " via U Map-arg method"
-                            + " return");
-                    return c0Cls;
+            } catch (Throwable t) {
+                SwapLog.i("ROBOT-TOOL result scan"
+                        + " failed: " + chain(t));
+            }
+            scanned.sort((x, y) -> Integer.compare(
+                    resultRank(y), resultRank(x)));
+            for (Class<?> c : scanned) {
+                if (!out.contains(c)) {
+                    out.add(c);
                 }
             }
+            if (!scanned.isEmpty()) {
+                StringBuilder sb =
+                        new StringBuilder();
+                for (Class<?> c : scanned) {
+                    if (sb.length() > 0) {
+                        sb.append(", ");
+                    }
+                    sb.append(c.getName());
+                }
+                SwapLog.i("ROBOT-TOOL anchor:"
+                        + " result shape scan in "
+                        + TOOL_PKG + " -> ["
+                        + sb + "]");
+            }
+            Class<?> u = resolveUClass();
+            if (u != null) {
+                for (Method m
+                        : u.getDeclaredMethods()) {
+                    boolean hasMap = false;
+                    for (Class<?> p
+                            : m.getParameterTypes()) {
+                        if (Map.class.isAssignableFrom(
+                                p)) {
+                            hasMap = true;
+                        }
+                    }
+                    Class<?> rt = m.getReturnType();
+                    if (hasMap
+                            && isResultClassShape(
+                                    rt)
+                            && !out.contains(rt)) {
+                        out.add(rt);
+                        SwapLog.i("ROBOT-TOOL anchor"
+                                + " ok: result class"
+                                + " = " + rt.getName()
+                                + " via U Map-arg"
+                                + " method return");
+                    }
+                }
+            }
+            if (out.isEmpty()) {
+                SwapLog.i("ROBOT-TOOL anchor miss:"
+                        + " result class (name +"
+                        + " shape scan both failed)");
+            }
+        } catch (Throwable t) {
+            SwapLog.i("ROBOT-TOOL result candidates"
+                    + " error: " + chain(t));
         }
-        SwapLog.i("ROBOT-TOOL anchor miss: c0 class"
-                + " (name + return-type shape both"
-                + " failed)");
-        return null;
+        // v1018: 候选类一到位就武装其自身构造器
+        // 捕获（模板第二来源）——宿主自产结果越
+        // 早出现，克隆路越早有模板可用。
+        if (!out.isEmpty()) {
+            for (Class<?> c : out) {
+                installResultCtorCapture(c);
+            }
+        }
+        // 空结果不缓存：宿主类加载器/dex 证据未
+        // 到齐时扫出的空列不能把后续执行毒死，
+        // 下次调用重扫。
+        if (!out.isEmpty()) {
+            resultCandidatesCache = out;
+        }
+        return out;
+    }
+
+    /** v1018: 模板来源第二路——钩结果类自己的
+     *  全部构造器：宿主在哪造出真结果（原生工
+     *  具返回、流式兜底错误结果、循环内部拼装）
+     *  就抄一份当克隆模板。只收「良构」实例
+     *  （isWellFormedResult）——咱们自己的
+     *  Unsafe 裸实例关键字段为 null，天然被滤
+     *  掉，不会拿次品当模板。 */
+    private static void installResultCtorCapture(
+            final Class<?> cls) {
+        if (cls == null
+                || resultCtorTemplate != null
+                || !resultCtorHookedClasses.add(
+                        cls.getName())) {
+            return;
+        }
+        final XposedModule module = moduleRef;
+        if (module == null) {
+            resultCtorHookedClasses.remove(
+                    cls.getName());
+            return;
+        }
+        int n = 0;
+        for (Constructor<?> ctor
+                : cls.getDeclaredConstructors()) {
+            try {
+                module.hook(ctor).intercept(
+                        new XposedInterface.Hooker() {
+                            @Override
+                            public Object intercept(
+                                    XposedInterface
+                                            .Chain chain)
+                                    throws Throwable {
+                                Object r =
+                                        chain.proceed();
+                                try {
+                                    Object self = chain
+                                            .getThisObject();
+                                    if (self != null
+                                            && resultCtorTemplate
+                                                    == null
+                                            && isWellFormedResult(
+                                                    self)) {
+                                        resultCtorTemplate =
+                                                self;
+                                        SwapLog.i(
+                                                "ROBOT-TOOL"
+                                                + " result"
+                                                + " ctor"
+                                                + " template"
+                                                + " captured:"
+                                                + " "
+                                                + cls.getName()
+                                                + " (clone"
+                                                + " route"
+                                                + " armed)");
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                                return r;
+                            }
+                        });
+                n++;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (n > 0) {
+            SwapLog.i("ROBOT-TOOL result ctor"
+                    + " capture: hooks installed on "
+                    + n + " ctors of "
+                    + cls.getName());
+        }
+    }
+
+    /** 良构门：非空契约字段必须齐全——集合/
+     *  枚举/JsonObject 形（带 (Map) 单参构造的
+     *  对象）字段非 null、正文（次字段）是
+     *  String。原语与可空对象（String/ui 槽/
+     *  Object 槽）不设门。 */
+    private static boolean isWellFormedResult(
+            Object inst) {
+        try {
+            List<Field> fs = instanceFields(
+                    inst.getClass());
+            if (fs.size() < 2) {
+                return false;
+            }
+            for (int i = 0; i < fs.size(); i++) {
+                Field f = fs.get(i);
+                Class<?> t = f.getType();
+                if (t.isPrimitive()) {
+                    continue;
+                }
+                f.setAccessible(true);
+                Object v = f.get(inst);
+                if (i == 1) {
+                    if (!(v instanceof String)) {
+                        return false;
+                    }
+                    continue;
+                }
+                if (Map.class.isAssignableFrom(t)
+                        || List.class
+                                .isAssignableFrom(t)
+                        || Set.class
+                                .isAssignableFrom(t)
+                        || t.isEnum()
+                        || hasMapCtor(t)) {
+                    if (v == null) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 类型是否有 (Map) 单参构造——kotlinx
+     *  JsonObject 形对象的指纹（Xh.w(Map)）。 */
+    private static boolean hasMapCtor(Class<?> t) {
+        try {
+            for (Constructor<?> c
+                    : t.getDeclaredConstructors()) {
+                Class<?>[] pt =
+                        c.getParameterTypes();
+                if (pt.length == 1
+                        && pt[0].isAssignableFrom(
+                                HashMap.class)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** v1013: 克隆模板捕获——在注册表里原生工
+     *  具的执行方法（c/2 参、b/3 参，末参是
+     *  Continuation）上挂观察钩：原样放行，若
+     *  返回值是形状合格的真结果对象就留作模板
+     *  （只留第一个）。挂不上/偷不到都不影响构
+     *  造器路线——克隆只是最优先的一条。 */
+    private static void installResultCapture(
+            Map<?, ?> reg) {
+        if (resultCaptureInstalled
+                || resultTemplate != null) {
+            return;
+        }
+        final XposedModule module = moduleRef;
+        if (module == null || reg == null) {
+            return;
+        }
+        try {
+            List<Object> values;
+            synchronized (reg) {
+                values = new ArrayList<>(
+                        reg.values());
+            }
+            Set<Class<?>> seen = new HashSet<>();
+            int n = 0;
+            for (Object v : values) {
+                if (v == null || v == toolProxy) {
+                    continue;
+                }
+                Class<?> cls = v.getClass();
+                if (cls.getName().contains("$Proxy")
+                        || !seen.add(cls)) {
+                    continue;
+                }
+                for (final Method m
+                        : cls.getDeclaredMethods()) {
+                    String mn = m.getName();
+                    Class<?>[] pt =
+                            m.getParameterTypes();
+                    boolean execShape =
+                            (("c".equals(mn)
+                                    && pt.length == 2)
+                            || ("b".equals(mn)
+                                    && pt.length == 3))
+                            && pt.length > 0
+                            && "kotlin.coroutines.Continuation"
+                                    .equals(pt[pt.length
+                                            - 1].getName());
+                    if (!execShape) {
+                        continue;
+                    }
+                    try {
+                        module.hook(m).intercept(
+                                new XposedInterface
+                                        .Hooker() {
+                                    @Override
+                                    public Object intercept(
+                                            XposedInterface
+                                                    .Chain chain)
+                                            throws Throwable {
+                                        Object r =
+                                                chain.proceed();
+                                        if (r != null
+                                                && resultTemplate
+                                                        == null
+                                                && isResultClassShape(
+                                                        r.getClass())) {
+                                            resultTemplate =
+                                                    r;
+                                            SwapLog.i(
+                                                    "ROBOT-TOOL"
+                                                    + " result"
+                                                    + " template"
+                                                    + " captured:"
+                                                    + " "
+                                                    + r.getClass()
+                                                            .getName()
+                                                    + " (clone"
+                                                    + " route"
+                                                    + " armed)");
+                                        }
+                                        return r;
+                                    }
+                                });
+                        n++;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            resultCaptureInstalled = true;
+            SwapLog.i("ROBOT-TOOL result capture:"
+                    + " hooks installed on " + n
+                    + " native exec methods");
+        } catch (Throwable t) {
+            SwapLog.i("ROBOT-TOOL result capture"
+                    + " install failed: "
+                    + chain(t));
+        }
+    }
+
+    /** 形状扫描候选的排序分：第三字段 Map（元
+     *  数据槽）+2、带前导 mask 序列化构造 +1。 */
+    private static int resultRank(Class<?> c) {
+        int rank = 0;
+        try {
+            List<Field> fs = instanceFields(c);
+            if (fs.size() >= 3
+                    && Map.class.isAssignableFrom(
+                            fs.get(2).getType())) {
+                rank += 2;
+            }
+            for (Constructor<?> ct
+                    : c.getDeclaredConstructors()) {
+                Class<?>[] pt = ct.getParameterTypes();
+                if (pt.length >= 3
+                        && pt[0] == int.class
+                        && pt[1] == boolean.class
+                        && pt[2] == String.class) {
+                    rank += 1;
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return rank;
     }
 
     private static Object proxy() {
@@ -3879,6 +4379,25 @@ public final class RobotTool {
                         + "，或让用户先确认要在哪个"
                         + "应用里操作。");
             }
+            // v1013 保险丝（防次生灾害复发，非根
+            // 因修复——根因在 buildC0 回 null）：
+            // 同 pkg+instruction 在 3 秒内重复调
+            // 用、且上次已受理成功，多半是上游没
+            // 认到上次结果在重试；不再二次派发，
+            // 回同一份成功结果。上次失败的不拦，
+            // 正当重试照常放行。
+            String fKey = pkg + "\n" + instruction;
+            if (fKey.equals(fuseKey)
+                    && System.currentTimeMillis()
+                            - fuseAt < 3_000L
+                    && fuseText != null) {
+                SwapLog.i("ROBOT-TOOL fuse:"
+                        + " duplicate call within"
+                        + " 3s suppressed (already"
+                        + " dispatched ok): "
+                        + trunc(instruction, 120));
+                return result(true, fuseText);
+            }
             ensureAckReceiver();
             String taskId = "rt"
                     + System.currentTimeMillis()
@@ -3913,11 +4432,16 @@ public final class RobotTool {
                             + "检查后再试。");
                 }
                 if (Boolean.TRUE.equals(slot.ok)) {
-                    return result(true,
+                    String okText =
                             "已交给任务机器人执行："
                             + instruction
                             + "（机器人窗口会显示"
-                            + "进度）");
+                            + "进度）";
+                    fuseKey = fKey;
+                    fuseAt = System
+                            .currentTimeMillis();
+                    fuseText = okText;
+                    return result(true, okText);
                 }
                 return result(false,
                         "派发失败：场景引擎拒绝了"
@@ -3941,9 +4465,11 @@ public final class RobotTool {
                 + " text=" + trunc(text, 200));
         Object c0 = buildC0(ok, text);
         if (c0 == null) {
-            // 最后兜底：绝不能把异常抛进 Agent 循
-            // 环。返回 null 会被循环读成失败的工具
-            // 结果——总比崩掉强，真相在 ROBOT-TOOL
+            // v1013 后 buildC0 已内置「绝不回
+            // null」防线（形状类在手必交裸实例）；
+            // 走到这里说明结果类根本没解析出来。
+            // 仍然不许把异常抛进 Agent 循环——回
+            // null 总比崩掉强，真相在 ROBOT-TOOL
             // 日志行里。
             SwapLog.i("ROBOT-TOOL result: c0 build"
                     + " FAILED, returning null");
@@ -4157,116 +4683,460 @@ public final class RobotTool {
     private static Object buildC0(boolean ok,
             String text) {
         try {
-            if (c0Cls == null) {
-                resolveC0Class();
+            // v1013 路线 CLONE（最优先）：克隆捕获
+            // 到的原生真结果对象，逐字段照抄、只
+            // 换首 boolean（成功旗）与首 String
+            // （正文）两芯——字段布局与默认值都
+            // 是宿主自己产出的，不存在形状猜测。
+            Object tpl = resultTemplate;
+            if (tpl != null) {
+                Object r = cloneResult(tpl, ok,
+                        text);
+                if (r != null && verifyC0(r, ok,
+                        text)) {
+                    c0Cls = tpl.getClass();
+                    SwapLog.i("ROBOT-TOOL c0: clone"
+                            + " route ok ("
+                            + c0Cls.getName() + ")");
+                    return r;
+                }
+                if (r != null) {
+                    SwapLog.i("ROBOT-TOOL c0: clone"
+                            + " route (exec template)"
+                            + " verify failed: "
+                            + verifyC0Why(r, ok,
+                                    text));
+                }
             }
-            if (c0Cls == null) {
-                SwapLog.i("ROBOT-TOOL c0: class"
-                        + " unresolved, cannot build");
-                return null;
+            // v1018: 模板第二来源——结果类自身构
+            // 造器捕获到的宿主自产实例（本会话没
+            // 有原生工具先跑过时，克隆路靠它）。
+            Object ctpl = resultCtorTemplate;
+            if (ctpl != null && ctpl != tpl) {
+                Object r = cloneResult(ctpl, ok,
+                        text);
+                if (r != null && verifyC0(r, ok,
+                        text)) {
+                    c0Cls = ctpl.getClass();
+                    SwapLog.i("ROBOT-TOOL c0: clone"
+                            + " route ok (ctor"
+                            + " template, "
+                            + c0Cls.getName() + ")");
+                    return r;
+                }
+                if (r != null) {
+                    SwapLog.i("ROBOT-TOOL c0: clone"
+                            + " route (ctor template)"
+                            + " verify failed: "
+                            + verifyC0Why(r, ok,
+                                    text));
+                }
             }
-            if (c0Ctor != null) {
-                Object r = instantiate(c0Ctor, c0Style,
-                        c0Mask, ok, text);
+            if (c0Ctor != null && c0Cls != null) {
+                Object r = instantiate(c0Ctor,
+                        c0Style, c0Mask, ok, text,
+                        "cached");
                 if (r != null && verifyC0(r, ok,
                         text)) {
                     return r;
                 }
+                if (r != null) {
+                    SwapLog.i("ROBOT-TOOL c0: cached"
+                            + " route verify failed: "
+                            + verifyC0Why(r, ok,
+                                    text));
+                }
                 c0Ctor = null; // 缓存路线失效
             }
-            // 路线 A：尾随 mask 构造器（14 参，末参
-            // int）——Kotlin defaults 构造器。
-            for (Constructor<?> c
-                    : c0Cls.getDeclaredConstructors()) {
-                Class<?>[] pt = c.getParameterTypes();
-                if (pt.length == 14
-                        && pt[0] == boolean.class
-                        && pt[1] == String.class
-                        && pt[13] == int.class) {
-                    int[] masks = {16252, 16380,
-                            16382, 8190};
-                    for (int mask : masks) {
-                        Object r = instantiate(c, 1,
-                                mask, ok, text);
-                        if (r != null && verifyC0(r,
-                                ok, text)) {
-                            c0Ctor = c;
-                            c0Style = 1;
-                            c0Mask = mask;
-                            SwapLog.i("ROBOT-TOOL c0:"
-                                    + " trailing-mask"
-                                    + " ctor locked"
-                                    + " (mask="
-                                    + mask + ")");
-                            return r;
-                        }
-                    }
+            List<Class<?>> cands =
+                    resultCandidates();
+            for (Class<?> cls : cands) {
+                Object r = buildForClass(cls, ok,
+                        text);
+                if (r != null) {
+                    c0Cls = cls;
+                    return r;
                 }
             }
-            // 路线 B：前导 mask 构造器（15 参，首参
-            // int）——kotlinx 序列化构造器；bit 置
-            // 位 = 值在场，mask=3 即只有 a+b。
-            for (Constructor<?> c
-                    : c0Cls.getDeclaredConstructors()) {
-                Class<?>[] pt = c.getParameterTypes();
-                if (pt.length == 15
-                        && pt[0] == int.class
-                        && pt[1] == boolean.class
-                        && pt[2] == String.class) {
-                    Object r = instantiate(c, 2, 3,
-                            ok, text);
-                    if (r != null && verifyC0(r, ok,
-                            text)) {
-                        c0Ctor = c;
-                        c0Style = 2;
-                        c0Mask = 3;
-                        SwapLog.i("ROBOT-TOOL c0:"
-                                + " leading-mask ctor"
-                                + " locked (mask=3)");
-                        return r;
-                    }
+            // 最后防线（v1013 红线）：形状类在手
+            // 时，哪怕回读验收不过，也交一个已按
+            // 位置写好成功旗+正文的 Unsafe 裸实
+            // 例——绝不再回 null。v1012 的教训：
+            // 回 null 被 Aicy 读成工具调用失败，
+            // 活干了却恒念「没能启动」。
+            if (!cands.isEmpty()) {
+                Object r = unsafeC0(cands.get(0),
+                        ok, text);
+                if (r != null) {
+                    SwapLog.i("ROBOT-TOOL c0:"
+                            + " DEGRADED — returning"
+                            + " unverified unsafe"
+                            + " instance of "
+                            + cands.get(0).getName()
+                            + " (never null)");
+                    return r;
                 }
             }
-            // 路线 D：Unsafe.allocateInstance + 直
-            // 写字段（a/b，在场的 c/i/m 空集合垫底）。
-            Object r = unsafeC0(ok, text);
-            if (r != null && verifyC0(r, ok, text)) {
-                SwapLog.i("ROBOT-TOOL c0: unsafe"
-                        + " allocate route used");
-                return r;
-            }
-            SwapLog.i("ROBOT-TOOL c0: ALL construction"
-                    + " routes failed");
+            SwapLog.i("ROBOT-TOOL c0: ALL"
+                    + " construction routes failed"
+                    + " (no result class resolved)");
             return null;
         } catch (Throwable t) {
-            SwapLog.i("ROBOT-TOOL c0 build error: " + t);
+            SwapLog.i("ROBOT-TOOL c0 build error: "
+                    + t);
             return null;
         }
     }
 
+    /** 单个候选类内的构造路线：SER 前导 mask
+     *  序列化构造 -> DEF 尾随 mask 默认值构造
+     *  -> PRI 主构造 -> Unsafe 直写。每条过回
+     *  读验收；v1018 起每条路的死因都打日志
+     *  （构造异常链 / 回读哪项不符），不再盲构
+     *  造。SER/DEF 各有两变体：只给两芯（类自
+     *  填默认）与全提供（智能默认填满）。 */
+    private static Object buildForClass(Class<?> cls,
+            boolean ok, String text) {
+        for (Constructor<?> c
+                : cls.getDeclaredConstructors()) {
+            Class<?>[] pt = c.getParameterTypes();
+            if (pt.length >= 3
+                    && pt[0] == int.class
+                    && pt[1] == boolean.class
+                    && pt[2] == String.class) {
+                Object r = tryRoute(cls, c, 2, 3,
+                        ok, text, "ser-min",
+                        "leading-mask"
+                                + " (serialization)"
+                                + " ctor");
+                if (r != null) {
+                    return r;
+                }
+                // 全提供变体：mask 按属性数全置
+                // 位（SER 语义：置位=用传入值），
+                // 每参智能默认填满——宿主若把必
+                // 需位扩了（min 变体死在缺字段检
+                // 查），这条绕得过。
+                int props = pt.length - 1;
+                int allMask = props >= 31 ? -1
+                        : (1 << props) - 1;
+                r = tryRoute(cls, c, 5, allMask, ok,
+                        text, "ser-full",
+                        "leading-mask"
+                                + " (serialization,"
+                                + " all-provided) ctor");
+                if (r != null) {
+                    return r;
+                }
+            }
+        }
+        for (Constructor<?> c
+                : cls.getDeclaredConstructors()) {
+            Class<?>[] pt = c.getParameterTypes();
+            if (pt.length < 3
+                    || pt[0] != boolean.class
+                    || pt[1] != String.class) {
+                continue;
+            }
+            boolean marker = pt[pt.length - 1]
+                    .getName().equals(
+                            "kotlin.jvm.internal"
+                                    + ".DefaultConstructorMarker");
+            boolean maskLast = !marker
+                    && pt[pt.length - 1] == int.class;
+            boolean maskSecond = marker
+                    && pt[pt.length - 2] == int.class;
+            if (!maskLast && !maskSecond) {
+                continue;
+            }
+            int props = pt.length - 1
+                    - (marker ? 1 : 0);
+            if (props < 2 || props > 30) {
+                continue;
+            }
+            int mask = ((1 << props) - 1) & ~3;
+            Object r = tryRoute(cls, c,
+                    marker ? 4 : 1, mask, ok, text,
+                    "def-defaults",
+                    "trailing-mask (defaults)"
+                            + " ctor");
+            if (r != null) {
+                return r;
+            }
+            // 全提供变体：mask=0（DEF 语义：置
+            // 位=用类默认，清位=用传入值），每
+            // 参智能默认填满。
+            r = tryRoute(cls, c, marker ? 7 : 6, 0,
+                    ok, text, "def-full",
+                    "trailing-mask (all-provided)"
+                            + " ctor");
+            if (r != null) {
+                return r;
+            }
+        }
+        Constructor<?> best = null;
+        for (Constructor<?> c
+                : cls.getDeclaredConstructors()) {
+            Class<?>[] pt = c.getParameterTypes();
+            if (pt.length >= 2
+                    && pt[0] == boolean.class
+                    && pt[1] == String.class
+                    && pt[pt.length - 1] != int.class
+                    && !pt[pt.length - 1].getName()
+                            .equals("kotlin.jvm"
+                                    + ".internal"
+                                    + ".DefaultConstructorMarker")) {
+                if (best == null
+                        || pt.length > best
+                                .getParameterTypes()
+                                .length) {
+                    best = c;
+                }
+            }
+        }
+        if (best != null) {
+            Object r = tryRoute(cls, best, 3, 0, ok,
+                    text, "primary", "primary ctor");
+            if (r != null) {
+                return r;
+            }
+        }
+        Object r = unsafeC0(cls, ok, text);
+        if (r != null) {
+            String why = verifyC0Why(r, ok, text);
+            if (why == null) {
+                SwapLog.i("ROBOT-TOOL c0: unsafe"
+                        + " allocate route used ("
+                        + cls.getName() + ")");
+                return r;
+            }
+            SwapLog.i("ROBOT-TOOL c0 route unsafe"
+                    + " verify failed ("
+                    + cls.getName() + "): " + why);
+        }
+        return null;
+    }
+
+    /** 一条构造路的统一试跑：构造（死因在
+     *  instantiate 里打）-> 回读验收（不符项在
+     *  这里打）-> 命中就锁定缓存。 */
+    private static Object tryRoute(Class<?> cls,
+            Constructor<?> c, int style, int mask,
+            boolean ok, String text, String route,
+            String lockWhat) {
+        Object r = instantiate(c, style, mask, ok,
+                text, route);
+        if (r == null) {
+            return null;
+        }
+        String why = verifyC0Why(r, ok, text);
+        if (why != null) {
+            SwapLog.i("ROBOT-TOOL c0 route " + route
+                    + " verify failed ("
+                    + cls.getName() + "): " + why);
+            return null;
+        }
+        if (lockWhat != null) {
+            lockCtor(cls, c, style, mask, lockWhat);
+        }
+        return r;
+    }
+
+    private static void lockCtor(Class<?> cls,
+            Constructor<?> c, int style, int mask,
+            String what) {
+        c0Cls = cls;
+        c0Ctor = c;
+        c0Style = style;
+        c0Mask = mask;
+        SwapLog.i("ROBOT-TOOL c0: " + what
+                + " locked (" + cls.getName()
+                + ", mask=" + mask + ")");
+    }
+
+    /** 克隆真结果模板：Unsafe 裸分配 + 逐字段
+     *  照抄，首 boolean/首 String 两芯换成咱们
+     *  的成功旗与正文。 */
+    private static Object cloneResult(Object tpl,
+            boolean ok, String text) {
+        try {
+            Class<?> unsafeCls = Class.forName(
+                    "sun.misc.Unsafe");
+            Field theUnsafe = unsafeCls
+                    .getDeclaredField("theUnsafe");
+            theUnsafe.setAccessible(true);
+            Object unsafe = theUnsafe.get(null);
+            Method alloc = unsafeCls.getMethod(
+                    "allocateInstance", Class.class);
+            Object inst = alloc.invoke(unsafe,
+                    tpl.getClass());
+            boolean doneB = false;
+            boolean doneS = false;
+            for (Field f : instanceFields(
+                    tpl.getClass())) {
+                try {
+                    f.setAccessible(true);
+                    if (!doneB && f.getType()
+                            == boolean.class) {
+                        f.setBoolean(inst, ok);
+                        doneB = true;
+                    } else if (!doneS
+                            && f.getType()
+                                    == String.class) {
+                        f.set(inst, text);
+                        doneS = true;
+                    } else {
+                        f.set(inst, f.get(tpl));
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return inst;
+        } catch (Throwable t) {
+            SwapLog.i("ROBOT-TOOL c0 clone route"
+                    + " failed: " + t);
+            return null;
+        }
+    }
+
+    /** 构造一发。style：1=DEF 尾 mask、2=SER
+     *  前 mask、3=PRI 主构造、4=DEF+marker、
+     *  5=SER 全提供、6=DEF 全提供、7=DEF+
+     *  marker 全提供。全提供与主构造走智能默
+     *  认填满，其余走朴素默认（值会被 mask 默
+     *  认覆盖，多半用不上）。v1018：构造异常
+     *  不再静默吞——按路线名打死因（异常链）。 */
     private static Object instantiate(Constructor<?> c,
             int style, int mask, boolean ok,
-            String text) {
+            String text, String route) {
         try {
             c.setAccessible(true);
             Class<?>[] pt = c.getParameterTypes();
             Object[] args = new Object[pt.length];
+            boolean smart = style == 3 || style == 5
+                    || style == 6 || style == 7;
             for (int i = 0; i < pt.length; i++) {
-                args[i] = defaultForParam(pt[i]);
+                args[i] = smart
+                        ? smartDefault(pt[i])
+                        : defaultForParam(pt[i]);
             }
-            if (style == 1) {
-                args[0] = ok;
-                args[1] = text;
-                args[pt.length - 1] = mask;
-            } else {
+            if (style == 2 || style == 5) {
                 args[0] = mask;
                 args[1] = ok;
                 args[2] = text;
+            } else if (style == 4 || style == 7) {
+                args[0] = ok;
+                args[1] = text;
+                args[pt.length - 2] = mask;
+                args[pt.length - 1] = null;
+            } else {
+                args[0] = ok;
+                args[1] = text;
+                if (style == 1 || style == 6) {
+                    args[pt.length - 1] = mask;
+                }
             }
             return c.newInstance(args);
         } catch (Throwable t) {
+            SwapLog.i("ROBOT-TOOL c0 route " + route
+                    + " ctor died: " + chain(t));
             return null;
         }
+    }
+
+    /** 主构造/全提供路线（style 3/5/6/7）的
+     *  参数默认值：集合给空集合、枚举给首常
+     *  量、JsonObject 形对象给空对象（见
+     *  emptyObjectFor）、已知单例给单例，可空
+     *  的 String/ui 槽给 null。v1018 前 Json-
+     *  Object 形只能靠 singletonOf——而 a0 的
+     *  空 JsonObject 单例挂在 L6.b 名下、不在
+     *  Xh.w 自身，恒找不到 -> PRI 路恒死于非
+     *  空检查；本版补 (Map) 构造直造。 */
+    private static Object smartDefault(
+            Class<?> t) {
+        if (t == boolean.class || t.isPrimitive()) {
+            return defaultForParam(t);
+        }
+        if (t == String.class
+                || CharSequence.class
+                        .isAssignableFrom(t)) {
+            return null;
+        }
+        Object v = emptyObjectFor(t);
+        return v != null ? v : singletonOf(t);
+    }
+
+    /** 按类型造一个「空的真对象」：Map/List/
+     *  Set 给空集合、枚举给首常量、带 (Map)
+     *  单参构造的对象（kotlinx JsonObject 形，
+     *  如 Xh.w）给空 Map 造一个、同型静态单
+     *  例、无参构造，逐级退；都无路返回 null。 */
+    private static Object emptyObjectFor(
+            Class<?> t) {
+        if (Map.class.isAssignableFrom(t)) {
+            return new HashMap<>();
+        }
+        if (List.class.isAssignableFrom(t)) {
+            return new ArrayList<>();
+        }
+        if (Set.class.isAssignableFrom(t)) {
+            return new HashSet<>();
+        }
+        if (t.isEnum()) {
+            Object[] cs = t.getEnumConstants();
+            return cs != null && cs.length > 0
+                    ? cs[0] : null;
+        }
+        if (hasMapCtor(t)) {
+            try {
+                for (Constructor<?> c
+                        : t.getDeclaredConstructors()) {
+                    Class<?>[] pt =
+                            c.getParameterTypes();
+                    if (pt.length == 1
+                            && pt[0].isAssignableFrom(
+                                    HashMap.class)) {
+                        c.setAccessible(true);
+                        return c.newInstance(
+                                new HashMap<>());
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        Object s = singletonOf(t);
+        if (s != null) {
+            return s;
+        }
+        try {
+            Constructor<?> c =
+                    t.getDeclaredConstructor();
+            c.setAccessible(true);
+            return c.newInstance();
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 类型自带的同型静态单例（类自己声明的
+     *  static final SELF 式字段）。 */
+    private static Object singletonOf(Class<?> t) {
+        try {
+            for (Field f : t.getDeclaredFields()) {
+                if (Modifier.isStatic(
+                                f.getModifiers())
+                        && f.getType() == t) {
+                    f.setAccessible(true);
+                    Object v = f.get(null);
+                    if (v != null) {
+                        return v;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private static Object defaultForParam(
@@ -4286,8 +5156,8 @@ public final class RobotTool {
         return null;
     }
 
-    private static Object unsafeC0(boolean ok,
-            String text) {
+    private static Object unsafeC0(Class<?> cls,
+            boolean ok, String text) {
         try {
             Class<?> unsafeCls = Class.forName(
                     "sun.misc.Unsafe");
@@ -4297,7 +5167,7 @@ public final class RobotTool {
             Object unsafe = theUnsafe.get(null);
             Method alloc = unsafeCls.getMethod(
                     "allocateInstance", Class.class);
-            Object inst = alloc.invoke(unsafe, c0Cls);
+            Object inst = alloc.invoke(unsafe, cls);
             setFieldByName(inst, "a", ok);
             setFieldByName(inst, "b", text);
             // 让循环后面的读取安全：在场且为 null
@@ -4346,6 +5216,49 @@ public final class RobotTool {
                             .isAssignableFrom(
                                     f.getType())) {
                         f.set(inst, new ArrayList<>());
+                    } else if (Set.class
+                            .isAssignableFrom(
+                                    f.getType())) {
+                        f.set(inst, new HashSet<>());
+                    } else if (f.getType()
+                            .isEnum()) {
+                        Object[] cs = f.getType()
+                                .getEnumConstants();
+                        if (cs != null
+                                && cs.length > 0) {
+                            f.set(inst, cs[0]);
+                        }
+                    } else if (!f.getType()
+                            .isPrimitive()
+                            && f.getType()
+                                    != String.class
+                            && f.getType()
+                                    != Object.class) {
+                        // v1018: 其余对象字段按类
+                        // 型造空真对象——JsonObj-
+                        // ect 形（structuredData/
+                        // pixelUiActions 槽）走
+                        // (Map) 构造直造空对象、
+                        // 再退同型单例/无参构造。
+                        // v1013 只垫单例，而空
+                        // JsonObject 单例挂在别家
+                        // 类名下找不到，e/n 恒为
+                        // null——消费方（loop
+                        // ToolResult 构造器非空检
+                        // 查、hashCode、a0 序列化
+                        // 器）一碰就炸，是 v1015
+                        // 真机「正文没送达」的根。
+                        // String 字段不垫：非正文
+                        // 的 String 在宿主自产实例
+                        // 里本就是 null（可空），
+                        // 且 pixelUi 拼装按其中一
+                        // 个是否为 null 分支，垫
+                        // "" 反而带偏。
+                        Object s = emptyObjectFor(
+                                f.getType());
+                        if (s != null) {
+                            f.set(inst, s);
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
@@ -4393,6 +5306,16 @@ public final class RobotTool {
 
     private static boolean verifyC0(Object r,
             boolean ok, String text) {
+        return verifyC0Why(r, ok, text) == null;
+    }
+
+    /** v1018: 回读验收的带因版——过返回 null，
+     *  不过返回具体哪项不符（成功旗/正文回读
+     *  值），供各构造路打死因日志。逻辑与旧
+     *  verifyC0 一字不差：先按名 a/b，再按声
+     *  明序首 boolean/首 String 形状兜底。 */
+    private static String verifyC0Why(Object r,
+            boolean ok, String text) {
         try {
             Field a = findField(r.getClass(), "a");
             Field b = findField(r.getClass(), "b");
@@ -4401,8 +5324,17 @@ public final class RobotTool {
                     && b.getType() == String.class) {
                 a.setAccessible(true);
                 b.setAccessible(true);
-                return a.getBoolean(r) == ok
-                        && text.equals(b.get(r));
+                if (a.getBoolean(r) != ok) {
+                    return "success flag readback "
+                            + a.getBoolean(r)
+                            + " != " + ok;
+                }
+                Object bv = b.get(r);
+                if (!text.equals(bv)) {
+                    return "content readback <"
+                            + bv + "> != text";
+                }
+                return null;
             }
             // v963 形状兜底：字段名漂移时按声明顺序
             // 取第一个 boolean 字段与第一个 String
@@ -4424,14 +5356,24 @@ public final class RobotTool {
                 }
             }
             if (fb == null || fs == null) {
-                return false;
+                return "no boolean/String field"
+                        + " pair to read back";
             }
             fb.setAccessible(true);
             fs.setAccessible(true);
-            return fb.getBoolean(r) == ok
-                    && text.equals(fs.get(r));
+            if (fb.getBoolean(r) != ok) {
+                return "success flag readback "
+                        + fb.getBoolean(r)
+                        + " != " + ok + " (shape)";
+            }
+            Object bv = fs.get(r);
+            if (!text.equals(bv)) {
+                return "content readback <" + bv
+                        + "> != text (shape)";
+            }
+            return null;
         } catch (Throwable t) {
-            return false;
+            return "verify error: " + chain(t);
         }
     }
 

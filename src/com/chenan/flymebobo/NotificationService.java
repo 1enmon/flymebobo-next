@@ -3539,6 +3539,91 @@ public class NotificationService extends NotificationListenerService {
         return true;
     }
 
+    // v1015: 手动识别全链总闸（用户反馈「识别中
+    // 一直卡着」——真机日志实锤单子 10–20 秒：选
+    // 字链直连借道腿干等满 15 秒才回落、圈图两腿
+    // 25+25 串行叠满）。三条手动链（manual/ocr/
+    // image）共用 25 秒总截止：每条腿的等待按剩
+    // 余额度现算（见 manualRemainSec），另有看门
+    // 狗兜底——到点请求仍未结算，就由看门狗按该
+    // 链既有失败形状发终局结果（claim 账保证全
+    // 程只出一份结果，真链迟到回包自动被丢），忙
+    // 碌药丸必消、最迟 25 秒必出失败便签。
+    private static final long MANUAL_TOTAL_BUDGET_MS =
+            25_000L;
+    // v1015: 选字/识屏文字链直连借道腿上限——
+    // v846 的 15 秒砍到 7 秒（摘要路线实测 2–3
+    // 秒能回，借道健康时 2 秒量级；干等满 15 秒
+    // 是 19.1 秒那单的主凶）。
+    private static final long MANUAL_TEXT_BORROW_SEC =
+            7L;
+    // v1015: 文字链付费腿维持 v854 的 15 秒上
+    // 限，但实际等待取与剩余额度的较小者。
+    private static final long MANUAL_TEXT_PAID_SEC =
+            15L;
+    // v1015: 圈图借道腿 ask 上限——借道识图健
+    // 康时实测 10–14 秒回包，25 秒原样会把付费
+    // 腿饿死，砍到 15 秒；其内部 ping/唤醒前导
+    // 不受此限，由总闸看门狗兜底。
+    private static final long MANUAL_IMAGE_BORROW_SEC =
+            15L;
+    // v1015: 圈图付费腿维持 v927 的 25 秒硬超
+    // 时，但实际等待取与剩余额度的较小者。
+    private static final long MANUAL_IMAGE_PAID_SEC =
+            25L;
+
+    /** v1015: 距总截止还剩几秒（向上取整，最小
+     * 1；已过点回 0，调用方据此跳腿）。 */
+    private static long manualRemainSec(
+            long deadlineMs) {
+        long left = deadlineMs
+                - System.currentTimeMillis();
+        if (left <= 0L) {
+            return 0L;
+        }
+        long sec = (left + 999L) / 1000L;
+        return sec < 1L ? 1L : sec;
+    }
+
+    /** v1015: 手动链总闸看门狗——睡到截止点，
+     * 请求还没结算就跑 failSend 按该链失败口径
+     * 收尾（send*Result 内部 claim 保证只出一
+     * 份）；已结算则一声不吭退出。 */
+    private void armManualDeadline(final String reqId,
+            final String chain, final long deadlineMs,
+            final Runnable failSend) {
+        if (reqId == null || reqId.isEmpty()
+                || failSend == null) {
+            return;
+        }
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    long left = deadlineMs
+                            - System.currentTimeMillis();
+                    if (left > 0L) {
+                        Thread.sleep(left);
+                    }
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (manualRequestSettled(reqId)) {
+                    return;
+                }
+                FileLog.i("Manual deadline 25s hit"
+                        + " chain=" + chain
+                        + " -> fail settle");
+                try {
+                    failSend.run();
+                } catch (Throwable ignored) {
+                }
+            }
+        }, "manual-deadline");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private boolean aicyManualOwnerMatches(String reqId,
             String chain) {
         String[] owner = aicyManualOwner.get();
@@ -5695,11 +5780,13 @@ public class NotificationService extends NotificationListenerService {
     }
 
     /** v846: 手动识别文字链专用带上限直问——
-     * wei 定「识别时间过长就换通道」：借道 15
-     * 秒内没定案就摘槽换通道，调用方按
-     * borrow-timeout15s 回退摘要路线；迟到回包
-     * 因槽已摘除、被接收器 slot==null 丢弃，不
-     * 会二次落卡或覆盖回退结果。 */
+     * wei 定「识别时间过长就换通道」：借道在
+     * awaitSec 内没定案就摘槽换通道，调用方按
+     * 超时回退摘要路线；迟到回包因槽已摘除、被
+     * 接收器 slot==null 丢弃，不会二次落卡或覆
+     * 盖回退结果。v1015: 上限由调用方按总闸余
+     * 额给（文字链借道腿 7 秒），归因标签随之
+     * 改 borrow-timeout7s。 */
     private String aicyAskDirectTimed(String system,
             String user, long awaitSec) {
         return aicyAskInternal(system, user, false,
@@ -6292,8 +6379,9 @@ public class NotificationService extends NotificationListenerService {
      * 真 JSON 拖坏。逐个 '{' 起点做括号配平
      * 扫描（认字符串与转义），摘出对象就试解
      * 析，带 kind 的优先；全摘不出返回 null
-     * （调用方按无 JSON / 失败口径走）。只
-     * 供文字链两个 handler 用，图片链不动。 */
+     * （调用方按无 JSON / 失败口径走）。原
+     * 只供文字链两个 handler，v1015 起图片链
+     * 也改走它（并接 salvageAiJson 抢救）。 */
     private static org.json.JSONObject
             extractAiJson(String out) {
         if (out == null) {
@@ -6354,6 +6442,199 @@ public class NotificationService extends NotificationListenerService {
         return firstParsed;
     }
 
+    /** v1015: 手动识别回包的已知平铺字段集
+     * （与 manualPromptSkeleton 的格式一致）——
+     * salvageAiJson 逐字段抢救时只认这些键。 */
+    private static final String[] AI_JSON_KEYS = {
+            "kind", "code", "label", "reply",
+            "title", "from", "to", "date", "time",
+            "seat", "gate", "order", "amount",
+            "venue", "hall", "tail", "ttype",
+            "status", "source"};
+
+    /** v1015: 残缺 JSON 抢救——AI 回包被截断或
+     * 漏引号时（真机实锤：模型把 "time":"" 写成
+     * "time":"seat":""，正文其实完整可用），
+     * extractAiJson 严格摘取失败后先在这里修一
+     * 轮再落 kind=none。两条保守路线，任一修好
+     * 且带 kind 才收，并打 salvage 日志：
+     * A 截断补全——字符串未闭合就补引号、括号
+     * 按栈补齐，只治尾部截断；
+     * B 逐字段抠取——按已知字段集逐个用
+     * 「"键":"值"」形状从原文抠字符串值（值里
+     * 的坏字段最多抠错自己一项，下游票类走
+     * assembleAiCard 逐字段对原文验真、码类要
+     * 求原文含码，抠错的进不了卡）。
+     * 两路都修不好返回 null，调用方按原路落
+     * none/aiFail——抢救只捡原文真有的，绝不
+     * 编造字段。 */
+    private static org.json.JSONObject
+            salvageAiJson(String out) {
+        if (out == null) {
+            return null;
+        }
+        int a = out.indexOf('{');
+        if (a < 0) {
+            return null;
+        }
+        String s = out.substring(a);
+        // 路线 A：截断补全后试解析。
+        try {
+            String fixed = closeTruncatedJson(s);
+            if (fixed != null) {
+                org.json.JSONObject jo =
+                        new org.json.JSONObject(fixed);
+                if (jo.has("kind")) {
+                    FileLog.i("Pick ai salvage"
+                            + "=close-truncated");
+                    return jo;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // 路线 B：逐字段抠取已知字段。
+        try {
+            org.json.JSONObject jo =
+                    new org.json.JSONObject();
+            for (String k : AI_JSON_KEYS) {
+                java.util.regex.Matcher m =
+                        java.util.regex.Pattern
+                                .compile("\""
+                                        + java.util.regex
+                                                .Pattern
+                                                .quote(k)
+                                        + "\"\\s*:\\s*\""
+                                        + "((?:[^\"\\\\]"
+                                        + "|\\\\.)*)\"")
+                                .matcher(s);
+                if (m.find()) {
+                    jo.put(k, unescapeJsonString(
+                            m.group(1)));
+                }
+            }
+            if (jo.has("kind")) {
+                FileLog.i("Pick ai salvage=fields"
+                        + " n=" + jo.length());
+                return jo;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** v1015: 把可能被截断的 JSON 文本补齐到可
+     * 解析：扫描跟踪字符串/转义状态与括号栈；
+     * 末尾悬着转义符先摘掉，字符串未闭合补引
+     * 号，末尾停在冒号/逗号后补空串值，最后按
+     * 栈逆序补闭合括号。补完仍不可解析由调用
+     * 方试解析时自然淘汰，这里不判对错。 */
+    private static String closeTruncatedJson(
+            String s) {
+        java.util.ArrayDeque<Character> stack =
+                new java.util.ArrayDeque<>();
+        boolean inStr = false;
+        boolean esc = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (inStr) {
+                if (esc) {
+                    esc = false;
+                } else if (c == '\\') {
+                    esc = true;
+                } else if (c == '"') {
+                    inStr = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inStr = true;
+            } else if (c == '{' || c == '[') {
+                stack.push(Character.valueOf(c));
+            } else if (c == '}' || c == ']') {
+                if (!stack.isEmpty()) {
+                    stack.pop();
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder(s);
+        if (esc) {
+            // 末尾悬着一个转义反斜杠，摘掉再补。
+            sb.setLength(sb.length() - 1);
+        }
+        if (inStr) {
+            sb.append('"');
+        } else {
+            int j = sb.length() - 1;
+            while (j >= 0
+                    && Character.isWhitespace(
+                            sb.charAt(j))) {
+                j--;
+            }
+            if (j >= 0 && (sb.charAt(j) == ':'
+                    || sb.charAt(j) == ',')) {
+                sb.append("\"\"");
+            }
+        }
+        while (!stack.isEmpty()) {
+            char open = stack.pop().charValue();
+            sb.append(open == '{' ? '}' : ']');
+        }
+        return sb.toString();
+    }
+
+    /** v1015: salvageAiJson 路线 B 抠到的原始
+     * 字符串值做一遍 JSON 转义还原（引号/反斜
+     * 杠/斜杠与 b f n r t 及 unicode 四位码点
+     * 转义），认不出的转义原样保留反斜杠，不
+     * 吞字。 */
+    private static String unescapeJsonString(
+            String v) {
+        if (v == null || v.indexOf('\\') < 0) {
+            return v;
+        }
+        StringBuilder sb = new StringBuilder(
+                v.length());
+        for (int i = 0; i < v.length(); i++) {
+            char c = v.charAt(i);
+            if (c != '\\' || i + 1 >= v.length()) {
+                sb.append(c);
+                continue;
+            }
+            char e = v.charAt(++i);
+            switch (e) {
+                case '"': sb.append('"'); break;
+                case '\\': sb.append('\\'); break;
+                case '/': sb.append('/'); break;
+                case 'b': sb.append('\b'); break;
+                case 'f': sb.append('\f'); break;
+                case 'n': sb.append('\n'); break;
+                case 'r': sb.append('\r'); break;
+                case 't': sb.append('\t'); break;
+                case 'u':
+                    if (i + 4 < v.length()) {
+                        try {
+                            sb.append((char) Integer
+                                    .parseInt(v
+                                            .substring(
+                                                    i + 1,
+                                                    i + 5),
+                                            16));
+                            i += 4;
+                        } catch (Throwable bad) {
+                            sb.append('u');
+                        }
+                    } else {
+                        sb.append('u');
+                    }
+                    break;
+                default:
+                    sb.append('\\').append(e);
+                    break;
+            }
+        }
+        return sb.toString();
+    }
+
     /** v806: 手动文字链一腿 AI 回包的解析结果
      * ——借道腿与摘要路线腿共用同一套解析/验
      * 真/组卡（保证两腿口径完全一致，v794/
@@ -6389,6 +6670,13 @@ public class NotificationService extends NotificationListenerService {
         }
         try {
             org.json.JSONObject jo = extractAiJson(out);
+            if (jo == null && out.indexOf('{') >= 0) {
+                // v1015: 严格摘取失败先抢救一轮
+                // （截断补全/逐字段抠取），修好照
+                // 常走下面的验真组卡；修不好才落
+                // 下面的 aiFail 分支。
+                jo = salvageAiJson(out);
+            }
             if (jo != null) {
                 String k = jo.optString("kind", "none");
                 r.aiKind = k;
@@ -6545,6 +6833,20 @@ public class NotificationService extends NotificationListenerService {
                 "aiModel", "deepseek-chat");
         final String clip = text.length() > 1500
                 ? text.substring(0, 1500) : text;
+        // v1015: 全链 25 秒总闸——截止点记在线程
+        // 外，各腿等待按剩余额度现算；看门狗到点
+        // 未结算就按失败口径（none）收尾。
+        final long manualDeadline = System
+                .currentTimeMillis()
+                + MANUAL_TOTAL_BUDGET_MS;
+        armManualDeadline(reqId, "manual",
+                manualDeadline, new Runnable() {
+                    @Override
+                    public void run() {
+                        sendManualResult("none", text,
+                                null, null, reqId);
+                    }
+                });
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -6624,21 +6926,35 @@ public class NotificationService extends NotificationListenerService {
                             // v809: 直问不带 ping 门
                             // （识屏场景 ping 必被短命
                             // 进程抢答毒掉，深查实证）。
-                            // v846: 改 15 秒上限直问——
-                            // 借道 15 秒没定案即摘槽、
-                            // 置超时标记，下方按
-                            // borrow-timeout15s 立即回
-                            // 退摘要路线，不再等满 90
-                            // 秒；迟到回包被接收器丢
-                            // 弃，不二次落卡。
-                            bOut = aicyAskDirectTimed(
-                                    "你是通知整理助手，只输出 JSON。",
-                                    prompt, 15L, reqId,
-                                    "manual");
-                            borrowTimedOut = Boolean.TRUE
-                                    .equals(
-                                            aicyAwaitTimedOut
-                                                    .get());
+                            // v846: 改带上限直问——没
+                            // 定案即摘槽、置超时标记，
+                            // 下方立即回退摘要路线，
+                            // 不再等满 90 秒；迟到回
+                            // 包被接收器丢弃，不二次
+                            // 落卡。
+                            // v1015: 上限 15 秒砍到
+                            // 7 秒（MANUAL_TEXT_
+                            // BORROW_SEC），且不超
+                            // 过总闸剩余额度；额度已
+                            // 耗尽整腿跳过（bOut 保
+                            // 持 null、按超时归因）。
+                            long borrowSec = Math.min(
+                                    MANUAL_TEXT_BORROW_SEC,
+                                    manualRemainSec(
+                                            manualDeadline));
+                            if (borrowSec > 0L) {
+                                bOut = aicyAskDirectTimed(
+                                        "你是通知整理助手，只输出 JSON。",
+                                        prompt, borrowSec,
+                                        reqId, "manual");
+                                borrowTimedOut =
+                                        Boolean.TRUE
+                                                .equals(
+                                                        aicyAwaitTimedOut
+                                                                .get());
+                            } else {
+                                borrowTimedOut = true;
+                            }
                             aicyAwaitTimedOut.remove();
                         } finally {
                             aiFastOverride.remove();
@@ -6667,11 +6983,13 @@ public class NotificationService extends NotificationListenerService {
                             // 腿未启用，直走摘要路线。
                             aiMiss = "channel-byok";
                         } else if (borrowTimedOut) {
-                            // v846: 借道 15 秒没定
-                            // 案、已摘槽换通道（回退
-                            // 动作与 borrow-null 同路，
+                            // v846: 借道没定案、已
+                            // 摘槽换通道（回退动作
+                            // 与 borrow-null 同路，
                             // 只是归因分开记）。
-                            aiMiss = "borrow-timeout15s";
+                            // v1015: 上限已改 7 秒，
+                            // 归因随之记 timeout7s。
+                            aiMiss = "borrow-timeout7s";
                         } else if (bOut == null) {
                             aiMiss = "borrow-null";
                         } else if (bOc.aiFail) {
@@ -6708,10 +7026,24 @@ public class NotificationService extends NotificationListenerService {
                                     Boolean.valueOf(
                                             textFast));
                             try {
-                                out = aiChatOnceTimed(
-                                        base, key, model,
-                                        prompt, 15L, reqId,
-                                        "manual");
+                                // v1015: 付费腿 15 秒
+                                // 上限再与总闸剩余额
+                                // 度取小；额度耗尽整
+                                // 腿跳过（out 保持
+                                // null、结果定 none，
+                                // 总闸看门狗也会兜底
+                                // 收尾）。
+                                long paidSec = Math.min(
+                                        MANUAL_TEXT_PAID_SEC,
+                                        manualRemainSec(
+                                                manualDeadline));
+                                if (paidSec > 0L) {
+                                    out = aiChatOnceTimed(
+                                            base, key,
+                                            model, prompt,
+                                            paidSec, reqId,
+                                            "manual");
+                                }
                             } finally {
                                 aiFastOverride.remove();
                             }
@@ -6963,6 +7295,22 @@ public class NotificationService extends NotificationListenerService {
                 "aiModel", "deepseek-chat");
         final String clip = text.length() > 1500
                 ? text.substring(0, 1500) : text;
+        // v1015: 全链 25 秒总闸（同分享链口径）——
+        // 看门狗到点未结算就按失败口径（none +
+        // aiFail）收尾，复核链同闸。
+        final long manualDeadline = System
+                .currentTimeMillis()
+                + MANUAL_TOTAL_BUDGET_MS;
+        armManualDeadline(reqId, reqChain,
+                manualDeadline, new Runnable() {
+                    @Override
+                    public void run() {
+                        sendOcrAiResult("none", text,
+                                "", null, null, false,
+                                true, review, reqId,
+                                reqChain);
+                    }
+                });
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -7046,19 +7394,30 @@ public class NotificationService extends NotificationListenerService {
                             // （识屏场景 ping 必被短命
                             // 进程抢答毒掉，深查实证）。
                             // v863: 与分享链同口径改
-                            // 15 秒定时直问——此前这里
-                            // 仍是无上限 aicyAskDirect，
-                            // 借道一腿能独占整条请求；
-                            // 超时摘槽并登记请求归属，
-                            // 迟到回包按 reqId 丢弃。
-                            bOut = aicyAskDirectTimed(
-                                    "你是通知整理助手，只输出 JSON。",
-                                    prompt, 15L, reqId,
-                                    reqChain);
-                            borrowTimedOut = Boolean.TRUE
-                                    .equals(
-                                            aicyAwaitTimedOut
-                                                    .get());
+                            // 带上限定时直问；超时摘
+                            // 槽并登记请求归属，迟到
+                            // 回包按 reqId 丢弃。
+                            // v1015: 上限同分享链砍
+                            // 到 7 秒且不超总闸剩余
+                            // 额度；额度耗尽整腿跳
+                            // 过、按超时归因。
+                            long borrowSec = Math.min(
+                                    MANUAL_TEXT_BORROW_SEC,
+                                    manualRemainSec(
+                                            manualDeadline));
+                            if (borrowSec > 0L) {
+                                bOut = aicyAskDirectTimed(
+                                        "你是通知整理助手，只输出 JSON。",
+                                        prompt, borrowSec,
+                                        reqId, reqChain);
+                                borrowTimedOut =
+                                        Boolean.TRUE
+                                                .equals(
+                                                        aicyAwaitTimedOut
+                                                                .get());
+                            } else {
+                                borrowTimedOut = true;
+                            }
                             aicyAwaitTimedOut.remove();
                         } finally {
                             aiFastOverride.remove();
@@ -7090,7 +7449,9 @@ public class NotificationService extends NotificationListenerService {
                             // 腿未启用，直走摘要路线。
                             aiMiss = "channel-byok";
                         } else if (borrowTimedOut) {
-                            aiMiss = "borrow-timeout15s";
+                            // v1015: 借道上限已改
+                            // 7 秒，归因随之更新。
+                            aiMiss = "borrow-timeout7s";
                         } else if (bOut == null) {
                             aiMiss = "borrow-null";
                         } else if (bOc.aiFail) {
@@ -7124,10 +7485,23 @@ public class NotificationService extends NotificationListenerService {
                                     Boolean.valueOf(
                                             textFast));
                             try {
-                                out = aiChatOnceTimed(
-                                        base, key, model,
-                                        prompt, 15L, reqId,
-                                        reqChain);
+                                // v1015: 付费腿 15 秒
+                                // 上限再与总闸剩余额
+                                // 度取小；额度耗尽整
+                                // 腿跳过（out 保持
+                                // null，按未识别结算，
+                                // 总闸看门狗兜底）。
+                                long paidSec = Math.min(
+                                        MANUAL_TEXT_PAID_SEC,
+                                        manualRemainSec(
+                                                manualDeadline));
+                                if (paidSec > 0L) {
+                                    out = aiChatOnceTimed(
+                                            base, key,
+                                            model, prompt,
+                                            paidSec, reqId,
+                                            reqChain);
+                                }
                             } finally {
                                 aiFastOverride.remove();
                             }
@@ -7399,6 +7773,23 @@ public class NotificationService extends NotificationListenerService {
                 + android.util.Base64.encodeToString(
                         imgBytes,
                         android.util.Base64.NO_WRAP);
+        // v1015: 全链 25 秒总闸（同文字链口径）——
+        // 圈图旧口径两腿 25+25 串行能叠到 50 秒，
+        // 看门狗到点未结算就按超时失败口径收尾。
+        final long manualDeadline = System
+                .currentTimeMillis()
+                + MANUAL_TOTAL_BUDGET_MS;
+        armManualDeadline(reqId, "image",
+                manualDeadline, new Runnable() {
+                    @Override
+                    public void run() {
+                        sendPickImageResult("none",
+                                "", null, null, false,
+                                false, false,
+                                "deadline25s", 25000L,
+                                imageFast, reqId);
+                    }
+                });
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -7447,9 +7838,23 @@ public class NotificationService extends NotificationListenerService {
                         // null。药丸来源标先按免
                         // 费腿发。
                         sendManualLeg(reqId, "free");
-                        out = aicyVisionBorrowTimed(
-                                "你是通知整理助手，只输出 JSON。",
-                                prompt, imgBytes, 25L);
+                        // v1015: 借道 ask 上限 25 秒
+                        // 砍到 15 秒、且不超总闸剩
+                        // 余额度（其内部 ping/唤醒
+                        // 前导另计，总闸看门狗兜
+                        // 底）；额度耗尽整腿跳过，
+                        // out 保持 null 直落付费腿
+                        // /noKey 分支。
+                        long imgBorrowSec = Math.min(
+                                MANUAL_IMAGE_BORROW_SEC,
+                                manualRemainSec(
+                                        manualDeadline));
+                        if (imgBorrowSec > 0L) {
+                            out = aicyVisionBorrowTimed(
+                                    "你是通知整理助手，只输出 JSON。",
+                                    prompt, imgBytes,
+                                    imgBorrowSec);
+                        }
                     } else {
                         FileLog.i("Pick image"
                                 + " channel=byok"
@@ -7491,23 +7896,48 @@ public class NotificationService extends NotificationListenerService {
                                 + " model=" + model
                                 + " fast=" + imageFast);
                         sendManualLeg(reqId, "paid");
+                        // v1015: 付费腿 25 秒硬超时
+                        // 再与总闸剩余额度取小；额
+                        // 度耗尽整腿跳过、按超时同
+                        // 形状直接结算（总闸看门狗
+                        // 也会兜底，先到者为准）。
+                        long imgPaidSec = Math.min(
+                                MANUAL_IMAGE_PAID_SEC,
+                                manualRemainSec(
+                                        manualDeadline));
+                        if (imgPaidSec <= 0L) {
+                            FileLog.i("Pick image vision"
+                                    + " skipped (deadline)"
+                                    + " -> none");
+                            sendPickImageResult("none",
+                                    "", null, null, false,
+                                    false, false,
+                                    "deadline25s",
+                                    25000L, imageFast,
+                                    reqId);
+                            return;
+                        }
                         out = aiChatOnceVisionTimed(
                                 base, key, model, prompt,
-                                fDataUri, imageFast, 25L);
+                                fDataUri, imageFast,
+                                imgPaidSec);
                         if (Boolean.TRUE.equals(
                                 manualVisionTimedOut
                                         .get())) {
                             manualVisionTimedOut
                                     .remove();
                             FileLog.i("Pick image vision"
-                                    + " timeout25s"
-                                    + " -> none");
+                                    + " timeout"
+                                    + imgPaidSec
+                                    + "s -> none");
                             sendPickImageResult("none",
                                     "", null, null, false,
                                     false, false,
-                                    "vision-timeout25s",
-                                    25000L, imageFast,
-                                    reqId);
+                                    "vision-timeout"
+                                            + imgPaidSec
+                                            + "s",
+                                    imgPaidSec * 1000L,
+                                    imageFast, reqId);
                             return;
                         }
                         manualVisionTimedOut.remove();
@@ -7521,13 +7951,20 @@ public class NotificationService extends NotificationListenerService {
                                 ? pickImageCallErr
                                 : "call: null";
                     } else {
-                        int a = out.indexOf('{');
-                        int b = out.lastIndexOf('}');
-                        if (a >= 0 && b > a) {
-                            org.json.JSONObject jo =
-                                    new org.json.JSONObject(
-                                            out.substring(
-                                                    a, b + 1));
+                        // v1015: 解析改走与文字链同
+                        // 一套 extractAiJson（配平摘
+                        // 取，不再首尾花括号整段截）
+                        // + salvageAiJson 抢救——旧
+                        // 写法遇模型漏引号（"time":
+                        // "seat":""）整包抛
+                        // JSONException、连 reply 一
+                        // 起扔（19:19 那单实锤）。
+                        org.json.JSONObject jo =
+                                extractAiJson(out);
+                        if (jo == null) {
+                            jo = salvageAiJson(out);
+                        }
+                        if (jo != null) {
                             String k = jo.optString(
                                     "kind", "none");
                             aiKind = k;
@@ -7592,6 +8029,17 @@ public class NotificationService extends NotificationListenerService {
                                             ""};
                                 }
                             }
+                        } else if (out.indexOf('{')
+                                >= 0) {
+                            // v1015: 有花括号却严格摘
+                            // 取与抢救都修不好——按旧
+                            // 口径算解析失败（旧代码
+                            // 在这里抛 JSONException
+                            // 落 aiFail，只是 err 文案
+                            // 换成本行）。
+                            aiFail = true;
+                            errDetail = "ai: unparseable"
+                                    + " json";
                         } else if (!out.trim().isEmpty()) {
                             reply = out.trim();
                         }
