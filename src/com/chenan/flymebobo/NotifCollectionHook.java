@@ -106,6 +106,51 @@ public final class NotifCollectionHook {
                 && PrivacyMask.isLocked(app);
     }
 
+    // v989(P4): NS 卡死判据（兜底撤除的门）——读
+    // AppWatchdog 的卡死标记文件：文件在、45 秒内
+    // 写过、且内容 blockedMs ≥ 20000（NS 自救第一
+    // 级重绑已先行）才算数。结论缓存 5 秒，免得每
+    // 条通知都读盘。开关 nsFallbackCancel 关时恒
+    // false（现读镜像，默认开）。
+    private static volatile long nsGateCheckedAt;
+    private static volatile boolean nsGateHot;
+
+    private static boolean nsBlockedGateHot() {
+        if (!liveFeature("nsFallbackCancel", true)) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (now - nsGateCheckedAt < 5000L) {
+            return nsGateHot;
+        }
+        nsGateCheckedAt = now;
+        boolean hot = false;
+        try {
+            java.io.File f = new java.io.File(
+                    "/sdcard/Android/data/com.chenan.flymebobo"
+                            + "/files/ns_blocked.txt");
+            if (f.isFile() && now - f.lastModified() < 45000L) {
+                java.io.BufferedReader r =
+                        new java.io.BufferedReader(
+                                new java.io.FileReader(f));
+                try {
+                    String line = r.readLine();
+                    if (line != null
+                            && line.startsWith("blockedMs=")) {
+                        hot = Long.parseLong(
+                                line.substring("blockedMs=".length())
+                                        .trim()) >= 20000L;
+                    }
+                } finally {
+                    r.close();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        nsGateHot = hot;
+        return hot;
+    }
+
     public void install() {
         if (done) {
             return;
@@ -224,12 +269,11 @@ public final class NotifCollectionHook {
                     }
                     // v587: 下载同音乐口径——轻气泡下只藏不
                     // 撤：不 proceed 就不进 SystemUI 集合
-                    // （通知栏里不再挂一条下载通知），但
-                    // onPosted 照常走，进度进面板下载卡；
-                    // NS 的下载 tick 是另一条管线，照常读
-                    // 活通知更新进度。开关门对齐面板的接管
-                    // 条件（notif + dl），关着时不藏，免得
-                    // 通知两头不到。
+                    // （通知栏里不再挂一条下载通知）。开关
+                    // 门对齐面板的接管条件（notif + dl），
+                    // 关着时不藏，免得通知两头不到。
+                    // v988(P3): 此处不再顺带 onPosted 喂卡
+                    // （见分支内注释）——卡等 NS 成品帧。
                     try {
                         // v841: 门改现读镜像 + KeepDecision
                         // （总开关/保留原通知/下载开关都现读
@@ -246,14 +290,61 @@ public final class NotifCollectionHook {
                                     && dsbn.getNotification() != null
                                     && isDownloadNotif(dsbn,
                                             dsbn.getNotification())) {
-                                try {
-                                    onPosted(dsbn);
-                                } catch (Throwable ignored) {
-                                }
-                                log("Light download hidden from"
-                                        + " collection pkg="
-                                        + dsbn.getPackageName());
+                                // v988(P3): 双路收口——hook
+                                // 对下载只剩藏栏判定，不再
+                                // onPosted 喂卡：下载卡只吃
+                                // NS 成品帧（ACTION_NOTIFY
+                                // intake + DownloadTracker
+                                // 的 ACTION_DOWNLOAD 帧）。
+                                logDownloadHidden(dsbn);
                                 return null;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    // v989(P4): NS 假死兜底撤除——看门狗
+                    // 的卡死标记在场且已卡 ≥20 秒（NS 自
+                    // 救已先行一级）时，本应由 NS 撤除的
+                    // 普通通知由 hook 侧代为执行：照常
+                    // onPosted 收进面板，但不放进系统集
+                    // 合，横幅不漏出来。音乐/下载有各自
+                    // 的藏栏分支在前面管，不进本分支；判
+                    // 据 = 标记新鲜 + 卡死时长 + 开关
+                    // （nsFallbackCancel，默认开）三重把
+                    // 关，NS 恢复后标记即清、自动停用。
+                    try {
+                        if (nsBlockedGateHot()) {
+                            StatusBarNotification fsbn =
+                                    (StatusBarNotification)
+                                            chain.getArg(0);
+                            if (fsbn != null
+                                    && fsbn.getNotification() != null
+                                    && !isMusic(fsbn,
+                                            fsbn.getNotification())
+                                    && !isDownloadNotif(fsbn,
+                                            fsbn.getNotification())) {
+                                String fpkg =
+                                        fsbn.getPackageName();
+                                boolean freleased =
+                                        FeatureFlags.lightMode
+                                                && AppRules.modeFor(fpkg) == 3;
+                                boolean fcancel =
+                                        KeepDecision.origCancelled(
+                                                liveMasterOn(),
+                                                liveKeepOriginal(),
+                                                freleased,
+                                                false, false,
+                                                liveLockKeep());
+                                if (fcancel) {
+                                    try {
+                                        onPosted(fsbn);
+                                    } catch (Throwable ignored) {
+                                    }
+                                    log("NS fallback cancel pkg="
+                                            + fpkg + " key="
+                                            + fsbn.getKey());
+                                    return null;
+                                }
                             }
                         }
                     } catch (Throwable ignored) {
@@ -443,7 +534,12 @@ public final class NotifCollectionHook {
             }
         }
         boolean isDownload = false;
-        int downloadPct = -1;
+        // v988(P3): hook 不再算下载百分比喂卡——
+        // data.downloadPct 恒 -1，卡面进度只吃 NS 成
+        // 品帧（ACTION_NOTIFY 的 download_pct 与
+        // DownloadTracker 的 ACTION_DOWNLOAD 帧）。
+        // isDownload 判定本身保留：KeepDecision、
+        // ongoing 豁免、推送撤除豁免都要用。
         // v613: 夸克式下载 extras 里没进度（0/0）、没
         // 有百分号，百分比只在标题的大小对里（「下载
         // 中 73.92M/318.35M」）——先算出来当进度用，
@@ -451,11 +547,16 @@ public final class NotifCollectionHook {
         // 藏栏）都够不着它（wei 2026-11-28 实测报）。
         int textDlPct = -1;
         if (!isMusic && !hasProgress) {
-            textDlPct = parseTextSizePairPct(
-                    getText(extras, "android.title"),
-                    getText(extras, "android.text"));
+            // v986(P1): 大小对百分比走 DownloadParse
+            // 唯一实现（旧本类副本已于 v987/P2 删净）。
+            textDlPct = DownloadParse.sizePairPct(
+                    getText(extras, "android.title"));
+            if (textDlPct < 0) {
+                textDlPct = DownloadParse.sizePairPct(
+                        getText(extras, "android.text"));
+            }
         }
-        if (!isMusic && (hasProgress || textDlPct >= 0)) {
+        if (!isMusic) {
             String channelId = null;
             try {
                 channelId = n.getChannelId();
@@ -463,29 +564,36 @@ public final class NotifCollectionHook {
             }
             String t0 = getText(extras, "android.title");
             String x0 = getText(extras, "android.text");
-            isDownload = hasDownloadSignal(pkg, channelId, t0, x0);
-            // v239: percent for the capsule bar on first pop.
-            if (isDownload && extras != null) {
-                try {
-                    int prog = extras.getInt(
-                            android.app.Notification.EXTRA_PROGRESS, 0);
-                    int progMax = extras.getInt(
-                            android.app.Notification.EXTRA_PROGRESS_MAX,
-                            0);
-                    if (progMax > 0) {
-                        downloadPct = (prog * 100) / progMax;
-                        if (downloadPct > 100) {
-                            downloadPct = 100;
-                        }
-                    }
-                } catch (Throwable ignored) {
+            // v986(P1): 判定收口到 DownloadSignal 一
+            // 份（与 NS 侧同函数同规则）：一/二级信
+            // 号优先，文案只作三级兜底（须成组+语
+            // 境）。融合百分比沿 v239/v613 口径：
+            // extras 优先、文案大小对兜底。
+            int structuredLevel = 0;
+            if (progressMax > 0 || "progress".equals(n.category)) {
+                structuredLevel = 2;
+            } else if (extras != null && extras.getBoolean(
+                    "android.progressIndeterminate", false)) {
+                structuredLevel = 1;
+            }
+            int fusedPct = -1;
+            if (progressMax > 0) {
+                fusedPct = (progress * 100) / progressMax;
+                if (fusedPct > 100) {
+                    fusedPct = 100;
                 }
+            } else if (textDlPct >= 0) {
+                fusedPct = textDlPct;
             }
-            // v613: extras 没给百分比就用标题大小对的。
-            if (isDownload && downloadPct < 0
-                    && textDlPct >= 0) {
-                downloadPct = textDlPct;
-            }
+            DownloadParse.TextFrame dlFrame = structuredLevel < 2
+                    ? DownloadParse.textFrame(sbn.getKey(), t0, x0,
+                            null, null)
+                    : null;
+            int dlSig = DownloadSignal.judge(pkg, channelId, t0, x0,
+                    structuredLevel, false, fusedPct,
+                    dlFrame != null ? dlFrame.textPct : -1,
+                    dlFrame != null ? dlFrame.textHits : 0);
+            isDownload = dlSig != DownloadSignal.NO;
         }
         // Ongoing filter: background-service notifications
         // stay out; music and downloads are exempt (their cards
@@ -813,7 +921,6 @@ public final class NotifCollectionHook {
         }
         NotifData data = new NotifData(sbn.getKey(), displayPkg, title, text,
                 sbn.getPostTime(), null, largeIcon, isMusic, lyrics, isDownload);
-        data.downloadPct = downloadPct;
         // v602: 完整正文单独存一份（见 NotifData.bigText
         // 注释）——上面的 text 链条只有 text 为空时才用
         // bigText，识别类功能会漏读全文。
@@ -875,7 +982,14 @@ public final class NotifCollectionHook {
         if (isPushService(pkg) && pkg.equals(data.pkg)) {
             resolvePushSourceFallback(sbn, data);
         }
-        BubbleWindow.getInstance().onNotification(data);
+        // v988(P3): 双路收口——轻气泡下下载不从 hook
+        // 这条路交付（与藏栏分支同口径）：本函数前面
+        // 的判定/裁决/原声记账照常走完，只跳最后交付；
+        // 下载卡只吃 NS 成品帧。NS 假死时卡晚到/不到
+        // 的洞由 P4 韧性补，不靠双路重复劳动保底。
+        if (!(FeatureFlags.lightMode && isDownload)) {
+            BubbleWindow.getInstance().onNotification(data);
+        }
         // v425 (diagnostic, user 2026-11-22 "查"): restore the v422
         // hook-side push cancel. Push-service notifications
         // (com.meizu.cloud posting for the real app) pop a bubble
@@ -1524,6 +1638,45 @@ public final class NotifCollectionHook {
     // v587: intercept 阶段的下载判定——与 onPosted 里的
     // 识别同口径（有进度条 + 下载信号），供轻气泡藏通知
     // 栏用。getText 在本类已有同名工具。
+    // v988(P3): 藏栏日志按 key 每分钟聚合一行——旧版
+    // 每帧一行（一晚 243–323 行，sky22333 一家占大
+    // 半）。窗口内同 key 只累计被压住的帧数，下个窗口
+    // 的首行带 suppressed=N 带出；表超 64 条顺手清
+    // 掉过期窗口，防长跑膨胀。
+    private static final java.util.Map<String, long[]> dlHideLog =
+            new java.util.HashMap<String, long[]>();
+
+    private void logDownloadHidden(StatusBarNotification sbn) {
+        try {
+            String key = sbn.getKey();
+            long now = System.currentTimeMillis();
+            synchronized (dlHideLog) {
+                if (dlHideLog.size() > 64) {
+                    java.util.Iterator<java.util.Map.Entry<String, long[]>>
+                            it = dlHideLog.entrySet().iterator();
+                    while (it.hasNext()) {
+                        if (now - it.next().getValue()[0] >= 60000L) {
+                            it.remove();
+                        }
+                    }
+                }
+                long[] st = dlHideLog.get(key);
+                if (st == null || now - st[0] >= 60000L) {
+                    long suppressed = st == null ? 0 : st[1];
+                    dlHideLog.put(key, new long[]{now, 0});
+                    log("Light download hidden from collection pkg="
+                            + sbn.getPackageName()
+                            + (suppressed > 0
+                                    ? " suppressed=" + suppressed
+                                    : ""));
+                    return;
+                }
+                st[1]++;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static boolean isDownloadNotif(
             StatusBarNotification sbn, Notification n) {
         try {
@@ -1533,15 +1686,22 @@ public final class NotifCollectionHook {
             Bundle extras = n.extras;
             int progressMax = extras != null
                     ? extras.getInt("android.progressMax", 0) : 0;
+            int progress = extras != null
+                    ? extras.getInt("android.progress", 0) : 0;
             String dlTitle = getText(extras, "android.title");
             String dlText = getText(extras, "android.text");
+            // v986(P1): 大小对走 DownloadParse 唯一实现。
+            int pairPct = DownloadParse.sizePairPct(dlTitle);
+            if (pairPct < 0) {
+                pairPct = DownloadParse.sizePairPct(dlText);
+            }
             boolean hasProgress = progressMax > 0
                     || (extras != null && extras.getBoolean(
                             "android.progressIndeterminate",
                             false))
                     // v613: 夸克式——标题大小对也算进度，
                     // 否则轻气泡藏通知栏这步够不着它。
-                    || parseTextSizePairPct(dlTitle, dlText) >= 0;
+                    || pairPct >= 0;
             if (!hasProgress) {
                 return false;
             }
@@ -1550,129 +1710,31 @@ public final class NotifCollectionHook {
                 channelId = n.getChannelId();
             } catch (Throwable ignored) {
             }
-            return hasDownloadSignal(sbn.getPackageName(),
-                    channelId, dlTitle, dlText);
+            // v986(P1): 判定走 DownloadSignal 唯一函
+            // 数（与 onPosted / NS 同口径）。
+            int structuredLevel = 0;
+            if (progressMax > 0 || "progress".equals(n.category)) {
+                structuredLevel = 2;
+            } else if (extras != null && extras.getBoolean(
+                    "android.progressIndeterminate", false)) {
+                structuredLevel = 1;
+            }
+            int fusedPct = pairPct;
+            if (progressMax > 0) {
+                fusedPct = (progress * 100) / progressMax;
+                if (fusedPct > 100) {
+                    fusedPct = 100;
+                }
+            }
+            DownloadParse.TextFrame dlFrame = DownloadParse.textFrame(
+                    sbn.getKey(), dlTitle, dlText, null, null);
+            return DownloadSignal.judge(sbn.getPackageName(),
+                    channelId, dlTitle, dlText, structuredLevel,
+                    false, fusedPct, dlFrame.textPct,
+                    dlFrame.textHits) != DownloadSignal.NO;
         } catch (Throwable ignored) {
             return false;
         }
-    }
-
-    // v613: 夸克式下载的文字进度——标题/正文里带单位
-    // 的「大小/大小」对（如「下载中 73.92M/318.35M」）
-    // 换算成百分比；找不到返回 -1。两边都必须带单位，
-    // 防日期这类裸数字斜杠（2026/11/28）误报。
-    private static int parseTextSizePairPct(
-            String title, String text) {
-        int pct = sizePairPctIn(title);
-        if (pct < 0) {
-            pct = sizePairPctIn(text);
-        }
-        return pct;
-    }
-
-    private static int sizePairPctIn(String s) {
-        if (s == null) {
-            return -1;
-        }
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("([0-9]+(?:\\.[0-9]+)?)\\s*([KMGT])B?"
-                        + "\\s*/\\s*"
-                        + "([0-9]+(?:\\.[0-9]+)?)\\s*([KMGT])B?",
-                        java.util.regex.Pattern.CASE_INSENSITIVE)
-                .matcher(s);
-        if (!m.find()) {
-            return -1;
-        }
-        try {
-            double dl = Double.parseDouble(m.group(1))
-                    * sizeUnitMult(m.group(2));
-            double total = Double.parseDouble(m.group(3))
-                    * sizeUnitMult(m.group(4));
-            if (dl < 0 || total <= 0) {
-                return -1;
-            }
-            int pct = (int) (dl * 100 / total);
-            return pct > 100 ? 100 : pct;
-        } catch (Throwable ignored) {
-            return -1;
-        }
-    }
-
-    private static double sizeUnitMult(String unit) {
-        if (unit == null || unit.isEmpty()) {
-            return 1;
-        }
-        char u = Character.toUpperCase(unit.charAt(0));
-        if (u == 'K') {
-            return 1024d;
-        }
-        if (u == 'M') {
-            return 1024d * 1024d;
-        }
-        if (u == 'G') {
-            return 1024d * 1024d * 1024d;
-        }
-        if (u == 'T') {
-            return 1024d * 1024d * 1024d * 1024d;
-        }
-        return 1;
-    }
-
-    // Dual-condition download signal (v110).
-    private static boolean hasDownloadSignal(String pkg, String channelId,
-            String title, String text) {
-        // v241: 安装 no longer excluded — app-store install
-        // progress is a download capsule too (mirrors
-        // NotificationService). The signal gate below still
-        // blocks a stray 安装 from a non-store app.
-        if (containsAny(title, "上传", "备份", "同步")
-                || containsAny(text, "上传", "备份", "同步")) {
-            return false;
-        }
-        if (containsAny(title, "下载") || containsAny(text, "下载")) {
-            return true;
-        }
-        if (channelId != null
-                && channelId.toLowerCase(java.util.Locale.US).contains("download")) {
-            return true;
-        }
-        return pkg != null && isDownloaderPkg(pkg);
-    }
-
-    private static boolean isDownloaderPkg(String pkg) {
-        if (pkg.equals("com.meizu.mstore")
-                || pkg.equals("com.xiaomi.market")
-                || pkg.equals("com.huawei.appmarket")
-                || pkg.equals("com.oppo.market")
-                || pkg.equals("com.vivo.appstore")
-                || pkg.equals("com.bbk.appstore")
-                || pkg.equals("com.tencent.android.qqdownloader")
-                || pkg.equals("com.android.vending")) {
-            return true;
-        }
-        if (pkg.equals("com.android.browser")
-                || pkg.equals("com.UCMobile")
-                || pkg.equals("com.tencent.mtt")
-                || pkg.equals("com.baidu.searchbox")
-                || pkg.equals("org.mozilla.firefox")
-                || pkg.equals("com.microsoft.emmx")
-                || pkg.equals("com.quark.browser")) {
-            return true;
-        }
-        String lower = pkg.toLowerCase();
-        return lower.contains("download") || lower.contains("downloader");
-    }
-
-    private static boolean containsAny(String s, String... words) {
-        if (s == null) {
-            return false;
-        }
-        for (String w : words) {
-            if (w != null && s.contains(w)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** v184: a status message is never a song/artist. QQ Music

@@ -1167,40 +1167,134 @@ public final class AicyVision {
                 cls.getName() + " ctor " + sig.length + " args");
     }
 
-    /** ChatRequest via its primary 23-arg ctor:
-     *  (messages, tools, c, d, e, caller, g, h, i, j, k,
-     *  l, m, temperature, o, thinking, q, r, s, t, u,
-     *  overrideInputModalities, stream flag). Values
-     *  mirror the tool's own construction (temperature
-     *  0.3, thinking OFF) except caller, which the brief
-     *  sets to VISION_ANALYZE directly. */
+    /** ChatRequest via its primary ctor. v992: 槽位
+     *  改按参数类型定位（旧版写死 23 参 + 下标 5/13/
+     *  15/21/22，类一漂移就全断）：caller = 与传入
+     *  caller 常量同型的枚举槽；messages/tools =
+     *  第一/二个 List 槽；thinking = ThinkingMode
+     *  槽；modalities = Set 槽；stream = boolean
+     *  槽；temperature = (Float, Integer,
+     *  ThinkingMode) 连续三元组里的 Float（两版布
+     *  局实证），认不出退回第一个 Float 槽。候选排
+     *  除以 int 开头的 mask 合成构造，优先参数最
+     *  多者。Values mirror the tool's own
+     *  construction (temperature 0.3, thinking OFF)
+     *  except caller = VISION_ANALYZE. */
     private static Object buildRequest(Class<?> reqCls,
             List<Object> messages, Object caller,
             Object thinkingOff, Set<Object> modalities)
             throws Exception {
+        Class<?> callerCls = caller == null ? null
+                : caller.getClass();
+        Constructor<?> best = null;
+        Class<?>[] bestP = null;
+        int bCaller = -1, bMsg = -1, bTools = -1,
+                bThink = -1, bTemp = -1, bMod = -1,
+                bBool = -1;
         for (Constructor<?> c : reqCls
                 .getDeclaredConstructors()) {
             Class<?>[] p = c.getParameterTypes();
-            if (p.length != 23) {
+            if (p.length < 2 || p[0] == int.class) {
                 continue;
             }
-            if (!p[5].isEnum() || !p[15].getName().contains(
-                    "ThinkingMode")) {
+            int callerIdx = -1, msgIdx = -1, toolsIdx = -1,
+                    thinkIdx = -1, tempIdx = -1, modIdx = -1,
+                    boolIdx = -1;
+            int listSeen = 0;
+            for (int i = 0; i < p.length; i++) {
+                if (callerCls != null
+                        && (p[i] == callerCls
+                                || (p[i].isEnum()
+                                        && enumHasConst(
+                                                p[i],
+                                                "VISION_ANALYZE")
+                                        && enumHasConst(
+                                                p[i],
+                                                "AGENT_CHAT")))) {
+                    callerIdx = i;
+                } else if (p[i].getName()
+                        .contains("ThinkingMode")) {
+                    thinkIdx = i;
+                } else if (List.class
+                        .isAssignableFrom(p[i])) {
+                    if (listSeen == 0) {
+                        msgIdx = i;
+                    } else if (listSeen == 1) {
+                        toolsIdx = i;
+                    }
+                    listSeen++;
+                } else if (Set.class
+                        .isAssignableFrom(p[i])) {
+                    modIdx = i;
+                } else if (p[i] == boolean.class
+                        || p[i] == Boolean.class) {
+                    boolIdx = i;
+                }
+            }
+            // temperature: (Float, Integer,
+            // ThinkingMode) 连续三元组优先。
+            for (int i = 0; i + 2 < p.length; i++) {
+                if ((p[i] == float.class
+                        || p[i] == Float.class)
+                        && (p[i + 1] == Integer.class
+                                || p[i + 1] == int.class)
+                        && p[i + 2].getName()
+                                .contains("ThinkingMode")) {
+                    tempIdx = i;
+                    break;
+                }
+            }
+            if (tempIdx < 0) {
+                for (int i = 0; i < p.length; i++) {
+                    if (p[i] == float.class
+                            || p[i] == Float.class) {
+                        tempIdx = i;
+                        break;
+                    }
+                }
+            }
+            if (callerIdx < 0 || msgIdx < 0
+                    || thinkIdx < 0) {
                 continue;
             }
-            c.setAccessible(true);
-            Object[] a = new Object[23];
-            a[0] = messages;
-            a[1] = Collections.emptyList();
-            a[5] = caller;
-            a[13] = Float.valueOf(0.3f);
-            a[15] = thinkingOff;
-            a[21] = modalities;
-            a[22] = Boolean.FALSE;
-            return c.newInstance(a);
+            if (best == null || p.length > bestP.length) {
+                best = c;
+                bestP = p;
+                bCaller = callerIdx;
+                bMsg = msgIdx;
+                bTools = toolsIdx;
+                bThink = thinkIdx;
+                bTemp = tempIdx;
+                bMod = modIdx;
+                bBool = boolIdx;
+            }
         }
-        throw new IllegalStateException(
-                "no 23-arg primary ctor on " + reqCls);
+        if (best == null) {
+            throw new IllegalStateException(
+                    "no primary-shaped ctor on " + reqCls);
+        }
+        best.setAccessible(true);
+        Object[] a = new Object[bestP.length];
+        a[bMsg] = messages;
+        if (bTools >= 0) {
+            a[bTools] = Collections.emptyList();
+        }
+        a[bCaller] = caller;
+        if (bTemp >= 0) {
+            a[bTemp] = Float.valueOf(0.3f);
+        }
+        a[bThink] = thinkingOff;
+        if (bMod >= 0) {
+            a[bMod] = modalities;
+        }
+        if (bBool >= 0) {
+            a[bBool] = Boolean.FALSE;
+        }
+        SwapLog.i("VISION-BORROW build request via"
+                + " primary-shape ctor params="
+                + bestP.length + " on "
+                + reqCls.getName());
+        return best.newInstance(a);
     }
 
     private static Field callerFieldOf(Class<?> reqCls) {
@@ -2485,6 +2579,11 @@ public final class AicyVision {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    private static boolean enumHasConst(Class<?> enumCls,
+            String name) {
+        return enumConst(enumCls, name) != null;
     }
 
     private static String nameOf(Object enumVal) {

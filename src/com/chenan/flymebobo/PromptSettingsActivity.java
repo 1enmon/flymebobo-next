@@ -145,6 +145,9 @@ public class PromptSettingsActivity extends Activity {
         getWindow().setBackgroundDrawable(
                 new ColorDrawable(PAGE_BG));
         setTitle("提示词");
+        // v1008: 先跑说话组旧默认比对清除（一次性），
+        // 本页展示/编辑读到的才是迁移后的值。
+        AiPrompts.migrateSpeakingDefaults(this);
         prefs = getSharedPreferences(AiPrompts.PREFS,
                 MODE_PRIVATE);
         root = new ScrollView(this);

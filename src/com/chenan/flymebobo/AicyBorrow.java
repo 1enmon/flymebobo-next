@@ -101,6 +101,27 @@ import org.json.JSONObject;
  * FlowCollector 接口上由 collector 代理认口喂
  * sink。setup 失败的自报行写明所查类名+方法名+
  * 签名（BORROW 前缀）。其余 v958 部分一字未动。
+ *
+ * v992（2.5.6）：超级 Aicy 13.0.87 再洗牌修复
+ * （真机日志 BubbleNotify_87 实锤 + 新版 APK 反编
+ * 译/dexdump 对照）：请求类 d7.i -> d7.j（同形状
+ * 23 参主构造 + mask 合成构造一字未变），d7.i 本
+ * 名被洗成序列化持有类——旧 resolveRequestClass
+ * 对类名命中不验形状，抱着错类拼构造、主+合成两
+ * 腿全落空。本版三处收紧：
+ * - 请求类解析：类名命中必须过形状验收（caller
+ *   枚举字段 + caller/List 槽构造），不过就当没
+ *   命中，落到已捕获客户端形状腿（路由客户端的
+ *   流方法首参即请求类）与原始客户端形状腿；
+ * - 请求构造新增第一腿「真件克隆」：钩住已解析
+ *   请求类的全部构造，截获 Aicy 自己造的真请求
+ *   （QUICKPASS_SUMMARY 的优先），Unsafe 裸分配
+ *   +逐字段克隆后按类型换 messages/caller/
+ *   thinking、清 tools——宿主构造签名再变也不
+ *   受影响；克隆不碰宿主原件；
+ * - 主构造腿去写死 23 参：按槽位形状选最长可用
+ *   构造（mask 合成构造以首参 int 排除），合成
+ *   腿不变。消息类 d7.b0 与 d7.Z 工厂本版未动。
  */
 public class AicyBorrow {
     public static final String ACTION_AICY_LOG =
@@ -153,6 +174,15 @@ public class AicyBorrow {
     private volatile Object router;
     private volatile boolean bindingAnchorLogged;
     private volatile boolean routerAnchorLogged;
+    // v992: 真件模板（请求类构造钩截获的宿主真请
+    // 求）：quick 槽 = caller 为 QUICKPASS_SUMMARY
+    // 的（借道同口径，默认值最贴）；any 槽 = 任一
+    // 真件兜底。构造时克隆使用，绝不改宿主原件。
+    private volatile Object reqTemplateQuick;
+    private volatile Object reqTemplateAny;
+    private volatile Class<?> reqTemplateHookedFor;
+    private volatile boolean reqTemplateLogged;
+    private static volatile Object unsafeCached;
 
     public AicyBorrow(XposedModule module, Application app,
             ClassLoader cl) {
@@ -712,6 +742,10 @@ public class AicyBorrow {
                 reply(id, null, "no-request-class");
                 return;
             }
+            // v992: 真件捕获钩（幂等）——本次 ask 若
+            // 还没模板，构造腿照常兜底；宿主后续自
+            // 造的真件会被截获，下次 ask 走克隆腿。
+            ensureReqTemplateHook(reqCls);
             Class<?> callerCls = resolveCallerClass(reqCls);
             Object caller = callerCls == null ? null
                     : enumByName(callerCls, "QUICKPASS_SUMMARY");
@@ -980,36 +1014,143 @@ public class AicyBorrow {
 
     // ---- v958: 请求/枚举/消息类解析（结构优先） ----
 
-    /** 请求类：d7.i 类名提示优先；兜底从原始客户端
-     *  （openai.j 同族）的方法参数里按 caller 枚举
-     *  形状认（SwapCore.hasCallerEnum）。 */
+    /** 请求类解析（v992 形状为主、类名降为提示腿）：
+     *  ① d7.i 类名命中必须过形状验收（13.0.87 起
+     *  d7.i 被洗成序列化持有类，真请求类漂到
+     *  d7.j——不验形状就会抱着错类拼构造）；
+     *  ② 已捕获客户端（路由/共享原始）的方法参数
+     *  形状（与 AicyVision.requestViaClientShape
+     *  同口径）；③ 原始客户端类的方法参数形状。 */
     private Class<?> resolveRequestClass() {
         try {
             Class<?> c = Class.forName("d7.i", false, cl);
-            log("BORROW anchor ok: request class = "
-                    + c.getName() + " via name");
-            return c;
+            if (isRequestClassShape(c)) {
+                log("BORROW anchor ok: request class = "
+                        + c.getName()
+                        + " via name (shape-verified)");
+                return c;
+            }
+            log("BORROW anchor note: name-hint d7.i"
+                    + " loaded but shape rejected (host"
+                    + " reused the name) — shape legs"
+                    + " carry");
+        } catch (Throwable ignored) {
+        }
+        try {
+            for (Object client : clients.values()) {
+                Class<?> rc = requestClassViaClientShape(
+                        client.getClass());
+                if (rc != null) {
+                    log("BORROW anchor ok: request class"
+                            + " = " + rc.getName()
+                            + " via captured-client-shape");
+                    return rc;
+                }
+            }
+            if (AicyVision.sharedClient != null) {
+                Class<?> rc = requestClassViaClientShape(
+                        AicyVision.sharedClient
+                                .getClass());
+                if (rc != null) {
+                    log("BORROW anchor ok: request class"
+                            + " = " + rc.getName()
+                            + " via shared-client-shape");
+                    return rc;
+                }
+            }
         } catch (Throwable ignored) {
         }
         try {
             Class<?> clientCls = resolveRawClientClass();
             if (clientCls != null) {
-                for (Method m : clientCls
-                        .getDeclaredMethods()) {
-                    Class<?>[] p = m.getParameterTypes();
-                    if (p.length == 1
-                            && SwapCore.hasCallerEnum(p[0])) {
-                        log("BORROW anchor ok: request class"
-                                + " = " + p[0].getName()
-                                + " via client-shape");
-                        return p[0];
-                    }
+                Class<?> rc = requestClassViaClientShape(
+                        clientCls);
+                if (rc != null) {
+                    log("BORROW anchor ok: request class"
+                            + " = " + rc.getName()
+                            + " via raw-client-shape");
+                    return rc;
                 }
             }
         } catch (Throwable ignored) {
         }
-        log("BORROW anchor miss: request class (d7.i name"
-                + " + raw-client shape both failed)");
+        log("BORROW anchor miss: request class (name"
+                + " shape + client shape both failed)");
+        return null;
+    }
+
+    /** 请求类形状验收：声明字段里有 caller 枚举
+     *  （AGENT_CHAT + QUICKPASS_SUMMARY），且至少
+     *  一个构造带 caller 枚举槽 + List 槽。序列化
+     *  持有类/Companion 这类同名冒牌货过不了。 */
+    private boolean isRequestClassShape(Class<?> c) {
+        if (c == null || !SwapCore.hasCallerEnum(c)) {
+            return false;
+        }
+        Class<?> callerCls = null;
+        try {
+            callerCls = Class.forName(
+                    "com.flyme.agentos.llm.api.model"
+                            + ".ChatCaller", false, cl);
+        } catch (Throwable ignored) {
+        }
+        for (Constructor<?> ctor
+                : c.getDeclaredConstructors()) {
+            boolean caller = false, list = false;
+            for (Class<?> p : ctor.getParameterTypes()) {
+                if (p == callerCls
+                        || (p.isEnum()
+                                && isCallerEnum(p))) {
+                    caller = true;
+                }
+                if (List.class.isAssignableFrom(p)) {
+                    list = true;
+                }
+            }
+            if (caller && list) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 参数类型本身就是 caller 枚举：常量集含
+     *  AGENT_CHAT + QUICKPASS_SUMMARY。 */
+    private boolean isCallerEnum(Class<?> enumCls) {
+        boolean agent = false, quick = false;
+        try {
+            for (Object e : enumCls.getEnumConstants()) {
+                String n = ((Enum<?>) e).name();
+                if ("AGENT_CHAT".equals(n)) {
+                    agent = true;
+                }
+                if ("QUICKPASS_SUMMARY".equals(n)) {
+                    quick = true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return agent && quick;
+    }
+
+    /** 客户端形状认请求类：类层级方法里参数带
+     *  caller 枚举的那个类型（1 参流方法或 2 参
+     *  chat 方法，请求恒在首位）。 */
+    private Class<?> requestClassViaClientShape(
+            Class<?> clientCls) {
+        if (clientCls == null) {
+            return null;
+        }
+        for (Class<?> c = clientCls; c != null;
+                c = c.getSuperclass()) {
+            for (Method m : c.getDeclaredMethods()) {
+                Class<?>[] p = m.getParameterTypes();
+                if ((p.length == 1 || p.length == 2)
+                        && SwapCore.hasCallerEnum(p[0])) {
+                    return p[0];
+                }
+            }
+        }
         return null;
     }
 
@@ -1325,12 +1466,24 @@ public class AicyBorrow {
         return ctor.newInstance(args);
     }
 
-    /** 请求构造：主路径主构造（AicyVision 同款形状
-     *  校验，槽位按参数类型定位）；兜底旧合成 mask
-     *  构造（槽位同样按类型定位，不再写死 6/16）。 */
+    /** 请求构造（v992 三腿）：① 真件克隆（截获的
+     *  宿主真请求克隆后换芯，构造签名无关）；
+     *  ② 主构造（形状选槽，不写死参数个数）；
+     *  ③ 旧合成 mask 构造兜底。 */
     private Object buildRequest(Class<?> reqCls,
             List<Object> messages, Class<?> callerCls,
             Object caller, boolean fast) {
+        try {
+            Object r = buildRequestFromTemplate(reqCls,
+                    messages, callerCls, caller, fast);
+            if (r != null) {
+                return r;
+            }
+        } catch (Throwable t) {
+            log("BORROW build request template failed: "
+                    + rootCause(t)
+                    + " — falling back to ctor legs");
+        }
         try {
             Object r = buildRequestPrimary(reqCls, messages,
                     callerCls, caller, fast);
@@ -1352,18 +1505,351 @@ public class AicyBorrow {
             log("BORROW build request synthetic failed: "
                     + rootCause(t));
         }
-        log("BORROW anchor miss: request ctor (primary +"
-                + " synthetic both failed)");
+        log("BORROW anchor miss: request ctor (template +"
+                + " primary + synthetic all failed)");
         return null;
     }
 
+    // ---- v992: 真件模板捕获 + 克隆 ----
+
+    /** 请求类构造钩（每类只装一次）：宿主每造一个
+     *  真请求就记下最新实例作模板。纯旁路观察，
+     *  proceed 原样返回，失败不影响宿主。 */
+    private void ensureReqTemplateHook(
+            final Class<?> reqCls) {
+        if (reqCls == null
+                || reqTemplateHookedFor == reqCls) {
+            return;
+        }
+        synchronized (this) {
+            if (reqTemplateHookedFor == reqCls) {
+                return;
+            }
+            reqTemplateHookedFor = reqCls;
+        }
+        try {
+            int n = 0;
+            for (Constructor<?> ctor
+                    : reqCls.getDeclaredConstructors()) {
+                try {
+                    module.hook(ctor).intercept(
+                            new XposedInterface.Hooker() {
+                                @Override
+                                public Object intercept(
+                                        XposedInterface
+                                                .Chain chain)
+                                        throws Throwable {
+                                    Object r =
+                                            chain.proceed();
+                                    try {
+                                        noteReqTemplate(
+                                                chain
+                                                        .getThisObject());
+                                    } catch (Throwable
+                                            ignored) {
+                                    }
+                                    return r;
+                                }
+                            });
+                    n++;
+                } catch (Throwable ignored) {
+                }
+            }
+            log("BORROW template: ctor capture installed"
+                    + " x" + n + " on " + reqCls.getName());
+        } catch (Throwable t) {
+            log("BORROW template: ctor capture failed: "
+                    + rootCause(t));
+        }
+    }
+
+    /** 记模板：caller 是 QUICKPASS_SUMMARY 的进优
+     *  选槽（与借道同口径、默认值最贴），其余进
+     *  兜底槽。只记引用，不读改宿主对象。 */
+    private void noteReqTemplate(Object inst) {
+        if (inst == null) {
+            return;
+        }
+        reqTemplateAny = inst;
+        try {
+            for (Field f : instanceFields(
+                    inst.getClass())) {
+                if (!f.getType().isEnum()) {
+                    continue;
+                }
+                f.setAccessible(true);
+                Object v = f.get(inst);
+                if (v instanceof Enum
+                        && "QUICKPASS_SUMMARY".equals(
+                                ((Enum<?>) v).name())) {
+                    reqTemplateQuick = inst;
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (!reqTemplateLogged) {
+            reqTemplateLogged = true;
+            log("BORROW template: genuine request"
+                    + " captured on "
+                    + inst.getClass().getName()
+                    + " (quick="
+                    + (reqTemplateQuick == inst) + ")");
+        }
+    }
+
+    /** 真件克隆腿：Unsafe 裸分配同类实例，逐字段
+     *  浅拷贝模板，再按类型换芯——messages 换我
+     *  们的、caller 换 QUICKPASS_SUMMARY、tools
+     *  清空、thinking 按 fast 换 OFF。字段全按类
+     *  型认（caller 枚举型 / List 型 / ThinkingMode
+     *  型），不认字段名与位置；宿主原件一字不动。 */
+    private Object buildRequestFromTemplate(
+            Class<?> reqCls, List<Object> messages,
+            Class<?> callerCls, Object caller,
+            boolean fast) throws Exception {
+        Object tpl = null;
+        if (reqTemplateQuick != null
+                && reqCls.isInstance(reqTemplateQuick)) {
+            tpl = reqTemplateQuick;
+        } else if (reqTemplateAny != null
+                && reqCls.isInstance(reqTemplateAny)) {
+            tpl = reqTemplateAny;
+        }
+        if (tpl == null) {
+            return null;
+        }
+        Object unsafe = unsafeInstance();
+        if (unsafe == null) {
+            log("BORROW template: no Unsafe — clone leg"
+                    + " unavailable");
+            return null;
+        }
+        Class<?> msgCls = resolveMessageClass(reqCls);
+        Object clone = allocateRaw(unsafe, reqCls);
+        if (clone == null) {
+            return null;
+        }
+        int copied = copyAllFields(unsafe, tpl, clone);
+        Field msgField = null, toolsField = null;
+        List<Field> listFields = new ArrayList<>();
+        for (Field f : instanceFields(reqCls)) {
+            Class<?> t = f.getType();
+            if (t == callerCls) {
+                writeField(unsafe, clone, f, caller);
+            } else if (t.getName()
+                    .contains("ThinkingMode")) {
+                if (fast) {
+                    Object off = resolveThinkingOff(t);
+                    if (off != null) {
+                        writeField(unsafe, clone, f, off);
+                    }
+                }
+            } else if (List.class.isAssignableFrom(t)) {
+                listFields.add(f);
+            }
+        }
+        // messages/tools 两张 List 按内容认：元素是
+        // 消息类的那张是 messages；认不出时按声明
+        // 顺序第一张 = messages（Kotlin 数据类字段
+        // 序 = 构造序，两版实证一致）。
+        for (Field f : listFields) {
+            Object v = readField(tpl, f);
+            if (v instanceof List
+                    && !((List<?>) v).isEmpty()
+                    && msgCls != null
+                    && msgCls.isInstance(
+                            ((List<?>) v).get(0))) {
+                msgField = f;
+            }
+        }
+        if (msgField == null && !listFields.isEmpty()) {
+            msgField = listFields.get(0);
+        }
+        for (Field f : listFields) {
+            if (f != msgField) {
+                toolsField = f;
+                break;
+            }
+        }
+        if (msgField == null) {
+            log("BORROW template: no List field on "
+                    + reqCls.getName()
+                    + " — clone leg unusable");
+            return null;
+        }
+        writeField(unsafe, clone, msgField, messages);
+        if (toolsField != null) {
+            writeField(unsafe, clone, toolsField,
+                    new ArrayList<Object>());
+        }
+        log("BORROW build request via=template-clone"
+                + " (copied=" + copied + " fields, tpl="
+                + (tpl == reqTemplateQuick
+                        ? "quickpass" : "any") + ")");
+        return clone;
+    }
+
+    private static Object unsafeInstance() {
+        Object u = unsafeCached;
+        if (u != null) {
+            return u;
+        }
+        try {
+            Class<?> unsafeCls = Class.forName(
+                    "sun.misc.Unsafe");
+            Field theUnsafe = unsafeCls
+                    .getDeclaredField("theUnsafe");
+            theUnsafe.setAccessible(true);
+            u = theUnsafe.get(null);
+            unsafeCached = u;
+            return u;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static Object allocateRaw(Object unsafe,
+            Class<?> target) {
+        try {
+            Method alloc = unsafe.getClass().getMethod(
+                    "allocateInstance", Class.class);
+            return alloc.invoke(unsafe, target);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 逐字段浅拷贝（走 Unsafe 偏移读写，final 字
+     *  段也写得进；与 RobotTool.writeFieldRaw 同
+     *  口径）。返回成功拷贝的字段数。 */
+    private static int copyAllFields(Object unsafe,
+            Object src, Object dst) {
+        int copied = 0;
+        try {
+            Class<?> uc = unsafe.getClass();
+            Method offM = uc.getMethod(
+                    "objectFieldOffset", Field.class);
+            Method getObj = uc.getMethod("getObject",
+                    Object.class, long.class);
+            Method putObj = uc.getMethod("putObject",
+                    Object.class, long.class,
+                    Object.class);
+            Method getInt = uc.getMethod("getInt",
+                    Object.class, long.class);
+            Method putInt = uc.getMethod("putInt",
+                    Object.class, long.class, int.class);
+            Method getLong = uc.getMethod("getLong",
+                    Object.class, long.class);
+            Method putLong = uc.getMethod("putLong",
+                    Object.class, long.class, long.class);
+            Method getFloat = uc.getMethod("getFloat",
+                    Object.class, long.class);
+            Method putFloat = uc.getMethod("putFloat",
+                    Object.class, long.class, float.class);
+            Method getDouble = uc.getMethod("getDouble",
+                    Object.class, long.class);
+            Method putDouble = uc.getMethod("putDouble",
+                    Object.class, long.class,
+                    double.class);
+            Method getBool = uc.getMethod("getBoolean",
+                    Object.class, long.class);
+            Method putBool = uc.getMethod("putBoolean",
+                    Object.class, long.class,
+                    boolean.class);
+            for (Field f : instanceFields(
+                    src.getClass())) {
+                try {
+                    long off = (Long) offM.invoke(unsafe,
+                            f);
+                    Class<?> t = f.getType();
+                    if (t == boolean.class) {
+                        putBool.invoke(unsafe, dst, off,
+                                getBool.invoke(unsafe, src,
+                                        off));
+                    } else if (t == int.class) {
+                        putInt.invoke(unsafe, dst, off,
+                                getInt.invoke(unsafe, src,
+                                        off));
+                    } else if (t == long.class) {
+                        putLong.invoke(unsafe, dst, off,
+                                getLong.invoke(unsafe, src,
+                                        off));
+                    } else if (t == float.class) {
+                        putFloat.invoke(unsafe, dst, off,
+                                getFloat.invoke(unsafe, src,
+                                        off));
+                    } else if (t == double.class) {
+                        putDouble.invoke(unsafe, dst, off,
+                                getDouble.invoke(unsafe, src,
+                                        off));
+                    } else if (t.isPrimitive()) {
+                        // byte/short/char：请求类两版
+                        // 均无此型字段，跳过不冒充。
+                        continue;
+                    } else {
+                        putObj.invoke(unsafe, dst, off,
+                                getObj.invoke(unsafe, src,
+                                        off));
+                    }
+                    copied++;
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return copied;
+    }
+
+    /** 写一个字段：反射 set 优先（回读验证），失
+     *  败走 Unsafe 偏移写（final 字段靠这条）。 */
+    private static void writeField(Object unsafe,
+            Object obj, Field f, Object value) {
+        try {
+            f.setAccessible(true);
+            f.set(obj, value);
+            if (f.get(obj) == value) {
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Method offM = unsafe.getClass().getMethod(
+                    "objectFieldOffset", Field.class);
+            long off = (Long) offM.invoke(unsafe, f);
+            unsafe.getClass().getMethod("putObject",
+                    Object.class, long.class, Object.class)
+                    .invoke(unsafe, obj, off, value);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Object readField(Object obj, Field f) {
+        try {
+            f.setAccessible(true);
+            return f.get(obj);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 主构造腿（v992 去写死参数个数）：候选 = 不以
+     *  int 开头（排除 mask 合成构造）、带 caller 槽
+     *  与 List 槽的构造；优先带 ThinkingMode 槽的，
+     *  其次参数最多者（全参主构造恒比 mask-last 短
+     *  合成构造长）。槽位按参数类型定位，与旧 23 参
+     *  口径逐项一致。 */
     private Object buildRequestPrimary(Class<?> reqCls,
             List<Object> messages, Class<?> callerCls,
             Object caller, boolean fast) throws Exception {
+        Constructor<?> best = null;
+        Class<?>[] bestP = null;
+        int bestCaller = -1, bestTemp = -1, bestThink = -1,
+                bestMsg = -1, bestTools = -1, bestBool = -1;
         for (Constructor<?> c : reqCls
                 .getDeclaredConstructors()) {
             Class<?>[] p = c.getParameterTypes();
-            if (p.length != 23) {
+            if (p.length < 2 || p[0] == int.class) {
                 continue;
             }
             int callerIdx = -1, tempIdx = -1, thinkIdx = -1,
@@ -1391,46 +1877,70 @@ public class AicyBorrow {
                     boolIdx = i;
                 }
             }
-            if (callerIdx < 0 || thinkIdx < 0 || msgIdx < 0) {
+            if (callerIdx < 0 || msgIdx < 0) {
                 continue;
             }
-            c.setAccessible(true);
-            Object[] a = new Object[p.length];
-            a[msgIdx] = messages;
-            if (toolsIdx >= 0) {
-                a[toolsIdx] = Collections.emptyList();
+            boolean better = best == null
+                    || (thinkIdx >= 0 && bestThink < 0)
+                    || (thinkIdx >= 0) == (bestThink >= 0)
+                            && p.length > bestP.length;
+            if (better) {
+                best = c;
+                bestP = p;
+                bestCaller = callerIdx;
+                bestTemp = tempIdx;
+                bestThink = thinkIdx;
+                bestMsg = msgIdx;
+                bestTools = toolsIdx;
+                bestBool = boolIdx;
             }
-            a[callerIdx] = caller;
-            if (tempIdx >= 0) {
-                // 借道语义：温度 0.1（旧合成路径靠类
-                // 默认，主构造路径必须显式给）。
-                a[tempIdx] = Float.valueOf(0.1f);
-            }
-            Object think = null;
+        }
+        if (best == null) {
+            return null;
+        }
+        Class<?>[] p = bestP;
+        best.setAccessible(true);
+        Object[] a = new Object[p.length];
+        a[bestMsg] = messages;
+        if (bestTools >= 0) {
+            a[bestTools] = Collections.emptyList();
+        }
+        a[bestCaller] = caller;
+        if (bestTemp >= 0) {
+            // 借道语义：温度 0.1（旧合成路径靠类
+            // 默认，主构造路径必须显式给）。
+            a[bestTemp] = Float.valueOf(0.1f);
+        }
+        Object think = null;
+        if (bestThink >= 0) {
             if (fast) {
-                think = resolveThinkingOff(p[thinkIdx]);
+                think = resolveThinkingOff(p[bestThink]);
                 if (think == null) {
                     log("BORROW anchor miss: ThinkingMode"
                             + " OFF constant on "
-                            + p[thinkIdx].getName());
+                            + p[bestThink].getName());
                 }
             }
-            a[thinkIdx] = think;
-            if (boolIdx >= 0) {
-                a[boolIdx] = Boolean.FALSE;
-            }
-            // modalities 槽留 null：CHAT 路由不需要覆盖。
-            Object req = c.newInstance(a);
-            log("BORROW build request via=primary-ctor"
-                    + " callerIdx=" + callerIdx
-                    + " tempIdx=" + tempIdx
-                    + " thinking="
-                    + (fast ? String.valueOf(think)
-                            : "default(null)")
-                    + " caller=QUICKPASS_SUMMARY temp=0.1");
-            return req;
+            a[bestThink] = think;
+        } else {
+            log("BORROW anchor note: primary ctor has"
+                    + " no ThinkingMode slot — thinking"
+                    + " uncontrolled on this leg");
         }
-        return null;
+        if (bestBool >= 0) {
+            a[bestBool] = Boolean.FALSE;
+        }
+        // modalities 槽留 null：CHAT 路由不需要覆盖。
+        Object req = best.newInstance(a);
+        log("BORROW build request via=primary-ctor"
+                + " params=" + p.length
+                + " callerIdx=" + bestCaller
+                + " tempIdx=" + bestTemp
+                + " thinking="
+                + (fast ? String.valueOf(think)
+                        : "default(null)")
+                + " caller=QUICKPASS_SUMMARY temp=0.1");
+        return req;
     }
 
     private Object resolveThinkingOff(Class<?> tmCls) {

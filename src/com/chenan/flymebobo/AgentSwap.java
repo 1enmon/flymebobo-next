@@ -363,9 +363,17 @@ public class AgentSwap {
                 SwapLog.i("ROBOT-TOOL registry: Z ctor"
                         + " capture installed (" + n + ")");
             } else {
+                // v992: 13.0.87 起 Z 被洗成序列化持
+                // 有类（无可钩构造）——这不是故障，
+                // 是注册表搬家（真身在同包其他类，
+                // 形状未变）。route 4 关，显式武装
+                // 结构候选捕获接棒。
                 SwapLog.i("ROBOT-TOOL registry: Z has"
-                        + " no declared constructors to"
-                        + " hook — route 4 unavailable");
+                        + " no hookable constructors"
+                        + " (host reshaped it) — route 4"
+                        + " off, structural candidate"
+                        + " capture armed");
+                RobotTool.armStructuralCapture();
             }
         } catch (Throwable t) {
             SwapLog.i("ROBOT-TOOL registry: Z ctor hook"
@@ -1200,26 +1208,45 @@ public class AgentSwap {
             }
             if (clientCls == null) {
                 SwapLog.i("VISION-BORROW MISS raw client"
-                        + " class (fallback leg unavailable)");
+                        + " class (fallback leg retired:"
+                        + " no raw client class by name or"
+                        + " continuation this$0)");
                 return;
             }
             Class<?> contCls = Class.forName(
                     "kotlin.coroutines.Continuation",
                     false, cl);
+            // v992: 谓词放宽到宿主真实形状——两版
+            // openai.j 的 chat 方法描述符末参都是
+            // ContinuationImpl（Continuation 的实现
+            // 类）而非 Continuation 本体，旧版写死
+            // p[1] == Continuation 恒不命中（v986 起
+            // 真机日志每版必 MISS）；改可赋值判定 +
+            // 类层级/接口遍历（与 AicyVision.
+            // findChatMethod 同口径）。
             Method chatM = null;
-            for (Method m : clientCls.getDeclaredMethods()) {
-                Class<?>[] p = m.getParameterTypes();
-                if (p.length == 2 && p[1] == contCls
-                        && SwapCore.hasCallerEnum(p[0])) {
-                    chatM = m;
-                    break;
+            for (Class<?> c = clientCls; c != null
+                    && chatM == null;
+                    c = c.getSuperclass()) {
+                for (Method m : c.getDeclaredMethods()) {
+                    Class<?>[] p = m.getParameterTypes();
+                    if (p.length == 2
+                            && contCls.isAssignableFrom(
+                                    p[1])
+                            && SwapCore.hasCallerEnum(
+                                    p[0])) {
+                        chatM = m;
+                        break;
+                    }
                 }
             }
             if (chatM == null) {
                 SwapLog.i("VISION-BORROW MISS raw client"
                         + " chat method on "
                         + clientCls.getName()
-                        + " (fallback leg unavailable)");
+                        + " (no (request, Continuation*)"
+                        + " shaped method in hierarchy —"
+                        + " fallback leg retired)");
                 return;
             }
             module.hook(chatM).intercept(
@@ -1237,9 +1264,15 @@ public class AgentSwap {
                         }
                     });
             SwapLog.i("VISION-BORROW capture hook: raw"
-                    + " client chat on "
-                    + clientCls.getName()
-                    + " (fallback leg)");
+                    + " client chat " + chatM.getName()
+                    + "(" + chatM.getParameterTypes()[0]
+                            .getSimpleName()
+                    + ", "
+                    + chatM.getParameterTypes()[1]
+                            .getSimpleName()
+                    + ") on " + clientCls.getName()
+                    + " (fallback leg, v992"
+                    + " continuation-assignable match)");
         } catch (Throwable t) {
             SwapLog.i("VISION-BORROW MISS raw client"
                     + " capture: " + t);

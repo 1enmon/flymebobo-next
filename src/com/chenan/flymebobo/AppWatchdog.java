@@ -1,8 +1,14 @@
 package com.chenan.flymebobo;
 
+import android.app.AlarmManager;
+import android.app.PendingIntent;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.service.notification.NotificationListenerService;
 
 /** v922: App 进程主线程看门狗（wei 2026-12-02 令）
  * ——抓「白屏卡死」用：v921 真机复现过一次，日志
@@ -23,7 +29,22 @@ import android.os.SystemClock;
  * 证据同样落不了盘。现报告用自有锁直写两个小文件
  * （App 私有目录 + 专属外部目录各一份 watchdog.log），
  * 不经过 FileLog；直写完只往 FileLog 补一行指针
- * （能写则写，写不进也不影响证据本体）。 */
+ * （能写则写，写不进也不影响证据本体）。
+ *
+ * v986: 自恢复（审计定案）——旧版只报一次就沉默：
+ * 2026-12-03 18:59 NS 主线程被下载解析死循环钉死
+ * 后，看门狗报完一次便按设计闭嘴，进程假死整晚、
+ * 撤通知无人执行、微信横幅照弹、药丸不灭。本版改：
+ * ①卡死期间每 15 秒重复落一次报告（假死在日志里
+ * 持续可见）；②持续卡死 ≥18 秒升级自救第一级——
+ * NotificationListenerService.requestRebind 请
+ * 求系统重绑监听；③≥45 秒仍无心跳（重绑无望）升
+ * 级第二级——AlarmManager 预约 3 秒后拉起
+ * MainActivity，随即结束本进程，让系统在一个干净
+ * 的新进程里重新绑定监听。心跳一恢复，本轮自救
+ * 标记全清。install(Context) 由两个安装点带入
+ * 应用 Context 供自救用；无 Context 时自救降级为
+ * 只报告（行为同旧版）。 */
 public final class AppWatchdog {
 
     /** v923: 看门狗自有日志（路径口径同 FileLog 的私有/
@@ -35,7 +56,29 @@ public final class AppWatchdog {
     private static final long WD_MAX_BYTES = 1024 * 1024;
     private static final Object WD_LOCK = new Object();
 
+    /** v989(P4): NS 卡死标记文件（外部专属目录，
+     * SystemUI 可读）——看门狗在卡死报告的同一节奏
+     * 里写/刷新（内容首行 blockedMs=N），心跳一恢复
+     * 即删。SystemUI 侧的拦截兜底撤除（NotifCollec-
+     * tionHook）只认这份标记：文件新鲜（45 秒内写
+     * 过）且 blockedMs ≥ 20000 才算数——双条件防误
+     * 报误撤。 */
+    public static final String BLOCK_MARKER_PATH =
+            "/sdcard/Android/data/com.chenan.flymebobo"
+                    + "/files/ns_blocked.txt";
+
+    /** v986: 自救阈值——卡死持续 18 秒请求重绑监听，
+     * 45 秒仍不恢复则预约拉起 + 结束本进程。 */
+    private static final long ESCALATE_REBIND_MS = 18000;
+    private static final long ESCALATE_RESTART_MS = 45000;
+    /** v986: 卡死期间重复报告的间隔。 */
+    private static final long REREPORT_MS = 15000;
+
     private static boolean started;
+
+    /** v986: 自救用的应用 Context（install(Context)
+     * 带入；为空时只报告不自救）。 */
+    private static volatile Context appCtx;
 
     /** 心跳最后一次被主线程执行的时刻（uptime）。 */
     private static volatile long lastBeatAt;
@@ -43,6 +86,17 @@ public final class AppWatchdog {
     private static volatile long beatSeq;
 
     private AppWatchdog() {
+    }
+
+    public static void install(Context ctx) {
+        if (ctx != null) {
+            try {
+                appCtx = ctx.getApplicationContext();
+            } catch (Throwable ignored) {
+                appCtx = ctx;
+            }
+        }
+        install();
     }
 
     public static synchronized void install() {
@@ -60,6 +114,9 @@ public final class AppWatchdog {
                 @Override
                 public void run() {
                     boolean reported = false;
+                    long lastReportAt = 0;
+                    boolean rebindTried = false;
+                    boolean restartTried = false;
                     long seenSeq = 0;
                     while (true) {
                         try {
@@ -73,20 +130,54 @@ public final class AppWatchdog {
                                 }
                             });
                             Thread.sleep(2000);
-                            long blockedMs =
-                                    SystemClock.uptimeMillis()
-                                            - lastBeatAt;
+                            long now =
+                                    SystemClock.uptimeMillis();
+                            long blockedMs = now - lastBeatAt;
                             if (beatSeq != seenSeq) {
                                 // 主线程还活着（心跳有
                                 // 推进）：解除本次卡死
-                                // 标记，允许下次再记。
+                                // 标记，允许下次再记；
+                                // v986: 自救标记一并清。
+                                // v989(P4): 卡死标记文件
+                                // 同步删（幂等，文件不在
+                                // 时 delete 返回 false）。
                                 seenSeq = beatSeq;
                                 reported = false;
+                                lastReportAt = 0;
+                                rebindTried = false;
+                                restartTried = false;
+                                clearBlockMarker();
                             }
-                            if (blockedMs > 5000 && !reported) {
-                                reported = true;
-                                reportBlocked(mainThread,
-                                        blockedMs);
+                            if (blockedMs > 5000) {
+                                if (!reported
+                                        || now - lastReportAt
+                                                >= REREPORT_MS) {
+                                    // v986: 首次报告 + 卡
+                                    // 死期间每 15 秒重复
+                                    // 报告（旧版只报一次
+                                    // 就永久沉默）。
+                                    reported = true;
+                                    lastReportAt = now;
+                                    reportBlocked(mainThread,
+                                            blockedMs);
+                                    // v989(P4): 卡死标记与
+                                    // 报告同节奏刷新（≤1 次
+                                    // /15 秒），供 SystemUI
+                                    // 侧兜底判据读。
+                                    writeBlockMarker(blockedMs);
+                                }
+                                if (!rebindTried
+                                        && blockedMs
+                                                >= ESCALATE_REBIND_MS) {
+                                    rebindTried = true;
+                                    tryRebind(blockedMs);
+                                }
+                                if (!restartTried
+                                        && blockedMs
+                                                >= ESCALATE_RESTART_MS) {
+                                    restartTried = true;
+                                    tryRestart(blockedMs);
+                                }
                             }
                         } catch (InterruptedException ie) {
                             // 守护线程不接受打断退出语义，
@@ -107,6 +198,141 @@ public final class AppWatchdog {
             FileLog.i("Watchdog installed (app)");
         } catch (Throwable ignored) {
         }
+    }
+
+    /** v986 自救第一级：请求系统重绑通知监听。主线
+     * 程卡死时 onListenerConnected 回调同样投递不
+     * 进来，重绑多半救不回——它是给「监听被系统解
+     * 绑/绑定丢失」类假卡死留的正道，真正的兜底是
+     * 第二级进程重启。 */
+    /** v989(P4): 自救开关（设置键 wdRescue，默认开）
+     * ——现读镜像文件值，文件里没有/读不到按开处理；
+     * 关掉时两级自救都只记一行「skipped」不执行。 */
+    private static boolean rescueEnabled() {
+        try {
+            Boolean v = SettingsStore.fileFeature("wdRescue");
+            return v == null || v.booleanValue();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    /** v989(P4): 写卡死标记（自有锁内直写，口径同
+     * watchdog.log：卡死时其他通道未必写得进）。 */
+    private static void writeBlockMarker(long blockedMs) {
+        synchronized (WD_LOCK) {
+            java.io.FileOutputStream out = null;
+            try {
+                java.io.File f = new java.io.File(
+                        BLOCK_MARKER_PATH);
+                java.io.File parent = f.getParentFile();
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs();
+                }
+                out = new java.io.FileOutputStream(f, false);
+                out.write(("blockedMs=" + blockedMs + "\n"
+                        + "wall=" + System.currentTimeMillis()
+                        + "\n").getBytes("UTF-8"));
+                out.flush();
+            } catch (Throwable ignored) {
+            } finally {
+                if (out != null) {
+                    try {
+                        out.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+    }
+
+    private static void clearBlockMarker() {
+        try {
+            new java.io.File(BLOCK_MARKER_PATH).delete();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void tryRebind(long blockedMs) {
+        String outcome;
+        if (!rescueEnabled()) {
+            writeReport("WATCHDOG escalate rebind blocked="
+                    + (blockedMs / 1000)
+                    + "s skipped (wdRescue off)");
+            return;
+        }
+        try {
+            Context ctx = appCtx;
+            if (ctx == null) {
+                outcome = "skipped (no context)";
+            } else if (android.os.Build.VERSION.SDK_INT < 29) {
+                outcome = "skipped (sdk < 29)";
+            } else {
+                NotificationListenerService.requestRebind(
+                        new ComponentName(ctx.getPackageName(),
+                                NotificationService.class
+                                        .getName()));
+                outcome = "requestRebind sent";
+            }
+        } catch (Throwable th) {
+            outcome = "requestRebind threw: " + th;
+        }
+        writeReport("WATCHDOG escalate rebind blocked="
+                + (blockedMs / 1000) + "s " + outcome);
+    }
+
+    /** v986 自救第二级：预约 3 秒后拉起 MainActivity，
+     * 然后结束本进程——卡死的主线程随进程一起消
+     * 失，系统在新进程里重新绑定监听、恢复拦截。
+     * 预约失败（无 Context 等）则不自杀（杀了也没人
+     * 拉起来，只会更糟）。 */
+    private static void tryRestart(long blockedMs) {
+        if (!rescueEnabled()) {
+            writeReport("WATCHDOG escalate restart blocked="
+                    + (blockedMs / 1000)
+                    + "s skipped (wdRescue off)");
+            return;
+        }
+        Context ctx = appCtx;
+        if (ctx == null) {
+            writeReport("WATCHDOG escalate restart blocked="
+                    + (blockedMs / 1000)
+                    + "s skipped (no context)");
+            return;
+        }
+        try {
+            AlarmManager am = (AlarmManager)
+                    ctx.getSystemService(
+                            Context.ALARM_SERVICE);
+            Intent intent = new Intent(ctx,
+                    MainActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(
+                    ctx, 0x986, intent,
+                    PendingIntent.FLAG_CANCEL_CURRENT
+                            | PendingIntent.FLAG_IMMUTABLE);
+            if (am != null) {
+                am.set(AlarmManager.RTC_WAKEUP,
+                        System.currentTimeMillis() + 3000,
+                        pi);
+            }
+        } catch (Throwable th) {
+            writeReport("WATCHDOG escalate restart blocked="
+                    + (blockedMs / 1000)
+                    + "s schedule threw: " + th
+                    + " (not killing)");
+            return;
+        }
+        writeReport("WATCHDOG escalate restart blocked="
+                + (blockedMs / 1000)
+                + "s relaunch scheduled, killing process");
+        try {
+            Thread.sleep(200);
+        } catch (Throwable ignored) {
+        }
+        android.os.Process.killProcess(
+                android.os.Process.myPid());
     }
 
     /** v923: 卡死报告落自有通道——自有锁直写 watchdog
@@ -134,6 +360,27 @@ public final class AppWatchdog {
             FileLog.i("WATCHDOG main blocked "
                     + (blockedMs / 1000)
                     + "s (report in watchdog.log)");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v986: 自救动作同样落自有通道（主线程卡死时
+     * FileLog 未必写得进，口径同 v923）。 */
+    private static void writeReport(String line) {
+        try {
+            String ts = new java.text.SimpleDateFormat(
+                    "MM-dd HH:mm:ss.SSS",
+                    java.util.Locale.US)
+                    .format(new java.util.Date());
+            String text = ts + " " + line + "\n";
+            synchronized (WD_LOCK) {
+                writeWatchdogFile(WD_PATH_PRIVATE, text);
+                writeWatchdogFile(WD_PATH_EXT, text);
+            }
+            try {
+                FileLog.i(line);
+            } catch (Throwable ignored) {
+            }
         } catch (Throwable ignored) {
         }
     }

@@ -91,6 +91,46 @@ import org.json.JSONObject;
  * 日志前缀 ROBOT-TOOL，走 SwapLog（广播回 NS 落
  * FileLog + module.log）。全程 fail-open：任何失
  * 败只打一行日志并降级，绝不许崩 Agent。
+ *
+ * v992 形状审计补记（Aicy 13.0.87，dexdump +
+ * jadx 实锤，与 v963 基线对照）：注册表类 Z ->
+ * X（同包同形状：字段 a 日志 / b LinkedHashMap
+ * 注册表图 / c LinkedHashSet，无参构造，a()/b()/
+ * e() 等方法签名逐项同形），工具接口 U -> T
+ * （同形状；U 被洗成数据记录类），Z 本人降为序
+ * 列化持有类。旧版断点：kickSelfLocate 在 Z 无
+ * 字段 b 时直接 FAILED 返回，把 readB 的实例
+ * Map 形状扫描与结构候选捕获全堵死——本版改
+ * 判：字段名只作提示，b 消失只跳过 route 1，其
+ * 余形状路线（实例 Map 验收 / 候选类静态扫描 /
+ * 候选构造捕获）照常接棒；installStructural-
+ * Capture 的幂等旗不再在 module/cl 未就位时被
+ * 烧掉，AgentSwap route 4 落空时可显式武装。
+ *
+ * v993 补记（13.0.87 真机复盘，BubbleNotify_90）：
+ * v992 其余锚点全通（借道 d7.j 形状腿、识图双
+ * 腿、AicyTts、请求层注入 6->7、注册表形状定位
+ * tool.X + a0 构造捕获 entries=3），唯一断点在
+ * 登记最后一环，三处叠加：(1) 本名 tool.U 在
+ * 13.0.87 是 ToolArguments 参数记录类（字段
+ * Map+String、(String,Map) 构造、方法面只剩取
+ * Map 的 a()），靠 a() 混过 hasToolMethods 被当
+ * 成工具类——findDonor 永远等不到它的实例，克
+ * 隆腿永卡等待（日志 5 次 anchor miss）；(2) 注
+ * 册表值形状解析只认 tool 包前缀接口，T 的实现
+ * 类在 domain 包、其包外父接口不带 tool 前缀，
+ * 接口兜底同样落空；(3) 没有第二腿与总超时。
+ * 本版改判：参数记录形（isArgumentsRecordShape）
+ * 拒绝本名 + 接口方法面形状（isToolInterface-
+ * Shape，包名无关）兜底解析真工具接口；克隆腿
+ * 保留优先，没供体时直造直插第二腿（create-
+ * DirectToolInstance：按形状造实现类实例 + 身
+ * 份钩绑定 + 全字段回读自检，绑定不上如实降
+ * 级）；insertInto 的 registered 改回读验证后
+ * 才打（键在 + 同一实例 + size 恰 +1）；等待态
+ * 加 10 分钟总超时（FAILED 汇总 + 轮询降到
+ * 60s 心跳，新证据 signalRegistrationRetry 复
+ * 位重开窗）。
  */
 public final class RobotTool {
 
@@ -149,6 +189,17 @@ public final class RobotTool {
     private static volatile Object lastZInstance;
     private static int createFailCount;
     private static long createRetryNotBefore;
+    // v995: 只读包装注册表的插入退避——解包也失败
+    // 时如实 FAILED 一次后 60s 内 poll 直接跳过
+    // insertInto，不再每 2.5s 重试刷屏（v994 真机
+    // 实锤）。新证据到达（signalRegistrationRetry）
+    // 复位。
+    private static volatile long insertFailNotBefore;
+    private static volatile boolean insertFailLogged;
+    private static final long INSERT_FAIL_BACKOFF_MS =
+            60_000L;
+    private static final String UNWRAP_PROBE_KEY =
+            "__flymebobo_unwrap_probe__";
     // v967: 创建结果三态里的「等待态」标记——注
     // 册表未定位 / 供体未出现 / U 待形状解析都属
     // 等待，不是失败：不记 createFailCount、不触
@@ -162,6 +213,12 @@ public final class RobotTool {
     private static volatile boolean uMissLogged;
     private static volatile boolean donorWaitLogged;
     private static volatile boolean uNameRejectedLogged;
+    private static volatile boolean uArgsNameLogged;
+    // v993: 注册等待总超时（自启动起算，见
+    // regWaitStartMs）+ 直造直插腿的尝试记账。
+    private static volatile long regWaitStartMs;
+    private static volatile boolean regTimeoutLogged;
+    private static volatile boolean directFailedLogged;
     private static volatile boolean retryNow;
     private static volatile Object surveyForRegistry;
     private static final ToolHandler SHARED_HANDLER =
@@ -416,6 +473,14 @@ public final class RobotTool {
     private static volatile List<Class<?>> candidateCache;
     private static volatile boolean structuralCaptureDone;
     private static volatile boolean lazyNoteLogged;
+    private static volatile boolean bGoneLogged;
+
+    /** v992: 供 AgentSwap 在 route 4（Z 构造钩）
+     *  落空时显式武装结构候选捕获；与
+     *  kickSelfLocate 内的武装共用同一幂等旗。 */
+    static void armStructuralCapture() {
+        installStructuralCapture();
+    }
 
     private static List<String> enumerateClassNames(
             ClassLoader cl) throws Exception {
@@ -616,12 +681,16 @@ public final class RobotTool {
         if (structuralCaptureDone) {
             return;
         }
-        structuralCaptureDone = true;
         final XposedModule module = moduleRef;
         final ClassLoader cl = hostCl;
         if (module == null || cl == null) {
+            // v992: module/cl 未就位时不烧幂等旗
+            // ——早到的调用（如 AgentSwap route 4
+            // 落空时的显式武装）不能把这条腿永久
+            // 关掉，等就位后自然补装。
             return;
         }
+        structuralCaptureDone = true;
         int hooked = 0;
         for (final Class<?> cand
                 : registryCandidates(cl)) {
@@ -796,15 +865,26 @@ public final class RobotTool {
             return false;
         }
         Field b = findField(z, "b");
-        if (b == null) {
-            SwapLog.i("ROBOT-TOOL registry: FAILED"
-                    + " self-locate (" + why + "): Z has"
-                    + " no field b in its hierarchy");
-            dumpZStaticTable(z);
-            return false;
+        // v992: Z 的字段 b 消失 != 定位失败。13.0.87
+        // 起 Z 被洗成序列化持有类、注册表搬到同包
+        // 另一类（真机 + 反编译实锤：同包 X 类同形
+        // 状同字段名）——旧版在这里直接 FAILED 返回，
+        // 把后面的结构路线全堵死。本版改判：b 没了
+        // 只跳过 route 1（静态 b 本人），routes 2-3
+        // 的实例 Map 形状扫描（readB 按形状认图，
+        // 不认字段名）照常跑，末尾再补候选类静态
+        // 扫描 + 结构捕获武装。
+        boolean bGone = b == null;
+        if (bGone && !bGoneLogged) {
+            bGoneLogged = true;
+            SwapLog.i("ROBOT-TOOL registry: self-locate"
+                    + " (" + why + "): Z has no field b"
+                    + " (host renamed/reshaped the"
+                    + " registry) — shape routes take"
+                    + " over, not a failure");
         }
         // Route 1: b 本身是静态字段。
-        if (Modifier.isStatic(b.getModifiers())) {
+        if (!bGone && Modifier.isStatic(b.getModifiers())) {
             try {
                 b.setAccessible(true);
                 Object rawB = b.get(null);
@@ -925,6 +1005,15 @@ public final class RobotTool {
                 + ") — Z constructor capture is armed;"
                 + " waiting for the host to create a Z"
                 + " instance");
+        // v992: 注册表搬家时真身是同包候选类——在
+        // 候选类上补跑一轮静态结构路线（静态 Map
+        // 形状验收 / 自类型静态字段），命中即收工；
+        // 静态够不着的靠下面的构造捕获等实例。
+        for (Class<?> cand : registryCandidates(cl)) {
+            if (locateStaticsOn(cand)) {
+                return true;
+            }
+        }
         // v963: routes 1-3 全靠静态可达性，真机全
         // 版本实证 Z 无静态字段、三路恒 miss；补装
         // 结构候选构造捕获（防 Z 改名），并一次性
@@ -1310,9 +1399,15 @@ public final class RobotTool {
             // v967: 切片睡——signalRegistrationRetry
             // 置 retryNow 时立刻醒来补一轮（事件驱
             // 动补登），不等满 POLL_MS。
+            // v993: 已过等待总超时（regGaveUp）时改
+            // 睡低频心跳 POLL_SLOW_MS，不再 2.5s 空
+            // 转；retryNow 仍可立刻唤醒（新证据复
+            // 位 regGaveUp 后自然回到快节奏）。
             try {
+                long budget = regGaveUp
+                        ? POLL_SLOW_MS : POLL_MS;
                 long slept = 0;
-                while (slept < POLL_MS && !retryNow) {
+                while (slept < budget && !retryNow) {
                     Thread.sleep(250L);
                     slept += 250L;
                 }
@@ -1333,8 +1428,29 @@ public final class RobotTool {
         createFailCount = 0;
         uMissLogged = false;
         donorWaitLogged = false;
+        // v993: 新证据到达 = 等待窗重新开一扇（直
+        // 造腿的失败自报也复位，允许它在新证据下
+        // 再试并再报）。
+        regWaitStartMs = 0L;
+        regGaveUp = false;
+        directFailedLogged = false;
+        // v995: 插入退避一并复位，新证据下立刻再试。
+        insertFailNotBefore = 0L;
+        insertFailLogged = false;
         retryNow = true;
     }
+
+    /** v993: 注册等待总超时——自启动（首轮 poll）
+     *  起 10 分钟内没登记成功（门开 + 注册表已定
+     *  位 + 仍未 present），报一条 FAILED 汇总并
+     *  把轮询降到低频心跳（60s 一轮，只维持门关
+     *  摘除与迟到登记的可能），不再以 2.5s 节奏无
+     *  限轮询空转。新证据到达（signalRegistration-
+     *  Retry）会复位计时重新给一窗。 */
+    private static final long REG_WAIT_TIMEOUT_MS =
+            10 * 60_000L;
+    private static final long POLL_SLOW_MS = 60_000L;
+    private static volatile boolean regGaveUp;
 
     private static void pollOnce() {
         boolean want = gateOn();
@@ -1345,6 +1461,33 @@ public final class RobotTool {
         }
         if (reg == null) {
             reg = selfRegistry();
+        }
+        if (reg != null && want
+                && !reg.containsKey(TOOL_NAME)) {
+            long now = System.currentTimeMillis();
+            if (regWaitStartMs == 0L) {
+                regWaitStartMs = now;
+            } else if (!regGaveUp
+                    && now - regWaitStartMs
+                            > REG_WAIT_TIMEOUT_MS) {
+                regGaveUp = true;
+                if (!regTimeoutLogged) {
+                    regTimeoutLogged = true;
+                    SwapLog.i("ROBOT-TOOL registry:"
+                            + " FAILED to register "
+                            + TOOL_NAME + " within "
+                            + (REG_WAIT_TIMEOUT_MS
+                                    / 60_000L)
+                            + " min (both clone and"
+                            + " direct routes"
+                            + " exhausted — see anchor"
+                            + " lines above); polling"
+                            + " drops to a slow"
+                            + " heartbeat, registration"
+                            + " is retried only on new"
+                            + " registry evidence");
+                }
+            }
         }
         if (reg == null) {
             // v965: 先给捕获到的 Z 实例一次重试读 b
@@ -1379,10 +1522,9 @@ public final class RobotTool {
         } else {
             if (present) {
                 try {
-                    synchronized (reg) {
-                        ((Map<?, ?>) reg)
-                                .remove(TOOL_NAME);
-                    }
+                    // v995: 注册表可能是只读包装，
+                    // 摘除同样走解包路线（removeFrom）。
+                    removeFrom(reg, TOOL_NAME);
                     registeredInto = null;
                     SwapLog.i("ROBOT-TOOL unregistered:"
                             + " gate is off, removed "
@@ -1399,6 +1541,15 @@ public final class RobotTool {
 
     @SuppressWarnings("unchecked")
     private static void insertInto(Map<?, ?> reg) {
+        // v995: 上一轮解包失败的退避期内直接跳过
+        // ——poll 每 2.5s 一轮，不许每轮重试 + 刷
+        // 屏（v994 真机 register failed 每 2.5s 一
+        // 条的实锤）。新证据到达会复位退避。
+        if (System.currentTimeMillis()
+                < insertFailNotBefore) {
+            return;
+        }
+        Map<?, ?> written = null;
         try {
             Object proxy = proxy();
             if (proxy == null) {
@@ -1409,16 +1560,212 @@ public final class RobotTool {
                 if (reg.containsKey(TOOL_NAME)) {
                     return;
                 }
-                ((Map<Object, Object>) reg)
-                        .put(TOOL_NAME, proxy);
+                written = putInto(reg, TOOL_NAME, proxy);
+            }
+            // v993: registered 只在回读验证通过后
+            // 才许打——put 后重读这张图：键在、值
+            // 是刚放的那个实例、size 恰好 +1，三
+            // 样全对才算登记成功（wei 刚被 Aicy 原
+            // 生的「假成功」坑过，这条日志必须是实
+            // 锤）。回读不过：尽力把键摘掉防半成品
+            // 占位，并如实自报 register failed。
+            // v995: 回读走 reg 的宿主视图（只读包
+            // 装的读操作本来就通、且宿主看的是它）
+            // ——写到后备图的东西必须从这张视图里
+            // 读得回来才算数。
+            Object back;
+            int after;
+            synchronized (reg) {
+                back = reg.get(TOOL_NAME);
+                after = reg.size();
+            }
+            if (back != proxy
+                    || after != before + 1) {
+                try {
+                    if (reg.get(TOOL_NAME) == proxy) {
+                        removeFrom(reg, TOOL_NAME);
+                    }
+                } catch (Throwable ignored) {
+                }
+                SwapLog.i("ROBOT-TOOL register failed:"
+                        + " readback mismatch after put"
+                        + " (key present="
+                        + (back != null)
+                        + ", same instance="
+                        + (back == proxy)
+                        + ", size " + before + "->"
+                        + after + "); not registered");
+                return;
             }
             registeredInto = reg;
+            insertFailLogged = false;
             SwapLog.i("ROBOT-TOOL registered: "
                     + TOOL_NAME + " inserted into"
                     + " registry (size " + before
-                    + "->" + reg.size() + ")");
+                    + "->" + after
+                    + ", readback verified"
+                    + (written != null && written != reg
+                            ? ", via unwrapped backing"
+                                    + " map" : "")
+                    + ")");
+        } catch (UnsupportedOperationException uoe) {
+            // v995: 直写撞只读、解包也没找到可写后
+            // 备——如实 FAILED 一次并退避 60s，退避
+            // 期内 poll 跳过本函数（低频心跳由退避
+            // 实现，不再 2.5s 刷屏）。
+            insertFailNotBefore =
+                    System.currentTimeMillis()
+                            + INSERT_FAIL_BACKOFF_MS;
+            if (!insertFailLogged) {
+                insertFailLogged = true;
+                SwapLog.i("ROBOT-TOOL register failed:"
+                        + " registry map is read-only"
+                        + " and unwrap found no writable"
+                        + " backing (" + uoe
+                        + "); backing off "
+                        + (INSERT_FAIL_BACKOFF_MS / 1000L)
+                        + "s between retries");
+            }
         } catch (Throwable t) {
             SwapLog.i("ROBOT-TOOL register failed: " + t);
+        }
+    }
+
+    /** v995: 向注册表写一个键：先直写 reg；撞
+     *  UnsupportedOperationException（只读包装，
+     *  v994 真机实锤）则反射解包出可写后备 Map 写
+     *  它。返回真正写到的那张图；解包不到可写后备
+     *  时把 UOE 原样上抛。调用方须已 synchronized
+     *  (reg)。 */
+    @SuppressWarnings("unchecked")
+    private static Map<?, ?> putInto(Map<?, ?> reg,
+            String key, Object value) {
+        try {
+            ((Map<Object, Object>) reg).put(key, value);
+            return reg;
+        } catch (UnsupportedOperationException uoe) {
+            Map<?, ?> backing = unwrapWritableMap(reg);
+            if (backing == null || backing == reg) {
+                throw uoe;
+            }
+            synchronized (backing) {
+                ((Map<Object, Object>) backing)
+                        .put(key, value);
+            }
+            return backing;
+        }
+    }
+
+    /** v995: 从注册表摘一个键：直摘撞只读包装时
+     *  同样解包到后备图摘。失败抛回调用方。 */
+    @SuppressWarnings("unchecked")
+    private static void removeFrom(Map<?, ?> reg,
+            String key) {
+        try {
+            synchronized (reg) {
+                ((Map<?, ?>) reg).remove(key);
+            }
+        } catch (UnsupportedOperationException uoe) {
+            Map<?, ?> backing = unwrapWritableMap(reg);
+            if (backing == null || backing == reg) {
+                throw uoe;
+            }
+            synchronized (backing) {
+                ((Map<?, ?>) backing).remove(key);
+            }
+        }
+    }
+
+    /** v995: 从只读包装图里反射解包出可写的后备
+     *  Map：从 reg 出发沿「值本身是 Map 的实例字
+     *  段」广度优先找候选（Collections$Unmodifiable-
+     *  Map 的 m 字段、Kotlin 只读包装的后备字段都
+     *  是这个形状），逐个用探针键试写验证可写性
+     *  （写后立刻摘除并还原，不留痕）。深度上限
+     *  3 层；找不到返回 null。包级可见供 JVM
+     *  harness 直调。 */
+    @SuppressWarnings("unchecked")
+    static Map<?, ?> unwrapWritableMap(Map<?, ?> reg) {
+        if (reg == null) {
+            return null;
+        }
+        java.util.ArrayDeque<Object> queue =
+                new java.util.ArrayDeque<>();
+        java.util.Set<Object> seen = Collections
+                .newSetFromMap(
+                        new java.util.IdentityHashMap<>());
+        queue.add(reg);
+        seen.add(reg);
+        int depth = 0;
+        while (!queue.isEmpty() && depth < 3) {
+            int levelSize = queue.size();
+            for (int i = 0; i < levelSize; i++) {
+                Object o = queue.poll();
+                if (o == null) {
+                    continue;
+                }
+                for (Class<?> k = o.getClass();
+                        k != null && k != Object.class;
+                        k = k.getSuperclass()) {
+                    Field[] fields;
+                    try {
+                        fields = k.getDeclaredFields();
+                    } catch (Throwable t) {
+                        continue;
+                    }
+                    for (Field f : fields) {
+                        if (Modifier.isStatic(
+                                f.getModifiers())
+                                || f.getType()
+                                        .isPrimitive()) {
+                            continue;
+                        }
+                        Object v;
+                        try {
+                            f.setAccessible(true);
+                            v = f.get(o);
+                        } catch (Throwable t) {
+                            continue;
+                        }
+                        if (v instanceof Map
+                                && seen.add(v)) {
+                            Map<?, ?> cand =
+                                    (Map<?, ?>) v;
+                            if (probeWritable(cand)) {
+                                return cand;
+                            }
+                            queue.add(cand);
+                        }
+                    }
+                }
+            }
+            depth++;
+        }
+        return null;
+    }
+
+    /** 探针试写：往候选图写一个自有探针键、读回
+     *  验证、立刻摘除（若探针键意外已有值则还原）
+     *  ——全程只证明可写性，不留痕。 */
+    @SuppressWarnings("unchecked")
+    private static boolean probeWritable(
+            Map<?, ?> cand) {
+        try {
+            synchronized (cand) {
+                Map<Object, Object> m =
+                        (Map<Object, Object>) cand;
+                Object old = m.put(UNWRAP_PROBE_KEY,
+                        UNWRAP_PROBE_KEY);
+                boolean ok = UNWRAP_PROBE_KEY
+                        .equals(m.get(UNWRAP_PROBE_KEY));
+                m.remove(UNWRAP_PROBE_KEY);
+                if (old != null) {
+                    m.put(UNWRAP_PROBE_KEY, old);
+                }
+                return ok;
+            }
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -1554,9 +1901,34 @@ public final class RobotTool {
             Class<?> u = Class.forName(U_CLASS_NAME,
                     false, hostCl);
             if (u.isInterface()
-                    || hasToolMethods(u)) {
+                    || (hasToolMethods(u)
+                            && !isArgumentsRecordShape(u))) {
                 uClsCache = u;
                 return u;
+            }
+            if (!u.isInterface()
+                    && isArgumentsRecordShape(u)
+                    && !uArgsNameLogged) {
+                // v993: 13.0.87 的 tool.U 是
+                // ToolArguments 数据记录类（字段
+                // Map+String、(String,Map) 构造、
+                // 方法面只剩一个取 Map 的 a()）——
+                // 它靠 a() 混过了 hasToolMethods，
+                // 被当成工具类后 findDonor 永远等
+                // 不到「U 的实例」当供体，登记永
+                // 卡等待态（v992 真机实锤 5 次
+                // anchor miss）。这类参数记录不是
+                // 工具类型：拒绝本名，落到注册表
+                // 值形状解析（真工具接口）。
+                uArgsNameLogged = true;
+                SwapLog.i("ROBOT-TOOL anchor: U name"
+                        + " hit " + u.getName()
+                        + " is an arguments record"
+                        + " (Map+String fields,"
+                        + " (String,Map) ctor) — not"
+                        + " the tool type; resolving"
+                        + " U from registry value"
+                        + " shape instead");
             }
             // v967: 本名命中但形态不对——新版
             // Aicy 里 tool.U 这个字母已被混淆洗
@@ -1586,6 +1958,7 @@ public final class RobotTool {
         } catch (Throwable ignored) {
         }
         Class<?> best = null;
+        Class<?> ifaceCand = null;
         for (Map<?, ?> reg : registryMaps()) {
             surveyRegistryValues(reg);
             for (Object v : reg.values()) {
@@ -1619,7 +1992,35 @@ public final class RobotTool {
                         }
                     }
                 }
+                // v993: 值类实现的接口可能漂移出
+                // tool 包（13.0.87 实锤：T 的实现
+                // 类在 domain 包、接口只剩 T 本人，
+                // T 的包外父接口不在 tool 包前缀
+                // 内），上面的前缀扫描会全落空。
+                // 兜底：值类实现了一个「方法面与已
+                // 知工具接口特征同形」的接口（抽
+                // 象方法集含 getName/getDescription
+                // 无参 String + 一个 (Map, Continu-
+                // ation) 协程执行方法）也认——认的
+                // 是方法面形状，不是包名。
+                if (ifaceCand == null) {
+                    for (Class<?> i : allInterfaces(
+                            v.getClass())) {
+                        if (isToolInterfaceShape(i)) {
+                            ifaceCand = i;
+                            break;
+                        }
+                    }
+                }
             }
+        }
+        if (ifaceCand != null) {
+            uClsCache = ifaceCand;
+            SwapLog.i("ROBOT-TOOL anchor ok: U class = "
+                    + ifaceCand.getName()
+                    + " via registry value interface"
+                    + " shape (package drift)");
+            return ifaceCand;
         }
         if (best != null) {
             uClsCache = best;
@@ -1638,6 +2039,124 @@ public final class RobotTool {
                     + " lands)");
         }
         return null;
+    }
+
+    /** v993: 工具接口的方法面形状（与 T 13.0.87
+     *  实形对账）：getName / getDescription 两个无
+     *  参 String 抽象（或默认）方法 + 至少一个带
+     *  (Map, Continuation) 参数的执行方法。包名无
+     *  关——接口被洗出 tool 包也认得出。 */
+    private static boolean isToolInterfaceShape(
+            Class<?> i) {
+        if (i == null || !i.isInterface()) {
+            return false;
+        }
+        boolean name = false;
+        boolean desc = false;
+        boolean exec = false;
+        try {
+            for (Method m : i.getMethods()) {
+                String n = m.getName();
+                Class<?>[] pt = m.getParameterTypes();
+                if (pt.length == 0
+                        && m.getReturnType()
+                                == String.class) {
+                    if ("getName".equals(n)) {
+                        name = true;
+                    } else if ("getDescription"
+                            .equals(n)) {
+                        desc = true;
+                    }
+                }
+                if (pt.length >= 2
+                        && Map.class.isAssignableFrom(
+                                pt[0])
+                        && pt[pt.length - 1].getName()
+                                .startsWith(
+                                        "kotlin.coroutines")) {
+                    exec = true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return name && desc && exec;
+    }
+
+    /** v993: 参数记录类形状（13.0.87 的 tool.U /
+     *  ToolArguments 实形）：恰有两个实例字段
+     *  （一个 Map、一个 String）、恰有一个双参构
+     *  造 (String, Map)、声明方法除 equals/
+     *  hashCode/toString 外最多一个且其返回 Map。
+     *  命中即「不是工具类型」——工具类型必有执行
+     *  方法面（名字/说明/执行），参数记录只有数
+     *  据。与 v965/v967 的裸实例红线同源：绝不拿
+     *  数据记录冒充工具塞进注册表。 */
+    private static boolean isArgumentsRecordShape(
+            Class<?> c) {
+        try {
+            if (c.isInterface()
+                    || Modifier.isAbstract(
+                            c.getModifiers())) {
+                return false;
+            }
+            List<Field> fs = instanceFields(c);
+            if (fs.size() != 2) {
+                return false;
+            }
+            boolean hasMap = false;
+            boolean hasStr = false;
+            for (Field f : fs) {
+                if (Map.class.isAssignableFrom(
+                        f.getType())) {
+                    hasMap = true;
+                } else if (f.getType()
+                        == String.class) {
+                    hasStr = true;
+                } else {
+                    return false;
+                }
+            }
+            if (!hasMap || !hasStr) {
+                return false;
+            }
+            boolean ctorOk = false;
+            for (Constructor<?> ctor
+                    : c.getDeclaredConstructors()) {
+                Class<?>[] pt =
+                        ctor.getParameterTypes();
+                if (pt.length == 2
+                        && pt[0] == String.class
+                        && Map.class.isAssignableFrom(
+                                pt[1])) {
+                    ctorOk = true;
+                }
+            }
+            if (!ctorOk) {
+                return false;
+            }
+            int extra = 0;
+            for (Class<?> k = c; k != null
+                    && k != Object.class;
+                    k = k.getSuperclass()) {
+                for (Method m
+                        : k.getDeclaredMethods()) {
+                    String n = m.getName();
+                    if ("equals".equals(n)
+                            || "hashCode".equals(n)
+                            || "toString".equals(n)) {
+                        continue;
+                    }
+                    extra++;
+                    if (!Map.class.isAssignableFrom(
+                            m.getReturnType())) {
+                        return false;
+                    }
+                }
+            }
+            return extra <= 1;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private static Class<?> resolveC0Class() {
@@ -2171,6 +2690,301 @@ public final class RobotTool {
      *  v965 的 Unsafe 裸实例就是这样把 Aicy 在执
      *  行时踩 NPE 弄闪退的（真机 BubbleNotify_41：
      *  registered 75->76 后说完「买鸡蛋」即崩）。 */
+    /** v993 第二腿：直造直插——不依赖克隆宿主实
+     *  例，按形状直接造一个「宿主工具实现类」的实
+     *  例并绑定我们的执行分发。背景：13.0.87 起
+     *  注册表迟迟没有可克隆的实例（v992 真机：注
+     *  册流程永卡克隆等待态），而工具实现类的形状
+     *  是现成的（实现工具接口的具体类，宿主自己就
+     *  是 new (String, Map) 之类构造造出来的——
+     *  工具定义数据类的 (String, Map) 构造与字段
+     *  [Map, String] 是同一套宿主惯例）。
+     *
+     *  造法（三选一，按证据强度排序）：
+     *   A. 优先用宿主自己的无参/少参构造真构造；
+     *   B. 构造签名带 (String, Map) 时真构造
+     *      （名 + 定义 Map，定义 Map 的内容对齐宿
+     *      主工具定义惯例：name/description/
+     *      parameters，执行不依赖它——真定义走请
+     *      求注入，见 ToolHandler.definition 注释
+     *      与 buildC0 同源口径）；
+     *   C. 构造都不可用时裸分配 + 逐字段填安全默
+     *      认（String 字段填工具名、Map 字段填定
+     *      义 Map、其余引用字段留 null 前先过自
+     *      检——与 v965 裸实例的区别：本腿造的是
+     *      「接口实现类」且每个字段都按类型填满
+     *      或经自检确认宿主工具同字段可为 null，
+     *      再加身份钩绑定 + 全字段回读自检，全过
+     *      才许见人）。
+     *  绑定：执行体沿用既有机制——installIdentity-
+     *  Hooks 把该实现类全部可钩实例方法挂上身份分
+     *  发（this == 本实例才走 SHARED_HANDLER，其
+     *  余实例原样放行），与克隆腿的 handler 类钩同
+     *  一套。钩不上（0 个方法）= 绑定失败，如实返
+     *  回 null 并打 anchor miss，绝不假装注册。
+     *  名字回读：getName 形方法经身份钩由
+     *  SHARED_HANDLER 回答 TOOL_NAME；实例自身若
+     *  有 String 字段恰是宿主工具名槽（构造时已按
+     *  名填入），双保险。 */
+    private static Object createDirectToolInstance(
+            Class<?> u) {
+        Class<?> impl = pickDirectImplClass(u);
+        if (impl == null) {
+            if (!directFailedLogged) {
+                directFailedLogged = true;
+                SwapLog.i("ROBOT-TOOL anchor miss:"
+                        + " direct route — no concrete"
+                        + " host tool impl class in"
+                        + " the registry to construct"
+                        + " (interface " + u.getName()
+                        + "); not registering");
+            }
+            return null;
+        }
+        try {
+            Object inst = constructDirectInstance(
+                    impl);
+            if (inst == null) {
+                SwapLog.i("ROBOT-TOOL anchor miss:"
+                        + " direct route cannot"
+                        + " construct " + impl.getName()
+                        + " (no usable ctor and raw"
+                        + " allocation unavailable);"
+                        + " not registering");
+                return null;
+            }
+            int hooks = installIdentityHooks(impl,
+                    inst);
+            if (hooks <= 0) {
+                SwapLog.i("ROBOT-TOOL anchor miss:"
+                        + " direct route binding failed"
+                        + " — no hookable instance"
+                        + " methods on " + impl.getName()
+                        + " to bind our dispatch;"
+                        + " not registering");
+                return null;
+            }
+            String bad = selfCheckDirect(inst);
+            if (bad != null) {
+                SwapLog.i("ROBOT-TOOL anchor miss:"
+                        + " direct route self-check"
+                        + " failed at " + bad
+                        + "; not registering");
+                return null;
+            }
+            SwapLog.i("ROBOT-TOOL tool instance"
+                    + " created via direct route:"
+                    + " impl=" + impl.getName()
+                    + " identity hooks x" + hooks
+                    + " (no donor to clone — direct"
+                    + " construct + bind)");
+            return inst;
+        } catch (Throwable t) {
+            SwapLog.i("ROBOT-TOOL anchor miss: direct"
+                    + " route error: " + t
+                    + "; not registering");
+            return null;
+        }
+    }
+
+    /** v993: 直造腿的实例类选取——注册表值里实现
+     *  工具接口 u 的具体类，按「宿主填充顺序」取第
+     *  一个可造的（非抽象、有任一构造或可裸分
+     *  配）。找不到值时退到 u 本人（u 是具体类且非
+     *  参数记录形时）。 */
+    private static Class<?> pickDirectImplClass(
+            Class<?> u) {
+        for (Map<?, ?> reg : registryMaps()) {
+            try {
+                for (Object v : reg.values()) {
+                    if (v == null) {
+                        continue;
+                    }
+                    Class<?> vc = v.getClass();
+                    if (u.isAssignableFrom(vc)
+                            && !vc.isInterface()
+                            && !Modifier.isAbstract(
+                                    vc.getModifiers())) {
+                        return vc;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!u.isInterface()
+                && !Modifier.isAbstract(
+                        u.getModifiers())
+                && !isArgumentsRecordShape(u)) {
+            return u;
+        }
+        return null;
+    }
+
+    /** v993: 直造一个 impl 实例。优先真构造：
+     *  (String, Map) 构造 -> 名 + 定义 Map；
+     *  无参构造 -> 直接造。都不可用才裸分配并逐
+     *  字段按类型填满（见 fillDirectFields）。 */
+    private static Object constructDirectInstance(
+            Class<?> impl) {
+        Map<String, Object> def = directDefinitionMap();
+        for (Constructor<?> ctor
+                : impl.getDeclaredConstructors()) {
+            Class<?>[] pt = ctor.getParameterTypes();
+            if (pt.length == 2
+                    && pt[0] == String.class
+                    && Map.class.isAssignableFrom(
+                            pt[1])) {
+                try {
+                    ctor.setAccessible(true);
+                    return ctor.newInstance(TOOL_NAME,
+                            def);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        for (Constructor<?> ctor
+                : impl.getDeclaredConstructors()) {
+            if (ctor.getParameterTypes().length
+                    == 0) {
+                try {
+                    ctor.setAccessible(true);
+                    return ctor.newInstance();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        Object raw = allocateRaw(impl);
+        if (raw == null) {
+            return null;
+        }
+        fillDirectFields(raw, def);
+        return raw;
+    }
+
+    /** v993: 工具定义 Map（直造腿给 (String, Map)
+     *  构造与 Map 字段的入参）。键名对齐宿主/模型
+     *  侧工具定义惯例；执行与真定义不依赖这张图
+     *  （真定义走请求层注入），它只保证实例字段形
+     *  态完整、宿主按定义 Map 读工具时不空转。 */
+    private static Map<String, Object>
+            directDefinitionMap() {
+        Map<String, Object> def =
+                new LinkedHashMap<>();
+        def.put("name", TOOL_NAME);
+        def.put("description", DESCRIPTION);
+        Map<String, Object> params =
+                new LinkedHashMap<>();
+        params.put("type", "object");
+        Map<String, Object> props =
+                new LinkedHashMap<>();
+        Map<String, Object> ins =
+                new LinkedHashMap<>();
+        ins.put("type", "string");
+        ins.put("description",
+                "要让任务机器人在目标应用里完成的"
+                + "完整任务，一整句话说清。");
+        props.put("instruction", ins);
+        Map<String, Object> app =
+                new LinkedHashMap<>();
+        app.put("type", "string");
+        app.put("description",
+                "要在哪个应用里操作（应用名）。");
+        props.put("app", app);
+        params.put("properties", props);
+        def.put("parameters", params);
+        return def;
+    }
+
+    /** v993: 裸分配实例的逐字段填充——每个实例字
+     *  段按类型给「宿主工具同类字段会有的值」：
+     *  String -> 工具名（名槽）或说明（其余按位
+     *  置尽力）、Map -> 定义 Map、List/Set -> 空
+     *  集合、boolean -> false、数值 -> 0、其余引
+     *  用型 -> null（自检会核：宿主真工具同名字段
+     *  为 null 才放行）。 */
+    private static void fillDirectFields(Object inst,
+            Map<String, Object> def) {
+        boolean nameUsed = false;
+        for (Field f : instanceFields(
+                inst.getClass())) {
+            Class<?> t = f.getType();
+            Object v;
+            if (t == String.class) {
+                v = nameUsed ? DESCRIPTION
+                        : TOOL_NAME;
+                nameUsed = true;
+            } else if (Map.class.isAssignableFrom(t)) {
+                v = def;
+            } else if (List.class.isAssignableFrom(t)) {
+                v = new ArrayList<>();
+            } else if (java.util.Set.class
+                    .isAssignableFrom(t)) {
+                v = new java.util.LinkedHashSet<>();
+            } else if (t == boolean.class) {
+                v = Boolean.FALSE;
+            } else if (t == int.class) {
+                v = 0;
+            } else if (t == long.class) {
+                v = 0L;
+            } else if (t == double.class) {
+                v = 0d;
+            } else if (t == float.class) {
+                v = 0f;
+            } else {
+                v = null;
+            }
+            if (v != null) {
+                writeFieldRaw(inst, f, v);
+            }
+        }
+    }
+
+    /** v993: 直造实例登记前自检（与克隆腿同一红
+     *  线：登记成功 != 可用）：字段回读——构造/填
+     *  充时给了非空值的字段，实例上不许回读为
+     *  null；String 字段里必须有一个恰等于工具
+     *  名（名槽在位）。全过返回 null，否则返回卡
+     *  点说明。 */
+    private static String selfCheckDirect(
+            Object inst) {
+        boolean nameSeen = false;
+        for (Field f : instanceFields(
+                inst.getClass())) {
+            Object v = readField(inst, f);
+            if (f.getType() == String.class
+                    && TOOL_NAME.equals(v)) {
+                nameSeen = true;
+            }
+            if (Map.class.isAssignableFrom(
+                    f.getType()) && v == null) {
+                return "Map field " + f.getName()
+                        + " readback null";
+            }
+        }
+        if (!nameSeen) {
+            // 名可能只活在定义 Map 里（构造把名存
+            // 进 Map 字段而非 String 字段）——定义
+            // Map 在位且含工具名也算名槽在位。
+            for (Field f : instanceFields(
+                    inst.getClass())) {
+                Object v = readField(inst, f);
+                if (v instanceof Map
+                        && TOOL_NAME.equals(
+                                ((Map<?, ?>) v)
+                                        .get("name"))) {
+                    nameSeen = true;
+                    break;
+                }
+            }
+        }
+        if (!nameSeen) {
+            return "tool name not readable on the"
+                    + " instance (no String field and"
+                    + " no definition Map carries it)";
+        }
+        return null;
+    }
+
     private static Object createClassToolInstance(
             Class<?> u) {
         Object[] d = findDonor(u);
@@ -2185,6 +2999,18 @@ public final class RobotTool {
             // 就是把这条当失败连记 4 次、抢在注册
             // 表定位（03:36:05）之前（03:35:52）
             // 退避到了 30s，定位后又没人补登。
+            // v993: 克隆腿没供体时先走第二腿（直
+            // 造直插）——v992 的死局正是注册表里
+            // 迟迟没有「U 的实例」可克隆（解析出
+            // 的 U 一度还是参数记录类），克隆腿永
+            // 卡等待。直造腿按形状造实现类实例 +
+            // 身份钩绑定，成了就不必等供体。
+            Object direct = createDirectToolInstance(
+                    u);
+            if (direct != null) {
+                lastCreatePending = false;
+                return direct;
+            }
             lastCreatePending = true;
             if (!donorWaitLogged) {
                 donorWaitLogged = true;

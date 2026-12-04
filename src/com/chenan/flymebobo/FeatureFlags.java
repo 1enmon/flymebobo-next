@@ -23,6 +23,14 @@ public class FeatureFlags {
     public static volatile boolean notif = true;
     public static volatile boolean music = true;
     public static volatile boolean dl = true;
+    // v989(P4): 韧性三开关（默认全开）——看门狗自救 /
+    // NS 假死时 hook 侧兜底撤除 / 药丸续闪守卫。设置
+    // 行挂「下载与安装」卡（本批与下载链重设计同批
+    // 落地），读写走既有开关通道（prefs + 镜像文件 +
+    // FEATURE_TOGGLE），NS 与 hook 侧都现读文件值。
+    public static volatile boolean wdRescue = true;
+    public static volatile boolean nsFallbackCancel = true;
+    public static volatile boolean pillLoopGuard = true;
     public static volatile boolean code = true;
     public static volatile boolean manualRecognize = true;
     // v805: 手动识别拆分——图片入口独立开关 +
@@ -57,6 +65,12 @@ public class FeatureFlags {
     // 默认开（保持一直以来的行为）；关掉后 BubbleWindow 的场景
     // 门整体跳过，全屏里通知照常弹，场景例外名单同时失效。
     public static volatile boolean sceneMode = true;
+    // v998: 场景中隐藏呼吸灯——独立开关，默认关。与
+    // sceneMode（只管消息排队/突破）脱钩：开着时进场
+    // 景（守卫判定 immersive）把呼吸灯藏起来（两形态
+    // 都管、含光晕），出场景按 refreshLightDot 现行
+    // 规则恢复；关着时场景对呼吸灯零干预。
+    public static volatile boolean sceneHideDot = false;
     // v532: 视频App开关——视频 App（B站/抖音/腾讯视频等）播放
     // 时的播放器通知要不要收成音乐胶囊。音乐识别链路靠的是
     // CATEGORY_TRANSPORT / MediaSession token 这类通用信号，
@@ -279,6 +293,192 @@ public class FeatureFlags {
     // 不进本类（SystemUI 不碰 Key）。
     public static volatile boolean aiEnabled = false;
     public static volatile boolean aiSummary = true;
+    // v991: 语音播报（wei 定版）——总开关默认关；锁屏
+    // 播报默认开（关 = 锁屏时不念、解锁也不补）；借道
+    // 优先默认开（先借 Aicy 云端音色、失败/超时自动
+    // 回退系统 TTS；关 = 只用系统 TTS）。范围七档 =
+    // 现有出声节点逐个一颗：普通通知 / 消息提醒 /
+    // AI 摘要 / 今日心语 / 主动提醒 / 早报 / 下载完
+    // 成，默认全开（依附总开关）。判定全在
+    // VoiceAnnouncer（SystemUI 侧），NS 不读这些键。
+    public static volatile boolean voiceAnnounce = false;
+    public static volatile boolean voiceLockScreen = true;
+    public static volatile boolean voiceBorrow = true;
+    public static volatile boolean voiceScopeArrival = true;
+    public static volatile boolean voiceScopeMsg = true;
+    public static volatile boolean voiceScopeSummary = true;
+    public static volatile boolean voiceScopeToday = true;
+    public static volatile boolean voiceScopeNudge = true;
+    public static volatile boolean voiceScopeMorning = true;
+    public static volatile boolean voiceScopeDownload = true;
+    // v1000: 语速/音调（wei 点名加滑杆）——倍率以字
+    // 符串存键 "voiceRate"/"voicePitch"（镜像/
+    // FEATURE_TOGGLE 同 lightBreathPeriodMs 口径，
+    // 广播带 rate/pitch extra）。语速 0.5–2.0、默
+    // 认 1.0；音调 0.6–1.4 步进 0.2、默认 1.0。消
+    // 费在 VoiceAnnouncer 每次发声时现读（改完下
+    // 一条即生效、不用重启）：直连按 AicyDirectTts
+    // 的实锤映射换算 speech_rate / pitch，系统
+    // TTS 回退走 setSpeechRate / setPitch。
+    public static volatile float voiceRate = 1.0f;
+    public static volatile float voicePitch = 1.0f;
+    // v1002: 音色（wei 令试字节公开音色库在 Aicy
+    // 网关上认不认）——字符串键 "voiceSpeaker"
+    // 存 speaker ID（镜像/FEATURE_TOGGLE 同语速
+    // 口径，广播带 speaker extra）。默认微微（唯
+    // 一真机验通的一款）；候选表是字节豆包 2.0
+    // 公开名单（uranus 代）+ 网关自家的云舟
+    // （jupiter），网关认不认逐款靠真机试听清点
+    // （直连日志带 speaker 与结果）。消费在
+    // AicyDirectTts 每次发声时现读；系统 TTS 回
+    // 退不分音色（回退了就是没认，一听便知）。
+    public static final String VOICE_SPEAKER_DEFAULT =
+            "zh_female_vv_uranus_bigtts";
+    public static final String[] VOICE_SPEAKER_NAMES = {
+            "微微", "云舟", "小何", "知性灿灿", "邻家女孩",
+            "甜美小源", "甜美桃子", "爽快思思", "撒娇学妹",
+            "清新女声", "魅力女友", "流畅女声", "高冷御姐",
+            "温柔淑女", "开朗姐姐", "樱桃丸子", "婆婆",
+            "云舟2.0", "小天", "刘飞", "儒雅逸辰",
+            "少年梓辛"};
+    public static final String[] VOICE_SPEAKER_IDS = {
+            "zh_female_vv_uranus_bigtts",
+            "zh_male_yunzhou_jupiter_bigtts",
+            "zh_female_xiaohe_uranus_bigtts",
+            "zh_female_cancan_uranus_bigtts",
+            "zh_female_linjianvhai_uranus_bigtts",
+            "zh_female_tianmeixiaoyuan_uranus_bigtts",
+            "zh_female_tianmeitaozi_uranus_bigtts",
+            "zh_female_shuangkuaisisi_uranus_bigtts",
+            "zh_female_sajiaoxuemei_uranus_bigtts",
+            "zh_female_qingxinnvsheng_uranus_bigtts",
+            "zh_female_meilinvyou_uranus_bigtts",
+            "zh_female_liuchangnv_uranus_bigtts",
+            "zh_female_gaolengyujie_uranus_bigtts",
+            "zh_female_wenroushunv_uranus_bigtts",
+            "zh_female_kailangjiejie_uranus_bigtts",
+            "zh_female_yingtaowanzi_uranus_bigtts",
+            "zh_female_popo_uranus_bigtts",
+            "zh_male_m191_uranus_bigtts",
+            "zh_male_taocheng_uranus_bigtts",
+            "zh_male_liufei_uranus_bigtts",
+            "zh_male_ruyayichen_uranus_bigtts",
+            "zh_male_shaonianzixin_uranus_bigtts"};
+    public static volatile String voiceSpeaker =
+            VOICE_SPEAKER_DEFAULT;
+    // v1011: 普通通知播报详细程度（wei 定三档，
+    // 句式为来源打头的成句播报）——字符串键
+    // "voiceNormalDetail"（镜像/FEATURE_TOGGLE
+    // 同音色口径，广播带 detail extra）。app =
+    // 只报来源「{应用名}有一条新通知」（同应用
+    // 连来多条在播报队列里合并成「{应用名}有 N
+    // 条新通知」只念一次）；title = 「{应用名}
+    // 提醒你，{标题}」、不念正文；full = 标题
+    // 是人走「{应用名}里，{标题}说，{正文}」、
+    // 是事由走「{应用名}提醒你，{标题}，{正
+    // 文}」。默认 full。消费在 BubbleWindow.
+    // speakArrival 每次组词时现读本字段；只管
+    // 普通到达节点，其余播报节点（消息提醒/摘
+    // 要/心语/主动提醒/早报/下载）不受此档位
+    // 影响。
+    public static volatile String voiceNormalDetail =
+            "full";
+
+    /** v1011: 详细程度解析：只认 app/title，其
+     *  余（含 null/坏值）一律回 full。 */
+    public static String parseVoiceNormalDetail(
+            String raw) {
+        if (raw != null) {
+            String v = raw.trim();
+            if ("app".equals(v) || "title".equals(v)) {
+                return v;
+            }
+        }
+        return "full";
+    }
+
+    /** v1002: 音色解析：候选表之外的 ID 一律回
+     *  默认微微（防坏值/手改串发给网关）。 */
+    public static String parseVoiceSpeaker(String raw) {
+        if (raw != null) {
+            String v = raw.trim();
+            for (String id : VOICE_SPEAKER_IDS) {
+                if (id.equals(v)) {
+                    return v;
+                }
+            }
+        }
+        return VOICE_SPEAKER_DEFAULT;
+    }
+
+    /** v1002: 音色 ID → 显示名（不在表内回 ID 本身）。 */
+    public static String voiceSpeakerName(String id) {
+        if (id != null) {
+            for (int i = 0; i < VOICE_SPEAKER_IDS.length;
+                    i++) {
+                if (VOICE_SPEAKER_IDS[i].equals(id)) {
+                    return VOICE_SPEAKER_NAMES[i];
+                }
+            }
+        }
+        return id == null ? "" : id;
+    }
+
+    /** v1002: 音色 ID 在候选表中的下标（不在回 0）。 */
+    public static int voiceSpeakerIndex(String id) {
+        if (id != null) {
+            for (int i = 0; i < VOICE_SPEAKER_IDS.length;
+                    i++) {
+                if (VOICE_SPEAKER_IDS[i].equals(id)) {
+                    return i;
+                }
+            }
+        }
+        return 0;
+    }
+
+    /** v1000: 语速解析：夹在 0.5–2.0，坏值回 1.0。 */
+    public static float parseVoiceRate(String raw) {
+        if (raw != null) {
+            try {
+                float v = Float.parseFloat(raw.trim());
+                if (v < 0.5f) {
+                    return 0.5f;
+                }
+                if (v > 2.0f) {
+                    return 2.0f;
+                }
+                return v;
+            } catch (Throwable ignored) {
+            }
+        }
+        return 1.0f;
+    }
+
+    /** v1000: 音调解析：夹在 0.6–1.4 并吸附到 0.2
+     *  档（0.6/0.8/1.0/1.2/1.4），坏值回 1.0。按
+     *  十分之一整数吸附——浮点直接除 0.2 会被尘埃
+     *  把临界值（1.1/1.3 这类正中点）推翻档，整数
+     *  域里档位精确、滑杆存值（一位小数）往返不
+     *  漂。 */
+    public static float parseVoicePitch(String raw) {
+        if (raw != null) {
+            try {
+                float v = Float.parseFloat(raw.trim());
+                int tenths = Math.round(v * 10f);
+                int idx = (tenths - 6 + 1) / 2;
+                if (idx < 0) {
+                    idx = 0;
+                }
+                if (idx > 4) {
+                    idx = 4;
+                }
+                return (6 + 2 * idx) / 10f;
+            } catch (Throwable ignored) {
+            }
+        }
+        return 1.0f;
+    }
     // v738: 今日一句独立开关（wei 定：与摘要分开
     // 关）——默认开；关掉不生成、不显示、不刷新、
     // 不弹通知，摘要本体照常。键 "aiTodayLine"。
@@ -367,6 +567,18 @@ public class FeatureFlags {
     // 生成/落卡/今日卡显示不受影响。键
     // "aiFlashSceneFollow"，布尔走镜像文件通道。
     public static volatile boolean aiFlashSceneFollow = true;
+
+    // v1010: 锁屏摘要（wei 定，默认关）——开时息屏/
+    // 锁屏期间通知进栈也照常发 AI 生成请求：请求点
+    // 本在 refreshLightDot 末尾，息屏早退永远走不
+    // 到，故早退分支里开时补调一次 maybeRequestAi
+    // （自带新面孔/签名/在途三重去重，多调无害）。
+    // 结果采用时若仍息屏/锁屏：不闪药丸，摘要只存
+    // 信息卡摘要槽；出声仍归 VoiceAnnouncer 的锁屏
+    // 门（voiceLockScreen）管，本开关不另加出声逻
+    // 辑。关时行为与 v1009 完全一致。键
+    // "lockSummary"，布尔走镜像文件通道。
+    public static volatile boolean lockSummary = false;
 
     // v706: 细贴边呼吸灯长度（dp，wei 点名自定义长
     // 短）——细条本体、光带画布（+8）、窗口高（+24）
@@ -912,6 +1124,12 @@ public class FeatureFlags {
             music = enabled;
         } else if ("dl".equals(key)) {
             dl = enabled;
+        } else if ("wdRescue".equals(key)) {
+            wdRescue = enabled;
+        } else if ("nsFallbackCancel".equals(key)) {
+            nsFallbackCancel = enabled;
+        } else if ("pillLoopGuard".equals(key)) {
+            pillLoopGuard = enabled;
         } else if ("code".equals(key)) {
             code = enabled;
         } else if ("manualRecognize".equals(key)) {
@@ -939,6 +1157,9 @@ public class FeatureFlags {
         } else if ("sceneMode".equals(key)) {
             sceneMode = enabled;
             FileLog.i("SceneMode -> " + (enabled ? "on" : "off"));
+        } else if ("sceneHideDot".equals(key)) {
+            sceneHideDot = enabled;
+            FileLog.i("SceneHideDot -> " + (enabled ? "on" : "off"));
         } else if ("musicVideo".equals(key)) {
             musicVideo = enabled;
             FileLog.i("MusicVideo -> " + (enabled ? "on" : "off"));
@@ -1045,6 +1266,46 @@ public class FeatureFlags {
             aiSummary = enabled;
             FileLog.i("Light aiSummary -> "
                     + (enabled ? "on" : "off"));
+        } else if ("voiceAnnounce".equals(key)) {
+            voiceAnnounce = enabled;
+            FileLog.i("Light voiceAnnounce -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceLockScreen".equals(key)) {
+            voiceLockScreen = enabled;
+            FileLog.i("Light voiceLockScreen -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceBorrow".equals(key)) {
+            voiceBorrow = enabled;
+            FileLog.i("Light voiceBorrow -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceScopeArrival".equals(key)) {
+            voiceScopeArrival = enabled;
+            FileLog.i("Light voiceScopeArrival -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceScopeMsg".equals(key)) {
+            voiceScopeMsg = enabled;
+            FileLog.i("Light voiceScopeMsg -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceScopeSummary".equals(key)) {
+            voiceScopeSummary = enabled;
+            FileLog.i("Light voiceScopeSummary -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceScopeToday".equals(key)) {
+            voiceScopeToday = enabled;
+            FileLog.i("Light voiceScopeToday -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceScopeNudge".equals(key)) {
+            voiceScopeNudge = enabled;
+            FileLog.i("Light voiceScopeNudge -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceScopeMorning".equals(key)) {
+            voiceScopeMorning = enabled;
+            FileLog.i("Light voiceScopeMorning -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceScopeDownload".equals(key)) {
+            voiceScopeDownload = enabled;
+            FileLog.i("Light voiceScopeDownload -> "
+                    + (enabled ? "on" : "off"));
         } else if ("aiTodayLine".equals(key)) {
             aiTodayLine = enabled;
             FileLog.i("Light aiTodayLine -> "
@@ -1068,6 +1329,10 @@ public class FeatureFlags {
         } else if ("aiFlashSceneFollow".equals(key)) {
             aiFlashSceneFollow = enabled;
             FileLog.i("Light aiFlashSceneFollow -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("lockSummary".equals(key)) {
+            lockSummary = enabled;
+            FileLog.i("Light lockSummary -> "
                     + (enabled ? "on" : "off"));
         } else if ("aiTags".equals(key)) {
             aiTags = enabled;
@@ -1108,6 +1373,12 @@ public class FeatureFlags {
             notif = fileOrPrefsBool("notif", prefs, true);
             music = fileOrPrefsBool("music", prefs, true);
             dl = fileOrPrefsBool("dl", prefs, true);
+            // v989(P4): 韧性三开关——默认开。
+            wdRescue = fileOrPrefsBool("wdRescue", prefs, true);
+            nsFallbackCancel = fileOrPrefsBool(
+                    "nsFallbackCancel", prefs, true);
+            pillLoopGuard = fileOrPrefsBool(
+                    "pillLoopGuard", prefs, true);
             code = fileOrPrefsBool("code", prefs, true);
             manualRecognize = fileOrPrefsBool(
                     "manualRecognize", prefs, true);
@@ -1129,6 +1400,8 @@ public class FeatureFlags {
             maskApps = fileOrPrefsBool("maskApps", prefs, true);
             // v530: 场景模式总开关——默认开。
             sceneMode = fileOrPrefsBool("sceneMode", prefs, true);
+            // v998: 场景中隐藏呼吸灯——默认关。
+            sceneHideDot = fileOrPrefsBool("sceneHideDot", prefs, false);
             // v532: 视频App进不进音乐胶囊——v845 起默认关（wei 导出值）。
             musicVideo = fileOrPrefsBool("musicVideo", prefs, false);
             // v540: 自动复制验证码——默认开（= v244 起的老行为）。
@@ -1219,6 +1492,45 @@ public class FeatureFlags {
                     "aiEnabled", prefs, false);
             aiSummary = fileOrPrefsBool(
                     "aiSummary", prefs, true);
+            // v991: 语音播报十键（总开关默认关，其余
+            // 默认开；口径见字段处注）。
+            voiceAnnounce = fileOrPrefsBool(
+                    "voiceAnnounce", prefs, false);
+            voiceLockScreen = fileOrPrefsBool(
+                    "voiceLockScreen", prefs, true);
+            voiceBorrow = fileOrPrefsBool(
+                    "voiceBorrow", prefs, true);
+            voiceScopeArrival = fileOrPrefsBool(
+                    "voiceScopeArrival", prefs, true);
+            voiceScopeMsg = fileOrPrefsBool(
+                    "voiceScopeMsg", prefs, true);
+            voiceScopeSummary = fileOrPrefsBool(
+                    "voiceScopeSummary", prefs, true);
+            voiceScopeToday = fileOrPrefsBool(
+                    "voiceScopeToday", prefs, true);
+            voiceScopeNudge = fileOrPrefsBool(
+                    "voiceScopeNudge", prefs, true);
+            voiceScopeMorning = fileOrPrefsBool(
+                    "voiceScopeMorning", prefs, true);
+            voiceScopeDownload = fileOrPrefsBool(
+                    "voiceScopeDownload", prefs, true);
+            // v1000: 语速/音调倍率（字符串键，口径见
+            // 字段处注）。
+            voiceRate = parseVoiceRate(
+                    fileOrPrefsString("voiceRate",
+                            prefs, "1.0"));
+            voicePitch = parseVoicePitch(
+                    fileOrPrefsString("voicePitch",
+                            prefs, "1.0"));
+            // v1002: 音色（字符串键，口径见字段处注）。
+            voiceSpeaker = parseVoiceSpeaker(
+                    fileOrPrefsString("voiceSpeaker",
+                            prefs, VOICE_SPEAKER_DEFAULT));
+            // v1011: 普通通知播报详细程度（字符串
+            // 键，口径见字段处注）。
+            voiceNormalDetail = parseVoiceNormalDetail(
+                    fileOrPrefsString("voiceNormalDetail",
+                            prefs, "full"));
             aiTodayLine = fileOrPrefsBool(
                     "aiTodayLine", prefs, true);
             aiSrcTag = fileOrPrefsBool(
@@ -1237,6 +1549,9 @@ public class FeatureFlags {
                             prefs, "free"));
             aiFlashSceneFollow = fileOrPrefsBool(
                     "aiFlashSceneFollow", prefs, true);
+            // v1010: 锁屏摘要，默认关（=现行行为）。
+            lockSummary = fileOrPrefsBool(
+                    "lockSummary", prefs, false);
             lightSlimLen = parseLightSlimLen(
                     fileOrPrefsString("lightSlimLen",
                             prefs, "61"));

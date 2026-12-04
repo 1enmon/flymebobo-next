@@ -168,6 +168,28 @@ public class BubbleWindow {
     // flushed on exit. See ImmersiveSceneGuard.
     private ImmersiveSceneGuard sceneGuard;
     private boolean sceneSuppressed;
+    // v998: 「场景中隐藏呼吸灯」（独立开关
+    // sceneHideDot，默认关）开着时，进场景把呼吸
+    // 灯藏起来的标记——进场置位、出场清位。与
+    // v997 退役的 lightSceneHidden 无关：那个是无
+    // 开关无条件藏、还捆绑呼出带/音乐 LED；这个
+    // 只管呼吸灯本体与光晕，且只由这个开关驱动。
+    // v999: 本标记的隐藏动作改视觉隐藏（wei
+    // 定）——不再整窗撤下：lightDotRoot 窗口本
+    // 体保持挂载（v712 的手势豁免登记与触摸拦
+    // 截存活），只把本体/角标/歌词浮窗置
+    // INVISIBLE、光晕灭；恢复侧还原视觉即可。
+    // 其他路径（栈空总闸/壳让位/息屏）的整窗
+    // hideLightDot 不受影响。
+    private boolean lightSceneDotOff;
+    // v999: 视觉隐藏态（窗口还挂着、只是看不见）
+    // 与藏前角标/歌词浮窗的可见性（恢复时原样
+    // 还原；本体恒 VISIBLE 不用记）。
+    private boolean lightDotVisualOff;
+    private int lightBadgeVisBeforeSceneHide =
+            View.GONE;
+    private int lightLyricVisBeforeSceneHide =
+            View.GONE;
     private final java.util.ArrayDeque<NotifData> suppressedQueue =
             new java.util.ArrayDeque<>();
     // v555: 连发突破计数（安静规则三件套之一）——同一发送者
@@ -383,9 +405,9 @@ public class BubbleWindow {
                 + persistentWindowType()
                 + " locked=" + isKeyguardLocked());
         // Scene guard init (same pattern as the screen-off hide
-        // above): entering a landscape game/video scene hides both
-        // windows; leaving it restores them (unless the screen is
-        // off) and flushes the notifications queued meanwhile.
+        // above): v998 起场景只管消息——守卫只跟踪场景
+        // 状态供消息门排队/突破与出场补发，不再碰任何窗
+        // 口显隐；离开场景时冲刷排队中的通知。
         try {
             this.sceneGuard = new ImmersiveSceneGuard(this.app, this.handler);
             this.sceneGuard.setListener(new ImmersiveSceneGuard.Listener() {
@@ -413,22 +435,41 @@ public class BubbleWindow {
                 public void onSceneChanged(boolean immersive) {
                     BubbleWindow.this.sceneSuppressed = immersive;
                     if (immersive) {
-                        // v507: the music LED is its own window —
-                        // the scene hide above never covered it,
-                        // so it kept glowing through games.
-                        BubbleWindow.this.hideMusicLed();
-                        // v783: 轻气泡侧让位——呼出带两种
-                        // 形态都撤（24×150 全吃触摸，栈空
-                        // 看视频照样挡亮度手势，概览让位有
-                        // 同样先例）；小签形态连呼吸灯一起
-                        // 藏（hideLightDot 顺带撤光晕），细
-                        // 边形态不管（wei 04:50 定版）。
-                        BubbleWindow.this.hideLightSwipeZone();
-                        if (!FeatureFlags.lightSlimDot) {
-                            BubbleWindow.this.lightSceneHidden
+                        // v998: 场景与窗口显隐彻底脱钩
+                        // （wei 定版：场景模式只管消息突
+                        // 破/排队，不许碰任何窗口显隐）。
+                        // v997 的 sceneMode 总闸形状作废
+                        // ——进场不再 hideMusicLed / 不再
+                        // 撤呼出带 / 不再藏小签；小签、
+                        // 呼出带、LED 的去留只归各自的常
+                        // 规显隐规则（栈空总闸、常亮、面
+                        // 板开合、概览让位等）。这里只剩
+                        // 三件与消息/落位有关的事：状态
+                        // 跟踪（方法头已置 sceneSuppressed，
+                        // 消息门与 aiFlashSceneFollow 在
+                        // 用）、落位、进场动画与摘要收闪
+                        // （各有自己的门）。
+                        // v998 例外一件（wei 定，独立开
+                        // 关 sceneHideDot、默认关）：开着
+                        // 时进场把呼吸灯藏起来——两形态
+                        // 同管，出场清标记走 refresh 按现
+                        // 行规则恢复。呼出带、音乐 LED
+                        // 不在此列。
+                        // v999: 藏法改视觉隐藏（wei
+                        // 定）——hideLightDotVisualOnly
+                        // 只撤视觉、窗口本体保持挂载，
+                        // v712 手势豁免与触摸拦截存活
+                        // （整窗撤下会把豁免区一起带
+                        // 走，游戏中从灯位起手会被系
+                        // 统抢去当返回）。
+                        if (FeatureFlags.sceneHideDot) {
+                            BubbleWindow.this.lightSceneDotOff
                                     = true;
-                            FileLog.i("Light dot scene hide");
-                            BubbleWindow.this.hideLightDot();
+                            FileLog.i("Light dot visual"
+                                    + " hide (scene,"
+                                    + " sceneHideDot)");
+                            BubbleWindow.this
+                                    .hideLightDotVisualOnly();
                         }
                         // v820: 进场即按横屏滑杆比例落位
                         // ——wei 实测「返回桌面再进去又回到
@@ -453,12 +494,14 @@ public class BubbleWindow {
                         // screen on, unlocked; once per entry).
                         BubbleWindow.this.maybePlaySceneEnterAnim();
                     } else {
-                        // v507: restore the LED with the windows
-                        // if music is still playing.
-                        if (BubbleWindow.this.musicLedPlaying
-                                && FeatureFlags.musicLed) {
-                            BubbleWindow.this.showMusicLed();
-                        }
+                        // v998: 出场无窗口可恢复（进场没
+                        // 藏过任何东西）——只剩消息补发、
+                        // 出场动画与一次常规显隐重判（栈
+                        // 在 flush 后变了，顺路同步）。
+                        // 例外：sceneHideDot 藏过的呼吸灯
+                        // 在 flush 后、refresh 前清标记
+                        // （见下），refresh 按现行规则该
+                        // 出才出。
                         // v532: the flush runs first, synchronously
                         // — the exit animation below is only its
                         // receipt and must never delay it. The
@@ -466,15 +509,11 @@ public class BubbleWindow {
                         int flushed =
                                 BubbleWindow.this.flushSuppressedQueue();
                         BubbleWindow.this.maybePlaySceneExitAnim(flushed);
-                        // v783: 轻气泡侧恢复——清场景标记，
-                        // 重跑显隐同步：呼吸灯该出才出（栈
-                        // 空且非常亮就不出），呼出带由
-                        // refreshLightDot 内的自守卫条件决
-                        // 定是否回来，不无条件重挂。
-                        if (BubbleWindow.this.lightSceneHidden) {
-                            BubbleWindow.this.lightSceneHidden
+                        if (BubbleWindow.this.lightSceneDotOff) {
+                            BubbleWindow.this.lightSceneDotOff
                                     = false;
-                            FileLog.i("Light dot scene restore");
+                            FileLog.i("Light dot restore"
+                                    + " (scene exit, sceneHideDot)");
                         }
                         BubbleWindow.this.refreshLightDot();
                         // v820: 出场同样直达落位一次（与进
@@ -671,7 +710,9 @@ public class BubbleWindow {
             hideMusicLed();
             return;
         }
-        if (musicLedPlaying && !sceneSuppressed) {
+        // v998: 场景不再拦 LED 亮起（脱钩）——开
+        // 关开着且正在放音乐就亮，与场景无关。
+        if (musicLedPlaying) {
             showMusicLed();
         }
     }
@@ -1169,6 +1210,10 @@ public class BubbleWindow {
     // always 档时清。
     private NotifData lightPillLoopData;
     private boolean lightPillLoopMsg;
+    // v989(P4): 续闪记名时刻（药丸续闪守卫的寿命
+    // 锚点：三个记名点同步刷新，见 flashLightPill /
+    // 并入脸 / flashLightMsgRemind）。
+    private long lightPillLoopNamedAt;
     private WindowManager.LayoutParams lightDotParams;
     // v873: 弹出通知独立锚点（跟随关时）给呼吸灯窗
     // 口带来的纵向平移量——药丸在呼吸灯上方时窗口
@@ -1183,6 +1228,9 @@ public class BubbleWindow {
     // v815: 横屏落位日志去重（applyLightDotPos 会被
     // 反复调，只在 y 真变了时打一行对账日志）。
     private int lastLandDotLogY = Integer.MIN_VALUE;
+    // v1001: 横屏光晕落位日志去重（同上口径，签名
+    // 拼 x/y/中心，变了才打一行）。
+    private String lastGlowLandLogSig;
     // v816: 横屏手势监听（见 LandGestureMonitor）——
     // 注册成功后横屏的呼吸灯窗口/呼出带改只显示不吃
     // 手势；对象没建或没就绪时横屏行为逐字照旧。
@@ -1210,13 +1258,6 @@ public class BubbleWindow {
     // 层当信号，把桌面上的呼吸灯也撤了（wei 报「桌面
     // 也看不见胶囊了」），已改。
     private boolean lightShellDown;
-    // v783: 场景让位（横屏视频/游戏）中——仅小签形态
-    // 置位：呼吸灯+光晕藏起，别吃视频的亮度手势
-    // （TC_MENG 反馈、wei 04:50 定版）。细边形态不置
-    // 位（内侧触摸扩区为零、不构成问题，不管它）。
-    // 退出场景时 onSceneChanged 清标记并重跑
-    // refreshLightDot 按现行规则恢复。
-    private boolean lightSceneHidden;
     // v718: 让位看门狗——v693 上线后实测 hidden 边从来
     // 不到（启动器探针只报 shown、从不报 hidden），让位
     // 成了单向陷阱：进过一次最近任务，呼吸灯要等
@@ -2461,15 +2502,39 @@ public class BubbleWindow {
         // 认出发送者时，形象药丸报「X 给你发消息了」，
         // 取代到达闪；收纳档也照样报（只报谁、不露内
         // 容时无隐私问题）。其余仍按 v595 两档走。
-        if (FeatureFlags.msgRemind && isLightMsgApp(d.pkg)
+        // v985: 面板已开着时新到的通知不闪药丸——人
+        // 正看着面板，闪只会在面板背后空闪，关面板
+        // 后还余闪（「一直显示」档更会记名无限续
+        // 闪）。只入栈 + 下面的 rebuildLightPanelRows
+        // 刷行 + refreshLightDot 角标；回看模式
+        // （lightPanelRecallMode）保持原样照闪。
+        if (lightPanelAdded && !lightPanelRecallMode) {
+            FileLog.i("Light collect noflash"
+                    + "(panel open) pkg=" + d.pkg);
+        } else if (FeatureFlags.msgRemind
+                && isLightMsgApp(d.pkg)
                 && d.title != null
                 && !d.title.trim().isEmpty()) {
             flashLightMsgRemind(d);
+            // v991: 语音播报·消息提醒节点——与闪同点
+            // 位、同组词；只念新条目（同 key 更新不
+            // 重念）。续闪不经此地，不会念第二遍。
+            if (!wasUpdate) {
+                VoiceAnnouncer.speak(app,
+                        VoiceAnnouncer.NODE_MSG,
+                        msgRemindLabel(d));
+            }
         } else if (AppRules.modeFor(d.pkg)
                 == AppRules.EDGE) {
             FileLog.i("Light collect quiet pkg=" + d.pkg);
         } else {
             flashLightPill(d);
+            // v991: 语音播报·普通到达节点（口径同
+            // 上：新条目才念，EDGE 静默档与面板开着
+            // 时都不念，与闪的分支一一对应）。
+            if (!wasUpdate) {
+                speakArrival(d);
+            }
         }
         if (lightPanelAdded && !lightPanelRecallMode) {
             rebuildLightPanelRows();
@@ -2508,8 +2573,17 @@ public class BubbleWindow {
         refreshLightDot();
         // v595: 同 lightCollect——规则是「收纳」的只提
         // 示角标，不闪药丸。
-        if (AppRules.modeFor(d.pkg) != AppRules.EDGE) {
+        // v985: 同 lightCollect——面板开着时不闪（只
+        // 入栈 + 刷行 + 角标），回看模式保持原样。
+        if (AppRules.modeFor(d.pkg) != AppRules.EDGE
+                && !(lightPanelAdded
+                        && !lightPanelRecallMode)) {
             flashLightPill(d);
+            // v991: 音乐卡关时音乐按普通通知收纳——
+            // 到达播报同 lightCollect 口径（本函数只
+            // 在新条目时走到这里，同 key 更新已在上
+            // 面原地更新返回，不会重念）。
+            speakArrival(d);
         }
         if (lightPanelAdded && !lightPanelRecallMode) {
             rebuildLightPanelRows();
@@ -3732,6 +3806,33 @@ public class BubbleWindow {
         writeLightMirror();
     }
 
+    /** v998: 「场景中隐藏呼吸灯」开关翻动
+     * （XposedEntry 的 FEATURE_TOGGLE 分发调用）。
+     * 关：正藏着就清标记 + refreshLightDot 当场恢
+     * 复（按现行规则该出才出）。开：正处场景中就
+     * 当场置标记藏下。不在场景中翻动无即时动作，
+     * 下次进出场按新值走。 */
+    public void onSceneHideDotChanged(final boolean enabled) {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!enabled && lightSceneDotOff) {
+                    lightSceneDotOff = false;
+                    FileLog.i("Light dot restore"
+                            + " (sceneHideDot off)");
+                    refreshLightDot();
+                } else if (enabled && sceneSuppressed
+                        && !lightSceneDotOff) {
+                    lightSceneDotOff = true;
+                    FileLog.i("Light dot visual hide"
+                            + " (sceneHideDot on,"
+                            + " in scene)");
+                    hideLightDotVisualOnly();
+                }
+            }
+        });
+    }
+
     /** v564: 模式开关翻动（XposedEntry 转发）——开：小签按
      * 当前栈/音乐状态刷新；在屏的经典胶囊不强拆（几秒内
      * 自然消散，新通知从此走收纳）。关：面板与小签立即收，
@@ -3788,6 +3889,18 @@ public class BubbleWindow {
      * 也要能显示/打开（音乐卡控制、面板查看都可用；点行
      * 打开应用在锁屏上按系统规矩走解锁流程）。屏状态
      * 变化由 setScreenOn / 解锁广播顺带调。 */
+    /** v997: 栈空总闸的输入（v597 口径，横竖屏共
+     *  用一份判定）：常亮关 + 收纳栈空 + 无音乐 +
+     *  无下载 + 无信息卡。refreshLightDot 的总闸与
+     *  applyLightDotPosLive 的横屏补跑都查它。 */
+    private boolean lightGateEmpty() {
+        return !FeatureFlags.lightDotSteady
+                && lightStack.isEmpty()
+                && lightMusicData == null
+                && lightDownloads.isEmpty()
+                && lightInfoCards.isEmpty();
+    }
+
     public void refreshLightDot() {
         if (app == null || wm == null) {
             return;
@@ -3810,14 +3923,14 @@ public class BubbleWindow {
             }
             return;
         }
-        // v783: 场景让位中（仅小签形态置位）——呼吸灯
-        // 与呼出带都不回来，免得在横屏视频里吃掉亮度
-        // 手势；退出场景时 onSceneChanged 清标记并重
-        // 跑本函数，按现行规则该出才出。细边形态永不
-        // 置位，此守卫对它天然无效。
-        if (lightSceneHidden && !FeatureFlags.lightSlimDot) {
-            hideLightDot();
-            hideLightSwipeZone();
+        // v998: 「场景中隐藏呼吸灯」开且正处场景藏匿
+        // 态——呼吸灯不回来（只拦呼吸灯本体：呼出带、
+        // 面板等不在此列，各走各的规则）；出场清标记
+        // 后本函数按现行规则该出才出。
+        // v999: 这里走视觉隐藏（窗口保持挂载、手势
+        // 豁免存活），不是整窗 hideLightDot。
+        if (lightSceneDotOff) {
+            hideLightDotVisualOnly();
             return;
         }
         // v710: 旋转检测——屏宽高变了按新尺寸重落位。
@@ -3846,10 +3959,14 @@ public class BubbleWindow {
         // v597: 常亮（wei 定正：常亮 = 一直显示，不是
         // 不呼吸）开着时，栈空也不隐藏小签——照常呼吸、
         // 照常发光，只是永远在。
-        if (!FeatureFlags.lightDotSteady
-                && lightStack.isEmpty() && lightMusicData == null
-                && lightDownloads.isEmpty()
-                && lightInfoCards.isEmpty()) {
+        if (lightGateEmpty()) {
+            // v997: 横屏命中栈空隐藏打点对账（wei 实
+            // 测横屏假常亮——总闸在横屏是否真跑过，
+            // 下份日志凭此行终判）。
+            if (lightLandscapeNow()) {
+                FileLog.i("Light dot gate hide"
+                        + " (landscape, stack empty)");
+            }
             hideLightDot();
             if (lightPanelAdded && !lightPanelSummoned) {
                 dismissLightPanel();
@@ -3858,6 +3975,17 @@ public class BubbleWindow {
             return;
         }
         if (!isScreenInteractive()) {
+            // v1010: 锁屏摘要开时，息屏早退前先补调一
+            // 次 maybeRequestAi——请求点本在本函数末
+            // 尾，息屏期间永远走不到、锁屏零生成；补
+            // 调让生成请求照常发出（结果采用侧锁屏压
+            // 闪、只存槽，见 onAiResult）。maybeReq-
+            // uestAi 自带新面孔/签名/在途三重去重，
+            // 多调无害。开关关时不补调，行为与
+            // v1009 一字不差。
+            if (FeatureFlags.lockSummary) {
+                maybeRequestAi();
+            }
             hideLightDot();
             hideLightSwipeZone();
             if (lightPanelAdded) {
@@ -3874,6 +4002,11 @@ public class BubbleWindow {
             } catch (Throwable ignored) {
             }
         }
+        // v999: 视觉隐藏态（sceneHideDot 藏过）的恢
+        // 复点——窗口（重）挂好后先把本体/角标/歌
+        // 词浮窗的可见性还原，下面的落位/角标重算
+        // 再按现行规则覆盖。非视觉隐藏态是 no-op。
+        restoreLightDotVisual();
         applyLightDotPos();
         updateLightBadge();
         startLightBreathing();
@@ -4284,12 +4417,38 @@ public class BubbleWindow {
                 && !adoptedQuiet
                 && !"never".equals(
                         FeatureFlags.aiSummaryShow)) {
-            lightAiFlashRounds = 0;
-            lightAiFlashText = lightAiSummary;
-            lightAiLastFlashAt =
-                    System.currentTimeMillis();
-            maybeFlashLightSummary();
-            FileLog.i("Light ai summary flash start");
+            // v1010: 锁屏摘要开且此刻仍息屏/锁屏——不
+            // 闪药丸（锁屏上不冒摘要闪）：不设
+            // lightAiFlashText、不起闪，摘要已在上面
+            // 存进 lightAiSummary（面板摘要槽照常，
+            // 解锁打开面板可见），且不留待闪文本、解
+            // 锁后不会补闪同一份。出声仍走紧随其后的
+            // VoiceAnnouncer.speak——它的锁屏门
+            // （voiceLockScreen：关且锁屏中 = 不念、
+            // 不补；开 = 照常入队念）在此决定，本版
+            // 不另加出声逻辑。开关关时 lockHold 恒
+            // false，行为与 v1009 一字不差。
+            boolean lockHold = FeatureFlags.lockSummary
+                    && (!isScreenInteractive()
+                            || isKeyguardLocked());
+            if (!lockHold) {
+                lightAiFlashRounds = 0;
+                lightAiFlashText = lightAiSummary;
+                lightAiLastFlashAt =
+                        System.currentTimeMillis();
+                maybeFlashLightSummary();
+                FileLog.i("Light ai summary flash start");
+            } else {
+                FileLog.i("Light ai summary held"
+                        + " (lockscreen, no flash)");
+            }
+            // v991: 语音播报·AI 摘要节点——与闪同点
+            // 位：新摘要被采用且决定开闪时念一遍摘
+            // 要原文（迟到/重启的静默采用不进此块，
+            // 不念；续闪不经此地，不重念）。
+            VoiceAnnouncer.speak(app,
+                    VoiceAnnouncer.NODE_SUMMARY,
+                    lightAiSummary);
         } else if (adoptedQuiet
                 && lightAiSummary != null
                 && !lightAiSummary.equals(prevSummary)) {
@@ -6250,10 +6409,17 @@ public class BubbleWindow {
         boolean right = lightDotRightEff();
         lightGlowParams.gravity = (right ? Gravity.END
                 : Gravity.START) | Gravity.TOP;
-        // v749: 横屏时光晕跟小签一起离边悬浮（x 与
-        // lightDotParams 的横屏锚点同值），竖屏归零。
-        lightGlowParams.x = lightLandscapeNow()
-                ? dp(10) : 0;
+        // v1001: 光晕横向锚点直接吃小签窗口的 x，两
+        // 窗同锚、永不漂移——v749 曾给横屏光晕单独留
+        // dp(10) 离边量，但小签本体已在 v812 改回贴
+        // 边 x=0，光晕没跟上：窗口左界悬在离边 10dp
+        // 处、渐变核心又钉在窗口左界上，整团光晕脱
+        // 开边缘往内侧糊（wei 横屏游戏截图实锤：光
+        // 团左界是一条离边的直边）。小签 x 横竖屏恒
+        // 为 0（applyLightDotPos 两分支同值），光晕
+        // 跟随之后横屏与竖屏同观感：窗贴边、核心压
+        // 在边上绕签。
+        lightGlowParams.x = lightDotParams.x;
         // v596: 签顶 = 窗口 y + 12（触摸扩区 padding），
         // 光晕中心按签中心对齐：y + 12 + 19。
         // v828: 细贴边的线性窄带分支已删（边缘发光取
@@ -6289,6 +6455,20 @@ public class BubbleWindow {
                 / (float) dp(170);
         lightGlowBg.setGradientCenter(
                 right ? 1f : 0f, cy);
+        // v1001: 横屏光晕落位对账（签名去重，变了才
+        // 打）：x 应恒 0（与小签同锚贴边）、center 是
+        // 光团中心对齐的签中心纵坐标。
+        if (lightLandscapeNow()) {
+            String gsig = lightGlowParams.x + "|"
+                    + gy + "|" + centerAbs;
+            if (!gsig.equals(lastGlowLandLogSig)) {
+                lastGlowLandLogSig = gsig;
+                FileLog.i("Light glow land x="
+                        + lightGlowParams.x
+                        + " y=" + gy
+                        + " center=" + centerAbs);
+            }
+        }
         if (!lightMusicPlaying) {
             applyLightGlowColors();
         }
@@ -6307,9 +6487,10 @@ public class BubbleWindow {
             removeLightGlow();
             return;
         }
-        // v783: 场景让位中（仅小签形态置位）光晕同理，
-        // 不能单独飘在视频上。
-        if (lightSceneHidden && !FeatureFlags.lightSlimDot) {
+        // v998: 场景藏呼吸灯态——光晕随本体一起收，
+        // 不许单独回来（进场 hideLightDot 已顺带撤
+        // 过，这里拦中途的 sync 路径）。
+        if (lightSceneDotOff) {
             removeLightGlow();
             return;
         }
@@ -6434,10 +6615,6 @@ public class BubbleWindow {
                 || !FeatureFlags.lightMode
                 // v786: 呼出带常开（wei 定，开关已删、
                 // lightSummonSwipe 恒真，不再守卫）。
-                // v783: 场景让位中不许回来（面板收起等
-                // 路径会顺手调本函数）；退出场景清标记后
-                // 由其余自守卫条件决定是否重挂。
-                || lightSceneHidden
                 // v957: 概览让位中同理不许回来——
                 // dismissLightPanel 的尾巴会无条件调本函
                 // 数，面板开着进多任务时刚撤的带曾被它重
@@ -6751,6 +6928,75 @@ public class BubbleWindow {
                 && removeOverlayView(lightDotRoot,
                         "lightdot")) {
             lightDotAdded = false;
+        }
+    }
+
+    /** v999: sceneHideDot 专用视觉隐藏（wei 定：
+     * 隐藏时不要撤掉手势屏蔽）——与 hideLightDot
+     * 的整窗撤下分工：本方法不动窗口挂载
+     * （lightDotRoot 保持 addView 态、lightDotAdded
+     * 不变），v712 登记在根视图上的系统手势豁免
+     * 区与根触摸拦截因此照常存活；只把视觉件置
+     * INVISIBLE（本体 lightDotBody 连签与药丸、
+     * 角标、歌词浮窗）并灭光晕（独立窗、照旧
+     * removeLightGlow）。用 INVISIBLE 不用 GONE：
+     * 布局尺寸不变，窗口几何与豁免矩形不缩水。
+     * 藏前角标/歌词浮窗的可见性只在进入隐藏态的
+     * 那一刻记下（本方法会被 refresh 守卫反复调
+     * 用，重复调用只重申 INVISIBLE、不覆盖存
+     * 档）。窗口本就没挂（栈空总闸等先行藏掉）
+     * 时无视觉可藏，直接返回——标记侧自洽，出
+     * 场 refresh 的重显路径会顺带 restore。 */
+    private void hideLightDotVisualOnly() {
+        removeLightGlow();
+        if (lightDotRoot == null || !lightDotAdded) {
+            return;
+        }
+        if (!lightDotVisualOff) {
+            lightDotVisualOff = true;
+            if (lightBadge != null) {
+                lightBadgeVisBeforeSceneHide =
+                        lightBadge.getVisibility();
+            }
+            if (lyricPillFloatView != null) {
+                lightLyricVisBeforeSceneHide =
+                        lyricPillFloatView
+                                .getVisibility();
+            }
+        }
+        if (lightDotBody != null) {
+            lightDotBody.setVisibility(View.INVISIBLE);
+        }
+        if (lightBadge != null) {
+            lightBadge.setVisibility(View.INVISIBLE);
+        }
+        if (lyricPillFloatView != null) {
+            lyricPillFloatView.setVisibility(
+                    View.INVISIBLE);
+        }
+    }
+
+    /** v999: 视觉隐藏的还原——本体恒回 VISIBLE
+     * （它在常规态从不被置 GONE/INVISIBLE），角
+     * 标与歌词浮窗按藏前存档原样还原；随后
+     * refreshLightDot 的 updateLightBadge 等现行
+     * 规则会再覆盖一遍，不怕存档过期。非视觉隐
+     * 藏态调用是 no-op。 */
+    private void restoreLightDotVisual() {
+        if (!lightDotVisualOff) {
+            return;
+        }
+        lightDotVisualOff = false;
+        if (lightDotBody != null) {
+            lightDotBody.setVisibility(View.VISIBLE);
+        }
+        if (lightBadge != null) {
+            lightBadge.setVisibility(
+                    lightBadgeVisBeforeSceneHide);
+        }
+        if (lyricPillFloatView != null) {
+            lyricPillFloatView.setVisibility(
+                    lightLyricVisBeforeSceneHide);
         }
     }
 
@@ -8301,6 +8547,13 @@ public class BubbleWindow {
         if (lightBadge == null) {
             return;
         }
+        // v999: sceneHideDot 视觉隐藏中——角标不许
+        // 被栈变化顺路点亮（本体已 INVISIBLE，角
+        // 标是根的直挂子视图，得单独守）。
+        if (lightDotVisualOff) {
+            lightBadge.setVisibility(View.INVISIBLE);
+            return;
+        }
         // v632: wei 定——角标只存在于呼吸灯（收起）
         // 状态：任何药丸展开时（到达/歌词/摘要/消息
         // 提醒/早报/副药丸）角标都不出现；药丸收回后
@@ -8547,6 +8800,35 @@ public class BubbleWindow {
                                         .lightDotYFrac())
                         + " y=" + lightDotParams.y
                         + " added=" + lightDotAdded);
+                // v997: 横屏栈空总闸补跑（wei 实测横
+                // 屏假常亮：小签形态 + 场景关 + 常亮
+                // 关，竖屏栈空自动收，一进横屏栈空也
+                // 不藏）。病灶：旋转路径（本函数与组
+                // 件回调）只落位、从不重判显隐，横屏
+                // 期间又鲜有事件顺路 refresh——总闸
+                // 在横屏没有稳定的执行点。此处落位
+                // 后按同一总闸（lightGateEmpty）补一
+                // 刀：窗口挂着、总闸判空、且没有药丸
+                // 正主在闪（到达/摘要/心语/提醒/早
+                // 报/副药丸/并入，口径同药丸看门狗）
+                // 时藏签并打点；呼出带按 refresh 总
+                // 闸同口径由 showLightSwipeZone 的自
+                // 守卫决定回不回来。重显不归本函数
+                // （仍归 refreshLightDot），横屏落位
+                // 规则（贴左、离顶）一字未动。
+                if (land && lightDotAdded
+                        && lightGateEmpty()
+                        && !lightPulsing
+                        && !lightAiPillShowing
+                        && !lightNudgeShowing
+                        && !lightMorningPillShowing
+                        && !lightSubShowing
+                        && !lightMergedShowing()) {
+                    FileLog.i("Light dot land gate hide"
+                            + " reason=" + reason);
+                    hideLightDot();
+                    showLightSwipeZone();
+                }
             }
         });
     }
@@ -8625,6 +8907,8 @@ public class BubbleWindow {
         if ("always".equals(FeatureFlags.pillShow)) {
             lightPillLoopData = d;
             lightPillLoopMsg = false;
+            lightPillLoopNamedAt =
+                    android.os.SystemClock.uptimeMillis();
         }
         FileLog.i("Light pill pkg=" + d.pkg
                 + (d.srcPkg != null ? " src=" + d.srcPkg : ""));
@@ -8862,6 +9146,8 @@ public class BubbleWindow {
         if ("always".equals(FeatureFlags.pillShow)) {
             lightPillLoopData = top;
             lightPillLoopMsg = topMsg;
+            lightPillLoopNamedAt =
+                    android.os.SystemClock.uptimeMillis();
         }
         armLightPillWatchdog();
     }
@@ -9024,6 +9310,26 @@ public class BubbleWindow {
             return false;
         }
         NotifData d = lightPillLoopData;
+        // v989(P4): 续闪守卫（开关 pillLoopGuard，默
+        // 认开）——记名超过 10 分钟没有新到达刷新、
+        // 或源通知已不在收纳/时光机栈里（源已消失而
+        // 常规清记名路径漏掉这一条——2026-12-03 晚
+        // 药丸不灭的一半成因：NS 假死后移除事件没人
+        // 送达），停续闪并清记名。只在续闪入口判，
+        // 记名/清名的常规路径一律不动。
+        if (FeatureFlags.pillLoopGuard) {
+            long namedAge = android.os.SystemClock
+                    .uptimeMillis() - lightPillLoopNamedAt;
+            if (lightPillLoopNamedAt <= 0
+                    || namedAge > 10 * 60 * 1000L
+                    || !hasNotificationKey(d.key)) {
+                FileLog.i("Light pill loop guard retire"
+                        + " key=" + d.key
+                        + " ageMs=" + namedAge);
+                lightPillLoopData = null;
+                return false;
+            }
+        }
         if (lightPillLoopMsg) {
             flashLightMsgRemind(d);
         } else {
@@ -9232,6 +9538,14 @@ public class BubbleWindow {
             default:
                 lyricPillFloatView.stopFloat();
                 break;
+        }
+        // v999: sceneHideDot 视觉隐藏中——飘层自检
+        // 可能把浮窗又置回 VISIBLE，这里按回去
+        // （恢复时由 restoreLightDotVisual 还原存
+        // 档、飘层下个同步点再自洽）。
+        if (lightDotVisualOff) {
+            lyricPillFloatView.setVisibility(
+                    View.INVISIBLE);
         }
     }
 
@@ -16328,6 +16642,139 @@ public class BubbleWindow {
     /** v631: 消息提醒药丸——形象打头，只报谁（带内容
      * 开关开了且未打码才带一句内容）。占位与收尾走
      * 到达闪同一套（lightFlashKey / 脉冲收尾）。 */
+    /** 消息提醒的报词（药丸显示与 v991 语音播报共用
+     * 一份组词，保证念的和看的一字不差）：带内容档
+     * 且非打码状态才连内容一起报，打码时永不带。 */
+    private String msgRemindLabel(NotifData d) {
+        String[] parts = msgSenderParts(d);
+        if (FeatureFlags.msgRemindContent
+                && !PrivacyMask.shouldMask(app)
+                && parts[1] != null
+                && !parts[1].isEmpty()) {
+            String c = parts[1].length() > 18
+                    ? parts[1].substring(0, 18) + "…"
+                    : parts[1];
+            return parts[0] + "：" + c;
+        }
+        return parts[0] + " 给你发消息了";
+    }
+
+    /** v991: 普通到达的播报组词——码类前置门（验证
+     * 码整条不念；取件码只报「到了」、不念码本身）
+     * + 打码状态下只报应用名、不念正文。最终文本进
+     * VoiceAnnouncer 还要再过一道文本红线兜底。 */
+    private void speakArrival(NotifData d) {
+        if (d.code != null && !d.isPickupCode) {
+            FileLog.i("Voice arrival skip vcode pkg="
+                    + d.pkg);
+            return;
+        }
+        String label = lightAppLabel(lightDisplayPkg(d),
+                d);
+        if (label == null || label.isEmpty()) {
+            label = d.pkg;
+        }
+        if (d.code != null && d.isPickupCode) {
+            VoiceAnnouncer.speak(app,
+                    VoiceAnnouncer.NODE_ARRIVAL,
+                    label + "："
+                            + (d.codeLabel != null
+                                    ? d.codeLabel : "取件码")
+                            + "到了");
+            return;
+        }
+        // v1011: 详细程度三档（FeatureFlags.
+        // voiceNormalDetail，组词时现读；句式为
+        // wei 定稿的成句播报，来源打头）——app
+        // 档只报来源「{应用名}有一条新通知」，同
+        // 应用连来多条走 VoiceAnnouncer 的队列
+        // 合并成「{应用名}有 N 条新通知」只念一
+        // 次；title 档「{应用名}提醒你，{标题}」
+        // 不念正文；full 档见下方分人/事由组词。
+        // 打码门排在 title/full 之前（打码时仍走
+        // 只报应用名那句）；app 档整句不带标题正
+        // 文、打码时同样安全，故排在打码门之前。
+        // 上方取件码分支是码类特殊口径（只报到
+        // 了），不随档位变。
+        String detail = FeatureFlags.voiceNormalDetail;
+        if ("app".equals(detail)) {
+            VoiceAnnouncer.speakArrivalMerged(app,
+                    lightDisplayPkg(d), label);
+            return;
+        }
+        if (PrivacyMask.shouldMask(app)) {
+            VoiceAnnouncer.speak(app,
+                    VoiceAnnouncer.NODE_ARRIVAL,
+                    label + "有一条新通知");
+            return;
+        }
+        String t = d.title == null ? ""
+                : d.title.trim();
+        String x = d.text == null ? "" : d.text.trim();
+        if (x.equals(t)) {
+            x = "";
+        }
+        if ("title".equals(detail)) {
+            VoiceAnnouncer.speak(app,
+                    VoiceAnnouncer.NODE_ARRIVAL,
+                    t.isEmpty()
+                            ? label + "有一条新通知"
+                            : label + "提醒你，" + t);
+            return;
+        }
+        // full 档：标题是「人」时走「{应用名}
+        // 里，{说话人}说，{正文}」——判定复用消
+        // 息提醒那套口径（isLightMsgApp 名单内的
+        // 应用标题即说话人；群聊说话人与正文按
+        // msgSenderParts 拆：说话人=「群名 · 发
+        // 言人」、正文=剥掉发言人前缀的内容）。
+        // 其余一律事由式「{应用名}提醒你，{标
+        // 题}，{正文}」：拿不准、正文为空、拆不
+        // 出说话人，全回落事由式，绝不对事由标
+        // 题用「说」。标题正文都空回落 app 档句。
+        String fullText;
+        if (t.isEmpty() && x.isEmpty()) {
+            fullText = label + "有一条新通知";
+        } else if (isLightMsgApp(d.pkg)
+                && !x.isEmpty()) {
+            String[] parts = msgSenderParts(d);
+            String sender = parts[0] == null ? ""
+                    : parts[0].trim();
+            String content = parts[1] == null ? ""
+                    : parts[1].trim();
+            if (!sender.isEmpty()
+                    && !content.isEmpty()
+                    && !content.equals(sender)) {
+                fullText = label + "里，" + sender
+                        + "说，" + content;
+            } else {
+                fullText = arrivalMatterText(label,
+                        t, x);
+            }
+        } else {
+            fullText = arrivalMatterText(label, t, x);
+        }
+        VoiceAnnouncer.speak(app,
+                VoiceAnnouncer.NODE_ARRIVAL,
+                fullText);
+    }
+
+    /** v1011 full 档事由式组词：「{应用名}提醒
+     *  你，{标题}，{正文}」——正文空省正文段，
+     *  标题空时正文直接跟在「提醒你」之后。 */
+    private static String arrivalMatterText(
+            String label, String t, String x) {
+        StringBuilder sb = new StringBuilder(label)
+                .append("提醒你");
+        if (!t.isEmpty()) {
+            sb.append("，").append(t);
+        }
+        if (!x.isEmpty()) {
+            sb.append("，").append(x);
+        }
+        return sb.toString();
+    }
+
     private void flashLightMsgRemind(NotifData d) {
         // v877: 与到达药丸同属一条到达闪通道——气
         // 泡显示 = 不显示时同样不闪（只收纳 + 角
@@ -16360,19 +16807,7 @@ public class BubbleWindow {
         if (lightPill == null || lightDotTab == null) {
             return;
         }
-        String[] parts = msgSenderParts(d);
-        String label;
-        if (FeatureFlags.msgRemindContent
-                && !PrivacyMask.shouldMask(app)
-                && parts[1] != null
-                && !parts[1].isEmpty()) {
-            String c = parts[1].length() > 18
-                    ? parts[1].substring(0, 18) + "…"
-                    : parts[1];
-            label = parts[0] + "：" + c;
-        } else {
-            label = parts[0] + " 给你发消息了";
-        }
+        String label = msgRemindLabel(d);
         refreshLightPersona();
         if (lightPersonaBmp != null) {
             lightPillIcon.setImageBitmap(lightPersonaBmp);
@@ -16404,6 +16839,8 @@ public class BubbleWindow {
         if ("always".equals(FeatureFlags.pillShow)) {
             lightPillLoopData = d;
             lightPillLoopMsg = true;
+            lightPillLoopNamedAt =
+                    android.os.SystemClock.uptimeMillis();
         }
         FileLog.i("Light msg remind pkg=" + d.pkg);
     }
@@ -16447,6 +16884,11 @@ public class BubbleWindow {
         if (body == null || body.isEmpty()) {
             return;
         }
+        // v991: 播报判定先记——今天这份是否已经看过
+        // （迟到的 AI 富化版合并新段时不重念标题句）。
+        boolean morningWasSeenToday = lightMorningSeen
+                && dateStr != null
+                && dateStr.equals(lightMorningDate);
         // v635: AI 富化版可能迟到——同一天的早报已经
         // 看过就别再拿迟到的版本把它顶出来。
         // v767: 守卫例外——迟到报告带着当前没有的新
@@ -16519,6 +16961,15 @@ public class BubbleWindow {
             rebuildLightPanelRows();
         } else {
             maybeFlashMorning();
+            // v991: 语音播报·早报节点——新一份早报
+            // 到达时念标题句（正文是整版报告、太长，
+            // 不念全文，面板里看；同日迟到合并版不
+            // 重念）。
+            if (!morningWasSeenToday) {
+                VoiceAnnouncer.speak(app,
+                        VoiceAnnouncer.NODE_MORNING,
+                        line);
+            }
         }
     }
 
@@ -17417,6 +17868,13 @@ public class BubbleWindow {
         // maybeFlashTodayLine；v799 的跟刷不闪分支
         // （TodayLine follow (no flash)）随之消失。
         maybeFlashTodayLine(text);
+        // v991: 语音播报·今日心语节点——新句落地时
+        // 念一遍（onTodayLine 只在文本变了才走到这
+        // 里；面板开着时不念，人正看着）。
+        if (!lightPanelAdded) {
+            VoiceAnnouncer.speak(app,
+                    VoiceAnnouncer.NODE_TODAY, text);
+        }
         sendTodayLineNotice(text);
     }
 
@@ -24317,6 +24775,12 @@ public class BubbleWindow {
         lightNudgeText = text.trim();
         lightNudgeRounds = 0;
         maybeFlashLightNudge();
+        // v991: 语音播报·主动提醒节点——巡检挑出的
+        // 那件事在入口念一遍（续闪走 maybe 链，不
+        // 重念）。
+        VoiceAnnouncer.speak(app,
+                VoiceAnnouncer.NODE_NUDGE,
+                lightNudgeText);
     }
 
     private void maybeFlashLightNudge() {
@@ -26291,6 +26755,17 @@ public class BubbleWindow {
         if (key == null || title == null) {
             return;
         }
+        // v991: 语音播报·下载完成节点——完成帧一到就
+        // 念（Tracker 完成帧只发一次；万一重投，
+        // VoiceAnnouncer 的同文去重兜底）。进度帧不
+        // 念，只有完成念。
+        if (completed) {
+            String t = title.trim();
+            VoiceAnnouncer.speak(app,
+                    VoiceAnnouncer.NODE_DOWNLOAD,
+                    t.contains("完成") ? t
+                            : "下载完成：" + t);
+        }
         handler.post(new Runnable() {
             @Override
             public void run() {
@@ -26403,8 +26878,10 @@ public class BubbleWindow {
             if (playing != musicLedPlaying) {
                 musicLedPlaying = playing;
                 if (playing) {
-                    // v507: not while a game/video scene is up.
-                    if (FeatureFlags.musicLed && !sceneSuppressed) {
+                    // v998: 场景不再拦 LED（脱钩，
+                    // 同 setMusicLed 口径）——开关开
+                    // 着就亮。
+                    if (FeatureFlags.musicLed) {
                         showMusicLed();
                     }
                 } else {

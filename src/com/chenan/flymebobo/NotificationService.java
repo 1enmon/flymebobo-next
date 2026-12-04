@@ -198,15 +198,11 @@ public class NotificationService extends NotificationListenerService {
     // v951 诊断：applySyncedLrc 最近一次拒绝原因，
     // 调用点回读打日志（只写不读业务逻辑）。
     private static String lastLrcReject = "";
-    private String downloadKey;
-    // v957: 与 downloadKey 同步维护的包名——完成通知
-    // 换 key 时靠它判定「还是同一个下载」，好把 100%
-    // 翻回旧卡（见 onNotificationPosted 完成分支）。
-    private String downloadPkg;
-    private Handler downloadTickHandler;
-    private Runnable downloadTickRunnable;
-    private String downloadTickKey;
-    private static final long DOWNLOAD_TICK_MS = 500;
+    // v987(P2): 下载状态整体迁入 DownloadTracker
+    // （按 key 一下载一格，多下载并行不顶槽）；旧单槽
+    // 字段（downloadKey/downloadPkg/last* 一组）与
+    // 250ms 全量重扫 tick 已删，更新纯投递驱动。
+    private DownloadTracker downloadTracker;
     private Handler musicTickHandler;
     private Runnable musicTickRunnable;
     private static final long MUSIC_TICK_MS = 1000;
@@ -247,12 +243,6 @@ public class NotificationService extends NotificationListenerService {
     private long currentMusicDurationMs = -1;
     private long lastBroadcastPositionMs = -1;
     private final Set<String> selfCancelledKeys = Collections.synchronizedSet(new HashSet());
-    private int lastDownloadPct = -1;
-    private long lastDownloadBytes = -1;
-    private long lastDownloadBytesTime = 0;
-    private long lastDownloadSpeed = -1;
-    private long lastDownloadEta = -1;
-    private int downloadGoneTicks = 0;
     private final BroadcastReceiver callControlReceiver = new BroadcastReceiver() { // from class: com.chenan.flymebobo.NotificationService.19
         @Override // android.content.BroadcastReceiver
         public void onReceive(Context context, Intent intent) {
@@ -2401,393 +2391,6 @@ public class NotificationService extends NotificationListenerService {
         }
     }
 
-    private static String stripPercent(String str) {
-        return str == null ? "" : str.replaceAll("\\s*\\d+(?:\\.\\d+)?\\s*%", "").trim();
-    }
-
-    private static long[] readDownloadBytes(Notification notification) {
-        if (notification == null) {
-            return null;
-        }
-        Bundle bundle = notification.extras;
-        if (bundle != null) {
-            long j = bundle.getInt("android.progress", 0);
-            long j2 = bundle.getInt("android.progressMax", 0);
-            if (j2 > 100 && j >= 0) {
-                return new long[]{j, j2};
-            }
-        }
-        int[] readProgressFromRemoteViews = readProgressFromRemoteViews(notification);
-        if (readProgressFromRemoteViews == null || readProgressFromRemoteViews[1] <= 100 || readProgressFromRemoteViews[0] < 0) {
-            return null;
-        }
-        return new long[]{readProgressFromRemoteViews[0], readProgressFromRemoteViews[1]};
-    }
-
-    private static String formatBytes(long j) {
-        if (j < 0) {
-            return "?";
-        }
-        if (j < 1024) {
-            return j + "B";
-        }
-        Object obj = "KB";
-        double d = j / 1024.0d;
-        if (d >= 1024.0d) {
-            d /= 1024.0d;
-            obj = "MB";
-        }
-        if (d >= 1024.0d) {
-            d /= 1024.0d;
-            obj = "GB";
-        }
-        String format = String.format(Locale.US, "%.1f", Double.valueOf(d));
-        if (format.endsWith(".0")) {
-            format = format.substring(0, format.length() - 2);
-        }
-        return format + obj;
-    }
-
-    private static String formatSpeed(long j) {
-        return j < 0 ? "" : formatBytes(j) + "/s";
-    }
-
-    private long trackDownloadSpeed(long j) {
-        long uptimeMillis = SystemClock.uptimeMillis();
-        long j2 = -1;
-        if (j >= 0 && this.lastDownloadBytes >= 0 && j >= this.lastDownloadBytes && uptimeMillis > this.lastDownloadBytesTime) {
-            long j3 = uptimeMillis - this.lastDownloadBytesTime;
-            if (j3 > 0) {
-                j2 = ((j - this.lastDownloadBytes) * MUSIC_TICK_MS) / j3;
-            }
-        }
-        if (j >= 0) {
-            this.lastDownloadBytes = j;
-            this.lastDownloadBytesTime = uptimeMillis;
-        }
-        return j2;
-    }
-
-    private static long parseSizeToBytes(String str) {
-        if (str == null) {
-            return -1L;
-        }
-        String upperCase = str.trim().toUpperCase(Locale.US);
-        if (upperCase.isEmpty()) {
-            return -1L;
-        }
-        long j = 1;
-        if (upperCase.endsWith("GB") || upperCase.endsWith("G")) {
-            j = 1073741824;
-            upperCase = upperCase.replaceAll("(GB|G)$", "").trim();
-        } else if (upperCase.endsWith("MB") || upperCase.endsWith("M")) {
-            j = 1048576;
-            upperCase = upperCase.replaceAll("(MB|M)$", "").trim();
-        } else if (upperCase.endsWith("KB") || upperCase.endsWith("K")) {
-            j = 1024;
-            upperCase = upperCase.replaceAll("(KB|K)$", "").trim();
-        } else if (upperCase.endsWith("B")) {
-            upperCase = upperCase.substring(0, upperCase.length() - 1).trim();
-        }
-        try {
-            double parseDouble = Double.parseDouble(upperCase);
-            if (parseDouble < 0.0d) {
-                return -1L;
-            }
-            return (long) (parseDouble * j);
-        } catch (Throwable th) {
-            return -1L;
-        }
-    }
-
-    private static long[] parseDownloadedTotal(String str, String str2) {
-        String trim;
-        int indexOf;
-        if (str2 != null && (indexOf = (trim = str2.trim()).indexOf(47)) > 0 && indexOf < trim.length() - 1) {
-            long parseSizeToBytes = parseSizeToBytes(trim.substring(0, indexOf).trim());
-            long parseSizeToBytes2 = parseSizeToBytes(trim.substring(indexOf + 1).trim());
-            if (parseSizeToBytes >= 0 && parseSizeToBytes2 > 0) {
-                return new long[]{parseSizeToBytes, parseSizeToBytes2};
-            }
-        }
-        if (str != null) {
-            String trim2 = str.trim();
-            int indexOf2 = trim2.indexOf("已下载");
-            int indexOf3 = trim2.indexOf("，共", indexOf2 >= 0 ? indexOf2 : 0);
-            if (indexOf3 < 0) {
-                indexOf3 = trim2.indexOf(",共", indexOf2 >= 0 ? indexOf2 : 0);
-            }
-            if (indexOf2 >= 0 && indexOf3 > indexOf2) {
-                long parseSizeToBytes3 = parseSizeToBytes(trim2.substring(indexOf2 + 3, indexOf3).trim());
-                long parseSizeToBytes4 = parseSizeToBytes(trim2.substring(indexOf3 + 2).trim());
-                if (parseSizeToBytes3 >= 0 && parseSizeToBytes4 > 0) {
-                    return new long[]{parseSizeToBytes3, parseSizeToBytes4};
-                }
-            }
-        }
-        if (str == null) {
-            return null;
-        }
-        Matcher matcher = Pattern.compile("([0-9]+(?:\\.[0-9]+)?\\s*[KMGT]B?)\\s*/\\s*([0-9]+(?:\\.[0-9]+)?\\s*[KMGT]B?)", 2).matcher(str);
-        if (!matcher.find()) {
-            return null;
-        }
-        long parseSizeToBytes5 = parseSizeToBytes(matcher.group(1));
-        long parseSizeToBytes6 = parseSizeToBytes(matcher.group(2));
-        if (parseSizeToBytes5 < 0 || parseSizeToBytes6 <= 0) {
-            return null;
-        }
-        return new long[]{parseSizeToBytes5, parseSizeToBytes6};
-    }
-
-    private static int parseSizePairPct(String str) {
-        if (str == null) {
-            return -1;
-        }
-        Matcher matcher = Pattern.compile("([0-9]+(?:\\.[0-9]+)?\\s*[KMGT]B?)\\s*/\\s*([0-9]+(?:\\.[0-9]+)?\\s*[KMGT]B?)", 2).matcher(str);
-        if (!matcher.find()) {
-            return -1;
-        }
-        long parseSizeToBytes = parseSizeToBytes(matcher.group(1));
-        long parseSizeToBytes2 = parseSizeToBytes(matcher.group(2));
-        if (parseSizeToBytes < 0 || parseSizeToBytes2 <= 0) {
-            return -1;
-        }
-        int i = (int) ((parseSizeToBytes * 100) / parseSizeToBytes2);
-        if (i > 100) {
-            return 100;
-        }
-        return i;
-    }
-
-    private static long parseSpeedFromText(String str) {
-        if (str == null) {
-            return -1L;
-        }
-        Matcher matcher = Pattern.compile("([0-9]+(?:\\.[0-9]+)?)\\s*([KMGT]?B)/s", 2).matcher(str);
-        if (!matcher.find()) {
-            return -1L;
-        }
-        try {
-            double parseDouble = Double.parseDouble(matcher.group(1));
-            String upperCase = matcher.group(2).toUpperCase(Locale.US);
-            long j = 1;
-            if ("KB".equals(upperCase)) {
-                j = 1024;
-            } else if ("MB".equals(upperCase)) {
-                j = 1048576;
-            } else if ("GB".equals(upperCase)) {
-                j = 1073741824;
-            } else if ("TB".equals(upperCase)) {
-                j = 1099511627776L;
-            }
-            if (parseDouble < 0.0d) {
-                return -1L;
-            }
-            return (long) (parseDouble * j);
-        } catch (Throwable th) {
-            return -1L;
-        }
-    }
-
-    private static long parseEtaSeconds(String str, String str2) {
-        for (String str3 : new String[]{str, str2}) {
-            if (str3 != null) {
-                Matcher matcher = Pattern.compile("(?:剩余时间|还剩)\\s*([0-9]+)\\s*秒").matcher(str3);
-                if (matcher.find()) {
-                    try {
-                        long parseLong = Long.parseLong(matcher.group(1));
-                        if (parseLong >= 0) {
-                            return parseLong;
-                        }
-                    } catch (Throwable th) {
-                    }
-                } else {
-                    continue;
-                }
-            }
-        }
-        return -1L;
-    }
-
-    private static String[] normalizeDownload(String str, String str2, int i, long j, long j2, long j3, long j4) {
-        String str3 = str == null ? "" : str;
-        String str4 = str2 == null ? "" : str2;
-        String str5 = str3.contains("安装") ? "正在安装" : "正在下载";
-        String str6 = null;
-        String[] strArr = {"正在下载", "下载", "正在安装", "安装"};
-        int length = strArr.length;
-        int i2 = 0;
-        while (true) {
-            if (i2 >= length) {
-                break;
-            }
-            String str7 = strArr[i2];
-            if (str3.startsWith(str7)) {
-                String trim = str3.substring(str7.length()).trim();
-                if (!trim.isEmpty()) {
-                    str6 = trim;
-                }
-            } else {
-                i2++;
-            }
-        }
-        if (str6 == null) {
-            str6 = (str4.isEmpty() || str4.contains("下载") || str4.contains("准备") || str4.contains("安装")) ? (str3.isEmpty() || str3.equals("正在下载") || str3.equals("下载") || str3.equals("正在安装") || str3.equals("安装")) ? str4 : str3 : str4;
-        }
-        if (str6 == null || str6.isEmpty()) {
-            str6 = str5;
-        }
-        String trim2 = str6.replaceAll("\\s+[0-9]+%$", "").trim();
-        if (trim2.isEmpty()) {
-            trim2 = str5;
-        }
-        StringBuilder sb = new StringBuilder(str5);
-        if (i >= 0) {
-            sb.append(" ").append(i).append("%");
-        }
-        if (j >= 0 && j2 > 0) {
-            sb.append(" · ").append(formatBytes(j)).append("/").append(formatBytes(j2));
-        }
-        if (j3 >= 0) {
-            sb.append(" · ").append(formatSpeed(j3));
-        }
-        if (j4 >= 0) {
-            sb.append(" · 还剩").append(j4).append("秒");
-        }
-        return new String[]{trim2, sb.toString()};
-    }
-
-    private static int readDownloadPct(Notification notification, String str, String str2) {
-        int i;
-        if (notification == null) {
-            return -1;
-        }
-        int i2 = -1;
-        Bundle bundle = notification.extras;
-        if (bundle != null) {
-            int i3 = bundle.getInt("android.progress", 0);
-            int i4 = bundle.getInt("android.progressMax", 0);
-            if (i4 > 0) {
-                i2 = (i3 * 100) / i4;
-            }
-        }
-        int[] readProgressFromRemoteViews = readProgressFromRemoteViews(notification);
-        if (readProgressFromRemoteViews != null && readProgressFromRemoteViews[1] > 0 && (i = (readProgressFromRemoteViews[0] * 100) / readProgressFromRemoteViews[1]) > i2) {
-            i2 = i;
-        }
-        int parseProgressPercent = parseProgressPercent(str2);
-        if (parseProgressPercent < 0) {
-            parseProgressPercent = parseProgressPercent(str);
-        }
-        if (parseProgressPercent > i2) {
-            i2 = parseProgressPercent;
-        }
-        if (i2 < 0) {
-            i2 = parseSizePairPct(str);
-        }
-        if (i2 < 0) {
-            i2 = parseSizePairPct(str2);
-        }
-        if (i2 < 0) {
-            return -1;
-        }
-        if (i2 > 100) {
-            i2 = 100;
-        }
-        return i2;
-    }
-
-    private static boolean hasDownloadSignal(String str, String str2, String str3, String str4) {
-        if (containsAny(str3, "上传", "备份", "同步") || containsAny(str4, "上传", "备份", "同步")) {
-            return false;
-        }
-        if (containsAny(str3, "下载") || containsAny(str4, "下载")) {
-            return true;
-        }
-        if (str2 == null || !str2.toLowerCase(Locale.US).contains("download")) {
-            return str != null && isDownloaderPkg(str);
-        }
-        return true;
-    }
-
-    private static boolean containsAny(String str, String... strArr) {
-        if (str == null) {
-            return false;
-        }
-        for (String str2 : strArr) {
-            if (str2 != null && str.contains(str2)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean isDownloaderPkg(String str) {
-        return str.equals("com.meizu.mstore") || str.equals("com.xiaomi.market") || str.equals("com.huawei.appmarket") || str.equals("com.oppo.market") || str.equals("com.vivo.appstore") || str.equals("com.bbk.appstore") || str.equals("com.tencent.android.qqdownloader") || str.equals("com.android.vending") || str.equals("com.android.browser") || str.equals("com.UCMobile") || str.equals("com.tencent.mtt") || str.equals("com.baidu.searchbox") || str.equals("org.mozilla.firefox") || str.equals("com.microsoft.emmx") || str.equals("com.quark.browser") || str.equals("com.qihoo.browser") || str.equals("com.opera.browser") || str.equals("com.android.providers.downloads") || str.equals("com.dv.adm");
-    }
-
-    private void startDownloadTick() {
-        try {
-            if (this.downloadTickRunnable == null || this.downloadKey == null || !this.downloadKey.equals(this.downloadTickKey)) {
-                stopDownloadTick();
-                this.downloadTickKey = this.downloadKey;
-                if (this.downloadTickHandler == null) {
-                    this.downloadTickHandler = new Handler(Looper.getMainLooper());
-                }
-                this.downloadTickRunnable = new Runnable() { // from class: com.chenan.flymebobo.NotificationService.9
-                    @Override // java.lang.Runnable
-                    public void run() {
-                        try {
-                            if (NotificationService.this.downloadKey == null) {
-                                try {
-                                    if (NotificationService.this.downloadKey != null && NotificationService.this.downloadTickHandler != null && NotificationService.this.downloadTickRunnable != null) {
-                                        NotificationService.this.downloadTickHandler.postDelayed(NotificationService.this.downloadTickRunnable, 250L);
-                                    }
-                                    return;
-                                } catch (Throwable th) {
-                                    return;
-                                }
-                            }
-                            NotificationService.this.refreshDownloadProgress();
-                            try {
-                                if (NotificationService.this.downloadKey != null && NotificationService.this.downloadTickHandler != null && NotificationService.this.downloadTickRunnable != null) {
-                                    NotificationService.this.downloadTickHandler.postDelayed(NotificationService.this.downloadTickRunnable, 250L);
-                                }
-                            } catch (Throwable th2) {
-                            }
-                        } catch (Throwable th3) {
-                            try {
-                                if (NotificationService.this.downloadKey != null && NotificationService.this.downloadTickHandler != null && NotificationService.this.downloadTickRunnable != null) {
-                                    NotificationService.this.downloadTickHandler.postDelayed(NotificationService.this.downloadTickRunnable, 250L);
-                                }
-                            } catch (Throwable th4) {
-                            }
-                            throw th3;
-                        }
-                    }
-                };
-                this.downloadTickHandler.postDelayed(this.downloadTickRunnable, 250L);
-            }
-        } catch (Throwable th) {
-        }
-    }
-
-    private void stopDownloadTick() {
-        try {
-            if (this.downloadTickHandler != null && this.downloadTickRunnable != null) {
-                this.downloadTickHandler.removeCallbacks(this.downloadTickRunnable);
-            }
-        } catch (Throwable th) {
-        }
-        this.downloadTickRunnable = null;
-        this.downloadTickKey = null;
-    }
-
-    private static boolean isDownloadComplete(String str, String str2) {
-        return (str != null && (str.contains("下载完成") || str.contains("安装完成") || str.contains("已完成") || str.contains("下载完毕") || str.contains("已下载") || str.contains("下载成功") || str.toLowerCase(Locale.ROOT).contains("download complete"))) || (str2 != null && (str2.contains("下载完成") || str2.contains("安装完成") || str2.contains("已完成") || str2.contains("下载完毕") || str2.contains("已下载") || str2.contains("下载成功") || str2.toLowerCase(Locale.ROOT).contains("download complete")));
-    }
-
     private void sendDownloadRemove(String str) {
         if (str == null) {
             return;
@@ -2801,100 +2404,194 @@ public class NotificationService extends NotificationListenerService {
         }
     }
 
-    private void refreshDownloadProgress() {
-        if (this.downloadKey == null) {
+    /** v987(P2): 下载状态层（懒建：主线程 Handler +
+     * 广播出口）。成品帧广播与旧 tick 完全同协议
+     * （ACTION_DOWNLOAD + key/title/text/pct，完成帧
+     * 才带 completed），SystemUI 侧零改动；撤卡沿用
+     * 上面的 sendDownloadRemove。 */
+    private DownloadTracker downloadTracker() {
+        if (this.downloadTracker == null) {
+            this.downloadTracker = new DownloadTracker(
+                    new Handler(Looper.getMainLooper()),
+                    new DownloadTracker.Out() {
+                        @Override
+                        public void sendFrame(String key,
+                                String title, String text,
+                                int pct, boolean completed) {
+                            NotificationService.this
+                                    .sendDownloadFrame(key,
+                                            title, text, pct,
+                                            completed);
+                        }
+
+                        @Override
+                        public void sendRemove(String key) {
+                            NotificationService.this
+                                    .sendDownloadRemove(key);
+                        }
+
+                        @Override
+                        public java.util.Set<String> activeKeys() {
+                            try {
+                                StatusBarNotification[] arr =
+                                        NotificationService.this
+                                                .getActiveNotifications();
+                                if (arr == null) {
+                                    return null;
+                                }
+                                java.util.Set<String> keys =
+                                        new java.util.HashSet<String>();
+                                for (StatusBarNotification sbn : arr) {
+                                    if (sbn != null) {
+                                        keys.add(sbn.getKey());
+                                    }
+                                }
+                                return keys;
+                            } catch (Throwable th) {
+                                return null;
+                            }
+                        }
+                    });
+        }
+        return this.downloadTracker;
+    }
+
+    // v990(P5): 下载判定规则线上层——规则源是本项目
+    // 仓库里的 download-rules.json（raw 直读），纯
+    // GET、不带任何用户数据。节奏克制：监听连上后
+    // 延迟 60 秒首拉、每日至多尝试一次（尝试时刻落
+    // prefs，成败都算，防失败重试风暴）；拉取在独
+    // 立线程，主线程零等待。应用门槛在
+    // DownloadSignal.applyRulesJson（解析成功 + 关
+    // 键词组非空 + 版本不低于现行），过了门才落盘
+    // 到外部专属目录供 SystemUI 侧同步（两边同一
+    // 份规则）。回退路径：拉取失败/被拒 → 现行规则
+    // 不动；冷启时 DownloadSignal 首读自动应用上次
+    // 落盘的缓存；缓存也没有 → 内置默认规则。
+    private static final String DL_RULES_URL =
+            "https://raw.githubusercontent.com/1enmon/flymebobo-next/main/download-rules.json";
+    private static final long DL_RULES_DAY_MS = 24L * 60 * 60 * 1000;
+    private boolean dlRulesFetchStarted;
+
+    private void maybeFetchDownloadRules() {
+        synchronized (this) {
+            if (this.dlRulesFetchStarted) {
+                return;
+            }
+            this.dlRulesFetchStarted = true;
+        }
+        try {
+            long lastTry = getSharedPreferences(
+                    "dl_rules_meta", 0).getLong("last_try", 0L);
+            if (System.currentTimeMillis() - lastTry
+                    < DL_RULES_DAY_MS) {
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        new Handler(Looper.getMainLooper()).postDelayed(
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                fetchDownloadRules();
+                            }
+                        }, "DlRulesFetch").start();
+                    }
+                }, 60000L);
+    }
+
+    private void fetchDownloadRules() {
+        try {
+            getSharedPreferences("dl_rules_meta", 0).edit()
+                    .putLong("last_try",
+                            System.currentTimeMillis())
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+        String body = null;
+        try {
+            java.net.HttpURLConnection conn =
+                    (java.net.HttpURLConnection) new java.net.URL(
+                            DL_RULES_URL).openConnection();
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestMethod("GET");
+            if (conn.getResponseCode() == 200) {
+                java.io.InputStream in = conn.getInputStream();
+                java.io.ByteArrayOutputStream bos =
+                        new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    bos.write(buf, 0, n);
+                    if (bos.size() > 64 * 1024) {
+                        break;
+                    }
+                }
+                in.close();
+                body = new String(bos.toByteArray(), "UTF-8");
+            }
+            conn.disconnect();
+        } catch (Throwable ignored) {
+        }
+        if (body == null) {
+            FileLog.i("DlRules fetch failed, keep current v"
+                    + DownloadSignal.rulesVersion());
+            return;
+        }
+        if (!DownloadSignal.applyRulesJson(body)) {
+            FileLog.i("DlRules fetched but rejected"
+                    + " (bad or not newer), keep v"
+                    + DownloadSignal.rulesVersion());
             return;
         }
         try {
-            StatusBarNotification[] activeNotifications = getActiveNotifications();
-            if (activeNotifications == null) {
-                return;
+            java.io.File f = new java.io.File(
+                    DownloadSignal.RULES_CACHE_PATH);
+            java.io.File parent = f.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
             }
-            for (StatusBarNotification statusBarNotification : activeNotifications) {
-                if (statusBarNotification != null && statusBarNotification.getNotification() != null && this.downloadKey.equals(statusBarNotification.getKey())) {
-                    Notification notification = statusBarNotification.getNotification();
-                    Bundle bundle = notification.extras;
-                    CharSequence charSequence = bundle != null ? bundle.getCharSequence("android.title") : null;
-                    CharSequence charSequence2 = bundle != null ? bundle.getCharSequence("android.text") : null;
-                    int readDownloadPct = readDownloadPct(notification, charSequence != null ? charSequence.toString() : null, charSequence2 != null ? charSequence2.toString() : null);
-                    if (readDownloadPct < 0) {
-                        if (!isDownloadComplete(charSequence != null ? charSequence.toString() : null, charSequence2 != null ? charSequence2.toString() : null)) {
-                            int i = this.downloadGoneTicks + 1;
-                            this.downloadGoneTicks = i;
-                            if (i >= 2) {
-                                sendDownloadRemove(this.downloadKey);
-                                stopDownloadTick();
-                                this.downloadKey = null;
-                                return;
-                            }
-                            return;
-                        }
-                        readDownloadPct = 100;
-                    }
-                    this.downloadGoneTicks = 0;
-                    String charSequence3 = charSequence != null ? charSequence.toString() : null;
-                    String charSequence4 = charSequence2 != null ? charSequence2.toString() : null;
-                    String text = bundle != null ? getText(bundle, "android.infoText") : null;
-                    String text2 = bundle != null ? getText(bundle, "android.subText") : null;
-                    long[] parseDownloadedTotal = parseDownloadedTotal(charSequence4, text);
-                    long[] readDownloadBytes = parseDownloadedTotal != null ? parseDownloadedTotal : readDownloadBytes(notification);
-                    long j = readDownloadBytes != null ? readDownloadBytes[0] : -1L;
-                    long j2 = readDownloadBytes != null ? readDownloadBytes[1] : -1L;
-                    long j3 = this.lastDownloadBytes;
-                    long parseSpeedFromText = parseSpeedFromText(charSequence4);
-                    if (parseSpeedFromText < 0 && j >= 0) {
-                        parseSpeedFromText = trackDownloadSpeed(j);
-                    }
-                    long parseEtaSeconds = parseEtaSeconds(charSequence4, text2);
-                    if (readDownloadPct >= 100) {
-                        String[] normalizeDownload = normalizeDownload(charSequence != null ? charSequence.toString() : null, charSequence2 != null ? charSequence2.toString() : null, 100, -1L, -1L, -1L, -1L);
-                        String str = (charSequence == null || !charSequence.toString().contains("安装")) ? "下载完成" : "安装完成";
-                        Intent intent = new Intent(ACTION_DOWNLOAD);
-                        intent.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
-                        intent.putExtra("key", this.downloadKey);
-                        intent.putExtra("title", normalizeDownload[0]);
-                        intent.putExtra("text", str);
-                        intent.putExtra("pct", 100);
-                        intent.putExtra("completed", true);
-                        try {
-                            sendBroadcast(intent);
-                        } catch (Throwable th) {
-                        }
-                        stopDownloadTick();
-                        this.downloadKey = null;
-                        return;
-                    }
-                    if (readDownloadPct == this.lastDownloadPct && j == j3 && parseSpeedFromText == this.lastDownloadSpeed && parseEtaSeconds == this.lastDownloadEta) {
-                        return;
-                    }
-                    this.lastDownloadPct = readDownloadPct;
-                    this.lastDownloadSpeed = parseSpeedFromText;
-                    this.lastDownloadEta = parseEtaSeconds;
-                    CharSequence charSequence5 = bundle.getCharSequence("android.title");
-                    CharSequence charSequence6 = bundle.getCharSequence("android.text");
-                    String[] normalizeDownload2 = normalizeDownload(charSequence5 != null ? charSequence5.toString() : null, charSequence6 != null ? charSequence6.toString() : null, readDownloadPct, j, j2, parseSpeedFromText, parseEtaSeconds);
-                    Intent intent2 = new Intent(ACTION_DOWNLOAD);
-                    intent2.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
-                    intent2.putExtra("key", this.downloadKey);
-                    intent2.putExtra("title", normalizeDownload2[0]);
-                    intent2.putExtra("text", normalizeDownload2[1]);
-                    intent2.putExtra("pct", readDownloadPct);
-                    try {
-                        sendBroadcast(intent2);
-                        return;
-                    } catch (Throwable th2) {
-                        return;
-                    }
-                }
+            java.io.File tmp = new java.io.File(parent,
+                    f.getName() + ".tmp");
+            java.io.FileOutputStream out =
+                    new java.io.FileOutputStream(tmp);
+            out.write(body.getBytes("UTF-8"));
+            out.flush();
+            out.close();
+            if (!tmp.renameTo(f)) {
+                java.io.FileOutputStream out2 =
+                        new java.io.FileOutputStream(f);
+                out2.write(body.getBytes("UTF-8"));
+                out2.flush();
+                out2.close();
             }
-            int i2 = this.downloadGoneTicks + 1;
-            this.downloadGoneTicks = i2;
-            if (i2 >= 2) {
-                sendDownloadRemove(this.downloadKey);
-                stopDownloadTick();
-                this.downloadKey = null;
+            FileLog.i("DlRules updated -> v"
+                    + DownloadSignal.rulesVersion());
+        } catch (Throwable th) {
+            FileLog.i("DlRules applied v"
+                    + DownloadSignal.rulesVersion()
+                    + " but cache write failed");
+        }
+    }
+
+    private void sendDownloadFrame(String key, String title,
+            String text, int pct, boolean completed) {
+        try {
+            Intent intent = new Intent(ACTION_DOWNLOAD);
+            intent.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
+            intent.putExtra("key", key);
+            intent.putExtra("title", title);
+            intent.putExtra("text", text);
+            intent.putExtra("pct", pct);
+            if (completed) {
+                intent.putExtra("completed", true);
             }
-        } catch (Throwable th3) {
+            sendBroadcast(intent);
+        } catch (Throwable th) {
         }
     }
 
@@ -3235,7 +2932,9 @@ public class NotificationService extends NotificationListenerService {
         // v922: 进程被监听拉起时看门狗也要在岗
         // （与 AppCrashGuard 并列；进程级只启一
         // 次，静态守卫防重复）。
-        AppWatchdog.install();
+        // v986: 带上 Context——看门狗自救（请求重绑
+        // 监听 / 安排进程重启）要用。
+        AppWatchdog.install(this);
         ensureMorningReceiver();
         ensureManualReceiver();
         ensureOcrAiReceiver();
@@ -3247,6 +2946,18 @@ public class NotificationService extends NotificationListenerService {
         // 同版本只补推一次）。推送器已就位，
         // AutoSetup 的 SWAPREQ nudging 有人接。
         AutoSetup.check(this);
+        // v1008: 说话组提示词旧默认比对清除（一次
+        // 性，标记位在 AiPrompts 内把关），让改过
+        // 的新默认在存量设备上真正生效。
+        int promptCleared =
+                AiPrompts.migrateSpeakingDefaults(this);
+        if (promptCleared > 0) {
+            FileLog.i("Prompt defaults migrated: cleared "
+                    + promptCleared + " stale defaults");
+        }
+        // v990(P5): 下载判定规则线上层（延迟 + 每日
+        // 至多一次的纯 GET 拉取，失败静默用现行规则）。
+        maybeFetchDownloadRules();
         FileLog.i("Version: " + appVersion());
         startUpdateCheck();
         try {
@@ -3730,6 +3441,24 @@ public class NotificationService extends NotificationListenerService {
     private final java.util.Map<String, Object[]> aicyPending =
             new java.util.concurrent.ConcurrentHashMap<>();
     private volatile boolean aicyReceiverReady = false;
+    // v1006: 借道通用唤醒——最近一次确认 Aicy 活
+    // 着（PONG ok=true / 真回包）的时刻，直问腿靠
+    // 它判要不要顺手敲门；唤醒就绪等待的单飞闸与
+    // 失败抑制戳（刚唤醒+等满窗口仍不就绪时，3 分
+    // 钟内不再整段等，免得 Aicy 缺席时每条借道都
+    // 先白等 10 秒才回退）。
+    private volatile long lastAicyAliveMs = 0L;
+    private volatile long lastBorrowWakeFailMs = 0L;
+    private final java.util.concurrent.atomic
+            .AtomicBoolean borrowWakeInFlight =
+            new java.util.concurrent.atomic
+                    .AtomicBoolean(false);
+    private static final long BORROW_WAKE_READY_MS =
+            10000L;
+    private static final long BORROW_WAKE_FAIL_MS =
+            3 * 60 * 1000L;
+    private static final long BORROW_ALIVE_FRESH_MS =
+            90 * 1000L;
     // v634: 早报 AI 富化（MorningReceiver 托 NS 问 AI）
     private volatile boolean morningReceiverReady = false;
     // v634: 本次调用的快速模式覆盖（早报/回顾各有自
@@ -3888,6 +3617,12 @@ public class NotificationService extends NotificationListenerService {
                             if (intent.getBooleanExtra(
                                     "ok", false)) {
                                 slot[3] = Boolean.TRUE;
+                                // v1006: 存活戳——直问
+                                // 腿靠它判要不要顺手敲
+                                // 门唤醒（见
+                                // borrowWarmUpIfStale）。
+                                lastAicyAliveMs = System
+                                        .currentTimeMillis();
                                 ((java.util.concurrent
                                         .CountDownLatch)
                                         slot[0]).countDown();
@@ -3908,6 +3643,12 @@ public class NotificationService extends NotificationListenerService {
                                     slot[4] = Boolean.TRUE;
                                 }
                             } else {
+                                // v1006: 真回包同样算存
+                                // 活证据（no-client 抢答
+                                // 在上一支已分流、不进这
+                                // 里）。
+                                lastAicyAliveMs = System
+                                        .currentTimeMillis();
                                 if (Boolean.TRUE.equals(
                                         slot[4])) {
                                     FileLog.i("Aicy reply"
@@ -4166,6 +3907,22 @@ public class NotificationService extends NotificationListenerService {
         }
     }
 
+    /** v1008: 「对你说话的」组（摘要/早报/回顾/
+     * 周总结/心语/主动提醒）生成取词时的人设名
+     * 注入：用户给摘要形象填了名字，就在指令段
+     * 前拼一句「你的名字是 X。」作人设上下文；
+     * 没填名原样返回、保持无名。名字与
+     * morningPersonaName 同源读（persona.txt 镜
+     * 像，源头是 flymebobo_ai 的 aiPersonaName）。
+     * 干活组（打标/记忆/信息核对/手动识别/歌
+     * 词/待办）不走这里；这句只给它自称来源，
+     * 不给用户称呼加任何要求。 */
+    private String withPersonaName(String prompt) {
+        String name = morningPersonaName();
+        return name.isEmpty() ? prompt
+                : "你的名字是" + name + "。" + prompt;
+    }
+
     /** v640: 傍晚巡检——记忆 + 今天的流水喂给 AI，
      * 挑一件最该提醒的事，一句话广播给 SystemUI 闪。 */
     private void handleNudgePrep() {
@@ -4231,9 +3988,9 @@ public class NotificationService extends NotificationListenerService {
                     + blob
                     + "\n现在是傍晚。请以" + who
                     + "的身份，"
-                    + AiPrompts.get(this,
+                    + withPersonaName(AiPrompts.get(this,
                             AiPrompts.KEY_NUDGE,
-                            AiPrompts.NUDGE_DEFAULT);
+                            AiPrompts.NUDGE_DEFAULT));
             String r = useAicy
                     ? aicyAsk("你是" + who
                             + "，只输出正文。", prompt)
@@ -4499,9 +4256,9 @@ public class NotificationService extends NotificationListenerService {
             aiFastOverride.set(Boolean.FALSE);
             FileLog.i("TodayLine fast forced off");
             String prompt = blob.toString()
-                    + AiPrompts.get(this,
+                    + withPersonaName(AiPrompts.get(this,
                             AiPrompts.KEY_TODAY,
-                            AiPrompts.TODAY_DEFAULT);
+                            AiPrompts.TODAY_DEFAULT));
             String r = useAicy
                     ? aicyAsk("你是" + who
                             + "，只输出正文。", prompt)
@@ -5096,11 +4853,12 @@ public class NotificationService extends NotificationListenerService {
                             + "新记的 since 填 " + yday
                             + "，老条目保留原 since。"
                             + (combined
-                                    ? AiPrompts.get(this,
-                                            AiPrompts
-                                                    .KEY_DIGEST,
-                                            AiPrompts
-                                                    .DIGEST_DEFAULT)
+                                    ? withPersonaName(
+                                            AiPrompts.get(this,
+                                                    AiPrompts
+                                                            .KEY_DIGEST,
+                                                    AiPrompts
+                                                            .DIGEST_DEFAULT))
                                     : "")
                             + (wantTodo
                                     ? AiPrompts.get(this,
@@ -5287,9 +5045,10 @@ public class NotificationService extends NotificationListenerService {
                             + "{\"digest\":\"昨日回顾\","
                             + "\"highlights\":[\"重点\"]}"
                             + "。"
-                            + AiPrompts.get(this,
+                            + withPersonaName(AiPrompts.get(
+                                    this,
                                     AiPrompts.KEY_DIGEST,
-                                    AiPrompts.DIGEST_DEFAULT)
+                                    AiPrompts.DIGEST_DEFAULT))
                             + "只输出 JSON。";
                     String r = useAicy
                             ? aicyAsk("你是" + who
@@ -5362,9 +5121,10 @@ public class NotificationService extends NotificationListenerService {
                                 + "的身份输出 JSON："
                                 + "{\"weekly\":\"上周小结\"}"
                                 + "。"
-                                + AiPrompts.get(this,
+                                + withPersonaName(AiPrompts.get(
+                                        this,
                                         AiPrompts.KEY_WEEKLY,
-                                        AiPrompts.WEEKLY_DEFAULT)
+                                        AiPrompts.WEEKLY_DEFAULT))
                                 + "只输出 JSON。";
                         String wr = useAicy
                                 ? aicyAsk("你是" + who
@@ -5416,9 +5176,10 @@ public class NotificationService extends NotificationListenerService {
                             + in.getStringExtra("aqi")
                             + "。请以" + who
                             + "的身份"
-                            + AiPrompts.get(this,
+                            + withPersonaName(AiPrompts.get(
+                                    this,
                                     AiPrompts.KEY_MORNING,
-                                    AiPrompts.MORNING_DEFAULT)
+                                    AiPrompts.MORNING_DEFAULT))
                             + (memText.isEmpty() ? ""
                                     : "你的记忆本：\n"
                                             + memText
@@ -5733,9 +5494,13 @@ public class NotificationService extends NotificationListenerService {
             String user, byte[] img, long awaitSec) {
         ensureAgentSwapPusher();
         if (!aicyPing()) {
-            FileLog.i("Pick image borrow skip"
-                    + " (aicy not alive)");
-            return null;
+            // v1006: 同文字腿——先无脸唤醒+等就绪
+            // 一次，仍不通才按原口径跳过回退 BYOK。
+            if (!borrowWakeAndReady("vision")) {
+                FileLog.i("Pick image borrow skip"
+                        + " (aicy not alive)");
+                return null;
+            }
         }
         String id = "vis-" + java.util.UUID.randomUUID();
         Object[] slot = new Object[]{
@@ -5802,6 +5567,101 @@ public class NotificationService extends NotificationListenerService {
         }
         aicyPending.remove(id);
         return Boolean.TRUE.equals(slot[3]);
+    }
+
+    /** v1006: 借道通用唤醒——ping 已判不通后才进
+     * 这里（Aicy 进程不在/客户端未就绪的确定失败
+     * 分支，活着时零新增开销）：经 AicyWakeGate
+     * 无脸唤醒一次（与语音侧共用落盘节律，只试一
+     * 次、不连敲），再在 BORROW_WAKE_READY_MS 窗
+     * 口内轮询 ping 等就绪；就绪返回 true 照常借
+     * 道，窗口耗尽返回 false、调用方按原口径回退
+     * （自带 Key/本地规则）。两路唤醒全灭（多半
+     * 没装 Aicy）不白等、立即回退。单飞：已有唤
+     * 醒在途时只补一记 ping 判定不叠敲；整段失败
+     * 后 BORROW_WAKE_FAIL_MS 内只秒判不整段等，
+     * 防 Aicy 缺席时每条借道都先耗满窗口。 */
+    private boolean borrowWakeAndReady(String why) {
+        if (!borrowWakeInFlight.compareAndSet(false,
+                true)) {
+            FileLog.i("Borrow wake join (in-flight)"
+                    + " why=" + why);
+            return aicyPing();
+        }
+        try {
+            long now = System.currentTimeMillis();
+            if (now - lastBorrowWakeFailMs
+                    < BORROW_WAKE_FAIL_MS) {
+                FileLog.i("Borrow wake suppress"
+                        + " (recent fail) why=" + why);
+                return false;
+            }
+            int fired = AicyWakeGate.wakeOnce(this,
+                    "borrow-" + why);
+            FileLog.i("Borrow wake why=" + why
+                    + " fired=" + fired);
+            if (fired == 2) {
+                lastBorrowWakeFailMs = System
+                        .currentTimeMillis();
+                FileLog.i("Borrow wake routes dead"
+                        + " why=" + why + " -> fallback");
+                return false;
+            }
+            long t0 = System.currentTimeMillis();
+            long deadline = t0 + BORROW_WAKE_READY_MS;
+            while (System.currentTimeMillis()
+                    < deadline) {
+                if (aicyPing()) {
+                    FileLog.i("Borrow wake ready why="
+                            + why + " waited="
+                            + (System.currentTimeMillis()
+                                    - t0) + "ms");
+                    return true;
+                }
+                try {
+                    Thread.sleep(400);
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+            lastBorrowWakeFailMs = System
+                    .currentTimeMillis();
+            FileLog.i("Borrow wake not-ready why="
+                    + why + " -> fallback");
+            return false;
+        } catch (Throwable t) {
+            FileLog.i("Borrow wake fail why=" + why
+                    + " " + t);
+            return false;
+        } finally {
+            borrowWakeInFlight.set(false);
+        }
+    }
+
+    /** v1006: 直问腿（手动识别文字链，v809 定不
+     * 带 ping 门）的顺手唤醒——存活戳过期/从没活
+     * 过时，后台经共用闸门敲一次门就走，不阻塞本
+     * 问、不改 15 秒摘槽口径：本问照旧等回包/超
+     * 时回退，但 Aicy 被敲醒后，回退的摘要路线再
+     * 问借道（带 ping 门那条）就能直接借上，后续
+     * 请求也不再冷启动。敲门节律由 AicyWakeGate
+     * 的 10 分钟共用戳把关，这里高频调用无妨。 */
+    private void borrowWarmUpIfStale() {
+        long last = lastAicyAliveMs;
+        if (last > 0L && System.currentTimeMillis()
+                - last < BORROW_ALIVE_FRESH_MS) {
+            return;
+        }
+        final android.content.Context ctx = this;
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                AicyWakeGate.wakeOnce(ctx,
+                        "borrow-direct");
+            }
+        }, "borrow-warmup");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** v637: 某个功能的快速模式取值——功能自己的开
@@ -6012,8 +5872,18 @@ public class NotificationService extends NotificationListenerService {
         final String[] manualOwner = aicyManualOwner.get();
         aicyManualOwner.remove();
         if (withPing && !aicyPing()) {
-            FileLog.i("Light ai aicy: no pong");
-            return null;
+            // v1006: 判不通先走借道通用唤醒（无脸
+            // 拉活+有界等就绪，只试一次），仍不通
+            // 才按原口径判死、由调用方回退。
+            if (!borrowWakeAndReady("ask")) {
+                FileLog.i("Light ai aicy: no pong");
+                return null;
+            }
+        }
+        if (!withPing) {
+            // v1006: 直问腿不设 ping 门（v809 口径
+            // 不动），只顺手敲一次门唤醒，不阻塞。
+            borrowWarmUpIfStale();
         }
         String id = java.util.UUID.randomUUID().toString();
         Object[] slot = new Object[]{
@@ -6240,10 +6110,11 @@ public class NotificationService extends NotificationListenerService {
                     // 里改），留空用默认朋友口吻；JSON
                     // 格式段由代码兜底拼接，用户改提示
                     // 词改不坏解析。
-                    String instr = AiPrompts.get(
-                            NotificationService.this,
-                            AiPrompts.KEY_SUMMARY,
-                            SUMMARY_PROMPT_DEFAULT);
+                    String instr = withPersonaName(
+                            AiPrompts.get(
+                                    NotificationService.this,
+                                    AiPrompts.KEY_SUMMARY,
+                                    SUMMARY_PROMPT_DEFAULT));
                     String prompt = instr
                             + "\n下面是手机通知收纳盒里的"
                             + itemCount
@@ -8140,12 +8011,23 @@ public class NotificationService extends NotificationListenerService {
     // （v694 他的初稿去掉「朋友托」三字——「当作
     // 你转告我的话」，托付框架取消、转告关系保
     // 留；大姐姐口吻与骨架全留）——一字不改。
+    // v1008: wei 改定四处——摘掉「用亲切的称
+    // 呼，」（称呼不加要求）；加禁令：不要用
+    // 「最要紧的是」之类强调重要性的开场、有事
+    // 直接说事；加分析落点：先逐条分析内容是
+    // 什么、目的是想让你做什么，摘要落到目的
+    // 上、不要只复述通知文字；摘掉「亲切的」
+    // 修饰（「知心大姐姐」称谓保留）。其余仍
+    // 是 v699 原文。
     public static final String SUMMARY_PROMPT_DEFAULT =
             "把这些通知当作你转告我的话认真分析过后,"
-            + "用亲切的称呼，以亲切的知心大姐姐的语气"
+            + "先逐条分析：内容是什么、目的是想让你做"
+            + "什么；摘要要落到目的上，不要只复述通知"
+            + "文字。再以知心大姐姐的语气"
             + "写一句摘要:先说最要紧的一件,再顺带提其"
             + "余的;不要用「共X条」「通知包括」这类报"
-            + "表说法,40字以内。";
+            + "表说法,也不要用「最要紧的是」之类强调"
+            + "重要性的开场,有事直接说事,40字以内。";
 
     private String aiChatOnce(String apiBase, String apiKey,
             String model, String userText) {
@@ -8528,7 +8410,17 @@ public class NotificationService extends NotificationListenerService {
             int i = bundle3 != null ? bundle3.getInt("android.progress", 0) : 0;
             int i2 = bundle3 != null ? bundle3.getInt("android.progressMax", 0) : 0;
             boolean z8 = bundle3 != null && bundle3.getBoolean("android.progressIndeterminate", false);
+            // v986(P1): 下载判定的一/二级信号先于融合
+            // 算好，供下面 DownloadSignal.judge 使用
+            // （三级信号优先级口径见 DownloadSignal）。
+            int dlStructuredLevel = 0;
+            if (i2 > 0 || "progress".equals(notification.category)) {
+                dlStructuredLevel = 2;
+            } else if (z8) {
+                dlStructuredLevel = 1;
+            }
             int[] readProgressFromRemoteViews = readProgressFromRemoteViews(notification);
+            boolean dlRvProgress = readProgressFromRemoteViews != null;
             if (readProgressFromRemoteViews != null && readProgressFromRemoteViews[1] > 0) {
                 if ((readProgressFromRemoteViews[0] * 100) / readProgressFromRemoteViews[1] > (i2 > 0 ? (i * 100) / i2 : -1)) {
                     i = readProgressFromRemoteViews[0];
@@ -8558,81 +8450,87 @@ public class NotificationService extends NotificationListenerService {
                 int i3 = -1;
                 boolean z10 = false;
                 if (!z6) {
-                    i3 = readDownloadPct(notification, text, text2);
-                    z10 = i3 >= 0 && hasDownloadSignal(statusBarNotification.getPackageName(), notification.getChannelId(), text, text2);
+                    String text4 = bundle3 != null ? getText(bundle3, "android.infoText") : null;
+                    String text5 = bundle3 != null ? getText(bundle3, "android.subText") : null;
+                    i3 = DownloadParse.readPct(notification, text, text2);
+                    // v986(P1): 判定收口到 DownloadSignal
+                    // 一份（与 hook 侧同函数同规则，判定
+                    // 对账看两边 KeepDecide）。一/二级信
+                    // 号已足时不算文案帧（三级只是兜底）；
+                    // 文案帧在其余情形与 z10 块内共用。
+                    DownloadParse.TextFrame dlFrame = null;
+                    int dlTextPct = -1;
+                    int dlTextHits = 0;
+                    if (dlStructuredLevel < 2 && !dlRvProgress) {
+                        dlFrame = DownloadParse.textFrame(statusBarNotification.getKey(), text, text2, text4, text5);
+                        dlTextPct = dlFrame.textPct;
+                        dlTextHits = dlFrame.textHits;
+                    }
+                    int dlSig = DownloadSignal.judge(statusBarNotification.getPackageName(), notification.getChannelId(), text, text2, dlStructuredLevel, dlRvProgress, i3, dlTextPct, dlTextHits);
+                    // NS 侧沿旧门：融合进度有值才进下载管
+                    // 线（Tracker 靠百分比驱动帧）。
+                    z10 = dlSig != DownloadSignal.NO && i3 >= 0;
                     if (z10) {
-                        String text4 = bundle3 != null ? getText(bundle3, "android.infoText") : null;
-                        String text5 = bundle3 != null ? getText(bundle3, "android.subText") : null;
-                        long[] parseDownloadedTotal = parseDownloadedTotal(text2, text4);
-                        if (parseDownloadedTotal == null) {
-                            parseDownloadedTotal = parseDownloadedTotal(text, null);
+                        if (dlFrame == null) {
+                            dlFrame = DownloadParse.textFrame(statusBarNotification.getKey(), text, text2, text4, text5);
                         }
-                        long[] readDownloadBytes = parseDownloadedTotal != null ? parseDownloadedTotal : readDownloadBytes(notification);
+                        // v986: 主线程熔断——解析累计超
+                        // 150ms 即跳过归一化、标题/正文原
+                        // 样放行。单条通知的文本处理从此
+                        // 不可能无限期占用主线程（死循环
+                        // 已在 DownloadParse 结构上消除 +
+                        // 输入已截断，这里是防同类病灶复
+                        // 发的护栏；正常输入全簇 <1ms）。
+                        long dlParseStart = SystemClock.uptimeMillis();
+                        long[] readDownloadBytes = dlFrame.downloadedTotal != null ? dlFrame.downloadedTotal : DownloadParse.readBytes(notification);
                         long j = readDownloadBytes != null ? readDownloadBytes[0] : -1L;
                         long j2 = readDownloadBytes != null ? readDownloadBytes[1] : -1L;
-                        long parseSpeedFromText = parseSpeedFromText(text2);
-                        long parseEtaSeconds = parseEtaSeconds(text2, text5);
-                        this.lastDownloadBytes = j;
-                        this.lastDownloadBytesTime = SystemClock.uptimeMillis();
-                        String[] normalizeDownload = normalizeDownload(text, text2, i3, j, j2, parseSpeedFromText, parseEtaSeconds);
-                        text = normalizeDownload[0];
-                        text2 = normalizeDownload[1];
-                        // v957: 同包同下载换了新 key（旧进度
-                        // 通知被顶替等）——先撤旧卡再采用新
-                        // key，防旧卡残留在面板等 stale 清扫。
-                        if (this.downloadKey != null
-                                && !this.downloadKey.equals(statusBarNotification.getKey())
-                                && this.downloadPkg != null
-                                && this.downloadPkg.equals(statusBarNotification.getPackageName())) {
-                            sendDownloadRemove(this.downloadKey);
-                        }
-                        this.downloadKey = statusBarNotification.getKey();
-                        this.downloadPkg = statusBarNotification.getPackageName();
-                        this.lastDownloadPct = i3;
-                        this.lastDownloadSpeed = -1L;
-                        this.lastDownloadEta = -1L;
-                        startDownloadTick();
-                    } else if (i3 < 0 && hasDownloadSignal(statusBarNotification.getPackageName(), notification.getChannelId(), text, text2) && isDownloadComplete(text, text2)) {
-                        String completeKey = statusBarNotification.getKey();
-                        // v957: 完成通知另起新 key、旧进度卡还
-                        // 在跟踪时——以旧 key 原地翻 100% 完
-                        // 成（标题/文案与 tick 完成口径一致），
-                        // 不采用新 key。旧路把 downloadKey 覆
-                        // 盖成新 key 后，旧进度通知被撤时 key
-                        // 对不上不发 REMOVE，tick 又以新 key
-                        // 广播 100% 落到新卡，旧卡冻在 90 几 %
-                        // 只能等 SystemUI stale 清扫。
-                        if (this.downloadKey != null
-                                && !this.downloadKey.equals(completeKey)
-                                && this.downloadPkg != null
-                                && this.downloadPkg.equals(statusBarNotification.getPackageName())) {
-                            String[] flipTitle = normalizeDownload(text, text2, 100, -1L, -1L, -1L, -1L);
-                            String flipText = (text == null || !text.contains("安装")) ? "下载完成" : "安装完成";
-                            Intent flipIntent = new Intent(ACTION_DOWNLOAD);
-                            flipIntent.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
-                            flipIntent.putExtra("key", this.downloadKey);
-                            flipIntent.putExtra("title", flipTitle[0]);
-                            flipIntent.putExtra("text", flipText);
-                            flipIntent.putExtra("pct", 100);
-                            flipIntent.putExtra("completed", true);
-                            try {
-                                sendBroadcast(flipIntent);
-                            } catch (Throwable th) {
-                            }
-                            FileLog.i("Download complete flip oldKey=" + this.downloadKey + " newKey=" + completeKey + " pkg=" + this.downloadPkg);
-                            stopDownloadTick();
-                            this.downloadKey = null;
-                            this.downloadPkg = null;
-                            this.lastDownloadPct = 100;
-                            this.lastDownloadSpeed = -1L;
-                            this.lastDownloadEta = -1L;
+                        boolean dlFused = SystemClock.uptimeMillis() - dlParseStart > 150;
+                        long parseEtaSeconds = dlFused ? -1L : dlFrame.eta;
+                        // v987(P2): 状态进 DownloadTracker
+                        // （按 key 一下载一格）——速度按
+                        // key 在 Tracker 里算（文案速度优
+                        // 先、否则字节差速；旧单槽
+                        // trackDownloadSpeed 迁入），归一
+                        // 化仍在本处算好，成品帧喂 Tracker
+                        // 做去重 / 300ms 合并 / 广播。
+                        DownloadTracker dlTracker = downloadTracker();
+                        long effSpeed = dlFused ? -1L : dlTracker.trackSpeed(statusBarNotification.getKey(), j, dlFrame.speed);
+                        String dlTitle = text;
+                        String dlText = text2;
+                        if (dlFused) {
+                            FileLog.i("Download parse fuse pkg=" + statusBarNotification.getPackageName()
+                                    + " elapsed=" + (SystemClock.uptimeMillis() - dlParseStart) + "ms (raw text kept)");
                         } else {
-                            this.downloadKey = completeKey;
-                            this.downloadPkg = statusBarNotification.getPackageName();
-                            this.lastDownloadPct = 100;
-                            this.lastDownloadSpeed = -1L;
-                            this.lastDownloadEta = -1L;
-                            startDownloadTick();
+                            String[] normalizeDownload = DownloadParse.normalize(text, text2, i3, j, j2, effSpeed, parseEtaSeconds);
+                            dlTitle = normalizeDownload[0];
+                            dlText = normalizeDownload[1];
+                            text = dlTitle;
+                            text2 = dlText;
+                        }
+                        // v957 规则一（搬入 Tracker）：同
+                        // 包同下载换了新 key——同包其余格
+                        // 先撤旧卡，防旧卡残留等 stale 清扫。
+                        dlTracker.retireOtherKeysForPkg(statusBarNotification.getPackageName(), statusBarNotification.getKey());
+                        dlTracker.onFrame(statusBarNotification.getKey(), statusBarNotification.getPackageName(), dlTitle, dlText, i3, i3 >= 100);
+                    } else if (i3 < 0 && dlSig == DownloadSignal.DONE) {
+                        String completeKey = statusBarNotification.getKey();
+                        // v957 规则二（搬入 Tracker）：完成
+                        // 通知另起新 key、同包旧进度格还在
+                        // 跟踪时——以旧 key 原地翻 100% 完
+                        // 成（标题/文案与旧 tick 完成口径一
+                        // 致），不采用新 key；旧路把
+                        // downloadKey 覆盖成新 key 后，旧进
+                        // 度通知被撤时 key 对不上不发
+                        // REMOVE，旧卡冻在 90 几 % 只能等
+                        // stale 清扫。无同包旧格时以新 key
+                        // 直发完成帧（旧路采用新 key 后由
+                        // tick 读出 100% 广播，净效果一致）。
+                        String[] flipTitle = DownloadParse.normalize(text, text2, 100, -1L, -1L, -1L, -1L);
+                        String flipText = (text == null || !text.contains("安装")) ? "下载完成" : "安装完成";
+                        DownloadTracker dlTracker = downloadTracker();
+                        if (!dlTracker.flipComplete(statusBarNotification.getPackageName(), completeKey, flipTitle[0], flipText)) {
+                            dlTracker.onFrame(completeKey, statusBarNotification.getPackageName(), flipTitle[0], flipText, 100, true);
                         }
                     }
                 }
@@ -9052,14 +8950,15 @@ public class NotificationService extends NotificationListenerService {
                         + " rel=" + z14
                         + " lk=" + nsLockKeep
                         + " master=" + nsNotifOn);
-                // v842 诊断：裁决为保留时挂 KeepAlive
-                // 探针——+800ms / +2500ms 各查一次这条
-                // 还在不在活跃通知里，配合 RemoveReason
-                // 行看它何时、因何消失。纯日志、零行为。
-                if (!origCancelled) {
-                    scheduleKeepAliveProbe(
-                            statusBarNotification.getKey());
-                }
+                // v988(P3): v842 的 KeepAlive 诊断探针
+                // 整套下线——它要回答的问题（保留的通知
+                // 被谁撤走）当期已结案，探针却一直常开：
+                // 每条保留通知 +800ms/+2500ms 各一次全
+                // 量 getActiveNotifications + 一行日志，
+                // 下载豁免通知每帧一投就挂一对，是主线
+                // 程上的无效功（2026-12-03 晚日志 194
+                // 行）。RemoveReason 行保留（每撤一条一
+                // 行，量级正常）。
                 // v830: 补播门与撤除决策不分家——补播只在
                 // 原通知真被撤时发生（同一个 origCancelled
                 // 把关带声与回放）。v827 曾分家（去掉
@@ -9159,60 +9058,11 @@ public class NotificationService extends NotificationListenerService {
         }
     }
 
-    /** v842 诊断探针：裁决为保留（keep=true）的通知，
-     * 在 +800ms / +2500ms 各查一次 getActiveNotifications
-     * 里还有没有它的 key，落 KeepAlive 行。与 RemoveReason
-     * （下面三参版移除回调）对照，可定死留下来的原通知
-     * 是何时、被以什么 reason 撤走的。纯日志、零行为；
-     * 服务拆除等异常一律吞掉，不影响主流程。 */
-    private void scheduleKeepAliveProbe(final String key) {
-        if (key == null) {
-            return;
-        }
-        try {
-            Handler handler = new Handler(Looper.getMainLooper());
-            final long[] delays = new long[]{800L, 2500L};
-            for (int di = 0; di < delays.length; di++) {
-                final long delay = delays[di];
-                handler.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        boolean active = false;
-                        try {
-                            StatusBarNotification[] actives =
-                                    getActiveNotifications();
-                            if (actives != null) {
-                                for (int ai = 0;
-                                        ai < actives.length; ai++) {
-                                    StatusBarNotification a =
-                                            actives[ai];
-                                    if (a != null
-                                            && key.equals(
-                                                    a.getKey())) {
-                                        active = true;
-                                        break;
-                                    }
-                                }
-                            }
-                        } catch (Throwable ignored) {
-                        }
-                        try {
-                            FileLog.i("KeepAlive key=" + key
-                                    + " t=" + delay
-                                    + " active=" + active);
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                }, delay);
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
     /** v842 诊断：三参版移除回调——系统撤走每条通知时
-     * 把 reason 一并落盘（RemoveReason 行），与 KeepAlive
-     * 探针对照，定死保留下来的原通知是被谁、以什么理由
-     * 撤走的。super 的默认实现链回下面的一参版，本类原
+     * 把 reason 一并落盘（RemoveReason 行），定死保留
+     * 下来的原通知是被谁、以什么理由撤走的（配对的
+     * KeepAlive 探针已于 v988/P3 下线，本行保留）。
+     * super 的默认实现链回下面的一参版，本类原
      * 有移除处理（高德导航结束 / 下载 / 音乐善后）原样
      * 执行一次，不重复、不遗漏。 */
     @Override // android.service.notification.NotificationListenerService
@@ -9260,10 +9110,10 @@ public class NotificationService extends NotificationListenerService {
             } catch (Throwable th2) {
             }
         }
-        if (statusBarNotification != null && this.downloadKey != null && this.downloadKey.equals(statusBarNotification.getKey())) {
-            sendDownloadRemove(this.downloadKey);
-            stopDownloadTick();
-            this.downloadKey = null;
+        // v987(P2): 下载撤卡按 key 走 Tracker（在册才
+        // 发 REMOVE；多下载并行互不顶槽，旧单槽口径已删）。
+        if (statusBarNotification != null && this.downloadTracker != null) {
+            this.downloadTracker.onRemoved(statusBarNotification.getKey());
         }
         if (statusBarNotification == null || this.musicKey == null || !this.musicKey.equals(statusBarNotification.getKey())) {
             return;

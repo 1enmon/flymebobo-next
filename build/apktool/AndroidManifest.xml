@@ -30,6 +30,7 @@
         <activity android:exported="false" android:name=".PromptSettingsActivity" android:label="提示词"/>
         <activity android:exported="false" android:name=".RiskGateActivity" android:label="风险告知"/>
         <activity android:exported="false" android:name=".TempSilenceActivity" android:label="临时静默"/>
+        <activity android:exported="false" android:name=".VoiceSpeakerActivity" android:label="音色"/>
         <receiver android:exported="false" android:name=".TempSilenceAlarmReceiver"/>
         <receiver android:exported="false" android:name=".InfoRemindReceiver">
             <intent-filter>

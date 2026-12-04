@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "vetoWords": ["上传", "备份", "同步"],
+  "contextWords": ["下载"],
+  "doneWords": ["下载完成", "安装完成", "已完成", "下载完毕", "已下载", "下载成功", "download complete"],
+  "pauseWords": ["已暂停", "暂停", "Paused"],
+  "downloaderPkgs": [
+    "com.meizu.mstore", "com.xiaomi.market",
+    "com.huawei.appmarket", "com.oppo.market",
+    "com.vivo.appstore", "com.bbk.appstore",
+    "com.tencent.android.qqdownloader",
+    "com.android.vending", "com.android.browser",
+    "com.UCMobile", "com.tencent.mtt",
+    "com.baidu.searchbox", "org.mozilla.firefox",
+    "com.microsoft.emmx", "com.quark.browser",
+    "com.qihoo.browser", "com.opera.browser",
+    "com.android.providers.downloads", "com.dv.adm"
+  ],
+  "pkgContains": ["download", "downloader"],
+  "channelKeyword": "download"
+}

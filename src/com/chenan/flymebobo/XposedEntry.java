@@ -175,6 +175,15 @@ public class XposedEntry extends XposedModule {
         } catch (Throwable t) {
             log(6, TAG, "AicyBorrow install failed", t);
         }
+        // v991: 语音播报借道腿——Aicy 自己的云端 TTS
+        // 播放管线借给轻气泡播报用（类内自判主进程、
+        // 锚点认形状，失败回包让 SystemUI 回退系统
+        // TTS，见 AicyTts / VoiceAnnouncer）。
+        try {
+            new AicyTts(this, app, aicyClassLoader).install();
+        } catch (Throwable t) {
+            log(6, TAG, "AicyTts install failed", t);
+        }
         // v928: Agent 换供血 + 借识图（探针 v0.35 验通
         // 后移植；只装 Aicy 主进程，类内自判进程名）。
         try {
@@ -650,6 +659,7 @@ public class XposedEntry extends XposedModule {
         filter.addAction(NotificationService.ACTION_MUSIC_GONE);
         filter.addAction(NotificationService.ACTION_MUSIC_PROGRESS);
         filter.addAction(NotificationService.ACTION_FEATURE_TOGGLE);
+        filter.addAction(VoiceAnnouncer.ACTION_VOICE_TEST);
         filter.addAction(NotificationService.ACTION_AI_RESULT);
         filter.addAction(NotificationService.ACTION_OVERVIEW);
         filter.addAction(
@@ -755,6 +765,12 @@ public class XposedEntry extends XposedModule {
                         // show again too.
                         bw.refreshLightDot();
                     }
+                    // v1005: 每日一查 BizToken 存货
+                    // （内部按日期去重，一天一次；
+                    // 语音关或存货新鲜只记一行）。
+                    VoiceAnnouncer
+                            .onUserPresentDailyCheck(
+                                    context);
                     return;
                 }
                 if (NotificationService.ACTION_MANUAL_RESULT
@@ -1063,6 +1079,15 @@ public class XposedEntry extends XposedModule {
                             bw.refreshLightDot();
                         }
                     }
+                    // v998: 场景中隐藏呼吸灯开关翻动——
+                    // BubbleWindow 当场处理：关时正藏着
+                    // 就恢复，开时正在场景中就藏下。
+                    if ("sceneHideDot".equals(fkey)) {
+                        BubbleWindow bw = BubbleWindow.getInstance();
+                        if (bw != null) {
+                            bw.onSceneHideDotChanged(fenabled);
+                        }
+                    }
                     // v883: 呼吸灯光效开关翻动——
                     // FeatureFlags.set 已置位 lightTabGlow，
                     // refresh 里 syncLightGlow 按它重判小
@@ -1352,6 +1377,78 @@ public class XposedEntry extends XposedModule {
                             }
                         }
                     }
+                    // v1000: 语音语速/音调是数字字符串——
+                    // 设置页滑杆借这条广播带 rate/pitch
+                    // extra，SystemUI 侧当场换值，
+                    // VoiceAnnouncer 下一条播报即按新倍
+                    // 率发声（落盘/镜像走 load 同口径）。
+                    if ("voiceRate".equals(fkey)) {
+                        String rate = intent.getStringExtra(
+                                "rate");
+                        if (rate != null) {
+                            FeatureFlags.voiceRate =
+                                    FeatureFlags
+                                            .parseVoiceRate(
+                                                    rate);
+                            FileLog.i("Voice rate -> "
+                                    + FeatureFlags
+                                            .voiceRate);
+                        }
+                    }
+                    if ("voicePitch".equals(fkey)) {
+                        String pitch = intent
+                                .getStringExtra("pitch");
+                        if (pitch != null) {
+                            FeatureFlags.voicePitch =
+                                    FeatureFlags
+                                            .parseVoicePitch(
+                                                    pitch);
+                            FileLog.i("Voice pitch -> "
+                                    + FeatureFlags
+                                            .voicePitch);
+                        }
+                    }
+                    // v1002: 音色是 speaker ID 字符串——
+                    // 设置页单选借这条广播带 speaker
+                    // extra，SystemUI 侧当场换值，
+                    // AicyDirectTts 下一条发声即按新
+                    // 音色拼请求（落盘/镜像走 load 同
+                    // 口径；候选表外的值在 parse 处回
+                    // 默认微微）。
+                    if ("voiceSpeaker".equals(fkey)) {
+                        String speaker = intent
+                                .getStringExtra("speaker");
+                        if (speaker != null) {
+                            FeatureFlags.voiceSpeaker =
+                                    FeatureFlags
+                                            .parseVoiceSpeaker(
+                                                    speaker);
+                            FileLog.i("Voice speaker -> "
+                                    + FeatureFlags
+                                            .voiceSpeaker);
+                        }
+                    }
+                    // v1011: 普通通知播报详细程度是档
+                    // 位字符串——设置页 chips 借这条广
+                    // 播带 detail extra，SystemUI 侧当
+                    // 场换值，speakArrival 下一条组词
+                    // 即按新档位（落盘/镜像走 load 同
+                    // 口径；档位外的值在 parse 处回
+                    // full）。
+                    if ("voiceNormalDetail".equals(fkey)) {
+                        String detail = intent
+                                .getStringExtra("detail");
+                        if (detail != null) {
+                            FeatureFlags.voiceNormalDetail =
+                                    FeatureFlags
+                                            .parseVoiceNormalDetail(
+                                                    detail);
+                            FileLog.i("Voice normal"
+                                    + " detail -> "
+                                    + FeatureFlags
+                                            .voiceNormalDetail);
+                        }
+                    }
                     // v567: 面板外观是打包字符串——设置页滑条
                     // 借这条广播带 style extra，SystemUI 侧更
                     // 新静态值，下次开面板按新外观建。
@@ -1628,6 +1725,15 @@ public class XposedEntry extends XposedModule {
                     if (bw != null) {
                         bw.onLightMusicGone(mkey);
                     }
+                    return;
+                }
+                // v994: 语音播报试听（设置页点「试听」发
+                // 来）——转 VoiceAnnouncer 用当前通道念
+                // 固定测试句，全程日志经中继落导出文件，
+                // 方便与真机对账。
+                if (VoiceAnnouncer.ACTION_VOICE_TEST.equals(
+                        intent.getAction())) {
+                    VoiceAnnouncer.speakTest(context);
                     return;
                 }
                 // v600: AI 分析结果（App 进程联网算完广播

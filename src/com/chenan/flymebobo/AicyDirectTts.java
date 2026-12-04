@@ -1,0 +1,800 @@
+package com.chenan.flymebobo;
+
+import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
+import android.util.Log;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+
+/**
+ * v995: 语音播报「借道优先」腿的混合直连实现
+ * （SystemUI 侧）——不再借 Aicy 的播放管理器
+ * （v994 真机 + 反编译实锤：enqueue 的 spoke 只
+ * 是入队回执，条目要穿会话五道关，试听无会话必
+ * 被静默吞音频，见 aicy-tts-直连接口调研.md §5）。
+ * 改按调研报告 §4 的混合方案：BizToken 由 Aicy
+ * 进程内的 AicyTts 钩 BizTokenProvider 抄出递过
+ * 来（账号 token 与 native 签名全程不出 Aicy），
+ * 合成请求由本类自己发、音频自己放：
+ *
+ *   POST https://mcp-gw.flyme.com/gateway/
+ *        bytedance-tts/tts_synthesize
+ *   头：Authorization: Bearer <BizToken>（v997
+ *        字节码实锤：BizAuthPlugin 的 HttpSend 拦
+ *        截器 lambda BizAuthPluginKt$BizAuthPlugin
+ *        $2$2 在 classes3.dex 中以 "Bearer " 拼
+ *        token 后按 "Authorization" 头 append，别
+ *        无其他鉴权头）、X-Api-Request-Id /
+ *        X-Request-ID（客户端实锤的两个头）、
+ *        Content-Type: json。
+ *   体：逐字复刻 DoubaoTtsApiClient 的拼装
+ *        （v999 在 classes3.dex 把 synthesize$1
+ *        的 invokeSuspend 强行反编译 + 字节码复
+ *        核，逐项对齐）：
+ *        {"user":{"uid":"agentos"}（user writer
+ *        实锤只有 uid 一项），"req_params":{
+ *        "text":…,"speaker":"zh_female_vv_
+ *        uranus_bigtts"（v997 改「微微」，wei
+ *        定；ID 实锤见 SPEAKER 常量注）、
+ *        "audio_params":{"format":"pcm",
+ *        "sample_rate":24000,"speech_rate":20}
+ *        （speech_rate 是 speed 的线性映射
+ *        (speed-1)*80+20、clamp[-50,100]，speed
+ *        =1.0 时实锤 =20——v995 的 0 是推定、错
+ *        的；v1000 起 speed/pitch 吃 wei 的语速/
+ *        音调滑杆倍率、经 speechRateFor/pitchFor
+ *        换算，默认 1.0 时与此处逐字一致），"additions":"<字符串化的 JSON：
+ *        context_texts=[TtsConfig 默认新闻播报
+ *        语气],post_process.pitch=0（pitch=1.0
+ *        映射实锤：rint((p-1)/0.2)*4 clamp ±4）>"}}
+ *   头：X-Api-Request-Id = "agentos-tts-<0..9999
+ *        随机>-<毫秒>"、X-Request-ID = 去横线
+ *        UUID（均为客户端实锤形状，v999 对齐；
+ *        此前两枚都发整 UUID、带横线）。
+ *   响应：SSE 只认 "data: "（带空格）开头的行；
+ *        payload 是信封 JSON {code,message,
+ *        data}——**音频不在 base64Audio 键下**
+ *        （v995 按状态机局部变量名误读，那只是
+ *        变量名）：code==0 的事件里，**data 字
+ *        段的字符串内容本身就是 base64**，解码
+ *        即裸 PCM(24000Hz/单声道/16bit)，边收边
+ *        喂自有 AudioTrack；code=20000000 是网
+ *        关 OK 信封、其他非 0 是会话事件，客户
+ *        端都只记账不取音频（v999 字节码实锤：
+ *        065a 处 code!=0 直接跳过 data 提取，
+ *        data 还须非 JsonNull 的 JsonPrimitive）。
+ *
+ * 全程在调用线程同步完成（VoiceAnnouncer 的串
+ * 行工作线程 / 试听线程），返回结构化结果供上层
+ * 打日志与决定回退：已播出任何字节后失败报
+ * PLAYED_PARTIAL，上层不许再回退系统 TTS 防双
+ * 声。FAIL-OPEN：异常只进结果，不外抛。
+ */
+public class AicyDirectTts {
+
+    public static final int ST_OK = 0;
+    public static final int ST_HTTP_ERROR = 1;
+    public static final int ST_NO_AUDIO = 2;
+    public static final int ST_PLAYED_PARTIAL = 3;
+    public static final int ST_FAILED = 4;
+
+    public static final String ENDPOINT =
+            "https://mcp-gw.flyme.com/gateway/"
+                    + "bytedance-tts/tts_synthesize";
+    // v997: 默认音色改「微微」（wei 定）——ID 实
+    // 锤自 Aicy 13.0.87 自家音色表（callagent
+    // x0：("zh_female_vv_uranus_bigtts", "微微
+    // 女声")，且是通话翻译的默认发音人）；网关侧
+    // 的 CloudTtsConfig 缺省仍是云舟男声，这里是
+    // 我们直连请求的显式指定，覆盖其缺省。
+    // v999 复核：全 APK 只有 vv 与云舟两枚 bigtts
+    // ID；vv 的引用全在通话翻译线（InCallPresenter
+    // 的 translate.rx/tx.tts 远端配置默认值、同栈
+    // TtsConfig.speaker），网关线本身不引用它、
+    // 也没有任何「网关拒收 vv / 需另填模型参数」
+    // 的证据——按 wei 口径无证据不换，保留微微；
+    // 若真机仍无音频，先看 raw= 诊断里网关的回
+    // 话再定嫌疑。
+    // v1002: 本常量降为「默认音色」——设置页可
+    // 在候选表里改选（FeatureFlags.voiceSpeaker，
+    // 默认仍是这一款），发声时现读所选值拼请求，
+    // 本常量只作缺省与请求体函数的兜底。
+    public static final String SPEAKER =
+            "zh_female_vv_uranus_bigtts";
+    public static final int SAMPLE_RATE = 24000;
+    private static final String CONTEXT_TEXT =
+            "请用平静、客观、不带任何情绪的语气"
+                    + "朗读，像新闻播报一样平稳";
+
+    private static final int CONNECT_TIMEOUT_MS =
+            8000;
+    private static final int READ_TIMEOUT_MS =
+            30000;
+
+    public static final class Result {
+        public int status = ST_FAILED;
+        public int httpCode = -1;
+        public long audioBytes = 0;
+        public int chunks = 0;
+        /** 失败定位：token/http/connect/sse/play。 */
+        public String stage = "?";
+        public String detail = "";
+        /** v999: 响应流开头原文（截断 300 字）——
+         *  无音频/失败时随日志打出，下次真机一眼
+         *  看清网关到底回了什么。 */
+        public String rawHead = "";
+        /** v1002: 本次请求用的音色 ID——随结果进
+         *  日志，真机一轮试听后按 speaker 清点网
+         *  关认了哪几款。 */
+        public String speaker = "";
+
+        @Override
+        public String toString() {
+            return "status=" + status + " http="
+                    + httpCode + " stage=" + stage
+                    + " speaker=" + speaker
+                    + " bytes=" + audioBytes
+                    + " chunks=" + chunks
+                    + (detail == null || detail.isEmpty()
+                            ? "" : " detail=" + detail);
+        }
+    }
+
+    private AicyDirectTts() {
+    }
+
+    // ------------------------------------------------------------------
+    // 纯函数（无 Android 依赖，JVM harness 直验）
+    // ------------------------------------------------------------------
+
+    /** JSON 字符串转义（只处理字符串值用）。 */
+    static String esc(String s) {
+        if (s == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(
+                s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"':
+                    sb.append("\\\"");
+                    break;
+                case '\\':
+                    sb.append("\\\\");
+                    break;
+                case '\n':
+                    sb.append("\\n");
+                    break;
+                case '\r':
+                    sb.append("\\r");
+                    break;
+                case '\t':
+                    sb.append("\\t");
+                    break;
+                default:
+                    if (c < 0x20) {
+                        sb.append(String.format(
+                                "\\u%04x", (int) c));
+                    } else {
+                        sb.append(c);
+                    }
+            }
+        }
+        return sb.toString();
+    }
+
+    /** v1000: speed 倍率 → speech_rate（v999 字节
+     *  码实锤映射的函数化，此前 buildBodyJson 写死
+     *  speed=1.0 的 20）：speed≥1 时 (speed-1)*80
+     *  +20，speed<1 时 (speed-1)*140+20，clamp
+     *  [-50,100]。speed=1.0 → 20、2.0 → 100、
+     *  0.5 → -50。 */
+    static int speechRateFor(float speed) {
+        double v = speed >= 1f
+                ? (speed - 1.0) * 80.0 + 20.0
+                : (speed - 1.0) * 140.0 + 20.0;
+        int r = (int) Math.round(v);
+        if (r < -50) {
+            return -50;
+        }
+        if (r > 100) {
+            return 100;
+        }
+        return r;
+    }
+
+    /** v1000: pitch 倍率 → post_process.pitch
+     *  （v999 实锤：rint((p-1)/0.2)*4、clamp ±4；
+     *  p=1.0 → 0、1.2 → 4、0.8 → -4；±0.4 两档在
+     *  客户端映射里同饱和到 ±4）。 */
+    static int pitchFor(float pitch) {
+        long v = Math.round((pitch - 1.0) / 0.2) * 4;
+        if (v < -4) {
+            return -4;
+        }
+        if (v > 4) {
+            return 4;
+        }
+        return (int) v;
+    }
+
+    /** 请求体：逐字复刻 DoubaoTtsApiClient 的拼装
+     *  形状（见类头注）。additions 是被字符串化的
+     *  JSON（客户端实锤 e.j(xVar,"additions",
+     *  xVar2.a().toString())）。v1000: speech_rate
+     *  与 pitch 改按 wei 的语速/音调滑杆倍率换算
+     *  （speechRateFor / pitchFor，映射均 v999 字
+     *  节码实锤；倍率默认 1.0 时与 v999 写死值逐
+     *  字一致：speech_rate=20、pitch=0）。 */
+    static String buildBodyJson(String text,
+            float speed, float pitch) {
+        return buildBodyJson(text, speed, pitch,
+                SPEAKER);
+    }
+
+    /** v1002: 带音色的请求体——speaker 由设置页
+     *  单选决定、发声时现读（FeatureFlags
+     *  .voiceSpeaker，已在 parse 处按候选表验过）；
+     *  空值回默认微微。 */
+    static String buildBodyJson(String text,
+            float speed, float pitch, String speaker) {
+        if (speaker == null || speaker.isEmpty()) {
+            speaker = SPEAKER;
+        }
+        String additions = "{\"context_texts\":[\""
+                + esc(CONTEXT_TEXT)
+                + "\"],\"post_process\":{\"pitch\":"
+                + pitchFor(pitch) + "}}";
+        return "{\"user\":{\"uid\":\"agentos\"},"
+                + "\"req_params\":{\"text\":\""
+                + esc(text)
+                + "\",\"speaker\":\"" + speaker
+                + "\",\"audio_params\":{\"format\":"
+                + "\"pcm\",\"sample_rate\":"
+                + SAMPLE_RATE + ",\"speech_rate\":"
+                + speechRateFor(speed) + "},"
+                + "\"additions\":\"" + esc(additions)
+                + "\"}}";
+    }
+
+    /** 从一行 SSE data 内容（已剥 "data:" 前缀的
+     *  信封 JSON）里取音频：v999 字节码实锤——音
+     *  频是信封 **data 字段的字符串内容本身**
+     *  （base64），没有 base64Audio 这个键（那是
+     *  客户端状态机的局部变量名，v995 误读）。没
+     *  有 data 字段返回 null。base64 字符集不含
+     *  引号/转义，定点提取足够且不引 org.json
+     *  （保持本类可在 JVM 直验）。 */
+    static String extractDataAudio(String json) {
+        return extractJsonString(json, "data");
+    }
+
+    /** 从一行 SSE data 里取 code（整数）；没有返
+     *  回 -1。 */
+    static int extractCode(String json) {
+        if (json == null) {
+            return -1;
+        }
+        int i = json.indexOf("\"code\"");
+        if (i < 0) {
+            return -1;
+        }
+        int colon = json.indexOf(':', i + 6);
+        if (colon < 0) {
+            return -1;
+        }
+        int p = colon + 1;
+        while (p < json.length()
+                && (json.charAt(p) == ' '
+                        || json.charAt(p) == '\t')) {
+            p++;
+        }
+        int start = p;
+        if (p < json.length()
+                && json.charAt(p) == '-') {
+            p++;
+        }
+        while (p < json.length()
+                && Character.isDigit(json.charAt(p))) {
+            p++;
+        }
+        if (p == start) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(
+                    json.substring(start, p));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** 极小 JSON 字符串字段提取：找 "key" 后第一
+     *  个冒号后的字符串值，处理 \" \\ \/ \n 等转
+     *  义。找不到返回 null。 */
+    static String extractJsonString(String json,
+            String key) {
+        if (json == null || key == null) {
+            return null;
+        }
+        String needle = "\"" + key + "\"";
+        int i = json.indexOf(needle);
+        if (i < 0) {
+            return null;
+        }
+        int colon = json.indexOf(':', i + needle.length());
+        if (colon < 0) {
+            return null;
+        }
+        int p = colon + 1;
+        while (p < json.length()
+                && (json.charAt(p) == ' '
+                        || json.charAt(p) == '\t')) {
+            p++;
+        }
+        if (p >= json.length()
+                || json.charAt(p) != '"') {
+            return null;
+        }
+        p++;
+        StringBuilder sb = new StringBuilder();
+        while (p < json.length()) {
+            char c = json.charAt(p);
+            if (c == '\\' && p + 1 < json.length()) {
+                char n = json.charAt(p + 1);
+                switch (n) {
+                    case 'n':
+                        sb.append('\n');
+                        break;
+                    case 't':
+                        sb.append('\t');
+                        break;
+                    case 'r':
+                        sb.append('\r');
+                        break;
+                    case '/':
+                        sb.append('/');
+                        break;
+                    case 'u':
+                        if (p + 5 < json.length()) {
+                            try {
+                                sb.append((char) Integer
+                                        .parseInt(json
+                                                .substring(
+                                                        p + 2,
+                                                        p + 6),
+                                                16));
+                            } catch (Throwable ignored) {
+                            }
+                            p += 4;
+                        }
+                        break;
+                    default:
+                        sb.append(n);
+                        break;
+                }
+                p += 2;
+                continue;
+            }
+            if (c == '"') {
+                return sb.toString();
+            }
+            sb.append(c);
+            p++;
+        }
+        return null;
+    }
+
+    /** base64 → PCM 字节（java.util.Base64 双端
+     *  可用：Android API 26+ 与 JVM 同签名，生产
+     *  与 harness 走同一份代码）。 */
+    static byte[] decodeB64(String b64) {
+        if (b64 == null || b64.isEmpty()) {
+            return new byte[0];
+        }
+        try {
+            return java.util.Base64.getMimeDecoder()
+                    .decode(b64);
+        } catch (Throwable t) {
+            return new byte[0];
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 合成 + 播放（Android 侧，同步执行）
+    // ------------------------------------------------------------------
+
+    public static Result synthesizeAndPlay(
+            Context ctx, String bizToken,
+            String text) {
+        Result r = new Result();
+        // v1002: 音色在入口就定格进 Result——连没
+        // 证这种早期失败的日志也带得上 speaker。
+        r.speaker = FeatureFlags.parseVoiceSpeaker(
+                FeatureFlags.voiceSpeaker);
+        if (bizToken == null || bizToken.isEmpty()) {
+            r.stage = "token";
+            r.detail = "empty token";
+            return r;
+        }
+        HttpURLConnection conn = null;
+        AudioTrack track = null;
+        AudioManager am = null;
+        AudioFocusRequest focusReq = null;
+        boolean focusGranted = false;
+        try {
+            // v999: 请求头 ID 形状对齐客户端实锤——
+            // X-Api-Request-Id = "agentos-tts-" +
+            // [0,9999] 随机数 + "-" + 当前毫秒；
+            // X-Request-ID = UUID 去掉横线。此前两
+            // 枚都发带横线的整 UUID，与实锤不符。
+            String reqId = "agentos-tts-"
+                    + new java.util.Random()
+                            .nextInt(10000)
+                    + "-" + System.currentTimeMillis();
+            String xReqId = UUID.randomUUID().toString()
+                    .replace("-", "");
+            URL url = new URL(ENDPOINT);
+            conn = (HttpURLConnection) url
+                    .openConnection();
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            // 鉴权头（v997 字节码实锤）：BizAuth-
+            // Plugin 的拦截器就是 "Authorization:
+            // Bearer <token>"，与此处逐字一致——
+            // 401 的嫌疑不在头名，在证种（总线）或
+            // 证本身，由上层换新 token 重试一次后
+            // 分层判定。
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + bizToken);
+            conn.setRequestProperty("Content-Type",
+                    "application/json");
+            conn.setRequestProperty("Accept",
+                    "text/event-stream");
+            conn.setRequestProperty("X-Api-Request-Id",
+                    reqId);
+            conn.setRequestProperty("X-Request-ID",
+                    xReqId);
+            // v1000: 语速/音调倍率发声时现读（设置页
+            // 滑杆改完下一条即生效）。
+            // v1002: 音色同样现读所选 speaker（入口
+            // 已定格进 r.speaker，设置页单选改完下
+            // 一条即生效）。
+            byte[] body = buildBodyJson(text,
+                    FeatureFlags.voiceRate,
+                    FeatureFlags.voicePitch,
+                    r.speaker)
+                    .getBytes(StandardCharsets.UTF_8);
+            conn.setRequestProperty("Content-Length",
+                    String.valueOf(body.length));
+            r.stage = "connect";
+            OutputStream os = conn.getOutputStream();
+            os.write(body);
+            os.flush();
+            os.close();
+            r.httpCode = conn.getResponseCode();
+            if (r.httpCode == 401) {
+                r.status = ST_HTTP_ERROR;
+                r.stage = "http";
+                r.detail = "401 unauthorized"
+                        + " (header=Authorization"
+                        + " Bearer proven; token kind"
+                        + " or token itself suspect)";
+                return r;
+            }
+            if (r.httpCode != 200) {
+                r.status = ST_HTTP_ERROR;
+                r.stage = "http";
+                r.detail = "http " + r.httpCode + " "
+                        + readSnippet(
+                                conn.getErrorStream());
+                return r;
+            }
+            r.stage = "sse";
+            // 音频焦点：与系统 TTS 腿同款（瞬时、
+            // 可压低他人），念完释放。
+            if (ctx != null) {
+                try {
+                    am = (AudioManager) ctx
+                            .getSystemService(
+                                    Context
+                                            .AUDIO_SERVICE);
+                    if (am != null) {
+                        AudioAttributes attrs =
+                                new AudioAttributes
+                                        .Builder()
+                                        .setUsage(
+                                                AudioAttributes
+                                                        .USAGE_NOTIFICATION)
+                                        .setContentType(
+                                                AudioAttributes
+                                                        .CONTENT_TYPE_SPEECH)
+                                        .build();
+                        focusReq = new AudioFocusRequest
+                                .Builder(AudioManager
+                                        .AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                                .setAudioAttributes(attrs)
+                                .setWillPauseWhenDucked(
+                                        false)
+                                .build();
+                        focusGranted = am
+                                .requestAudioFocus(
+                                        focusReq)
+                                == AudioManager
+                                        .AUDIOFOCUS_REQUEST_GRANTED;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            InputStream in = conn.getInputStream();
+            BufferedReader br = new BufferedReader(
+                    new InputStreamReader(in,
+                            StandardCharsets.UTF_8));
+            String line;
+            int lastCode = -1;
+            String lastMsg = null;
+            int nonJsonLines = 0;
+            // v999: 响应流开头原文（截断 300 字），
+            // 无音频/失败时随结果带回打日志。
+            StringBuilder rawHead = new StringBuilder();
+            while ((line = br.readLine()) != null) {
+                if (rawHead.length() < 300) {
+                    String t = line.trim();
+                    if (!t.isEmpty()) {
+                        if (rawHead.length() > 0) {
+                            rawHead.append(" | ");
+                        }
+                        int room = 300 - rawHead.length();
+                        rawHead.append(t, 0, Math.min(
+                                room, t.length()));
+                    }
+                }
+                String s = line.trim();
+                if (s.isEmpty()) {
+                    continue;
+                }
+                // v999: 客户端只认 "data: "（带空格）
+                // 开头；这里剥 "data:" 后 trim，等价
+                // 且对无空格变体宽容。
+                if (s.startsWith("data:")) {
+                    s = s.substring(5).trim();
+                } else if (s.startsWith("event:")
+                        || s.startsWith("id:")
+                        || s.startsWith("retry:")) {
+                    continue;
+                }
+                if (s.isEmpty() || "[DONE]".equals(s)) {
+                    continue;
+                }
+                if (!s.startsWith("{")) {
+                    nonJsonLines++;
+                    continue;
+                }
+                int code = extractCode(s);
+                String msg = extractJsonString(s,
+                        "message");
+                if (msg != null) {
+                    lastMsg = msg;
+                }
+                if (code > 0) {
+                    // v999 字节码实锤：非 0 code 是信
+                    // 封/会话事件（20000000=网关 OK 信
+                    // 封，其余=会话事件），客户端只记
+                    // 账、绝不在这类事件里取音频。
+                    lastCode = code;
+                    continue;
+                }
+                // code==0（或无 code 字段，客户端同
+                // 口径按 0 处理）：音频在 data 字段
+                // 的字符串内容里（base64 本身）。
+                String b64 = extractDataAudio(s);
+                if (b64 == null || b64.isEmpty()
+                        || "null".equals(b64)) {
+                    continue;
+                }
+                byte[] pcm = decodeB64(b64);
+                if (pcm.length == 0) {
+                    continue;
+                }
+                if (track == null) {
+                    track = newTrack();
+                    if (track == null) {
+                        r.stage = "play";
+                        r.detail = "AudioTrack"
+                                + " create failed";
+                        r.status = r.audioBytes > 0
+                                ? ST_PLAYED_PARTIAL
+                                : ST_FAILED;
+                        return r;
+                    }
+                    track.play();
+                }
+                r.stage = "play";
+                int off = 0;
+                while (off < pcm.length) {
+                    int w = track.write(pcm, off,
+                            pcm.length - off);
+                    if (w < 0) {
+                        r.status = r.audioBytes > 0
+                                ? ST_PLAYED_PARTIAL
+                                : ST_FAILED;
+                        r.detail = "AudioTrack write"
+                                + " rc=" + w;
+                        return r;
+                    }
+                    off += w;
+                }
+                r.audioBytes += pcm.length;
+                r.chunks++;
+            }
+            // v1000: 播完才算完——流读完时 AudioTrack
+            // 缓冲里还压着最多约 1 秒（缓冲 = 采样率
+            // ×2 字节）未播的尾巴，此前 finally 直接
+            // stop 会把最后一截剪掉。等播放头追平已
+            // 写帧数再收尾（超时兜底见 drainTrack，
+            // 超时不改判结果）。
+            if (track != null && r.audioBytes > 0) {
+                drainTrack(track, r.audioBytes / 2);
+            }
+            r.rawHead = rawHead.toString();
+            if (r.audioBytes <= 0) {
+                r.status = ST_NO_AUDIO;
+                r.stage = "sse";
+                r.detail = "no audio in stream"
+                        + " lastCode=" + lastCode
+                        + " lastMsg=" + lastMsg
+                        + " nonJsonLines=" + nonJsonLines;
+                return r;
+            }
+            r.status = ST_OK;
+            r.stage = "done";
+            r.detail = "lastCode=" + lastCode
+                    + (focusGranted ? "" : " noFocus");
+            return r;
+        } catch (Throwable t) {
+            Log.i("flymebobo", "AicyDirectTts fail "
+                    + t);
+            if (r.status == ST_FAILED) {
+                r.detail = String.valueOf(t);
+                if (r.audioBytes > 0) {
+                    r.status = ST_PLAYED_PARTIAL;
+                }
+            }
+            return r;
+        } finally {
+            if (track != null) {
+                try {
+                    track.stop();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    track.release();
+                } catch (Throwable ignored) {
+                }
+            }
+            if (am != null && focusReq != null
+                    && focusGranted) {
+                try {
+                    am.abandonAudioFocusRequest(
+                            focusReq);
+                } catch (Throwable ignored) {
+                }
+            }
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    /** v1000: 等 AudioTrack 把已写帧播完（播放头
+     *  追平写入帧数）再让上层收尾；截止 = 剩余时
+     *  长 + 2 秒兜底，超时/异常静默放弃（音频已写
+     *  入，结果口径不变）。 */
+    private static void drainTrack(AudioTrack track,
+            long totalFrames) {
+        try {
+            long played0 = track
+                    .getPlaybackHeadPosition()
+                    & 0xffffffffL;
+            long remain = totalFrames - played0;
+            if (remain < 0) {
+                remain = 0;
+            }
+            long deadline = System.currentTimeMillis()
+                    + remain * 1000L / SAMPLE_RATE
+                    + 2000;
+            while (System.currentTimeMillis()
+                    < deadline) {
+                long played = track
+                        .getPlaybackHeadPosition()
+                        & 0xffffffffL;
+                if (played >= totalFrames) {
+                    return;
+                }
+                Thread.sleep(40);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static AudioTrack newTrack() {
+        try {
+            AudioAttributes attrs =
+                    new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes
+                                    .USAGE_NOTIFICATION)
+                            .setContentType(
+                                    AudioAttributes
+                                            .CONTENT_TYPE_SPEECH)
+                            .build();
+            AudioFormat fmt = new AudioFormat.Builder()
+                    .setSampleRate(SAMPLE_RATE)
+                    .setChannelMask(
+                            AudioFormat
+                                    .CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat
+                            .ENCODING_PCM_16BIT)
+                    .build();
+            int minBuf = AudioTrack.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT);
+            int buf = Math.max(minBuf,
+                    SAMPLE_RATE * 2);
+            AudioTrack t = new AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(fmt)
+                    .setBufferSizeInBytes(buf)
+                    .setTransferMode(
+                            AudioTrack.MODE_STREAM)
+                    .build();
+            if (t.getState()
+                    != AudioTrack.STATE_INITIALIZED) {
+                try {
+                    t.release();
+                } catch (Throwable ignored) {
+                }
+                return null;
+            }
+            return t;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static String readSnippet(InputStream in) {
+        if (in == null) {
+            return "";
+        }
+        try {
+            byte[] buf = new byte[512];
+            int n = in.read(buf);
+            if (n <= 0) {
+                return "";
+            }
+            return new String(buf, 0, n,
+                    StandardCharsets.UTF_8)
+                    .replace('\n', ' ')
+                    .trim();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+}

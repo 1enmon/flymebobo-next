@@ -154,6 +154,18 @@ public class MainActivity extends Activity {
             new Feature("dl", "下载与安装", "下载进度实时显示",
                     "下载进度在收纳面板的下载卡里实时显示：已下/总量、速度和剩余时间。\n下载完成显示“下载完成”。",
                     Color.rgb(245, 158, 11), "下"),
+            // v989(P4): 韧性三开关挂本卡（与下载链重设计
+            // 同批落地）。默认全开，关掉各自回到无此兜底
+            // 的老行为，不影响其他功能。
+            new Feature("wdRescue", "看门狗自救", "通知服务卡死时自动重绑、重启恢复",
+                    "开着（默认）：通知服务主线程卡死约 18 秒，看门狗先请求系统重绑监听；约 45 秒仍不恢复，就重启本进程、让系统在新进程里重新绑定。\n关掉：只记录卡死报告，不自救（2026-12-03 晚那种一卡整晚、横幅照弹就是没自救的样子）。",
+                    Color.rgb(245, 158, 11), "救", true, "dl"),
+            new Feature("nsFallbackCancel", "拦截兜底撤除", "通知服务卡死期间，钩子侧代撤原通知",
+                    "开着（默认）：通知服务卡死被看门狗证实（持续约 20 秒以上）期间，本应被撤掉的原通知由通知栏钩子侧直接代撤，横幅不漏出来；服务一恢复就自动停用。\n关掉：卡死期间原通知可能弹横幅，直到服务恢复。",
+                    Color.rgb(245, 158, 11), "兜", true, "dl"),
+            new Feature("pillLoopGuard", "药丸续闪守卫", "「一直显示」的药丸挂太久或源通知已消失时自动停",
+                    "开着（默认）：气泡显示设为「一直显示」时，续闪的药丸若超过 10 分钟没有新通知刷新、或它的源通知已不在收纳里，自动停闪。\n关掉：续闪只靠打开面板、处理通知来停。",
+                    Color.rgb(245, 158, 11), "守", true, "dl"),
             // v527: 验证取件码卡改名「验证码与隐私」（wei 定）：
             // 码本身（自动复制/取件钉住）+ 敏感打码同卡分区。
             new Feature("code", "验证码与隐私", "验证码、取件码和隐私打码",
@@ -199,6 +211,14 @@ public class MainActivity extends Activity {
             new Feature("sceneMode", "场景模式", "游戏、视频全屏时，通知先排队",
                     "开着（默认）：进游戏、看视频全屏时，普通通知先排队，\n退出场景再统一收进面板；名单里设了「突破」的应用立即收纳。\n关掉：全屏里通知也照常收纳，场景例外同时失效。",
                     Color.rgb(99, 102, 241), "景", true, "quiet"),
+            // v998: 场景中隐藏呼吸灯（wei 定）——独立开关，
+            // 默认关，与场景模式（只管消息）脱钩。挂场景卡
+            // 里、紧贴场景模式行下方（buildQuietRulesCard
+            // 手工挂），parent 同记 "quiet"，颜色同卡
+            // QUIET_INDIGO，备份走 f. 前缀通用落盘。
+            new Feature("sceneHideDot", "场景中隐藏呼吸灯", "进游戏、视频全屏时，把呼吸灯也藏起来",
+                    "关掉（默认）：进游戏、看视频全屏时，呼吸灯照常显示，场景不碰它。\n开着：进全屏场景时把呼吸灯藏起来（小签、细边都藏，光晕一起收），\n退出场景后按平时的规则该出才出。\n只管呼吸灯：呼出带、音乐灯和消息排队都不归它管。",
+                    Color.rgb(99, 102, 241), "藏", false, "quiet"),
             // v555: 安静规则两件套（wei 定：整合进安静规则卡、
             // 应用名单下方，不另开卡片）——连发突破 / @我突破。
             // parent 同 sceneMode 记 "quiet"，手工
@@ -506,6 +526,24 @@ public class MainActivity extends Activity {
     // v528: 敏感打码联动（总开关 mask 依附关系）用的子行/子开关引用。
     private final Map<String, View> maskChildRows = new HashMap<>();
     private final Map<String, View> maskChildSwitches = new HashMap<>();
+    // v991: 语音播报子开关的开关视图——总开关
+    // （voiceAnnounce）关时置灰联动
+    // （refreshVoiceLinkage；buildSwitch 按键登记）。
+    private final Map<String, View> voiceChildSwitches = new HashMap<>();
+    // v1000: 语速/音调滑杆行——随语音总开关联动置
+    // 灰（refreshVoiceLinkage；行直建处登记）。
+    private final java.util.List<View> voiceChildRows =
+            new java.util.ArrayList<>();
+    // v1003: 音色行当前值视图——从音色选择页改选
+    // 回来时在 onResume 刷新（行直建处登记）。
+    private TextView voiceSpeakerVal;
+    // v1011: 普通通知播报详细程度 chips（选档时
+    // 重绘）与「播报普通通知」行副文案视图（副文
+    // 案随档位变；buildSubSwitch 处按 key 登记）。
+    private final java.util.Map<String, TextView>
+            voiceDetailChips =
+            new java.util.HashMap<>();
+    private TextView voiceArrivalSub;
     // v540: 「自动复制验证码」行与开关——「验证码与隐私」
     // 总开关（code）关时置灰联动（refreshCodeLinkage）。
     private View autoCopyCodeRow;
@@ -580,6 +618,15 @@ public class MainActivity extends Activity {
     // "remind"）。
     private View remindBody;
     private TextView remindChev;
+    // v1012: 「语音播报」小节改折叠组（wei 定：十四
+    // 行摊开太长）——组头（标题+总开关+箭头）/内容
+    // 块/展开态，口径同页内其余折叠组：默认收起，
+    // 展开态与组头点按、搜索跳转（expandCard
+    // "voicefold"）共用；块不登记置灰（块内各行照
+    // 旧各自登记 refreshVoiceLinkage，防双重压暗）。
+    private LinearLayout voiceFoldBlock;
+    private TextView voiceFoldChev;
+    private final boolean[] voiceFoldOpen = new boolean[]{false};
     private View infoAlphaRow;
     private View musicAlphaRow;
     private View noteAlphaRow;
@@ -843,7 +890,8 @@ public class MainActivity extends Activity {
         // v922: 主线程看门狗与哨兵并列装——抓白屏
         // 卡死（卡死不抛异常、哨兵抓不到），主线程
         // 超 5 秒无心跳就把其堆栈落 FileLog。
-        AppWatchdog.install();
+        // v986: 带 Context 供看门狗自救（见 AppWatchdog）。
+        AppWatchdog.install(this);
         // v533: the flushed-count receipt comes from SystemUI
         // (another process), so the receiver must be exported
         // — same reflective 3-arg registerReceiver (flag 2)
@@ -1444,6 +1492,16 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshQuietSilence();
+        // v1003: 从音色选择页改选回来，刷新音色行
+        // 当前值（行在 buildVoiceSpeakerRow 登记）。
+        if (voiceSpeakerVal != null && prefs != null) {
+            voiceSpeakerVal.setText(FeatureFlags
+                    .voiceSpeakerName(FeatureFlags
+                            .parseVoiceSpeaker(prefs.getString(
+                                    "voiceSpeaker",
+                                    FeatureFlags
+                                            .VOICE_SPEAKER_DEFAULT))));
+        }
         // v916: 回到前台重算状态检测丸并起页内轮询
         // （在系统设置页改完通知使用权回来即时翻面）。
         refreshStatusPill();
@@ -3550,6 +3608,16 @@ public class MainActivity extends Activity {
             quietSceneModeAnchor = smRow;
             body.addView(smRow);
         }
+        // v998: 场景中隐藏呼吸灯——独立开关行，紧贴
+        // 场景模式行下方（wei 定：放场景设置里单独一
+        // 行）。与场景模式脱钩：它只管进场景时藏不藏
+        // 呼吸灯，默认关；落盘/镜像走 Feature 通用通道。
+        Feature sceneHideFeature = featureFor("sceneHideDot");
+        if (sceneHideFeature != null) {
+            View shRow = buildSubSwitch(sceneHideFeature);
+            subRowViews.put(sceneHideFeature.key, shRow);
+            body.addView(shRow);
+        }
         // v836: wei 令——场景模式行下方的整段说明
         // （「关掉后，游戏、视频全屏里通知也照常弹…」）
         // 删除，开关行只留标题 + 一行副文案。
@@ -4765,6 +4833,22 @@ public class MainActivity extends Activity {
         lightAiSubViews.put("aiFlashSceneFollow",
                 aiSceneFollowRow);
         aiSumFoldBlock.addView(aiSceneFollowRow);
+        aiSumFoldBlock.addView(hairline());
+        // v1010: 锁屏摘要（wei 定，默认关）——息屏/锁
+        // 屏时也发 AI 生成请求，结果只存信息卡摘要槽、
+        // 不在锁屏上闪；出声归语音播报的「锁屏播报」
+        // 开关管。键 lockSummary，门在 BubbleWindow
+        // （refreshLightDot 息屏早退分支补调请求 +
+        // onAiResult 采用时锁屏压闪）；置灰随
+        // lightAiSubViews 登记走 refreshAiLinkage。
+        View aiLockSummaryRow = buildSubSwitch(new Feature(
+                "lockSummary", "锁屏摘要",
+                "锁屏时也生成摘要，解锁在面板里看",
+                "", Color.rgb(37, 99, 235), "锁", false,
+                null));
+        lightAiSubViews.put("lockSummary",
+                aiLockSummaryRow);
+        aiSumFoldBlock.addView(aiLockSummaryRow);
         // v908: 提示词按钮挪去「记忆与提示词」组后，本
         // 行与下方语义打标之间补一条发丝线（原靠按钮
         // 的间距分隔）。
@@ -7288,6 +7372,18 @@ public class MainActivity extends Activity {
                     ? View.VISIBLE : View.GONE);
         }
         setChevronExpanded(otherFoldChev, open);
+    }
+
+    /** v1012: 「早报与消息提醒」卡内「语音播报」折
+     * 叠组展开/收起——组头点按与搜索跳转
+     * （expandCard "voicefold"）共用；默认收起。 */
+    private void setVoiceFoldExpanded(boolean open) {
+        voiceFoldOpen[0] = open;
+        if (voiceFoldBlock != null) {
+            voiceFoldBlock.setVisibility(open
+                    ? View.VISIBLE : View.GONE);
+        }
+        setChevronExpanded(voiceFoldChev, open);
     }
 
     /** v908: Ai 卡「摘要与打标」折叠组展开/收起——组
@@ -10819,6 +10915,15 @@ public class MainActivity extends Activity {
             setAiSuperFoldExpanded(true);
             return;
         }
+        if ("voicefold".equals(key)) {
+            // v1012: 语音播报各行在「早报与消息提醒」
+            // 卡内的「语音播报」折叠组里——先展开父
+            // 卡、再展开本组，落点才定位得到（同页内
+            // 其余折叠组口径）。
+            expandCard("remind");
+            setVoiceFoldExpanded(true);
+            return;
+        }
         if ("remind".equals(key)) {
             // v907: 提醒卡整卡改折叠卡（卡头「早报与消
             // 息提醒」）——搜索跳转先展开整卡，同
@@ -10931,6 +11036,12 @@ public class MainActivity extends Activity {
                     "Ai › 摘要与打标 › 跟随场景模式",
                     "跟随 场景 场景模式 摘要 心语 不闪",
                     lightAiSubViews.get("aiFlashSceneFollow"),
+                    "aisumfold");
+            // v1010: 锁屏摘要随组登记搜索。
+            addSearch("锁屏摘要",
+                    "Ai › 摘要与打标 › 锁屏摘要",
+                    "锁屏 摘要 息屏 生成 面板",
+                    lightAiSubViews.get("lockSummary"),
                     "aisumfold");
             // v805: 手动识别搬进 AI 卡并拆文字/图片
             // 两入口 + 各自快速思考——四行都登记，
@@ -11995,6 +12106,255 @@ public class MainActivity extends Activity {
         body.addView(msgRemindContentRow);
         searchTargets.put("remindMsgContent",
                 msgRemindContentRow);
+        body.addView(hairline());
+        // v1007: 语音播报在原卡内整合（wei 定：不搬
+        // 出本卡）——语音各行自成一个小节，小节内顺
+        // 序＝总开关→借道/锁屏→范围七档→试听→音
+        // 色→语速→音调；本体各行原位原序、键名/存
+        // 储/联动一字不动。
+        // v1012: 小节改点击展开组（wei 定：十四行摊
+        // 开太长）——v1007 的小节标题行退役，改同页
+        // 折叠组口径：组头一行＝「语音播报」标题 +
+        // 总开关 + 展开箭头（收起时也能直接拨总开
+        // 关），其余十三行全收进 voiceFoldBlock、默
+        // 认收起（组头与块在下方总开关 Feature 处装
+        // 配）。
+        // v991: 语音播报一组（wei 定版）——总开关默
+        // 认关；锁屏/借道两行 + 范围七档随总开关联动
+        // 置灰（refreshVoiceLinkage）。范围七档与
+        // BubbleWindow 的出声节点一一对应（普通到
+        // 达/消息提醒/摘要/心语/主动提醒/早报/下载
+        // 完成）；验证码永不播报是红线、不设开关。
+        Feature voiceFeature = new Feature(
+                "voiceAnnounce", "语音播报",
+                "把通知和提醒用声音念出来",
+                "开着：下面勾选的节点会出声播报。借道优先开着时先借 Aicy 的云端音色，失败自动回退手机自带的系统语音。\\n验证码永远不播；打码状态下的通知不念正文。",
+                Color.rgb(59, 130, 246), "声", false,
+                null);
+        // v1012: 折叠组头——标题（14sp 粗，同
+        // buildFoldGroupHead 口径）+ 总开关 + 中心旋
+        // 转箭头。总开关本体走 buildSwitch 同一构
+        // 建（键 voiceAnnounce 的落盘/广播/拨动后
+        // refreshVoiceLinkage 与原开关行一字不差），
+        // 挂在组头上、收起状态照样可拨；点组头其余
+        // 区域（开关自理自己的点击、不冒泡到组头）
+        // 切换展开/收起。
+        LinearLayout voiceFoldHead = new LinearLayout(this);
+        voiceFoldHead.setOrientation(
+                LinearLayout.HORIZONTAL);
+        voiceFoldHead.setGravity(Gravity.CENTER_VERTICAL);
+        voiceFoldHead.setPadding(0, dp(10), 0, dp(10));
+        LinearLayout.LayoutParams voiceHeadLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        voiceHeadLp.topMargin = dp(8);
+        voiceFoldHead.setLayoutParams(voiceHeadLp);
+        TextView voiceFoldTitle = new TextView(this);
+        voiceFoldTitle.setText("语音播报");
+        voiceFoldTitle.setTextSize(14);
+        voiceFoldTitle.setTextColor(L_INK);
+        voiceFoldTitle.setTypeface(
+                voiceFoldTitle.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        voiceFoldTitle.setLayoutParams(
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        voiceFoldHead.addView(voiceFoldTitle);
+        View voiceMasterSw = buildSwitch(voiceFeature,
+                voiceFoldHead);
+        voiceMasterSw.setLayoutParams(
+                new LinearLayout.LayoutParams(dp(48), dp(28)));
+        voiceFoldHead.addView(voiceMasterSw);
+        voiceFoldChev = buildExpandChevron();
+        voiceFoldHead.addView(voiceFoldChev);
+        voiceFoldHead.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        setVoiceFoldExpanded(
+                                !voiceFoldOpen[0]);
+                    }
+                });
+        body.addView(voiceFoldHead);
+        searchTargets.put("remindVoice", voiceFoldHead);
+        voiceFoldBlock = buildFoldGroupBlock();
+        body.addView(voiceFoldBlock);
+        voiceFoldBlock.addView(hairline());
+        View voiceBorrowRow = buildSubSwitch(new Feature(
+                "voiceBorrow", "借道优先",
+                "先借 Aicy 的声音念，借不到自动回退系统语音",
+                "", Color.rgb(59, 130, 246), "借", true,
+                "voiceAnnounce"));
+        voiceFoldBlock.addView(voiceBorrowRow);
+        searchTargets.put("remindVoiceBorrow",
+                voiceBorrowRow);
+        voiceFoldBlock.addView(hairline());
+        View voiceLockRow = buildSubSwitch(new Feature(
+                "voiceLockScreen", "锁屏播报",
+                "锁屏、息屏时照常念；关掉后锁屏时不念",
+                "", Color.rgb(59, 130, 246), "锁", true,
+                "voiceAnnounce"));
+        voiceFoldBlock.addView(voiceLockRow);
+        searchTargets.put("remindVoiceLock", voiceLockRow);
+        voiceFoldBlock.addView(hairline());
+        View voiceArrivalRow = buildSubSwitch(new Feature(
+                "voiceScopeArrival", "播报普通通知",
+                "普通通知到达时念应用名和内容",
+                "", Color.rgb(59, 130, 246), "通", true,
+                "voiceAnnounce"));
+        voiceFoldBlock.addView(voiceArrivalRow);
+        searchTargets.put("remindVoiceArrival",
+                voiceArrivalRow);
+        // v1011: 详细程度选择行——紧贴「播报普通通
+        // 知」开关行下方（chips 三档），副文案随档
+        // 位变（refreshVoiceArrivalSub）。
+        View voiceDetailRow = buildVoiceDetailRow();
+        voiceFoldBlock.addView(voiceDetailRow);
+        searchTargets.put("remindVoiceDetail",
+                voiceDetailRow);
+        voiceFoldBlock.addView(hairline());
+        View voiceMsgRow = buildSubSwitch(new Feature(
+                "voiceScopeMsg", "播报消息提醒",
+                "消息提醒那句「谁给你发消息了」也念出来",
+                "", Color.rgb(59, 130, 246), "信", true,
+                "voiceAnnounce"));
+        voiceFoldBlock.addView(voiceMsgRow);
+        searchTargets.put("remindVoiceMsg", voiceMsgRow);
+        voiceFoldBlock.addView(hairline());
+        View voiceSummaryRow = buildSubSwitch(new Feature(
+                "voiceScopeSummary", "播报 AI 摘要",
+                "新摘要出来时念一遍",
+                "", Color.rgb(59, 130, 246), "摘", true,
+                "voiceAnnounce"));
+        voiceFoldBlock.addView(voiceSummaryRow);
+        searchTargets.put("remindVoiceSummary",
+                voiceSummaryRow);
+        voiceFoldBlock.addView(hairline());
+        View voiceTodayRow = buildSubSwitch(new Feature(
+                "voiceScopeToday", "播报今日心语",
+                "新心语生成时念一遍",
+                "", Color.rgb(59, 130, 246), "心", true,
+                "voiceAnnounce"));
+        voiceFoldBlock.addView(voiceTodayRow);
+        searchTargets.put("remindVoiceToday", voiceTodayRow);
+        voiceFoldBlock.addView(hairline());
+        View voiceNudgeRow = buildSubSwitch(new Feature(
+                "voiceScopeNudge", "播报主动提醒",
+                "傍晚主动提醒的那件事念一遍",
+                "", Color.rgb(59, 130, 246), "醒", true,
+                "voiceAnnounce"));
+        voiceFoldBlock.addView(voiceNudgeRow);
+        searchTargets.put("remindVoiceNudge", voiceNudgeRow);
+        voiceFoldBlock.addView(hairline());
+        View voiceMorningRow = buildSubSwitch(new Feature(
+                "voiceScopeMorning", "播报早报",
+                "早报到达时念标题那一句",
+                "", Color.rgb(59, 130, 246), "报", true,
+                "voiceAnnounce"));
+        voiceFoldBlock.addView(voiceMorningRow);
+        searchTargets.put("remindVoiceMorning",
+                voiceMorningRow);
+        voiceFoldBlock.addView(hairline());
+        View voiceDownloadRow = buildSubSwitch(new Feature(
+                "voiceScopeDownload", "播报下载完成",
+                "下载完成时念一声是哪个文件",
+                "", Color.rgb(59, 130, 246), "下", true,
+                "voiceAnnounce"));
+        voiceFoldBlock.addView(voiceDownloadRow);
+        searchTargets.put("remindVoiceDownload",
+                voiceDownloadRow);
+        voiceFoldBlock.addView(hairline());
+        // v994: 试听行——点一下先在本进程落一行 tap
+        // 痕（导出日志立即可见），再发广播让 SystemUI
+        // 侧 VoiceAnnouncer 用当前通道念固定测试句
+        // （借道优先开则借道、否则系统 TTS；总开关关
+        // 时只在日志里回 blocked）。漏斗全程经中继落
+        // NS 日志，方便与真机对账。不登记置灰联动：
+        // 总开关关时点了也有日志回执，不装哑。
+        LinearLayout voiceTestRow = new LinearLayout(this);
+        voiceTestRow.setOrientation(LinearLayout.HORIZONTAL);
+        voiceTestRow.setGravity(Gravity.CENTER_VERTICAL);
+        voiceTestRow.setPadding(0, dp(11), 0, dp(11));
+        voiceTestRow.setLayoutParams(
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout voiceTestTexts = new LinearLayout(this);
+        voiceTestTexts.setOrientation(LinearLayout.VERTICAL);
+        voiceTestTexts.setLayoutParams(
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        TextView voiceTestTitle = new TextView(this);
+        voiceTestTitle.setText("试听");
+        voiceTestTitle.setTextSize(15);
+        voiceTestTitle.setTextColor(L_INK);
+        voiceTestTitle.setTypeface(voiceTestTitle.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        voiceTestTexts.addView(voiceTestTitle);
+        TextView voiceTestSub = new TextView(this);
+        voiceTestSub.setText("用现在的通道念一句测试句，需先打开总开关");
+        voiceTestSub.setTextSize(12);
+        voiceTestSub.setTextColor(L_SUB);
+        voiceTestTexts.addView(voiceTestSub);
+        voiceTestRow.addView(voiceTestTexts);
+        TextView voiceTestGo = new TextView(this);
+        voiceTestGo.setText("▶ 试听");
+        voiceTestGo.setTextSize(14);
+        voiceTestGo.setTextColor(Color.rgb(59, 130, 246));
+        voiceTestRow.addView(voiceTestGo);
+        voiceTestRow.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        FileLog.i("Voice test tap (settings)");
+                        try {
+                            Intent it = new Intent(
+                                    VoiceAnnouncer
+                                            .ACTION_VOICE_TEST);
+                            it.setPackage(
+                                    "com.android.systemui");
+                            sendBroadcast(it);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+        voiceFoldBlock.addView(voiceTestRow);
+        searchTargets.put("remindVoiceTest", voiceTestRow);
+        voiceFoldBlock.addView(hairline());
+        // v1002: 音色单选行（wei 令试字节公开音色
+        // 库）——落盘/镜像/广播同语速口径，消费侧每
+        // 次发声现读。随总开关联动置灰（行在构建
+        // 处登记 voiceChildRows）。
+        // v1003: 点开改走自家风格音色选择页
+        // （VoiceSpeakerActivity），系统单选弹窗退
+        // 役；页内点行即落盘 + 试听，回来 onResume
+        // 刷新本行当前值。
+        // v1007: 小节内归拢——音色由小节末尾提到试
+        // 听正下方（试听→音色→语速→音调），行本体
+        // 与接线一字未动。
+        View voiceSpeakerRow = buildVoiceSpeakerRow();
+        voiceFoldBlock.addView(voiceSpeakerRow);
+        searchTargets.put("remindVoiceSpeaker",
+                voiceSpeakerRow);
+        voiceFoldBlock.addView(hairline());
+        // v1000: 语速/音调滑杆（wei 点名加）——样式
+        // 照呼吸周期行，落盘/镜像/广播同
+        // lightBreathPeriodMs 口径，消费侧每次发声
+        // 现读、改完下一条即生效（试听同样吃新
+        // 值）。随总开关联动置灰（voiceChildRows
+        // + refreshVoiceLinkage）。
+        // v1007: 随小节归拢排到音色之后。
+        View voiceRateRow = buildVoiceRateRow();
+        voiceFoldBlock.addView(voiceRateRow);
+        searchTargets.put("remindVoiceRate", voiceRateRow);
+        voiceFoldBlock.addView(hairline());
+        View voicePitchRow = buildVoicePitchRow();
+        voiceFoldBlock.addView(voicePitchRow);
+        searchTargets.put("remindVoicePitch", voicePitchRow);
+        refreshVoiceLinkage();
         // v839: 今日心语 / 跟随场景模式两行迁回 AI
         // 管家卡（wei 令：最后两个移动到 AI）——在
         // buildAiCard 同定义构建、同样登记
@@ -12002,6 +12362,374 @@ public class MainActivity extends Activity {
         // v895: 通知叠加迁「常用」卡（wei 令）——本
         // 卡到「提醒带上内容」为止。
         return card;
+    }
+
+    /** v1000: 语速滑杆行——样式照呼吸周期行（浅色
+     *  轨行）：拖动只改数字，松手落盘广播。倍率
+     *  0.5–2.0、步进 0.1、默认 1.0；直连按实锤映射
+     *  换算 speech_rate，系统 TTS 走 setSpeechRate，
+     *  消费侧每次发声现读。 */
+    private View buildVoiceRateRow() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(10), 0, dp(10));
+        LinearLayout.LayoutParams blp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(8);
+        box.setLayoutParams(blp);
+        LinearLayout labelRow = new LinearLayout(this);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText("语速");
+        label.setTextSize(14);
+        label.setTextColor(L_INK);
+        label.setTypeface(label.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        labelRow.addView(label);
+        final TextView val = new TextView(this);
+        val.setTextSize(13);
+        val.setTextColor(PILL_TEAL);
+        val.setTypeface(val.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        final float cur = FeatureFlags.parseVoiceRate(
+                prefs.getString("voiceRate", "1.0"));
+        val.setText(String.format(java.util.Locale.US,
+                "%.1f 倍", cur));
+        labelRow.addView(val);
+        box.addView(labelRow);
+        final SeekBar seek = new SeekBar(this);
+        seek.setMax(15);
+        seek.setProgress(Math.round((cur - 0.5f) / 0.1f));
+        try {
+            android.content.res.ColorStateList accent =
+                    android.content.res.ColorStateList.valueOf(
+                            PILL_TEAL);
+            seek.setProgressTintList(accent);
+            seek.setThumbTintList(accent);
+            seek.setProgressBackgroundTintList(
+                    android.content.res.ColorStateList.valueOf(
+                            L_LINE));
+        } catch (Throwable ignored) {
+        }
+        LinearLayout.LayoutParams slp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        seek.setLayoutParams(slp);
+        box.addView(seek);
+        seek.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb,
+                            int progress, boolean fromUser) {
+                        val.setText(String.format(
+                                java.util.Locale.US,
+                                "%.1f 倍",
+                                0.5f + progress * 0.1f));
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(
+                            SeekBar sb) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(
+                            SeekBar sb) {
+                        setVoiceRate(0.5f
+                                + sb.getProgress() * 0.1f);
+                    }
+                });
+        voiceChildRows.add(box);
+        return box;
+    }
+
+    /** v1000: 语速落盘：prefs + 备份 + 广播给
+     *  SystemUI 即时换值（走 FEATURE_TOGGLE 的
+     *  rate extra 通道，同呼吸周期 period 口径）。 */
+    private void setVoiceRate(float rate) {
+        String s = String.format(java.util.Locale.US,
+                "%.1f", rate);
+        prefs.edit().putString("voiceRate", s).commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "voiceRate");
+        i.putExtra("enabled", true);
+        i.putExtra("rate", s);
+        sendBroadcast(i);
+    }
+
+    /** v1000: 音调滑杆行——样式同语速行。倍率
+     *  0.6–1.4、步进 0.2（五档）、默认 1.0；直连按
+     *  实锤映射换算 post_process.pitch，系统 TTS
+     *  走 setPitch，消费侧每次发声现读。 */
+    private View buildVoicePitchRow() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(10), 0, dp(10));
+        LinearLayout.LayoutParams blp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(8);
+        box.setLayoutParams(blp);
+        LinearLayout labelRow = new LinearLayout(this);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText("音调");
+        label.setTextSize(14);
+        label.setTextColor(L_INK);
+        label.setTypeface(label.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        labelRow.addView(label);
+        final TextView val = new TextView(this);
+        val.setTextSize(13);
+        val.setTextColor(PILL_TEAL);
+        val.setTypeface(val.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        final float cur = FeatureFlags.parseVoicePitch(
+                prefs.getString("voicePitch", "1.0"));
+        val.setText(String.format(java.util.Locale.US,
+                "%.1f", cur));
+        labelRow.addView(val);
+        box.addView(labelRow);
+        final SeekBar seek = new SeekBar(this);
+        seek.setMax(4);
+        seek.setProgress(Math.round((cur - 0.6f) / 0.2f));
+        try {
+            android.content.res.ColorStateList accent =
+                    android.content.res.ColorStateList.valueOf(
+                            PILL_TEAL);
+            seek.setProgressTintList(accent);
+            seek.setThumbTintList(accent);
+            seek.setProgressBackgroundTintList(
+                    android.content.res.ColorStateList.valueOf(
+                            L_LINE));
+        } catch (Throwable ignored) {
+        }
+        LinearLayout.LayoutParams slp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        seek.setLayoutParams(slp);
+        box.addView(seek);
+        seek.setOnSeekBarChangeListener(
+                new SeekBar.OnSeekBarChangeListener() {
+                    @Override
+                    public void onProgressChanged(SeekBar sb,
+                            int progress, boolean fromUser) {
+                        val.setText(String.format(
+                                java.util.Locale.US,
+                                "%.1f",
+                                0.6f + progress * 0.2f));
+                    }
+
+                    @Override
+                    public void onStartTrackingTouch(
+                            SeekBar sb) {
+                    }
+
+                    @Override
+                    public void onStopTrackingTouch(
+                            SeekBar sb) {
+                        setVoicePitch(0.6f
+                                + sb.getProgress() * 0.2f);
+                    }
+                });
+        voiceChildRows.add(box);
+        return box;
+    }
+
+    /** v1000: 音调落盘：prefs + 备份 + 广播给
+     *  SystemUI 即时换值（FEATURE_TOGGLE 的 pitch
+     *  extra 通道）。 */
+    private void setVoicePitch(float pitch) {
+        String s = String.format(java.util.Locale.US,
+                "%.1f", pitch);
+        prefs.edit().putString("voicePitch", s).commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "voicePitch");
+        i.putExtra("enabled", true);
+        i.putExtra("pitch", s);
+        sendBroadcast(i);
+    }
+
+    /** v1002: 音色单选行——样式同语速/音调行（粗
+     *  标签 + 青绿值），点开单选列表（AlertDialog
+     *  单选，App 既有弹窗口径）。候选 22 款：微微
+     *  与云舟是 Aicy 自家在用的，其余是字节豆包
+     *  2.0 公开名单——网关认不认靠试听验：出声即
+     *  认、回退系统嗓即不认。选中即落盘广播，
+     *  AicyDirectTts 下一条发声现读新音色。 */
+    private View buildVoiceSpeakerRow() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(10), 0, dp(10));
+        LinearLayout.LayoutParams blp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(8);
+        box.setLayoutParams(blp);
+        LinearLayout labelRow = new LinearLayout(this);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText("音色");
+        label.setTextSize(14);
+        label.setTextColor(L_INK);
+        label.setTypeface(label.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        labelRow.addView(label);
+        final TextView val = new TextView(this);
+        val.setTextSize(13);
+        val.setTextColor(PILL_TEAL);
+        val.setTypeface(val.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        final String cur = FeatureFlags.parseVoiceSpeaker(
+                prefs.getString("voiceSpeaker",
+                        FeatureFlags.VOICE_SPEAKER_DEFAULT));
+        val.setText(FeatureFlags.voiceSpeakerName(cur));
+        voiceSpeakerVal = val;
+        labelRow.addView(val);
+        labelRow.addView(flatChevron());
+        box.addView(labelRow);
+        TextView sub = new TextView(this);
+        sub.setText("点开选音色，点中即试听验网关认不认");
+        sub.setTextSize(12);
+        sub.setTextColor(L_SUB);
+        sub.setPadding(0, dp(3), 0, 0);
+        box.addView(sub);
+        box.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this,
+                        VoiceSpeakerActivity.class));
+            }
+        });
+        voiceChildRows.add(box);
+        return box;
+    }
+
+    /** v1011: 普通通知播报详细程度行——紧贴「播报
+     *  普通通知」开关行下方：标签 + 三档 chips（只
+     *  报来源/应用名+标题/应用名和内容），样式与
+     *  气泡显示 chips 同构（buildRecallTtlChip +
+     *  paintAiShowChip 青绿 painter），落盘走音色
+     *  同路（prefs + SettingsStore 备份 +
+     *  FEATURE_TOGGLE 的 detail extra）。随语音总
+     *  开关联动置灰（登记 voiceChildRows）。 */
+    private View buildVoiceDetailRow() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(2), 0, dp(10));
+        TextView label = new TextView(this);
+        label.setText("详细程度");
+        label.setTextSize(14);
+        label.setTextColor(L_INK);
+        label.setTypeface(label.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        box.addView(label);
+        LinearLayout chipRow = new LinearLayout(this);
+        chipRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams crlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        crlp.topMargin = dp(6);
+        chipRow.setLayoutParams(crlp);
+        voiceDetailChips.clear();
+        chipRow.addView(buildVoiceDetailChip(
+                "app", "只报来源"));
+        chipRow.addView(buildVoiceDetailChip(
+                "title", "应用名+标题"));
+        chipRow.addView(buildVoiceDetailChip(
+                "full", "应用名和内容"));
+        box.addView(chipRow);
+        refreshVoiceDetailChips();
+        voiceChildRows.add(box);
+        return box;
+    }
+
+    private TextView buildVoiceDetailChip(
+            final String id, String label) {
+        TextView chip = buildRecallTtlChip(label);
+        voiceDetailChips.put(id, chip);
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setVoiceNormalDetail(id);
+            }
+        });
+        return chip;
+    }
+
+    private void refreshVoiceDetailChips() {
+        String cur = FeatureFlags.parseVoiceNormalDetail(
+                prefs.getString("voiceNormalDetail",
+                        "full"));
+        for (java.util.Map.Entry<String, TextView> e
+                : voiceDetailChips.entrySet()) {
+            paintAiShowChip(e.getValue(),
+                    e.getKey().equals(cur));
+        }
+    }
+
+    /** v1011: 详细程度落盘：prefs + 备份 + 广播给
+     *  SystemUI 即时换值（FEATURE_TOGGLE 的
+     *  detail extra 通道，同音色 speaker 口径）；
+     *  chips 与「播报普通通知」副文案当场刷新。 */
+    private void setVoiceNormalDetail(String detail) {
+        prefs.edit().putString("voiceNormalDetail",
+                detail).commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "voiceNormalDetail");
+        i.putExtra("enabled", true);
+        i.putExtra("detail", detail);
+        sendBroadcast(i);
+        refreshVoiceDetailChips();
+        refreshVoiceArrivalSub();
+        FileLog.i("Voice normal detail pick -> "
+                + detail);
+    }
+
+    /** v1011: 「播报普通通知」副文案随档位——照实
+     *  写当前档位念什么（app 只报来源、title 念
+     *  应用名和标题、full 念应用名和内容）。 */
+    private void refreshVoiceArrivalSub() {
+        if (voiceArrivalSub == null || prefs == null) {
+            return;
+        }
+        String cur = FeatureFlags.parseVoiceNormalDetail(
+                prefs.getString("voiceNormalDetail",
+                        "full"));
+        if ("app".equals(cur)) {
+            voiceArrivalSub.setText(
+                    "普通通知到达时只报来源应用名");
+        } else if ("title".equals(cur)) {
+            voiceArrivalSub.setText(
+                    "普通通知到达时念应用名和标题");
+        } else {
+            voiceArrivalSub.setText(
+                    "普通通知到达时念应用名和内容");
+        }
     }
 
     /** 「数据与关于」板块——平铺导航行列：导出配置 /
@@ -12778,6 +13506,13 @@ public class MainActivity extends Activity {
             sub2.setTextSize(12);
             sub2.setTextColor(L_SUB);
             texts.addView(sub2);
+            // v1011: 「播报普通通知」副文案随播报详
+            // 细程度档位变——记下视图，建行时先按当
+            // 前档位刷一遍，选档时再刷。
+            if ("voiceScopeArrival".equals(sub.key)) {
+                voiceArrivalSub = sub2;
+                refreshVoiceArrivalSub();
+            }
         }
         row.addView(texts);
 
@@ -12953,6 +13688,8 @@ public class MainActivity extends Activity {
                 || "maskRecord".equals(f.key)
                 || "maskApps".equals(f.key)
                 || "sceneMode".equals(f.key)
+                // v998: 场景中隐藏呼吸灯同卡构建，同口径。
+                || "sceneHideDot".equals(f.key)
                 || "burstBreak".equals(f.key)
                 || "mentionBreak".equals(f.key)
                 || "longPressMenu".equals(f.key)
@@ -12972,6 +13709,18 @@ public class MainActivity extends Activity {
                 || "digestOn".equals(f.key)
                 || "msgRemind".equals(f.key)
                 || "msgRemindContent".equals(f.key)
+                // v991: 语音播报整组同在「早报与消息提
+                // 醒」卡构建，同卡口径换青绿。
+                || "voiceAnnounce".equals(f.key)
+                || "voiceLockScreen".equals(f.key)
+                || "voiceBorrow".equals(f.key)
+                || "voiceScopeArrival".equals(f.key)
+                || "voiceScopeMsg".equals(f.key)
+                || "voiceScopeSummary".equals(f.key)
+                || "voiceScopeToday".equals(f.key)
+                || "voiceScopeNudge".equals(f.key)
+                || "voiceScopeMorning".equals(f.key)
+                || "voiceScopeDownload".equals(f.key)
                 // v877: 通知叠加同口径换青绿（v895
                 // 迁「常用」卡，圈定按键名走、不受影响）。
                 || "pillStack".equals(f.key)
@@ -12997,6 +13746,8 @@ public class MainActivity extends Activity {
                 || "manualImageFast".equals(f.key)
                 || "aiTodayLine".equals(f.key)
                 || "aiFlashSceneFollow".equals(f.key)
+                // v1010: 锁屏摘要同组口径换青绿。
+                || "lockSummary".equals(f.key)
                 // v914: 来源标签同卡口径换青绿。
                 || "aiSrcTag".equals(f.key)
                 // v929: Agent 供血同节口径换青绿
@@ -13030,6 +13781,20 @@ public class MainActivity extends Activity {
                 || "maskRecord".equals(f.key)
                 || "maskApps".equals(f.key)) {
             maskChildSwitches.put(f.key, sw);
+        }
+        // v991: 语音播报子行（锁屏/借道/范围七档）的
+        // 开关登记，总开关关时 refreshVoiceLinkage
+        // 统一置灰。
+        if ("voiceLockScreen".equals(f.key)
+                || "voiceBorrow".equals(f.key)
+                || "voiceScopeArrival".equals(f.key)
+                || "voiceScopeMsg".equals(f.key)
+                || "voiceScopeSummary".equals(f.key)
+                || "voiceScopeToday".equals(f.key)
+                || "voiceScopeNudge".equals(f.key)
+                || "voiceScopeMorning".equals(f.key)
+                || "voiceScopeDownload".equals(f.key)) {
+            voiceChildSwitches.put(f.key, sw);
         }
         if ("autoCopyCode".equals(f.key)) {
             autoCopyCodeSwitch = sw;
@@ -13156,6 +13921,11 @@ public class MainActivity extends Activity {
                 // PrivacyMask 本来就是总开关 AND 子开关）。
                 if ("mask".equals(f.key)) {
                     refreshMaskLinkage();
+                }
+                // v991: 语音播报总开关——拨它时九个子行
+                // 开关同步置灰/恢复（联动，同 mask 口径）。
+                if ("voiceAnnounce".equals(f.key)) {
+                    refreshVoiceLinkage();
                 }
                 // v578: 轻气泡「音乐卡片」总开关——拨它时
                 // 三个办过来的子设置行跟着置灰/恢复（联动）。
@@ -13341,6 +14111,12 @@ public class MainActivity extends Activity {
         // v914: 来源标签默认开（行直建于 AI 通道组、
         // 不在 FEATURES 表里，特判保底）。
         if ("aiSrcTag".equals(key)) return true;
+        // v991: 语音播报总开关默认关（wei 定；行直建
+        // 于「早报与消息提醒」卡、不在 FEATURES 表
+        // 里——不特判会落到函数尾默认 true，与定版相
+        // 反，必须在此钉死）。子行（锁屏/借道/范围
+        // 七档）默认开，落函数尾 true 即可、不逐个钉。
+        if ("voiceAnnounce".equals(key)) return false;
         // v877: 通知叠加默认关（行直建、不在
         // FEATURES 表里——不特判会落到函数尾的
         // 默认 true，开关会默认开，与 wei 定的
@@ -13372,6 +14148,28 @@ public class MainActivity extends Activity {
      * 且开关不可点；总开关开 → 按各自标志位恢复显示、可点。
      * 行为层 PrivacyMask.shouldMask 本来就先查总开关
      * （关了直接不打码），这里只补 UI 联动。 */
+    /** v991: 语音播报联动（wei 的规矩，同 refresh-
+     * MaskLinkage）：总开关关 → 九个子行开关不可点；
+     * 开 → 恢复。总开关本身不登记进 voiceChild-
+     * Switches，不会被自己置灰。行为层 VoiceAnnouncer
+     * 本来就先过总开关，这里只补 UI 联动。 */
+    private void refreshVoiceLinkage() {
+        boolean link = isOn("voiceAnnounce");
+        for (View sw : voiceChildSwitches.values()) {
+            if (sw != null) {
+                sw.setEnabled(link);
+            }
+        }
+        // v1000: 语速/音调滑杆行同联动（置灰 + 整行
+        // 禁拨，口径同细条长度行的形态联动）。
+        for (View row : voiceChildRows) {
+            if (row != null) {
+                row.setAlpha(link ? 1f : 0.45f);
+                setViewTreeEnabled(row, link);
+            }
+        }
+    }
+
     private void refreshMaskLinkage() {
         boolean link = isOn("mask");
         for (String k : new String[]{
