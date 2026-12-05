@@ -1603,6 +1603,11 @@ public class BubbleWindow {
     // 尾的底行）的活引用——横屏菜单页切换时与计
     // 数行同为「保留在原位」的底条成员。
     private View lightTmEntryView;
+    // v1051: 今日卡（信息卡）的活引用——手机横屏菜
+    // 单页改落中段时按它把信息卡保留在原位（见
+    // showLightLandMenuPage）；重建/关面板时随其他
+    // 固定行引用一并清。
+    private View lightTodayCardView;
     private String lightStackSig;
     private String lightGeomSig;
     // v773: 内嵌菜单展开/收起前钉住的滚动位置——菜单改
@@ -1807,6 +1812,13 @@ public class BubbleWindow {
     private int lightRowsViewH;
     // v1045: 横屏夹取日志（Light land fit）去重签名。
     private String lightLandFitSig;
+    // v1051: 整高面板盒顶边距接管状态——设计边距接
+    // 管中（lightLandFrameMarginApplied）与接管前建
+    // 盒写下的原 topMargin（离开手机横屏时原样恢
+    // 复）；边距日志（Light land frame）去重签名。
+    private boolean lightLandFrameMarginApplied;
+    private int lightPanelBoxTopMarginOrig;
+    private String lightLandFrameSig;
     private int lightBudgetSet, lightBudgetMusic,
             lightBudgetNotes, lightBudgetPageCards,
             lightBudgetCap;
@@ -8572,6 +8584,173 @@ public class BubbleWindow {
         return dm.widthPixels > dm.heightPixels;
     }
 
+    /** v1050: 非平板手机横屏——横屏且窗口边界最小
+     * 边 < 600dp（与 lightLandscapeNow 同源取边
+     * 界，短边按密度换算 dp；密度与方向无关、旋
+     * 转不滞后）。取不到边界时退配置的
+     * smallestScreenWidthDp。整面板自适应（v1050）
+     * 只对这档生效；平板横屏（最小边 ≥ 600dp）仍
+     * 走 v1045 老账、一字不动。 */
+    private boolean lightLandPhoneNow() {
+        if (!lightLandscapeNow() || app == null) {
+            return false;
+        }
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30
+                    && wm != null) {
+                android.graphics.Rect b = wm
+                        .getCurrentWindowMetrics()
+                        .getBounds();
+                float density = app.getResources()
+                        .getDisplayMetrics().density;
+                if (density > 0) {
+                    return Math.min(b.width(), b.height())
+                            / density < 600f;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        int sw = app.getResources().getConfiguration()
+                .smallestScreenWidthDp;
+        return sw > 0 && sw < 600;
+    }
+
+    /** v1051: 手机横屏整高面板的上下设计边距
+     * {top, bottom}（px）——wei 定案：外框仿游戏空
+     * 间横屏侧边栏，面板高度撑满可用高、上下各留
+     * 小边距、四角圆角保留；边距不写死参照图数
+     * 值，按运行时实测框高比例现算（上 4% / 下
+     * 3%，预览量级），再叠加状态栏/刘海安全区让
+     * 位——实测 inset 与比例取大、不相加（取大不
+     * 叠加到过分）。框高与 inset 的来源按当时可得
+     * 的最佳口径：面板已落定读根高 + 根窗口
+     * inset；未落定（建盒时）读窗口度量的边界与
+     * inset；再退显示度量、inset 记 0。非手机横
+     * 屏 / 框高量不到返回 null（调用方不接管）。 */
+    private int[] lightLandPanelMarginsPx() {
+        if (!lightLandPhoneNow()) {
+            return null;
+        }
+        int frameH = 0;
+        int insetTop = 0;
+        int insetBottom = 0;
+        if (lightPanelRoot != null
+                && lightPanelRoot.getHeight() > 0) {
+            frameH = lightPanelRoot.getHeight();
+            try {
+                android.view.WindowInsets wi =
+                        lightPanelRoot
+                                .getRootWindowInsets();
+                if (wi != null) {
+                    insetTop = wi
+                            .getSystemWindowInsetTop();
+                    insetBottom = wi
+                            .getSystemWindowInsetBottom();
+                }
+            } catch (Throwable ignored) {
+            }
+        } else if (android.os.Build.VERSION.SDK_INT >= 30
+                && wm != null) {
+            try {
+                android.view.WindowMetrics met =
+                        wm.getCurrentWindowMetrics();
+                frameH = met.getBounds().height();
+                android.view.WindowInsets wi =
+                        met.getWindowInsets();
+                if (wi != null) {
+                    android.graphics.Insets ins =
+                            wi.getInsets(
+                                    android.view.WindowInsets
+                                            .Type.systemBars()
+                                    | android.view.WindowInsets
+                                            .Type
+                                            .displayCutout());
+                    insetTop = ins.top;
+                    insetBottom = ins.bottom;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (frameH <= 0 && app != null) {
+            frameH = app.getResources()
+                    .getDisplayMetrics().heightPixels;
+        }
+        if (frameH <= 0) {
+            return null;
+        }
+        int mt = Math.max(Math.round(frameH * 0.04f),
+                insetTop);
+        int mb = Math.max(Math.round(frameH * 0.03f),
+                insetBottom);
+        return new int[]{mt, mb};
+    }
+
+    /** v1051: 整高面板的盒顶边距断言——手机横屏时
+     * 盒顶 = 设计边距（lightLandPanelMarginsPx 的
+     * top），不再锚小签：整高骨架的顶由边距定、底
+     * 由可用高账定（lightLandAvailScrollH 的手机
+     * 横屏分支）。接管前把建盒写下的原 topMargin
+     * 记进 lightPanelBoxTopMarginOrig，离开手机横
+     * 屏（转竖屏/平板横屏）时原样恢复——竖屏锚小
+     * 签的落位一字不动。幂等：值已对就不写。调用
+     * 点：建盒后（showLightPanelInternal）、cap 的
+     * post（每次重建后必到）、横屏落定补算
+     * （armLightLandRecap）——旋转只重建盒内孩子、
+     * 盒本尊不重建（见 onConfigurationChanged 的
+     * v1045 注），边距靠这几处断言跟上方向。 */
+    private void assertLightPanelBoxTopMargin() {
+        if (lightPanelBox == null) {
+            return;
+        }
+        android.view.ViewGroup.LayoutParams lp0 =
+                lightPanelBox.getLayoutParams();
+        if (!(lp0 instanceof FrameLayout.LayoutParams)) {
+            return;
+        }
+        FrameLayout.LayoutParams lp =
+                (FrameLayout.LayoutParams) lp0;
+        if (lightLandPhoneNow()) {
+            // v1053: 比例脱钩断言——手机横屏盒缩放
+            // 恒 1（不读外观比例滑杆，wei 定大小比
+            // 例不绑定）。开面板动画在横屏已恒 1f
+            // （见 showLightPanel 的 v1053 注），这
+            // 里兜旋转进横屏的残留：竖屏按设定缩放
+            // 打开后转横屏，盒不重建、变换还挂着，
+            // 靠本断言（cap 的 post/补夹/建盒后必
+            // 到）钉回 1f。值已对不写。
+            // v1056: 三项挂钩加回去——上段断言整段
+            // 摘除（下方 else 分支的离开恢复段同
+            // 摘）：盒缩放横竖一致、由开面板动画终
+            // 点（读比例滑杆）管，本断言只管边距。
+            int[] m = lightLandPanelMarginsPx();
+            if (m == null || lp.topMargin == m[0]) {
+                return;
+            }
+            if (!lightLandFrameMarginApplied) {
+                lightPanelBoxTopMarginOrig = lp.topMargin;
+                lightLandFrameMarginApplied = true;
+            }
+            lp.topMargin = m[0];
+            lightPanelBox.setLayoutParams(lp);
+            String sig = "F|" + m[0] + "|" + m[1];
+            if (!sig.equals(lightLandFrameSig)) {
+                lightLandFrameSig = sig;
+                FileLog.i("Light land frame mt=" + m[0]
+                        + " mb=" + m[1]);
+            }
+        } else if (lightLandFrameMarginApplied) {
+            lightLandFrameMarginApplied = false;
+            if (lp.topMargin
+                    != lightPanelBoxTopMarginOrig) {
+                lp.topMargin = lightPanelBoxTopMarginOrig;
+                lightPanelBox.setLayoutParams(lp);
+            }
+            // v1056: v1053 在此处另有「离开手机横屏
+            // 时比例恢复设定值」一段，已随比例断言
+            // 一并摘除（见上方 v1056 注）。
+        }
+    }
+
     /** v749: 呼吸灯实际贴边方向——横屏钉死左侧（wei
      * 定：横屏固定显示在左上），不吃设置的左右；竖屏
      * 照设置。落位/光晕/角标/细条带共用这一口径。 */
@@ -10596,6 +10775,12 @@ public class BubbleWindow {
         }
         lightPanelBox.setLayoutParams(boxLp);
         lightPanelRoot.addView(lightPanelBox);
+        // v1051: 手机横屏整高面板——盒顶改走设计边
+        // 距（这一刻窗口度量可读，落定后另有 cap /
+        // recap 断言兜底，见
+        // assertLightPanelBoxTopMargin）。竖屏与平
+        // 板横屏在断言内部门控短路、锚小签原样。
+        assertLightPanelBoxTopMargin();
         // v879: 飘层挂根上、盖在盒之上；本层不接手
         // 势，事件穿透到盒与根。v885: wei 改定画在
         // 卡面之上（原挖洞垫底的画法空当太薄、看不
@@ -10699,8 +10884,20 @@ public class BubbleWindow {
         // 入场：从小签侧轻轻长出来（收纳面板同款）。
         // v567: 终点缩放 = 外观设置的整体比例（默认 100%），
         // 支点在小签侧上角，面板从小签那角长出来。
-        float styleScale = FeatureFlags.lightPanelScalePct()
-                / 100f;
+        // v1053: 手机横屏不读比例滑杆（wei 定：大小
+        // 比例也不绑定——横屏尺寸只由屏幕实测决
+        // 定）——本档恒 1f，入场动画只做淡入/微缩
+        // 复原；旋转进横屏时盒不重建、变换残留由
+        // assertLightPanelBoxTopMargin 的比例断言
+        // 钉回 1f、离开恢复设定值。竖屏/平板照旧。
+        // v1056: 三项挂钩加回去（wei 改口径：「横屏
+        // 比例这些」重新跟竖屏设置挂钩）——上段脱
+        // 钩作废：入场动画终点缩放恢复读外观比例
+        // 滑杆，横竖同口径（断言侧见 assertLight-
+        // PanelBoxTopMargin 的 v1056 注）。
+        float styleScale =
+                FeatureFlags.lightPanelScalePct()
+                        / 100f;
         lightPanelBox.setAlpha(0f);
         lightPanelBox.setScaleX(0.96f * styleScale);
         lightPanelBox.setScaleY(0.96f * styleScale);
@@ -10888,7 +11085,14 @@ public class BubbleWindow {
      * 知视口公式（v1045 的 cap 只量滚动层里的行，与
      * 本页无涉）。物理返回：页在场时窗口临时可聚焦、
      * 根拿焦点，返回键由根的 OnKeyListener 收页（见
-     * showLightPanel 挂载处）。 */
+     * showLightPanel 挂载处）。
+     * v1051: 非平板手机横屏改落整高面板的中段——
+     * 信息卡（今日卡）与底条同为原位保留成员，只藏
+     * 两者之间的中段兄弟，页插到列表区的位置（信
+     * 息卡之下、底条之上）；平板横屏沿 v1046 整列
+     * 切换、页插盒首，一字不动。页内滚动层的夹取
+     * 账同步换整高框账（见 clampLightLandMenu-
+     * Scroll 的 v1051 注）。 */
     private void showLightLandMenuPage(final NotifData d) {
         if (lightPanelBox == null || !lightPanelAdded
                 || d == null) {
@@ -11037,6 +11241,12 @@ public class BubbleWindow {
             });
             // 整列切换：底条成员之外的兄弟全藏（只藏、只
             // 记自己藏过的），页插盒首。
+            // v1051: 手机横屏整高面板里页只落中段——
+            // 信息卡加入保留集（与底条同列），页改插
+            // 列表区的位置；找不到列表区时依次退时光
+            // 机入口行/计数行的位置、再退盒首（与平
+            // 板口径合流）。
+            boolean landPhoneMenu = lightLandPhoneNow();
             lightLandMenuHidden.clear();
             for (int i = 0; i < lightPanelBox.getChildCount();
                     i++) {
@@ -11045,12 +11255,32 @@ public class BubbleWindow {
                         || c == lightTmEntryView) {
                     continue;
                 }
+                if (landPhoneMenu
+                        && c == lightTodayCardView) {
+                    continue;
+                }
                 if (c.getVisibility() != View.GONE) {
                     lightLandMenuHidden.add(c);
                     c.setVisibility(View.GONE);
                 }
             }
-            lightPanelBox.addView(page, 0);
+            int insertAt = 0;
+            if (landPhoneMenu) {
+                insertAt = lightPanelBox.indexOfChild(
+                        lightListZone);
+                if (insertAt < 0) {
+                    insertAt = lightPanelBox.indexOfChild(
+                            lightTmEntryView);
+                }
+                if (insertAt < 0) {
+                    insertAt = lightPanelBox.indexOfChild(
+                            lightCountsStripView);
+                }
+                if (insertAt < 0) {
+                    insertAt = 0;
+                }
+            }
+            lightPanelBox.addView(page, insertAt);
             lightLandMenuPage = page;
             lightLandMenuScroll = ms;
             lightLandMenuItems = items;
@@ -11128,7 +11358,19 @@ public class BubbleWindow {
      * 向下取整（wei 硬规则：半行不露、多出页内滚）；
      * 连一行都装不下时退可用高本身（底条保留优先于
      * 整条，与 v1045 同口径）。量不到高时重试，落值
-     * 只此一个写手。 */
+     * 只此一个写手。
+     * v1051: 非平板手机横屏换整高框账——页只落中
+     * 段：可用高 = 框高 − 上下设计边距 − 盒上下
+     * padding − 原位保留的信息卡全高 − 底条全高
+     * − 页内非滚动件全高（边距口径见 lightLand-
+     * PanelMarginsPx）；整条取整与一行兜底沿
+     * v1046 本函数旧口径。平板横屏仍走旧账。
+     * v1053: 手机横屏分支再进一步——条目总高不
+     * 超可用高时滚动层不再按自然高，改落 avail
+     * 填满中段（恒整高全展开与通知列同口径）；
+     * 超高整条取整不变。
+     * v1054: 恒高退回（wei 评「太大了」）——条目
+     * 不超可用高时恢复自然高，口径回 v1052。 */
     private void clampLightLandMenuScroll() {
         final android.widget.ScrollView ms = lightLandMenuScroll;
         if (ms == null || lightLandMenuPage == null) {
@@ -11165,19 +11407,35 @@ public class BubbleWindow {
                     }
                     return;
                 }
-                int insetB = 0;
-                try {
-                    android.view.WindowInsets wi = lightPanelRoot
-                            .getRootWindowInsets();
-                    if (wi != null) {
-                        insetB = wi.getSystemWindowInsetBottom();
+                int avail;
+                int[] landMargins = lightLandPhoneNow()
+                        ? lightLandPanelMarginsPx() : null;
+                if (landMargins != null) {
+                    // v1051: 手机横屏整高账（见函数头
+                    // 注）——信息卡原位保留、照扣。
+                    avail = rootH - landMargins[0]
+                            - landMargins[1]
+                            - lightPanelBox.getPaddingTop()
+                            - lightPanelBox.getPaddingBottom();
+                    avail -= lightViewFullH(
+                            lightTodayCardView);
+                } else {
+                    int insetB = 0;
+                    try {
+                        android.view.WindowInsets wi =
+                                lightPanelRoot
+                                        .getRootWindowInsets();
+                        if (wi != null) {
+                            insetB = wi
+                                    .getSystemWindowInsetBottom();
+                        }
+                    } catch (Throwable ignored) {
                     }
-                } catch (Throwable ignored) {
+                    avail = rootH - insetB
+                            - lightPanelBox.getTop()
+                            - lightPanelBox.getPaddingTop()
+                            - lightPanelBox.getPaddingBottom();
                 }
-                int avail = rootH - insetB
-                        - lightPanelBox.getTop()
-                        - lightPanelBox.getPaddingTop()
-                        - lightPanelBox.getPaddingBottom();
                 avail -= lightViewFullH(lightCountsStripView);
                 avail -= lightViewFullH(lightTmEntryView);
                 for (int i = 0; i < lightLandMenuPage
@@ -11188,7 +11446,15 @@ public class BubbleWindow {
                     }
                 }
                 int out;
-                if (avail <= 0 || itemsH <= avail) {
+                if (avail <= 0) {
+                    out = itemsH;
+                } else if (itemsH <= avail) {
+                    // v1054: 退回 v1053 的菜单页恒整
+                    // 高填满（wei 评恒高「太大了」）——
+                    // 条目总高不超可用高时恢复 v1052
+                    // 自然高口径：滚动层落 itemsH、盒
+                    // 随页内容收尾，手机/平板横屏同
+                    // 账。超高整条取整不变。
                     out = itemsH;
                 } else {
                     int fit = avail / unit;
@@ -11275,7 +11541,13 @@ public class BubbleWindow {
         lightListZone = null;
         lightCountsStripView = null;
         lightTmEntryView = null;
+        lightTodayCardView = null;
         lightClearAllPinnedH = 0;
+        // v1051: 整高面板边距接管状态随面板关闭复
+        // 位——下次建盒重新断言（原值由建盒时的锚
+        // 小签 topMargin 重新记起）。
+        lightLandFrameMarginApplied = false;
+        lightLandFrameSig = null;
         if (lightCapAnim != null) {
             lightCapAnim.cancel();
             lightCapAnim = null;
@@ -12064,6 +12336,82 @@ public class BubbleWindow {
             android.widget.ScrollView scroll,
             android.widget.LinearLayout rows) {
         int plain = lightRowsCount(rows);
+        // v1052: 非平板手机横屏——视口定高与公式行
+        // 数预算脱钩（wei 真机 v1051 后定新口径：
+        // 「有几条展开几条、最高到屏幕下面」）。病
+        // 症：旧公式先按行数预算（基础行数 − 音乐/
+        // 便签/分页扣减、夹 [1,5]）砍行数再乘单位
+        // 高，横屏栈里 2 条通知被预算砍成只露 1
+        // 条——根本没到屏高上限，视口先被公式砍
+        // 短。本档改按在场内容实测总高定视口：顶
+        // 层孩子逐个显式实测求和（lightRowsVisible-
+        // Height 全量、跳内嵌菜单与旧口径一致）——
+        // 有几条算几条；折叠簇收起时只有簇头行在
+        // 列、按簇头行计入，展开时抽屉入列、重建
+        // 重算自然带上抽屉全高；大卡同理按在场张
+        // 数实测总高（和的尾部多一份卡间隔尾
+        // margin、减一份与公式同形）。算出的总高
+        // 仍回主链过 clampLightScrollHPhoneLand：
+        // 总高 ≤ 整高框 avail 原样返回（面板随内
+        // 容长高/收缩、底条随内容走；v1053 曾改
+        // 恒整高、v1054 已退回（wei 评「太大了」，
+        // 见 clampLightScrollHPhoneLand 的
+        // v1054 注），超 avail 才
+        // 整条向下取整、区内滚动、半条不露、连一
+        // 整条都装不下落零行——v1050/v1051 口径全
+        // 保留，底条仍在 avail 账里先扣先留。本档
+        // 不再刷新预算字段（lightBudgetCardRows
+        // 等）——预算在本档只剩日志参考意义。时光
+        // 机不走本档（recall 行数口径是设定值、与
+        // 通知卡模型分家，照旧）；竖屏/平板横屏不
+        // 进此分支、一字不动。固定件（信息卡/音乐/
+        // 便签）仍在 avail 账里按实测先入账、不受
+        // 本改动影响。
+        // v1053 脱钩补刀：本档门控原带 !light-
+        // PanelRecallMode——时光机在手机横屏被排
+        // 除在外、回落下方公式读行数滑杆定高。
+        // wei 定横竖定高彻底脱钩（高度/行数不读
+        // 竖屏设置），门控已摘：时光机在手机横屏
+        // 同走实测总高（回看行同在 rows 容器、逐
+        // 行实测口径一致），终值仍由 clamp 以
+        // avail 为上限夹取（v1054 后不足时随内
+        // 容收尾、非钉满）；竖屏/平板时光机行数口
+        // 径照旧、一字未动。本档自此是手机横屏
+        // 唯一的 h 来源，行数滑杆在横屏定高链上
+        // 再无功能性读取（仅 logLightRowsBudget
+        // 与 lightNotifVisibleCount 的日志账还读
+        // 它——只喂 FileLog、不喂任何高度写手）。
+        // v1056: 三项挂钩加回去（wei 改口径）——
+        // 上段脱钩作废，门控 !lightPanelRecall-
+        // Mode 恢复：时光机在手机横屏回到下方公
+        // 式行数口径（与竖屏同规、读行数滑杆定
+        // 高）；非时光机横屏仍走本档实测总高不
+        // 变。行数滑杆在横屏自此只剩时光机一条
+        // 功能性读取（余者仍只喂日志）。
+        if (lightLandPhoneNow()
+                && !lightPanelRecallMode) {
+            if (plain <= 0) {
+                return 0;
+            }
+            int sum = lightRowsVisibleHeight(rows,
+                    Integer.MAX_VALUE);
+            if (sum <= 0) {
+                return -1;
+            }
+            if (lightBigCardMode()) {
+                if (lightBigCardH > 0) {
+                    lightRowUnitH = lightBigCardH
+                            + dp(10);
+                }
+                sum -= dp(10);
+                return sum > 0 ? sum : -1;
+            }
+            int unit = lightRowUnitHeight(rows);
+            if (unit > 0) {
+                lightRowUnitH = unit;
+            }
+            return sum;
+        }
         // v900: 大卡模式同一公式换口径——张数
         // （lightBigCardVisible：上限 3、占位账折
         // 算、保底 1）× 卡单位高，再减一份尾间隔
@@ -12605,6 +12953,7 @@ public class BubbleWindow {
         lightListZone = null;
         lightCountsStripView = null;
         lightTmEntryView = null;
+        lightTodayCardView = null;
         lightClearAllPinnedH = 0;
         if (lightCapAnim != null) {
             lightCapAnim.cancel();
@@ -12714,6 +13063,8 @@ public class BubbleWindow {
                 // 对账挂一帧。
                 capLightScrollHeight(scroll, rows);
                 armLightPanelGeometryLog("open");
+                // v1049: 横屏布局落定后补夹一次。
+                armLightLandRecap();
                 return;
             }
         }
@@ -12729,7 +13080,12 @@ public class BubbleWindow {
         // 纳标题行与底部时光机入口行不再重复建。
         boolean countsStripBuilt = false;
         if (FeatureFlags.lightTodayCard) {
-            lightPanelBox.addView(buildLightTodayCard());
+            View todayCard = buildLightTodayCard();
+            // v1051: 信息卡活引用——手机横屏菜单页
+            // 改落中段时按它保留原位（见
+            // showLightLandMenuPage 的 v1051 注）。
+            lightTodayCardView = todayCard;
+            lightPanelBox.addView(todayCard);
             // v742: 早报页进了分页器也算在面板里露过
             // 面——关面板时按原口径置看过（见
             // dismissLightPanel 的 lightMorningShown）。
@@ -13241,6 +13597,10 @@ public class BubbleWindow {
         // 见 logLightPanelStack /
         // armLightPanelGeometrySettle）。
         armLightPanelGeometryLog("open");
+        // v1049: 横屏布局落定后补夹一次（cap 的
+        // post 可能赶在首帧布局前跑、可用高账缺
+        // 席，见 armLightLandRecap）。
+        armLightLandRecap();
         logLightPanelStack();
         armLightPanelGeometrySettle();
         // v798: v746 的面板子 View 高度诊断日志已
@@ -13640,7 +14000,27 @@ public class BubbleWindow {
      * 本版只读落定值，不重蹈）。非横屏 / 布局未落
      * 定（根或盒高为 0）返回 -1 = 不夹——竖屏一字
      * 不动。时光机分支盒内只有标题行 + 滚动层，
-     * 同账自洽。 */
+     * 同账自洽。
+     * v1051: 非平板手机横屏改走整高框账——可用高
+     * = 框高（根高）− 上下设计边距（lightLand-
+     * PanelMarginsPx：屏高比例叠加 inset 让位、取
+     * 大；边距已含上下 inset，不再另扣导航栏
+     * inset、也不读盒顶实际偏移——盒顶由边距断
+     * 言钉成 marginTop，账面与落位同源）− 盒上下
+     * padding − 全部固定件（下方循环同旧账，底
+     * 条先扣先留不变）。面板总高上限即框高 − mt
+     * − mb：内容不足时公式高原样、盒按自然高收
+     * 尾（乙案随内容收缩、底条随内容走），超出
+     * 才由 clampLightScrollHPhoneLand 整条夹到
+     * 这个上限。平板横屏仍走下面旧账、一字未动。
+     * v1053 注：乙案已废止——内容不足时视口不再
+     * 按公式高收尾，改落 avail 填满中段（恒整
+     * 高，见 clampLightScrollHPhoneLand 的
+     * v1053 注）；本函数的账面不变，avail 自此
+     * 既是上限也是定高。
+     * v1054: 恒高退回——avail 复为纯上限，内容
+     * 不足时视口按公式高/实测总高收尾（随内容
+     * 收缩复活）；本函数账面仍不变。 */
     private int lightLandAvailScrollH() {
         if (!lightLandscapeNow()
                 || lightPanelRoot == null
@@ -13652,18 +14032,29 @@ public class BubbleWindow {
         if (rootH <= 0 || lightPanelBox.getHeight() <= 0) {
             return -1;
         }
-        int insetB = 0;
-        try {
-            android.view.WindowInsets wi =
-                    lightPanelRoot.getRootWindowInsets();
-            if (wi != null) {
-                insetB = wi.getSystemWindowInsetBottom();
+        int avail;
+        int[] landMargins = lightLandPhoneNow()
+                ? lightLandPanelMarginsPx() : null;
+        if (landMargins != null) {
+            // v1051: 整高框账（见函数头注）。
+            avail = rootH - landMargins[0]
+                    - landMargins[1]
+                    - lightPanelBox.getPaddingTop()
+                    - lightPanelBox.getPaddingBottom();
+        } else {
+            int insetB = 0;
+            try {
+                android.view.WindowInsets wi =
+                        lightPanelRoot.getRootWindowInsets();
+                if (wi != null) {
+                    insetB = wi.getSystemWindowInsetBottom();
+                }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
+            avail = rootH - insetB - lightPanelBox.getTop()
+                    - lightPanelBox.getPaddingTop()
+                    - lightPanelBox.getPaddingBottom();
         }
-        int avail = rootH - insetB - lightPanelBox.getTop()
-                - lightPanelBox.getPaddingTop()
-                - lightPanelBox.getPaddingBottom();
         for (int i = 0; i < lightPanelBox.getChildCount();
                 i++) {
             View c = lightPanelBox.getChildAt(i);
@@ -13704,13 +14095,22 @@ public class BubbleWindow {
      * 连一整条都装不下时退到可用高本身——底条保
      * 留（wei 点名硬规则）优先于整条，首行半露、
      * 卡内可滚看全。非横屏 / 量不到 / 公式本就不
-     * 超 / 无普通行时原样返回，竖屏一字不动。 */
+     * 超 / 无普通行时原样返回，竖屏一字不动。
+     * v1050: 非平板手机横屏不再走本函数的兜底口
+     * 径，改走 clampLightScrollHPhoneLand 的整面
+     * 板自适应账（半条绝不露、不够一整条落零
+     * 行）；本函数余下部分只剩平板横屏在用，一字
+     * 未动。 */
     private int clampLightScrollHLand(int h, int plain) {
         if (h <= 0 || plain <= 0
                 || !lightLandscapeNow()) {
             return h;
         }
         int avail = lightLandAvailScrollH();
+        // v1050: 非平板手机横屏分流整面板自适应。
+        if (lightLandPhoneNow()) {
+            return clampLightScrollHPhoneLand(h, avail);
+        }
         if (avail <= 0 || h <= avail) {
             return h;
         }
@@ -13737,6 +14137,156 @@ public class BubbleWindow {
         return out;
     }
 
+    /** v1050: 非平板手机横屏——整个面板大小自适应
+     * （wei 定版：「横屏整个面板大小自适应、上下」
+     * ——面板是一个整体入账、总高贴合可用高，而不
+     * 是固定件原样硬塞、只剩通知视口被夹）。账面
+     * 与 v1045 同源（lightLandAvailScrollH：根高 −
+     * 导航栏 inset − 盒顶偏移 − 盒上下 padding −
+     * 盒内全部固定件落定实测高——今日卡/音乐卡/
+     * 便签/全部清除行/只读提示行/时光机入口行/
+     * 沉底计数行，底条在账内先扣先留、恒完整），
+     * avail 即「固定件全入账后留给通知滚动层的
+     * 高」；面板总高 = 固定件和 + 本函数返回值，
+     * 恒 = min(自然总高, 可用高)：公式高 h 装得
+     * 下（h ≤ avail）原样返回、面板按自然高收尾；
+     * 装不下才夹——仍按单位高整条向下取整（fit =
+     * (avail + 尾间隔) / 单位高，夹后 = fit × 单
+     * 位高 − 尾间隔，大卡同形、整卡取整）。
+     * 与 v1045 的决定性区别在兜底：连一整条都装
+     * 不下时落 0（零行——通知区收起、面板照样贴
+     * 合可用高、底条恒在），绝不回落 avail 原值。
+     * v1045 的回落让视口 = avail < 一行高，唯一
+     * 一条通知被视口齐齐切掉下半截（wei v1049
+     * 真机截图实证），正是「半条不露」硬规则被兜
+     * 底破掉的病根，本版删此口径（仅手机横屏；
+     * 平板横屏仍走 clampLightScrollHLand 老账）。
+     * 信息卡侧的配合在建卡时已先行：手机横屏摘
+     * 要槽行数上限收紧到 2 行（见 buildLight-
+     * TodayCard 的 v1050 注），本函数量到的固定
+     * 件高即压缩后的值——先压缩、再入账、剩余归
+     * 通知区；压缩后仍不够一整条才落零行。
+     * 布局未落定（根/盒高为 0、avail 读不出）时
+     * 原样返回公式高——落值时机由 v1049 的有界重
+     * 试与 armLightLandRecap 的落定补夹兜住，本
+     * 函数不抢跑、不落错值。avail 为落定后的真
+     * 负数（固定件本身已超可用高）时同样落零行，
+     * 不把公式高原样放行去顶爆面板。
+     * v1051: avail 的来源换成整高框账（框高 − 上
+     * 下设计边距 − 盒 padding − 固定件，见
+     * lightLandAvailScrollH 的 v1051 注）——本函
+     * 数的判定即整高/收缩的切换点：h ≤ avail =
+     * 内容不足整高、公式高原样返回、盒 WRAP_CON-
+     * TENT 按自然高收尾（乙案随内容收缩）；h >
+     * avail = 撑满整高、整条夹取落值，面板总高
+     * 钉在框高 − mt − mb（整条取整的余量 < 1 单
+     * 位高，底条恒为盒内最后一行、贴面板底）。
+     * v1053: 乙案废止——h ≤ avail 不再原样返回，
+     * 改落 avail 填满中段（恒整高全展开）。
+     * v1054: wei 真机评恒整高「太大了」，恒高退
+     * 回——h ≤ avail 恢复原样返回（本函数重新
+     * 是整高/收缩的切换点，口径回 v1051/v1052：
+     * 不足随内容收缩、超出整条夹取钉在框高 −
+     * mt − mb）。v1053 的脱钩切断（比例/行数）
+     * 与恒高无关、不在本函数，未退。 */
+    private int clampLightScrollHPhoneLand(int h,
+            int avail) {
+        if (lightPanelRoot == null
+                || lightPanelBox == null
+                || lightPanelRoot.getHeight() <= 0
+                || lightPanelBox.getHeight() <= 0) {
+            return h;
+        }
+        if (h <= avail) {
+            // v1054: 退回 v1053 的恒整高填满——
+            // wei 真机评整屏高的空面板「太大了」，
+            // 恒高废止。此处恢复 v1051/v1052 口
+            // 径：内容不足可用高时原样返回实测
+            // 总高 h，盒 WRAP_CONTENT 按自然高
+            // 收尾、面板随内容长高/收缩、底条随
+            // 内容走；有几条展开几条（v1052 按
+            // 在场实测总高）不变。
+            return h;
+        }
+        int unit = lightRowUnitH;
+        int gap = lightBigCardMode() ? dp(10) : 0;
+        int out = 0;
+        if (unit > gap && avail > 0) {
+            int fit = (avail + gap) / unit;
+            out = fit * unit - gap;
+            if (out < 0) {
+                out = 0;
+            }
+        }
+        String sig = "P|" + avail + "|" + unit + "|"
+                + h + "|" + out;
+        if (!sig.equals(lightLandFitSig)) {
+            lightLandFitSig = sig;
+            FileLog.i("Light land fit(phone) avail="
+                    + avail + " unit=" + unit + " h="
+                    + h + " -> " + out);
+        }
+        return out;
+    }
+
+    /** v1049: 横屏布局落定后补跑一次 cap——cap 的
+     * post 与首帧布局无序（见 capLightScrollHeight
+     * 的 v1049 注），可用高夹取可能整场缺席；全局
+     * 布局回调是确定在布局落定之后才送达的时机
+     * （与 armLightPanelGeometryLog 同挂法），落定
+     * 后若仍横屏、盒与滚动层还是当前这套，就以
+     * cap 本函数补夹一次——仍是 v894 的唯一写手，
+     * 不另开写口。一次性监听、先摘后跑，不会自激
+     * 循环。竖屏不挂。 */
+    private void armLightLandRecap() {
+        if (!lightLandscapeNow()) {
+            return;
+        }
+        final android.widget.LinearLayout box =
+                lightPanelBox;
+        final android.widget.ScrollView scroll =
+                lightPanelScroll;
+        final android.widget.LinearLayout rows =
+                lightPanelRows;
+        if (box == null || scroll == null
+                || rows == null) {
+            return;
+        }
+        final android.view.ViewTreeObserver obs =
+                box.getViewTreeObserver();
+        if (!obs.isAlive()) {
+            return;
+        }
+        obs.addOnGlobalLayoutListener(
+                new android.view.ViewTreeObserver
+                        .OnGlobalLayoutListener() {
+                    @Override
+                    public void onGlobalLayout() {
+                        android.view.ViewTreeObserver o =
+                                box.getViewTreeObserver();
+                        if (o.isAlive()) {
+                            o.removeOnGlobalLayoutListener(
+                                    this);
+                        }
+                        if (lightPanelBox != box
+                                || lightPanelScroll
+                                        != scroll) {
+                            return;
+                        }
+                        if (!lightLandscapeNow()) {
+                            return;
+                        }
+                        // v1051: 落定后先断言盒顶边距
+                        // （根高/inset 此时都是落定真
+                        // 值），再补夹视口——账面与盒
+                        // 顶落位同帧对齐。
+                        assertLightPanelBoxTopMargin();
+                        capLightScrollHeight(scroll,
+                                rows);
+                    }
+                });
+    }
+
     /** v564: 列表可视高度封顶（拿真实行高求和，不用估
      * 高）。v746: 行高改显式 measure（见
      * lightRowsVisibleHeight），条数按 min(cap, 实际
@@ -13757,6 +14307,13 @@ public class BubbleWindow {
                     // 已被更新一轮重建换掉——旧层作废。
                     return;
                 }
+                // v1051: 整高面板盒顶边距断言——旋转
+                // 只重建盒内孩子、盒本尊不重建，cap
+                // 是每次重建后必到的写手，边距靠这
+                // 里跟上方向（手机横屏钉设计边距、离
+                // 开本档恢复建盒原值；幂等、值对不
+                // 写，见 assertLightPanelBoxTopMargin）。
+                assertLightPanelBoxTopMargin();
                 // v894: 公式唯一写手（lightNotif-
                 // CardHeight：通知卡行数 × 单行实测
                 // 高，v875 钳制已退役）——本 post 只
@@ -13772,6 +14329,30 @@ public class BubbleWindow {
                     if (++tries <= 5) {
                         scroll.postDelayed(this, 50);
                     }
+                    return;
+                }
+                // v1049: 横屏可用高账读的是布局落定后
+                // 的根/盒实测高，但本 post 的执行时机
+                // 与首帧布局无序——赶在布局前跑时根高
+                // 为 0，lightLandAvailScrollH 返回 -1
+                // 会被当成「不夹」的终局、整场不再重
+                // 算（v1045 真机不生效的根因：首次横
+                // 屏开面板与旋转重建都中招）。横屏且
+                // 未落定时按既有重试口径等落定再落
+                // 值；重试用尽仍未落定则照旧落公式值
+                // （不劣于旧行为），布局落定后另有
+                // armLightLandRecap 补夹。竖屏不进此
+                // 分支、一字不动。
+                if (lightPanelAdded
+                        && lightLandscapeNow()
+                        && (lightPanelRoot == null
+                                || lightPanelRoot
+                                        .getHeight() <= 0
+                                || lightPanelBox == null
+                                || lightPanelBox
+                                        .getHeight() <= 0)
+                        && ++tries <= 5) {
+                    scroll.postDelayed(this, 50);
                     return;
                 }
                 // v1045: 横屏按可用高整条夹取（竖屏
@@ -13816,6 +14397,25 @@ public class BubbleWindow {
                 if (lightPanelScroll != scroll) {
                     return;
                 }
+                // v1049: 与 capLightScrollHeight 同
+                // 病同治——横屏可用高钳（下方 land-
+                // Avail）要读落定后的根/盒高，本 post
+                // 赶在布局前跑时 avail 恒 -1、钳静默
+                // 失效。横屏且未落定时先等落定（钉
+                // 位消费在此之后，不受重试影响）；竖
+                // 屏不进此分支。
+                if (lightPanelAdded
+                        && lightLandscapeNow()
+                        && (lightPanelRoot == null
+                                || lightPanelRoot
+                                        .getHeight() <= 0
+                                || lightPanelBox == null
+                                || lightPanelBox
+                                        .getHeight() <= 0)
+                        && ++tries <= 5) {
+                    scroll.postDelayed(this, 50);
+                    return;
+                }
                 // v773: 消费展开/收起前钉住的滚动位置
                 // （toggleLightInlineMenu /
                 // collapseLightInlineMenu 在改动菜单前
@@ -13844,6 +14444,25 @@ public class BubbleWindow {
                     // 卡分支），不在菜单撑高这条路上
                     // 另算一套——视口高仍只有它与
                     // cap 的 post 两个既有写手、同值。
+                    h = lightNotifCardHeight(scroll,
+                            rows);
+                } else if (lightLandPhoneNow()
+                        && !lightPanelRecallMode) {
+                    // v1052: 手机横屏与 cap 的 post
+                    // 同一账——视口按在场实测总高
+                    // （lightNotifCardHeight 的
+                    // v1052 分支），本路不另算预算
+                    // 行数，免得菜单增删重算时又把
+                    // 视口砍回预算值。量不到高回 -1、
+                    // 走下方既有重试口径。
+                    // v1053: 时光机一并走本路（原排
+                    // 除 recall 的门控已摘）——横屏定
+                    // 高彻底不读行数滑杆，见 light-
+                    // NotifCardHeight 的 v1053 注。
+                    // v1056: 三项挂钩加回去——门控恢
+                    // 复：时光机横屏回下方 else 的公
+                    // 式行数路（与竖屏同规），本路只
+                    // 管非时光机。
                     h = lightNotifCardHeight(scroll,
                             rows);
                 } else {
@@ -13889,7 +14508,15 @@ public class BubbleWindow {
                 }
                 int maxH = (int) (app.getResources()
                         .getDisplayMetrics().heightPixels * 0.72f);
-                if (target > maxH) {
+                // v1050: 非平板手机横屏不吃这道 72%
+                // 钳——本档的上限口径是整面板可用高
+                // 账（上方 clamp 的手机横屏分支已把
+                // 视口落到整条取整值、下方 landAvail
+                // 钳再兜一遍），72% 是竖屏菜单撑高路
+                // 的经验上限，落在这里会把整条高再
+                // 削出半条。竖屏与平板横屏照旧。
+                if (target > maxH
+                        && !lightLandPhoneNow()) {
                     target = maxH;
                 }
                 // v1045: 横屏时长按菜单等展开物同样不
@@ -27121,6 +27748,39 @@ public class BubbleWindow {
             lightTodayFullForm = false;
             return card;
         }
+        // v1055: 横屏今日卡两态（wei 定案，预览
+        // landscape-infocard-redesign-preview 的
+        // 乙案两行条、落点后改定顶部）：非平板手
+        // 机横屏且面板将渲染普通通知行时，今日卡
+        // 切两行透明条——仍由本函数同一出口返
+        // 回、仍居面板顶部（lightTodayCardView 与
+        // 固定件实测高入账不变），只换卡本体；无
+        // 通知行时照旧完整卡、一字不改。切换只随
+        // 面板重建发生（栈变化与旋转都走重建）：
+        // 首条通知到达切条、全部清空恢复全卡、
+        // 只剩 1 条仍是条——有行即条、无行即卡，
+        // 不来回跳。布局切换无动画（折叠案已取
+        // 消，别复活折痕/抓手）。
+        // v1057 追加（wei 点定「折叠了就不要显示
+        // 行程这些了」）：条形态期间信息卡分页卡
+        // 整组不显示——本分支在完整版组装之前返
+        // 回，分页区（行程/早报/回顾/下载）根本不
+        // 建、不占面板高、不入固定件实测账；且
+        // lightPagerMorningBuilt 保持假，早报不因
+        // 条形态被算「露过面」（关面板不置已看
+        // 过），恢复完整卡时分页卡原样回来。
+        if (lightLandPhoneNow()
+                && lightLandNotifRowCount() > 0) {
+            // 条无天气背景层（去卡底口径），分流
+            // 位如实记假。
+            todayWxBgActive = false;
+            // 面板脚手架（沉底计数行/全部清除行/
+            // 时光机入口）与完整卡同口径，只换卡
+            // 本体——故 fullForm 仍记真。
+            lightTodayFullForm = true;
+            return buildLightTodayStripLand(card,
+                    hhmm, dateStr, w, trip, pickup);
+        }
         // ---- 完整版 ----
         lightTodayFullForm = true;
         GradientDrawable bg = new GradientDrawable();
@@ -27463,6 +28123,23 @@ public class BubbleWindow {
                 slotLv.setShadowLayer(dp(2), 0, dp(1),
                         Color.argb(110, 0, 0, 0));
             }
+            // v1050: 非平板手机横屏的整面板自适应
+            // 里，摘要槽是信息卡内唯一可压缩件——
+            // 槽文本原本不限行数（长摘要能吃掉大
+            // 半个横屏），本档把行数上限收紧到 2
+            // 行、超出省略，腾出的高归通知区（账
+            // 在 clampLightScrollHPhoneLand：固定
+            // 件按落定实测高入账，量的就是压缩后
+            // 的卡高）。只收上限、不折叠不隐藏信
+            // 息卡（折叠案 wei 已取消、别复活）；
+            // 2 行是可读下限，不再往下压。竖屏与
+            // 平板横屏不进此分支、槽照旧自然行数。
+            if (slotLv != null && lightLandPhoneNow()) {
+                slotLv.setMaxLines(2);
+                slotLv.setEllipsize(
+                        android.text.TextUtils.TruncateAt
+                                .END);
+            }
             // v914: 来源标贴槽区右上角（开关开且本
             // 句来源已知才挂，样式照预览）；挂标时
             // 正文右内距让出标宽，首行字不被压。
@@ -27569,6 +28246,288 @@ public class BubbleWindow {
                     + " night=" + wxBgNight);
             return wxRoot;
         }
+        return card;
+    }
+
+    /** v1055: 横屏两态的「有通知」口径——将渲
+     * 染成普通通知行的条数（与 rebuildLight-
+     * PanelRows 建行循环同一组跳过口径：便签
+     * 独立成卡、带码条目与信息卡源通知进分页，
+     * 都不算普通行）。>0 即切缩小条；折叠簇成
+     * 员逐条计（只判有无、不判行数）。 */
+    private int lightLandNotifRowCount() {
+        int n = 0;
+        for (NotifData d : lightStack) {
+            if (d == null || d.manualNote != 0
+                    || d.code != null) {
+                continue;
+            }
+            if (d.key != null && lightInfoKeyToId
+                    .containsKey(d.key)) {
+                continue;
+            }
+            n++;
+        }
+        return n;
+    }
+
+    /** v1055: 横屏缩小态「两行透明条」（预览乙
+     * 案，落点顶部）；v1057 细化（wei 真机逐项
+     * 点定）——第一行只留四样：时间（收小一档
+     * 加粗）+ 日期（含星期、不带农历）+ 温度
+     * （加粗琥珀）+ 天气状况词，空气质量整段
+     * 不显示、农历不显示；第一行字贴条顶（条
+     * 顶内留白收到 0、行内字关字体内距）；第
+     * 二行摘要加回气泡框（与完整卡摘要槽同款
+     * chipBg 底色/12dp 圆角/12·9 内距，头像照
+     * 完整卡作 ImageSpan 嵌回气泡内文首），今
+     * 日一句共享槽、横屏 2 行封顶同 v1050。去
+     * 卡底、去描边、去分隔线、去大字号：容器
+     * 不设背景、文字直贴面板，颜色走面板黑/白
+     * 模式（不走天气背景口径——条没有背景
+     * 层）。城市与温度区间不进条（默认就不
+     * 带）；挤压的落法（v1057 反转）——天气占
+     * 弹性宽、其状况词先被单行省略吃掉，日期
+     * 改定宽保住本体，时间定宽、温度居天气文
+     * 本行首随左端保住；摘要第二行在 2 行封顶内、
+     * 挤到一行时尾部截断（砍序 4）；永不砍的
+     * 时间/日期本体/温度/摘要至少一行靠结构
+     * 保住：时间定宽不缩、温度居天气行首、摘
+     * 要 maxLines 2 天然 ≥1 行。信息卡分页区
+     * 不进条（条只有两行，预览定稿）；音乐/
+     * 便签卡不经此路、相对顺序不变，条经
+     * lightTodayCardView 仍居面板最上。 */
+    private View buildLightTodayStripLand(
+            android.widget.LinearLayout card,
+            String hhmm, String dateStr, String[] w,
+            InfoParse.Card trip, NotifData pickup) {
+        int ink = lpWhite() ? Color.rgb(15, 23, 42)
+                : Color.WHITE;
+        int faint = lpFaintC();
+        // v1057: 条第一行不带农历——入参 dateStr
+        // 与完整卡同源（尾巴带「 · 农历…」），在
+        // 此摘掉，只留日期本体（含星期）。
+        int lunarIdx = dateStr.indexOf(" · 农历");
+        if (lunarIdx >= 0) {
+            dateStr = dateStr.substring(0, lunarIdx);
+        }
+        // v1057: 条顶内留白收到 0——第一行字贴近
+        // 条顶（wei：往上走的是字、不是面板边
+        // 距）；行内三只字再关字体内距、字面贴顶。
+        card.setPadding(dp(14), dp(0), dp(14),
+                dp(2));
+        // 第一行：时间 + 日期（弹性宽）+ 天气（右）。
+        android.widget.LinearLayout row1 =
+                new android.widget.LinearLayout(app);
+        row1.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        row1.setGravity(Gravity.CENTER_VERTICAL);
+        android.widget.TextView time =
+                new android.widget.TextView(app);
+        time.setText(hhmm);
+        time.setTextSize(17);
+        time.setTextColor(ink);
+        time.setTypeface(
+                android.graphics.Typeface.DEFAULT_BOLD);
+        time.setSingleLine(true);
+        time.setIncludeFontPadding(false);
+        row1.addView(time);
+        android.widget.TextView date =
+                new android.widget.TextView(app);
+        date.setText(dateStr);
+        date.setTextSize(11);
+        date.setTextColor(faint);
+        date.setSingleLine(true);
+        date.setIncludeFontPadding(false);
+        date.setEllipsize(
+                android.text.TextUtils.TruncateAt.END);
+        // v1057 砍序反转：日期改定宽保住本体，挤
+        // 压让给天气侧先截（天气 LP 见下）。
+        android.widget.LinearLayout.LayoutParams
+                dateLp = new android.widget
+                        .LinearLayout.LayoutParams(
+                                android.widget
+                                        .LinearLayout
+                                        .LayoutParams
+                                        .WRAP_CONTENT,
+                                android.widget
+                                        .LinearLayout
+                                        .LayoutParams
+                                        .WRAP_CONTENT);
+        dateLp.leftMargin = dp(7);
+        date.setLayoutParams(dateLp);
+        row1.addView(date);
+        if (w != null) {
+            android.widget.TextView wx =
+                    new android.widget.TextView(app);
+            String tempPart = w[5] + "°";
+            // v1057: 空气质量整段不进条——状况词尾
+            // 的 AQI 数字与空气字样都不带，第一行
+            // 只留时间/日期/温度/天气状况词四样。
+            String restPart = " " + w[1];
+            android.text.SpannableStringBuilder ssb =
+                    new android.text
+                            .SpannableStringBuilder(
+                                    tempPart + restPart);
+            ssb.setSpan(new android.text.style
+                            .StyleSpan(
+                                    android.graphics
+                                            .Typeface
+                                            .BOLD),
+                    0, tempPart.length(),
+                    android.text.Spanned
+                            .SPAN_EXCLUSIVE_EXCLUSIVE);
+            ssb.setSpan(new android.text.style
+                            .ForegroundColorSpan(
+                                    lpWhite()
+                                            ? Color.rgb(
+                                                    217,
+                                                    147,
+                                                    13)
+                                            : Color.rgb(
+                                                    255,
+                                                    217,
+                                                    138)),
+                    0, tempPart.length(),
+                    android.text.Spanned
+                            .SPAN_EXCLUSIVE_EXCLUSIVE);
+            wx.setText(ssb);
+            wx.setTextSize(11.5f);
+            wx.setTextColor(ink);
+            wx.setSingleLine(true);
+            wx.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            wx.setGravity(Gravity.RIGHT);
+            wx.setIncludeFontPadding(false);
+            // v1057 砍序：天气改占弹性宽、END 省
+            // 略——挤压时状况词先被截、日期（定宽）
+            // 保住；温度居天气文本行首、随左端保住。
+            android.widget.LinearLayout.LayoutParams
+                    wxLp = new android.widget
+                            .LinearLayout.LayoutParams(
+                                    0, android.widget
+                                            .LinearLayout
+                                            .LayoutParams
+                                            .WRAP_CONTENT,
+                                    1f);
+            wxLp.leftMargin = dp(7);
+            wx.setLayoutParams(wxLp);
+            row1.addView(wx);
+        }
+        card.addView(row1);
+        // 第二行：头像 + 摘要（今日一句共享槽，
+        // 与完整卡同一 busy 口径取 line）。
+        boolean busy = trip != null || pickup != null
+                || !lightStack.isEmpty()
+                || !lightInfoCards.isEmpty();
+        String line = displayTodayLine(busy);
+        if (line == null && FeatureFlags.aiEnabled
+                && !lightTodayLineBootAsked) {
+            // 与完整卡同口径：一句都还没有时催一
+            // 次生成，别让这行长期空着。
+            lightTodayLineBootAsked = true;
+            fireTodayLinePrep();
+        }
+        if (line != null) {
+            refreshLightPersona();
+            android.graphics.Bitmap slotBmp =
+                    lightPersonaBmp;
+            if (slotBmp == null
+                    && (lightPersonaName == null
+                            || lightPersonaName
+                                    .isEmpty())) {
+                slotBmp = aiSlotIcon();
+            }
+            // v1057: 摘要加回气泡框——与完整卡摘要
+            // 槽同款（chipBg 底色、12dp 圆角、12/9
+            // 内距），头像照完整卡排布嵌回气泡内
+            // 文首（下方 ImageSpan 分支）；条其余
+            // 部分仍透明无底。
+            GradientDrawable lineBg =
+                    new GradientDrawable();
+            lineBg.setColor(lpWhite()
+                    ? Color.argb(14, 0, 0, 0)
+                    : Color.argb(24, 255, 255, 255));
+            lineBg.setCornerRadius(dp(12));
+            android.widget.TextView lv =
+                    new android.widget.TextView(app);
+            lv.setBackground(lineBg);
+            lv.setPadding(dp(12), dp(9), dp(12),
+                    dp(9));
+            android.widget.LinearLayout.LayoutParams
+                    lvLp = new android.widget
+                            .LinearLayout.LayoutParams(
+                                    android.widget
+                                            .LinearLayout
+                                            .LayoutParams
+                                            .MATCH_PARENT,
+                                    android.widget
+                                            .LinearLayout
+                                            .LayoutParams
+                                            .WRAP_CONTENT);
+            lvLp.topMargin = dp(5);
+            lv.setLayoutParams(lvLp);
+            lv.setTextSize(12.5f);
+            lv.setTextColor(ink);
+            lv.setLineSpacing(0, 1.45f);
+            lv.setMaxLines(2);
+            lv.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            if (slotBmp != null) {
+                // 头像照完整卡排布：作首字 ImageSpan
+                // 嵌进气泡内文首（宽 19dp、高按图
+                // 比），正文环绕标记、不另占左列。
+                android.graphics.drawable.BitmapDrawable
+                        slotDr = new android.graphics
+                                .drawable.BitmapDrawable(
+                                        app.getResources(),
+                                        slotBmp);
+                int slotW = dp(19);
+                int slotH = slotBmp.getWidth() > 0
+                        ? Math.max(1, Math.round(slotW
+                                * (float) slotBmp
+                                        .getHeight()
+                                / slotBmp.getWidth()))
+                        : slotW;
+                slotDr.setBounds(0, 0, slotW, slotH);
+                android.text.SpannableStringBuilder
+                        ssb = new android.text
+                                .SpannableStringBuilder(
+                                        "\uFFFC" + line);
+                SlotLeadSpan leadSpan =
+                        new SlotLeadSpan(slotDr, dp(7));
+                ssb.setSpan(leadSpan, 0, 1,
+                        android.text.Spanned
+                                .SPAN_EXCLUSIVE_EXCLUSIVE);
+                leadSpan.attach(lv);
+                lv.setText(ssb);
+            } else {
+                // 图、名都没设且图标读不到：回落
+                // 「名字说」加粗前缀（与完整卡同
+                // 口径）。
+                String who = lightPersonaName != null
+                        && !lightPersonaName.isEmpty()
+                                ? lightPersonaName
+                                : "姐姐";
+                String prefix = who + "说  ";
+                android.text.SpannableStringBuilder
+                        ssb = new android.text
+                                .SpannableStringBuilder(
+                                        prefix + line);
+                ssb.setSpan(new android.text.style
+                                .StyleSpan(
+                                        android.graphics
+                                                .Typeface
+                                                .BOLD),
+                        0, prefix.length(),
+                        android.text.Spanned
+                                .SPAN_EXCLUSIVE_EXCLUSIVE);
+                lv.setText(ssb);
+            }
+            card.addView(lv);
+        }
+        FileLog.i("Today card land strip rows="
+                + lightLandNotifRowCount());
         return card;
     }
 
