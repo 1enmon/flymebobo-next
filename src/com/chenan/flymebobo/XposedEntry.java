@@ -661,6 +661,8 @@ public class XposedEntry extends XposedModule {
         filter.addAction(NotificationService.ACTION_FEATURE_TOGGLE);
         filter.addAction(VoiceAnnouncer.ACTION_VOICE_TEST);
         filter.addAction(NotificationService.ACTION_AI_RESULT);
+        filter.addAction(
+                NotificationService.ACTION_TAG_TABLE_CLEAR);
         filter.addAction(NotificationService.ACTION_OVERVIEW);
         filter.addAction(
                 NotificationService.ACTION_AI_INFO_RESULT);
@@ -1290,6 +1292,78 @@ public class XposedEntry extends XposedModule {
                                             .agentSwapMode);
                         }
                     }
+                    // v1034: 标签类型开关被关集是逗号串
+                    // ——同通道（show extra 带整串），
+                    // SystemUI 侧当场换值，LearnedTags
+                    // .match 下一条本地查标即按新集裁
+                    // 决（落盘/镜像走 load 同口径）。
+                    if ("aiTagsDisabled".equals(fkey)) {
+                        String show = intent.getStringExtra(
+                                "show");
+                        if (show != null) {
+                            FeatureFlags.aiTagsDisabled =
+                                    TagSwitches.normalize(
+                                            show);
+                            FileLog.i("Light aiTagsDisabled"
+                                    + " -> "
+                                    + (FeatureFlags
+                                            .aiTagsDisabled
+                                            .isEmpty()
+                                            ? "(none)"
+                                            : FeatureFlags
+                                                    .aiTagsDisabled));
+                        }
+                    }
+                    // v1035: 标签位置两档——同通道
+                    // （show extra 带 body/tail），
+                    // SystemUI 侧当场换值并喊
+                    // BubbleWindow 按新档重建通知行
+                    // （onTagPosChanged，与大卡模式
+                    // 翻动同口径；落盘/镜像走 load
+                    // 同口径）。
+                    if ("aiTagPos".equals(fkey)) {
+                        String show = intent.getStringExtra(
+                                "show");
+                        if (show != null) {
+                            FeatureFlags.aiTagPos =
+                                    FeatureFlags
+                                            .parseAiTagPos(
+                                                    show);
+                            FileLog.i("Light aiTagPos"
+                                    + " -> " + FeatureFlags
+                                            .aiTagPos);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.onTagPosChanged();
+                            }
+                        }
+                    }
+                    // v1039: 标签样式三档——同 aiTagPos
+                    // 通道（show extra 带 sat/light/
+                    // outline），SystemUI 侧当场换值并
+                    // 喊 BubbleWindow 按新档重建通知行
+                    // （onTagStyleChanged，与标签位置
+                    // 翻动同口径；落盘/镜像走 load 同
+                    // 口径）。
+                    if ("aiTagStyle".equals(fkey)) {
+                        String show = intent.getStringExtra(
+                                "show");
+                        if (show != null) {
+                            FeatureFlags.aiTagStyle =
+                                    FeatureFlags
+                                            .parseAiTagStyle(
+                                                    show);
+                            FileLog.i("Light aiTagStyle"
+                                    + " -> " + FeatureFlags
+                                            .aiTagStyle);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.onTagStyleChanged();
+                            }
+                        }
+                    }
                     // v877: 通知叠加翻动——FeatureFlags
                     // .set 已在上面统一置位，这里只喊
                     // BubbleWindow：关掉时槽与排队当场
@@ -1299,6 +1373,17 @@ public class XposedEntry extends XposedModule {
                                 BubbleWindow.getInstance();
                         if (bw != null) {
                             bw.onPillStackChanged(fenabled);
+                        }
+                    }
+                    // v1026: 连发合并翻动——FeatureFlags
+                    // .set 已统一置位，这里只喊
+                    // BubbleWindow：面板开着当场折/展
+                    // 开，汇总药丸在脸时关掉当场还原。
+                    if ("burstMerge".equals(fkey)) {
+                        BubbleWindow bw =
+                                BubbleWindow.getInstance();
+                        if (bw != null) {
+                            bw.onBurstMergeChanged(fenabled);
                         }
                     }
                     // v900: 通知卡大卡模式翻动——
@@ -1448,6 +1533,34 @@ public class XposedEntry extends XposedModule {
                                     + FeatureFlags
                                             .voiceNormalDetail);
                         }
+                    }
+                    // v1029: 指定耳机是名字+地址字符串
+                    // ——选择页借这条广播带 addr/name
+                    // extra，SystemUI 侧当场换值，
+                    // VoiceAnnouncer 下一条播报判定即
+                    // 按新指定（addr 空 = 任何耳机；落
+                    // 盘/镜像走 load 同口径）。
+                    if ("voiceHeadphoneDevice".equals(fkey)) {
+                        String addr = intent
+                                .getStringExtra("addr");
+                        String name = intent
+                                .getStringExtra("name");
+                        FeatureFlags.voiceHeadphoneAddr =
+                                addr == null ? "" : addr;
+                        FeatureFlags.voiceHeadphoneName =
+                                name == null ? "" : name;
+                        FileLog.i("Voice headphone"
+                                + " device -> "
+                                + (FeatureFlags
+                                        .voiceHeadphoneAddr
+                                        .isEmpty()
+                                        ? "any"
+                                        : FeatureFlags
+                                                .voiceHeadphoneName
+                                                + " ("
+                                                + FeatureFlags
+                                                        .voiceHeadphoneAddr
+                                                + ")"));
                     }
                     // v567: 面板外观是打包字符串——设置页滑条
                     // 借这条广播带 style extra，SystemUI 侧更
@@ -1750,6 +1863,16 @@ public class XposedEntry extends XposedModule {
                                 intent.getIntExtra("seq", 0),
                                 intent.getStringExtra(
                                         "summarySrc"));
+                    }
+                    return;
+                }
+                // v1031: 打标自学词表被设置页清空——
+                // BubbleWindow 把本地来源标签当场摘掉。
+                if (NotificationService.ACTION_TAG_TABLE_CLEAR
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onLocalTagsCleared();
                     }
                     return;
                 }

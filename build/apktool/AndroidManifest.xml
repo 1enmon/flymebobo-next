@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.READ_CALENDAR"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN"/>
@@ -24,13 +26,16 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <activity android:exported="false" android:name=".AppRulesActivity" android:label="应用规则"/>
+        <activity android:exported="false" android:name=".QuietRulesActivity" android:label="静默规则"/>
         <activity android:exported="false" android:name=".SceneExceptionsActivity" android:label="场景例外"/>
         <activity android:exported="false" android:name=".MemoryActivity" android:label="记忆本"/>
         <activity android:exported="false" android:name=".PromptSettingsActivity" android:label="提示词"/>
         <activity android:exported="false" android:name=".RiskGateActivity" android:label="风险告知"/>
         <activity android:exported="false" android:name=".TempSilenceActivity" android:label="临时静默"/>
         <activity android:exported="false" android:name=".VoiceSpeakerActivity" android:label="音色"/>
+        <activity android:exported="false" android:name=".VoiceHeadphoneActivity" android:label="指定耳机"/>
+        <activity android:exported="false" android:name=".TagSwitchActivity" android:label="标签类型开关"/>
+        <activity android:exported="false" android:name=".PowerStatsActivity" android:label="功耗统计"/>
         <receiver android:exported="false" android:name=".TempSilenceAlarmReceiver"/>
         <receiver android:exported="false" android:name=".InfoRemindReceiver">
             <intent-filter>

@@ -73,12 +73,39 @@ public class AppRulesActivity extends Activity {
     private TextView countText;
     private EditText searchBox;
 
+    // v1024: 带包名定位（功耗页排行榜点行跳入）：
+    // 名单加载完后滚到目标应用行并闪一下。
+    private final Map<String, View> rowByPkg =
+            new HashMap<>();
+    private ScrollView ruleScroll;
+    private String targetPkg;
+
+    // v1025: 收纳建议角标——候选名单（后台线程里
+    // 用 StoreSuggest 按日缓存评估）命中的应用行
+    // 尾挂「建议收纳」小角标；角标视图按包名存，
+    // 改成收纳（或改离跟随）时当场摘掉。
+    private final Map<String, View> badgeByPkg =
+            new HashMap<>();
+    private final java.util.Set<String> suggestBadges =
+            new java.util.HashSet<>();
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         // v527: 状态栏沉浸（与主页/安静规则页统一）。
         applyEdgeToEdge();
         myRules.putAll(AppRules.readAll(this));
+        // v1024: 跳入定位包名（"pkg" 优先，兼容搜
+        // 索跳转的 "highlight" 口径）。
+        try {
+            targetPkg = getIntent() == null ? null
+                    : getIntent().getStringExtra("pkg");
+            if (targetPkg == null && getIntent() != null) {
+                targetPkg = getIntent()
+                        .getStringExtra("highlight");
+            }
+        } catch (Throwable ignored) {
+        }
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -154,6 +181,7 @@ public class AppRulesActivity extends Activity {
         root.addView(searchBox);
 
         ScrollView scroll = new ScrollView(this);
+        ruleScroll = scroll;
         LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         scLp.topMargin = dp(6);
@@ -184,24 +212,106 @@ public class AppRulesActivity extends Activity {
             @Override
             public void run() {
                 final List<AppEntry> apps = loadApps();
+                // v1025: 收纳建议候选名单（后台算，不
+                // 堵 UI；StoreSuggest 内部按日缓存）。
+                // 规则口径与本页一致：显式规则优先、
+                // 无则默认条目、再无跟随。
+                final java.util.Set<String> badges =
+                        new java.util.HashSet<>();
+                try {
+                    badges.addAll(StoreSuggest.candidates(
+                            new StoreSuggest.ModeLookup() {
+                                @Override
+                                public int modeFor(String p) {
+                                    Integer v =
+                                            myRules.get(p);
+                                    if (v != null) {
+                                        return v;
+                                    }
+                                    Integer d = myRules.get(
+                                            AppRules.KEY_DEFAULT);
+                                    return d == null
+                                            ? AppRules.DEFAULT
+                                            : d;
+                                }
+                            }));
+                    // 候选名单已滤 asked/ban，但缓存可
+                    // 能是提账之前的，再拿现读状态复
+                    // 核一遍（badgeFor 同口径）。
+                    StoreSuggest.State st =
+                            StoreSuggest.readState();
+                    badges.removeAll(st.asked);
+                    badges.removeAll(st.ban);
+                } catch (Throwable ignored) {
+                }
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        suggestBadges.clear();
+                        suggestBadges.addAll(badges);
                         listBox.removeView(loading);
                         for (AppEntry e : apps) {
                             View row = buildRow(e);
                             rows.add(row);
                             rowKeys.add((e.label + "\n" + e.pkg)
                                     .toLowerCase(Locale.ROOT));
+                            rowByPkg.put(e.pkg, row);
                             listBox.addView(row);
                         }
                         applyFilter(searchBox.getText() == null
                                 ? "" : searchBox.getText()
                                         .toString());
+                        focusTargetRow();
                     }
                 });
             }
         }).start();
+    }
+
+    /** v1024: 带包名跳入时，名单就绪后滚到目标行
+     *  并闪两下（alpha 脉冲，不动行底色）。目标不
+     *  在名单里/已被过滤掉就安静跳过。 */
+    private void focusTargetRow() {
+        if (targetPkg == null || ruleScroll == null) {
+            return;
+        }
+        final View row = rowByPkg.get(targetPkg);
+        if (row == null
+                || row.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        row.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    int y = row.getTop()
+                            + (listBox == null ? 0
+                                    : listBox.getTop());
+                    ruleScroll.smoothScrollTo(0,
+                            Math.max(0, y - dp(12)));
+                    android.animation.ValueAnimator va =
+                            android.animation.ValueAnimator
+                                    .ofFloat(1f, 0.35f, 1f);
+                    va.setDuration(700);
+                    va.setRepeatCount(1);
+                    va.addUpdateListener(
+                            new android.animation
+                                    .ValueAnimator
+                                    .AnimatorUpdateListener() {
+                                @Override
+                                public void onAnimationUpdate(
+                                        android.animation
+                                                .ValueAnimator a) {
+                                    row.setAlpha(
+                                            (Float) a
+                                                    .getAnimatedValue());
+                                }
+                            });
+                    va.start();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
     }
 
     /** 全部已安装应用（用户 + 系统都包含）：清单里已声明
@@ -317,6 +427,35 @@ public class AppRulesActivity extends Activity {
         texts.addView(pkg);
         card.addView(texts);
 
+        // v1025: 收纳建议角标（预览定稿样式：浅绿
+        // 底、青绿字的小药丸）——在候选名单里才显
+        // 示；setMode 改成收纳后当场摘掉。
+        TextView badge = new TextView(this);
+        badge.setText("建议收纳");
+        badge.setTextSize(10);
+        badge.setTextColor(Color.rgb(13, 159, 138));
+        badge.setTypeface(badge.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        badge.setSingleLine(true);
+        android.graphics.drawable.GradientDrawable bbg =
+                new android.graphics.drawable
+                        .GradientDrawable();
+        bbg.setColor(Color.rgb(230, 244, 241));
+        bbg.setStroke(dp(1), Color.rgb(191, 227, 220));
+        bbg.setCornerRadius(dp(99));
+        badge.setBackground(bbg);
+        badge.setPadding(dp(7), dp(3), dp(7), dp(3));
+        LinearLayout.LayoutParams blp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.rightMargin = dp(8);
+        badge.setLayoutParams(blp);
+        badge.setVisibility(suggestBadges.contains(e.pkg)
+                ? View.VISIBLE : View.GONE);
+        badgeByPkg.put(e.pkg, badge);
+        card.addView(badge);
+
         LinearLayout seg = new LinearLayout(this);
         seg.setOrientation(LinearLayout.HORIZONTAL);
         seg.setBackground(rounded(Color.argb(60, 255, 255, 255),
@@ -356,6 +495,20 @@ public class AppRulesActivity extends Activity {
         AppRules.setRule(this, pkg, mode);
         paintSegments(pkg);
         refreshCount();
+        // v1025: 角标联动——改成收纳：建议达成，
+        // 摘角标并落一笔已提（日后改回跟随不再
+        // 提）；改成永不弹：建议不再成立，摘角标
+        // （不落已提，规则本身已让它退出候选）。
+        if (mode != AppRules.DEFAULT) {
+            View badge = badgeByPkg.get(pkg);
+            if (badge != null) {
+                badge.setVisibility(View.GONE);
+            }
+            boolean wasBadge = suggestBadges.remove(pkg);
+            if (mode == AppRules.EDGE && wasBadge) {
+                StoreSuggest.markAsked(this, pkg);
+            }
+        }
     }
 
     private void paintSegments(String pkg) {

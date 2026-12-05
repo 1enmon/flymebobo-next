@@ -216,6 +216,16 @@ public class FeatureFlags {
     // 替）。布尔键 "pillStack"，文件镜像同
     // lightMusicCard 口径。
     public static volatile boolean pillStack = false;
+    // v1026: 连发合并（wei 预览定版，默认开）；
+    // v1037: 开关改名「同应用折叠」——面板侧改
+    // 同应用折叠（同 pkg ≥2 条即成簇、不再要求
+    // 30 秒链 ≥3）；边缘药丸侧仍是连发合并（30
+    // 秒链 ≥3 出汇总药丸），随同一开关一起关。
+    // 只管展示层（到达账/消息提醒/语音播报一字
+    // 不动），信息卡与带码条目不参与。布尔键
+    // "burstMerge"（键名不变、存量值不丢），文
+    // 件镜像同 pillStack 口径。
+    public static volatile boolean burstMerge = true;
     // v900: 通知卡大卡模式（wei 预览定版，默认关）
     // ——面板普通通知一条一张大卡（高 = 2 倍普通
     // 行高、图标 50dp、标题 17.5 粗、正文 15、塞
@@ -383,6 +393,26 @@ public class FeatureFlags {
     // 影响。
     public static volatile String voiceNormalDetail =
             "full";
+    // v1029: 只在戴耳机时播报（wei 定版）——开关默
+    // 认关；关 = 现行行为照常播；开 = 自动播报只在
+    // 耳机连着时才出声，没连耳机一律不播（试听是
+    // 用户主动点的，不受此门限制）。判定在
+    // VoiceAnnouncer 出口漏斗（与锁屏门同层），出
+    // 声前现查音频输出设备、排队条目真正出声时再
+    // 查一次。
+    public static volatile boolean voiceHeadphoneOnly =
+            false;
+    // v1029: 指定耳机（字符串键 "voiceHeadphone-
+    // Addr"/"voiceHeadphoneName"，镜像/FEATURE_
+    // TOGGLE 同音色口径，广播带 addr/name extra）。
+    // addr 为空 = 任何耳机（有线/蓝牙/USB 任一耳
+    // 机连着都算）；addr 非空 = 只有连上这一副蓝
+    // 牙耳机才算数。选择页 VoiceHeadphoneActivity
+    // 落盘，VoiceAnnouncer 每次判定现读本字段。
+    public static volatile String voiceHeadphoneAddr =
+            "";
+    public static volatile String voiceHeadphoneName =
+            "";
 
     /** v1011: 详细程度解析：只认 app/title，其
      *  余（含 null/坏值）一律回 full。 */
@@ -680,6 +710,66 @@ public class FeatureFlags {
         return "num";
     }
     public static volatile boolean aiTags = true;
+
+    // v1034: 标签类型开关的被关集（字符串键
+    // "aiTagsDisabled"，逗号拼被关 tag key、空 =
+    // 全开；镜像/FEATURE_TOGGLE 的 show extra 同
+    // 音色/供血模式口径，规范化在 TagSwitches）。
+    // 消费：NS 打标提示词组装 + 解析兜底、Learned-
+    // Tags 的 learn/match 门（两进程都现读本字段）。
+    // normal 是兜底、永不入集（parse 强制剔除）。
+    public static volatile String aiTagsDisabled = "";
+
+    // v1035: 标签位置两档（字符串键 "aiTagPos"，
+    // wei 点定设置里可换）： "body" = 正文前
+    // （v1034 C 案，默认——保持 v1034 现状、老用
+    // 户升级不跳变）/ "tail" = 右端（v1032 原尾
+    // 栈：chip 在上、时间在下、右对齐）。存储/同
+    // 步同 aiTagsDisabled 口径（镜像 + FEATURE_
+    // TOGGLE 的 show extra）；消费只在 SystemUI
+    // 的 BubbleWindow.buildLightRow 建行分流，
+    // NS 本端只记活值。
+    public static volatile String aiTagPos = "body";
+
+    /** v1035: 标签位置解析（只有精确 tail 才走
+     * 尾栈，其余一律 body = 正文前）。 */
+    public static String parseAiTagPos(String raw) {
+        if (raw != null && "tail".equals(raw.trim()
+                .toLowerCase(java.util.Locale.US))) {
+            return "tail";
+        }
+        return "body";
+    }
+
+    // v1039: 标签样式三档（字符串键 "aiTagStyle"，
+    // wei 点定设置里可换）： "sat" = 饱和（预览款
+    // 2：饱和底 + 白字，默认——wei 本次点定款 2）/
+    // "light" = 浅底（现行款，预览款 1：浅底深
+    // 字）/ "outline" = 描边（预览款 3：透明底 +
+    // 标签色边与字）。存储/同步同 aiTagPos 口径
+    // （镜像 + FEATURE_TOGGLE 的 show extra）；
+    // 消费只在 SystemUI 的 BubbleWindow
+    // .buildTagChip 一处（位置逻辑不动，只换
+    // chip 本体的底/边/字画法），NS 本端只记活
+    // 值。
+    public static volatile String aiTagStyle = "sat";
+
+    /** v1039: 标签样式解析（只有精确 light /
+     * outline 才走那两档，其余一律 sat = 饱
+     * 和）。 */
+    public static String parseAiTagStyle(String raw) {
+        if (raw != null) {
+            String v = raw.trim()
+                    .toLowerCase(java.util.Locale.US);
+            if ("light".equals(v)) {
+                return "light";
+            }
+            if ("outline".equals(v)) {
+                return "outline";
+            }
+        }
+        return "sat";
+    }
 
     // v601: 信息卡片（本地解析火车票/机票/快递/账单，
     // 只在轻气泡面板成卡）——本地功能无隐私成本，总
@@ -1220,6 +1310,10 @@ public class FeatureFlags {
             pillStack = enabled;
             FileLog.i("Light pillStack -> "
                     + (enabled ? "on" : "off"));
+        } else if ("burstMerge".equals(key)) {
+            burstMerge = enabled;
+            FileLog.i("Light burstMerge -> "
+                    + (enabled ? "on" : "off"));
         } else if ("lightNotifBigCard".equals(key)) {
             lightNotifBigCard = enabled;
             FileLog.i("Light notifBigCard -> "
@@ -1305,6 +1399,10 @@ public class FeatureFlags {
         } else if ("voiceScopeDownload".equals(key)) {
             voiceScopeDownload = enabled;
             FileLog.i("Light voiceScopeDownload -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceHeadphoneOnly".equals(key)) {
+            voiceHeadphoneOnly = enabled;
+            FileLog.i("Light voiceHeadphoneOnly -> "
                     + (enabled ? "on" : "off"));
         } else if ("aiTodayLine".equals(key)) {
             aiTodayLine = enabled;
@@ -1460,6 +1558,9 @@ public class FeatureFlags {
                             prefs, "num"));
             pillStack = fileOrPrefsBool(
                     "pillStack", prefs, false);
+            // v1026: 连发合并，默认开（wei 预览定版）。
+            burstMerge = fileOrPrefsBool(
+                    "burstMerge", prefs, true);
             // v900: 通知卡大卡模式，默认关（wei 定）。
             lightNotifBigCard = fileOrPrefsBool(
                     "lightNotifBigCard", prefs, false);
@@ -1531,6 +1632,14 @@ public class FeatureFlags {
             voiceNormalDetail = parseVoiceNormalDetail(
                     fileOrPrefsString("voiceNormalDetail",
                             prefs, "full"));
+            // v1029: 只在戴耳机时播报（默认关）与指
+            // 定耳机（字符串键，addr 空 = 任何耳机）。
+            voiceHeadphoneOnly = fileOrPrefsBool(
+                    "voiceHeadphoneOnly", prefs, false);
+            voiceHeadphoneAddr = fileOrPrefsString(
+                    "voiceHeadphoneAddr", prefs, "");
+            voiceHeadphoneName = fileOrPrefsString(
+                    "voiceHeadphoneName", prefs, "");
             aiTodayLine = fileOrPrefsBool(
                     "aiTodayLine", prefs, true);
             aiSrcTag = fileOrPrefsBool(
@@ -1562,6 +1671,21 @@ public class FeatureFlags {
                     fileOrPrefsString("aiSummaryShow",
                             prefs, "always"));
             aiTags = fileOrPrefsBool("aiTags", prefs, true);
+            // v1034: 标签类型开关被关集（字符串键，
+            // 口径见字段处注）。
+            aiTagsDisabled = TagSwitches.normalize(
+                    fileOrPrefsString("aiTagsDisabled",
+                            prefs, ""));
+            // v1035: 标签位置（字符串键，口径见字段
+            // 处注；默认 body = 正文前）。
+            aiTagPos = parseAiTagPos(
+                    fileOrPrefsString("aiTagPos",
+                            prefs, "body"));
+            // v1039: 标签样式（字符串键，口径见字段
+            // 处注；默认 sat = 饱和）。
+            aiTagStyle = parseAiTagStyle(
+                    fileOrPrefsString("aiTagStyle",
+                            prefs, "sat"));
             infoCards = fileOrPrefsBool(
                     "infoCards", prefs, true);
             infoRemind = fileOrPrefsBool(
@@ -1584,7 +1708,12 @@ public class FeatureFlags {
             FileLog.i("Light load -> mode=" + lightMode
                     + " pos=" + lightDotPos
                     + " style=" + lightPanelStyle
-                    + " dotColor=" + lightDotColor);
+                    + " dotColor=" + lightDotColor
+                    // v1027: 设置转储带上气泡显示档与叠
+                    // 加开关现值——药丸久挂类反馈先对这
+                    // 行（档位决定收尾语义）。
+                    + " pillShow=" + pillShow
+                    + " pillStack=" + pillStack);
             // v715: 记下这次载入实际读到的设置镜像位置（没读到
             // 文件就是 none，说明走的是 prefs——SystemUI 侧的
             // prefs 可能是旧快照）。用户反馈“重启后变经典”时，

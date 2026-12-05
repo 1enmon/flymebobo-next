@@ -148,6 +148,10 @@ public class PromptSettingsActivity extends Activity {
         // v1008: 先跑说话组旧默认比对清除（一次性），
         // 本页展示/编辑读到的才是迁移后的值。
         AiPrompts.migrateSpeakingDefaults(this);
+        // v1032: 打标词同理（排在说话组之后，共用
+        // 版本标记）——标签体系换代后，本页打标词
+        // 展示/编辑读到的是新默认或用户自定义。
+        AiPrompts.migrateTagsDefault(this);
         prefs = getSharedPreferences(AiPrompts.PREFS,
                 MODE_PRIVATE);
         root = new ScrollView(this);

@@ -73,6 +73,11 @@ public final class DownloadTracker {
         int pct = -1;
         /** 已发帧签名（title/text/pct 拼串）；null = 还没发过任何帧。 */
         String sentSig;
+        /** v1022: 已收到过真帧（onFrame）。速度路
+         *  trackSpeed 会先于首帧把条目建出来，功耗
+         *  「新下载」判定不能再看条目在不在，只能
+         *  看这个标记。 */
+        boolean framed;
         long sentAt;
         /** 合并窗口内攒着一帧待发。 */
         boolean pending;
@@ -166,7 +171,19 @@ public final class DownloadTracker {
             return;
         }
         statIn++;
+        // v1019: 功耗统计——新 key 首帧 = 受理一条
+        // 新下载，在此记一次（同 key 后续帧不重记）。
+        // v1022: 「新」改看 framed 标记——NS 对同一
+        // 帖先调 trackSpeed（getOrCreate 已建条目）
+        // 后调 onFrame，原 !containsKey 判定恒假、
+        // noteDownload 永不触发（真机今日有下载、
+        // dl 恒 0 实锤）。首个真帧才记，条目是谁建
+        // 的不论。
         Frame f = getOrCreate(key, pkg);
+        if (!f.framed) {
+            f.framed = true;
+            PowerStats.noteDownload();
+        }
         f.pkg = pkg;
         f.title = title;
         f.text = text;

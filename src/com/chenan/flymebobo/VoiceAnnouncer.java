@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.database.Cursor;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.net.Uri;
@@ -106,6 +107,31 @@ import java.util.concurrent.atomic.AtomicLong;
  * MAY_DUCK、念完释放，队列/排空/截断口径不动。
  * 全部 fail-open：任何异常只记一行日志，绝不拖累
  * 通知主链。
+ *
+ * v1029（wei 定版）：耳机门——「只在戴耳机时播
+ * 报」（voiceHeadphoneOnly，默认关）开时，自动播
+ * 报在出口漏斗多过一道门（与锁屏门同层、去重之
+ * 前）：出声前现查 AudioManager 输出设备，耳机
+ * 类（有线耳机/耳麦、USB 音频耳机、蓝牙 A2DP/
+ * LE/SCO）在场才放行；指定了某副蓝牙耳机
+ * （voiceHeadphoneAddr 非空）时只有连上那一副
+ * 才算数，连别的耳机也不播。队列里已排队的条
+ * 目在 workerLoop 真正交付前再查一次（排队期间
+ * 拔了耳机就别播了）。试听（NODE_TEST）是用户
+ * 主动点的，不受耳机门限制——照常出声验音色。
+ * 判定异常按「查不到耳机」处理并留日志，绝不因
+ * 耳机门把播报链拖崩。
+ *
+ * v1030（wei 定版）：耳机门自带「到家/常用位置
+ * 自动破例」——不加开关、不加设置行：耳机门判
+ * 定之前先判人在不在熟地方，在就直接放行走扬
+ * 声器（不查耳机）。熟地方 = 位置采样学到的地
+ * 点（flymebobo_places：homeKey 是「家」、样本
+ * ≥3 次的点是常用位置——这本账正是喂记忆本位
+ * 置组的上游），判定用当刻粗定位（last-known，
+ * 与采样同通道）。记忆本没学到地点 / 没定位权
+ * 限 / 定位取不到或太旧，一律算「不在熟地方」
+ * 落回耳机门原判，全程 fail-open 回 v1029。
  */
 public class VoiceAnnouncer {
 
@@ -171,6 +197,13 @@ public class VoiceAnnouncer {
     private static final ConcurrentHashMap<String, Long>
             RECENT = new ConcurrentHashMap<>();
     private static final AtomicLong REQ_SEQ = new AtomicLong();
+
+    /** v1019: 功耗统计——本条实际播放毫秒（两腿在
+     *  真出声处回填：直连腿按 PCM 字节折算、系统腿
+     *  按 speak→utterance 闩的间隔量）。workerLoop
+     *  每条交付前清零、交付后按 via 非 none 记账；
+     *  串行单线程交付，无并发写。 */
+    private static volatile long lastPlayedMs = 0L;
 
     // ---- v995/v996: BizToken 持有（Aicy 侧钩取
     // 后广播递来；只存内存不落盘，失效/401 时现
@@ -316,6 +349,397 @@ public class VoiceAnnouncer {
                 .matcher(s).find();
     }
 
+    /** v1029: 耳机类输出设备判定（有线耳机/耳麦、
+     *  USB 音频耳机、蓝牙 A2DP/LE/SCO；蓝牙音箱与
+     *  听障设备不算耳机）。 */
+    private static boolean isHeadphoneType(int type) {
+        return type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                || type == AudioDeviceInfo.TYPE_USB_HEADSET
+                || type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                || type == AudioDeviceInfo.TYPE_BLE_HEADSET;
+    }
+
+    private static boolean isBluetoothType(int type) {
+        return type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                || type == AudioDeviceInfo.TYPE_BLE_HEADSET;
+    }
+
+    /**
+     * v1029: 耳机门——返回 true = 放行出声，false =
+     * 本次跳过（原因已打日志锚点）。只在
+     * voiceHeadphoneOnly 开时才查；试听节点
+     * （NODE_TEST）永远放行（用户主动点、不受门
+     * 控）。指定耳机（addr 非空）时只认地址命中的
+     * 那副蓝牙耳机（地址读不到时退而比对产品名）；
+     * 有耳机在场但不是指定的 → not designated，
+     * 一副耳机都没有 → none。查询异常按 none 处
+     * 理（门开着时宁可不播，也不无耳机乱播）。
+     * v1030: 耳机查询之前先过熟地方破例（见
+     * familiarPlaceName）——在熟地方直接放行，
+     * 本函数三个调用点（speak / speakArrival-
+     * Merged 入队门 + workerLoop 交付前复查）同
+     * 口径，排队期间走出家门、交付复查时不在熟
+     * 地方又没耳机，照旧弃播。
+     */
+    private static boolean headphoneGatePass(
+            Context ac, int node) {
+        if (node == NODE_TEST
+                || !FeatureFlags.voiceHeadphoneOnly) {
+            return true;
+        }
+        // v1030: 到家/常用位置自动破例——在熟地
+        // 方就不查耳机、照常外放。
+        String place = familiarPlaceName(ac);
+        if (place != null) {
+            log("Voice gate place bypass (" + place
+                    + ") node=" + nodeName(node));
+            return true;
+        }
+        String want = FeatureFlags.voiceHeadphoneAddr;
+        boolean designated = want != null
+                && !want.trim().isEmpty();
+        try {
+            AudioManager am = (AudioManager) ac
+                    .getSystemService(
+                            Context.AUDIO_SERVICE);
+            if (am == null) {
+                log("Voice gate headphone skip (none)"
+                        + " node=" + nodeName(node)
+                        + " (no audio manager)");
+                return false;
+            }
+            AudioDeviceInfo[] devs = am.getDevices(
+                    AudioManager.GET_DEVICES_OUTPUTS);
+            boolean anyHeadphone = false;
+            if (devs != null) {
+                for (AudioDeviceInfo d : devs) {
+                    if (d == null || !d.isSink()) {
+                        continue;
+                    }
+                    int type = d.getType();
+                    if (!isHeadphoneType(type)) {
+                        continue;
+                    }
+                    anyHeadphone = true;
+                    if (!designated) {
+                        log("Voice gate headphone ok "
+                                + d.getProductName()
+                                + " node=" + nodeName(node));
+                        return true;
+                    }
+                    if (isBluetoothType(type)) {
+                        String addr = null;
+                        try {
+                            addr = d.getAddress();
+                        } catch (Throwable ignored) {
+                        }
+                        if (addr != null
+                                && addr.equalsIgnoreCase(
+                                        want.trim())) {
+                            log("Voice gate headphone"
+                                    + " ok "
+                                    + d.getProductName()
+                                    + " node="
+                                    + nodeName(node));
+                            return true;
+                        }
+                        // 地址读不到时退而比对产品名
+                        // （指定名是选择页从配对名单
+                        // 存的真名）。
+                        String wantName =
+                                FeatureFlags
+                                        .voiceHeadphoneName;
+                        if ((addr == null
+                                || addr.isEmpty())
+                                && wantName != null
+                                && !wantName.isEmpty()
+                                && wantName.equals(
+                                        String.valueOf(d
+                                                .getProductName()))) {
+                            log("Voice gate headphone"
+                                    + " ok "
+                                    + d.getProductName()
+                                    + " (by name) node="
+                                    + nodeName(node));
+                            return true;
+                        }
+                    }
+                }
+            }
+            if (designated && anyHeadphone) {
+                log("Voice gate headphone skip"
+                        + " (not designated) node="
+                        + nodeName(node) + " want="
+                        + FeatureFlags.voiceHeadphoneName);
+                return false;
+            }
+            log("Voice gate headphone skip (none)"
+                    + " node=" + nodeName(node));
+            return false;
+        } catch (Throwable t) {
+            log("Voice gate headphone skip (none)"
+                    + " node=" + nodeName(node)
+                    + " (query fail " + t + ")");
+            return false;
+        }
+    }
+
+    // v1030: 熟地方名单缓存——学到的地点变得慢，
+    // prefs+样本账的解析 5 分钟缓存一份；但「在
+    // 不在」的距离判定每次现算、不缓存结论（交
+    // 付前复查要的是当刻位置）。
+    private static final Object PLACES_LOCK =
+            new Object();
+    private static volatile long placesCacheAt = 0L;
+    private static volatile double[][] placesCache =
+            new double[0][];
+    private static volatile String[] placesNames =
+            new String[0];
+
+    /**
+     * v1030: 人在熟地方时返回地名，不在返回
+     * null。熟地方与半径口径见 learnedPlaces /
+     * currentCoarseFix；样本点只有网格坐标、没
+     * 有半径字段，按定版默认 300 米，定位精度
+     * 自报值叠加进半径（粗定位本身就糊，诚实计
+     * 算）。任何一环拿不到都返回 null = 不在，
+     * 落回耳机门原判。
+     */
+    private static String familiarPlaceName(
+            Context ac) {
+        try {
+            if (ac == null) {
+                return null;
+            }
+            double[][] places = learnedPlaces(ac);
+            if (places.length == 0) {
+                return null;
+            }
+            android.location.Location fix =
+                    currentCoarseFix(ac);
+            if (fix == null) {
+                return null;
+            }
+            float acc = fix.hasAccuracy()
+                    ? fix.getAccuracy() : 0f;
+            float[] dist = new float[1];
+            for (int i = 0; i < places.length; i++) {
+                android.location.Location
+                        .distanceBetween(
+                                fix.getLatitude(),
+                                fix.getLongitude(),
+                                places[i][0],
+                                places[i][1], dist);
+                if (dist[0] <= 300f + acc) {
+                    return placesNames[i];
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * v1030: 读学到的地点（只读、不动学习逻
+     * 辑）。坐标账在 flymebobo_places（位置采样
+     * samplePlace 落的：homeKey/homeText + 样本
+     * 账 samples + 按点地名缓存 geo:&lt;点&gt;）
+     * ——这本账正是喂记忆本 ai_memory.json 位置
+     * 组的同一份学习结果（记忆本里只有地名文
+     * 字、没有坐标，判距只能读这本）。跨进程走
+     * AppRules 同款 createPackageContext 兜底。
+     * 家排第一（同时命中家和常用位置时报家）；
+     * 常用位置 = 样本里出现 ≥3 次的点（与学家
+     * 的 ≥3 次门槛同口径），家除外，最多再收
+     * 8 个。
+     */
+    private static double[][] learnedPlaces(
+            Context ac) {
+        long now = System.currentTimeMillis();
+        if (now - placesCacheAt < 5L * 60000L) {
+            return placesCache;
+        }
+        synchronized (PLACES_LOCK) {
+            if (now - placesCacheAt < 5L * 60000L) {
+                return placesCache;
+            }
+            java.util.List<double[]> coords =
+                    new java.util.ArrayList<>();
+            java.util.List<String> names =
+                    new java.util.ArrayList<>();
+            try {
+                Context pc = ac;
+                try {
+                    Context pkg = ac
+                            .createPackageContext(
+                                    "com.chenan.flymebobo",
+                                    Context
+                                    .CONTEXT_IGNORE_SECURITY);
+                    if (pkg != null) {
+                        pc = pkg;
+                    }
+                } catch (Throwable ignored) {
+                }
+                android.content.SharedPreferences sp =
+                        pc.getSharedPreferences(
+                                "flymebobo_places",
+                                Context.MODE_PRIVATE);
+                String homeKey = sp.getString(
+                        "homeKey", "");
+                double[] home = parsePlaceKey(homeKey);
+                if (home != null) {
+                    String ht = sp.getString(
+                            "homeText", "");
+                    coords.add(home);
+                    names.add(ht == null
+                            || ht.isEmpty()
+                            ? "家" : ht);
+                }
+                org.json.JSONArray arr =
+                        new org.json.JSONArray(
+                                sp.getString("samples",
+                                        "[]"));
+                java.util.Map<String, Integer> counts =
+                        new java.util.HashMap<>();
+                for (int i = 0; i < arr.length();
+                        i++) {
+                    org.json.JSONObject o =
+                            arr.optJSONObject(i);
+                    if (o == null) {
+                        continue;
+                    }
+                    String k = o.optString("k", "");
+                    if (k.isEmpty()
+                            || k.equals(homeKey)) {
+                        continue;
+                    }
+                    Integer n = counts.get(k);
+                    counts.put(k, n == null
+                            ? 1 : n + 1);
+                }
+                for (java.util.Map.Entry<String,
+                        Integer> e
+                        : counts.entrySet()) {
+                    if (e.getValue() < 3
+                            || coords.size() >= 9) {
+                        continue;
+                    }
+                    double[] ll = parsePlaceKey(
+                            e.getKey());
+                    if (ll == null) {
+                        continue;
+                    }
+                    String nm = sp.getString(
+                            "geo:" + e.getKey(), "");
+                    coords.add(ll);
+                    names.add(nm == null
+                            || nm.isEmpty()
+                            ? "常用位置" : nm);
+                }
+            } catch (Throwable ignored) {
+            }
+            placesCache = coords.toArray(
+                    new double[coords.size()][]);
+            placesNames = names.toArray(
+                    new String[names.size()]);
+            placesCacheAt = now;
+            return placesCache;
+        }
+    }
+
+    /** 样本账的点键 "lat,lon"（3 位小数网格）。 */
+    private static double[] parsePlaceKey(
+            String key) {
+        try {
+            if (key == null) {
+                return null;
+            }
+            String[] parts = key.split(",");
+            if (parts.length != 2) {
+                return null;
+            }
+            double la = Double.parseDouble(
+                    parts[0].trim());
+            double lo = Double.parseDouble(
+                    parts[1].trim());
+            if (Math.abs(la) > 90
+                    || Math.abs(lo) > 180
+                    || (la == 0 && lo == 0)) {
+                return null;
+            }
+            return new double[]{la, lo};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * v1030: 当刻粗定位——last-known 三个
+     * provider 取最新（与 samplePlace /
+     * MorningReceiver.freshLocation 第一阶段同
+     * 通道），但新鲜度门槛收紧到 3 小时：播报门
+     * 判的是「现在在不在」，天气肯用的 24 小时
+     * 旧点不够格。精度自报 >1km 的点当没取到。
+     * 没权限 / 没点 / 太旧一律 null。
+     */
+    private static android.location.Location
+            currentCoarseFix(Context ac) {
+        try {
+            if (ac.checkSelfPermission(
+                    android.Manifest.permission
+                            .ACCESS_COARSE_LOCATION)
+                    != android.content.pm.PackageManager
+                            .PERMISSION_GRANTED) {
+                return null;
+            }
+            android.location.LocationManager lm =
+                    (android.location.LocationManager)
+                            ac.getSystemService(
+                                    Context.LOCATION_SERVICE);
+            if (lm == null) {
+                return null;
+            }
+            String[] providers = {
+                    android.location.LocationManager
+                            .NETWORK_PROVIDER,
+                    android.location.LocationManager
+                            .GPS_PROVIDER,
+                    android.location.LocationManager
+                            .PASSIVE_PROVIDER};
+            android.location.Location best = null;
+            for (String pr : providers) {
+                try {
+                    android.location.Location l =
+                            lm.getLastKnownLocation(pr);
+                    if (l != null && (best == null
+                            || l.getTime()
+                                    > best.getTime())) {
+                        best = l;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (best == null) {
+                return null;
+            }
+            if (System.currentTimeMillis()
+                    - best.getTime()
+                    > 3L * 3600000L) {
+                return null;
+            }
+            if (best.hasAccuracy()
+                    && best.getAccuracy() > 1000f) {
+                return null;
+            }
+            return best;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /** 唯一入口：BubbleWindow 各节点事件处调用。 */
     public static void speak(Context ctx, int node,
             String text) {
@@ -365,6 +789,12 @@ public class VoiceAnnouncer {
                     && PrivacyMask.isLocked(ac)) {
                 log("Voice drop locked node="
                         + nodeName(node));
+                return;
+            }
+            // v1029: 耳机门（与锁屏门同层、去重之
+            // 前——被耳机门丢的条目不占去重名额，
+            // 戴上耳机后同文再来仍可念）。
+            if (!headphoneGatePass(ac, node)) {
                 return;
             }
             // 同文去重：30 秒内同一句只念一次（摘要
@@ -434,6 +864,10 @@ public class VoiceAnnouncer {
                     && PrivacyMask.isLocked(appCtx)) {
                 log("Voice drop locked node="
                         + nodeName(NODE_ARRIVAL));
+                return;
+            }
+            // v1029: 耳机门（与 speak() 同层同口径）。
+            if (!headphoneGatePass(appCtx, NODE_ARRIVAL)) {
                 return;
             }
             String key = pkgKey == null ? "" : pkgKey;
@@ -525,10 +959,29 @@ public class VoiceAnnouncer {
             // deliver 都在这里串行跑完才取下一条，
             // 「播完才推进」的根在这里（试听 v1000
             // 起同走本队列，不再单开线程并发交付）。
+            // v1029: 耳机门交付前复查——入队时戴着、
+            // 排队期间拔了耳机的，真正出声时再查一
+            // 次、别播了（试听不受门控，headphone-
+            // GatePass 对 NODE_TEST 恒放行）。
+            // v1030: 同一道门里含熟地方破例复判——
+            // 排队期间走出家门的，这次复查不在熟地
+            // 方又没耳机，照旧弃播。
+            if (appCtx != null
+                    && !headphoneGatePass(appCtx,
+                            it.node)) {
+                continue;
+            }
             try {
+                lastPlayedMs = 0L;
                 String via = deliver(it);
                 if (it.node == NODE_TEST) {
                     log("Voice test done via=" + via);
+                } else if (via != null
+                        && !"none".equals(via)) {
+                    // v1019: 功耗统计——真出声才记：
+                    // 次数 +1、毫秒按两腿回填的实际
+                    // 播放时长（试听不记）。
+                    PowerStats.noteVoice(lastPlayedMs);
                 }
             } catch (Throwable t) {
                 log("Voice deliver fail node="
@@ -565,8 +1018,10 @@ public class VoiceAnnouncer {
      * v994: 设置页「试听」入口（XposedEntry 收到
      * ACTION_VOICE_TEST 后转调）——用当前通道念固定
      * 测试句。不受范围子开关/锁屏门/同文去重限制，
-     * 只受总开关（关 = 只打一行 blocked 不念）与借
-     * 道优先影响。全程「Voice test」打头落日志，收
+     * v1029 起也不受耳机门限制（试听是用户主动点
+     * 的、为验音色而念，headphoneGatePass 对
+     * NODE_TEST 恒放行），只受总开关（关 = 只打
+     * 一行 blocked 不念）与借道优先影响。全程「Voice test」打头落日志，收
      * 尾行带最终 via 与结果，方便与真机导出日志对账。
      */
     public static void speakTest(Context ctx) {
@@ -1242,6 +1697,11 @@ public class VoiceAnnouncer {
             }
         }
         if (r.status == AicyDirectTts.ST_OK) {
+            // v1019: 功耗统计——直连腿实际播放毫秒
+            // 按裸 PCM 字节折算（24kHz/16bit 单声道
+            // = 48000 字节/秒）。
+            lastPlayedMs = r.audioBytes * 1000L
+                    / (AicyDirectTts.SAMPLE_RATE * 2L);
             log("Voice via borrow node="
                     + nodeName(it.node) + " len="
                     + it.text.length() + " (direct "
@@ -1250,6 +1710,8 @@ public class VoiceAnnouncer {
         }
         if (r.status
                 == AicyDirectTts.ST_PLAYED_PARTIAL) {
+            lastPlayedMs = r.audioBytes * 1000L
+                    / (AicyDirectTts.SAMPLE_RATE * 2L);
             log("Voice direct partial node="
                     + nodeName(it.node) + " (" + r
                     + ") (no fallback, avoid double)");
@@ -1445,6 +1907,9 @@ public class VoiceAnnouncer {
             // 文可能念过上限）接下一条时会把正在念的
             // 这条掐断。ADD 后即便闩超时，本条仍在引
             // 擎里念完、下一条排在它后面。
+            // v1019: 功耗统计——系统腿实际播放毫秒
+            // 按 speak→utterance 闩释放的间隔量。
+            long speakT0 = System.currentTimeMillis();
             int r = engine.speak(it.text,
                     TextToSpeech.QUEUE_ADD, params, uid);
             if (r != TextToSpeech.SUCCESS) {
@@ -1465,6 +1930,10 @@ public class VoiceAnnouncer {
                             FeatureFlags.voiceRate))
                     + 15000;
             latch.await(capMs, TimeUnit.MILLISECONDS);
+            // v1019: 闩释放 = 本条念完（或兜底超时，
+            // 此时长偏大但只在引擎假死时发生）。
+            lastPlayedMs = System.currentTimeMillis()
+                    - speakT0;
             return true;
         } catch (Throwable t) {
             log("Voice system tts fail node="

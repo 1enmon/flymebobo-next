@@ -493,6 +493,10 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             refreshStatusPill();
+            // v1023: 页内轮询顺手重画体检（今日计数/
+            // 唤醒/供血见证都是落盘口径，3 秒对一遍
+            // 最新值；只读不发请求）。
+            refreshHealthViews();
             if (statusTicking) {
                 quietTicker.postDelayed(this, 3000);
             }
@@ -544,6 +548,14 @@ public class MainActivity extends Activity {
             voiceDetailChips =
             new java.util.HashMap<>();
     private TextView voiceArrivalSub;
+    // v1029: 指定耳机行与当前值视图——从选择页改
+    // 选回来时在 onResume 刷新（行直建处登记）；
+    // 行的置灰走 refreshVoiceHeadphoneLinkage
+    // （语音总开关 AND 耳机开关两层，不进
+    // voiceChildRows 以免被 refreshVoiceLinkage
+    // 的单层口径覆盖）。
+    private View voiceHpDeviceRow;
+    private TextView voiceHpDeviceVal;
     // v540: 「自动复制验证码」行与开关——「验证码与隐私」
     // 总开关（code）关时置灰联动（refreshCodeLinkage）。
     private View autoCopyCodeRow;
@@ -702,6 +714,26 @@ public class MainActivity extends Activity {
     // v908: AI 通道组头右侧的当前通道摘要（随通道切换
     // 刷新，与卡头通道标 aiHeadChannel 同值）。
     private TextView aiChannelSummary;
+    // v1031: 打标自学词表状态行（Ai 卡「摘要与打
+    // 标」组）——计数标签，展开组/清完词表时刷新。
+    private TextView learnedTagsCount;
+    // v1034: 标签类型开关入口行（Ai 卡「摘要与打
+    // 标」组，词表行下方）——行视图供搜索定位，状
+    // 态文案（全部开启/已关 N 类）展开组时刷新。
+    private View tagSwitchRow;
+    private TextView tagSwitchState;
+    // v1035: 标签位置分段（Ai 卡「摘要与打标」组，
+    // 标签类型开关行下方）——chips（正文前 body /
+    // 右端 tail）与整盒引用（搜索定位用）。
+    private final java.util.Map<String, TextView> tagPosChips =
+            new java.util.HashMap<>();
+    private View tagPosBox;
+    // v1039: 标签样式分段（Ai 卡「摘要与打标」组，
+    // 标签位置行下方）——chips（浅底 light / 饱和
+    // sat / 描边 outline）与整盒引用（搜索定位用）。
+    private final java.util.Map<String, TextView> tagStyleChips =
+            new java.util.HashMap<>();
+    private View tagStyleBox;
     // v612: AI 风险告知书「同意」后回拨开关的一次性
     // 放行标记（防弹窗拦截把自己绕成死循环）。
     private boolean aiRiskAgreed;
@@ -721,6 +753,8 @@ public class MainActivity extends Activity {
     private View badgeStyleBox;
     // v877: 「通知叠加」开关行引用（搜索定位用）。
     private View pillStackRow;
+    // v1026: 连发合并行（「常用」卡平铺开关组）。
+    private View burstMergeRow;
     // v983: 「常用」卡的锁屏显示通知行（搜索定位用）。
     private View lockShowNotifRow;
     // v900: 「通知卡大卡模式」开关行引用（搜索定位用）。
@@ -892,6 +926,10 @@ public class MainActivity extends Activity {
         // 超 5 秒无心跳就把其堆栈落 FileLog。
         // v986: 带 Context 供看门狗自救（见 AppWatchdog）。
         AppWatchdog.install(this);
+        // v1020: 功耗统计当日文件预建（App 进程先
+        // 把 journal/base 空文件建好，其他进程只
+        // 追加不新建，避开跨 uid 新建的 EACCES）。
+        PowerStats.ensureTodayFiles();
         // v533: the flushed-count receipt comes from SystemUI
         // (another process), so the receiver must be exported
         // — same reflective 3-arg registerReceiver (flag 2)
@@ -1218,7 +1256,13 @@ public class MainActivity extends Activity {
         // 不再有卡外独立卡。
         list.addView(buildCommonCard());
         list.addView(buildGroupLabel("静默规则", false));
-        list.addView(buildQuietRulesCard());
+        // v1027: 静默规则合并页落地——主页卡收敛为一
+        // 个入口行，全部内容（全部应用默认行/场景/临
+        // 时静默/应用名单/突破两行）搬进 QuietRules-
+        // Activity 合并页（预览定稿）。buildQuiet-
+        // RulesCard 本体自此不再挂主页（其字段/刷新
+        // 函数都有空守卫，残余调用安全早退）。
+        list.addView(buildQuietRulesEntryCard());
         list.addView(buildGroupLabel("外观", false));
         lightCardView = buildLightCard();
         list.addView(lightCardView);
@@ -1502,12 +1546,19 @@ public class MainActivity extends Activity {
                                     FeatureFlags
                                             .VOICE_SPEAKER_DEFAULT))));
         }
+        // v1029: 从指定耳机选择页改选回来，刷新该
+        // 行当前值（行在 buildVoiceHeadphoneDevice-
+        // Row 登记）。
+        refreshVoiceHeadphoneVal();
         // v916: 回到前台重算状态检测丸并起页内轮询
         // （在系统设置页改完通知使用权回来即时翻面）。
         refreshStatusPill();
         // v925: 回到前台刷新主页数据（面板示意/三项
         // 统计读的是落盘口径，回前台对一遍最新值）。
         refreshHomeData();
+        // v1023: 回前台顺手重画体检（摘要卡 + 详情
+        // 块，只读现成状态、不发请求）。
+        refreshHealthViews();
         startStatusTicker();
         if (quietBody != null
                 && quietBody.getVisibility() == View.VISIBLE) {
@@ -1889,6 +1940,108 @@ public class MainActivity extends Activity {
         });
         top.addView(gear);
         home.addView(top);
+
+        // ---- v1023: 体检摘要卡（主页顶部，预览定
+        // 稿）——总状态点 + 标题 + 箭头，四小点一行
+        // （借道/Key/Agent 供血/机器人换供血），卡
+        // 底一句总评；点整卡跳设置页 Ai 卡体检详情。
+        // 平时只读现成状态（refreshHealthViews），
+        // 不发任何请求。 ----
+        LinearLayout healthSum = new LinearLayout(this);
+        healthSum.setOrientation(LinearLayout.VERTICAL);
+        healthSum.setBackground(rounded(Color.WHITE,
+                dp(22)));
+        healthSum.setPadding(dp(18), dp(14), dp(18),
+                dp(13));
+        LinearLayout.LayoutParams healthSumLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        healthSumLp.bottomMargin = dp(12);
+        healthSum.setLayoutParams(healthSumLp);
+        LinearLayout sumHead = new LinearLayout(this);
+        sumHead.setOrientation(LinearLayout.HORIZONTAL);
+        sumHead.setGravity(Gravity.CENTER_VERTICAL);
+        healthSumTotalDot = new View(this);
+        LinearLayout.LayoutParams sumDotLp =
+                new LinearLayout.LayoutParams(dp(12),
+                        dp(12));
+        sumDotLp.rightMargin = dp(9);
+        healthSumTotalDot.setLayoutParams(sumDotLp);
+        setHealthDot(healthSumTotalDot, 0);
+        sumHead.addView(healthSumTotalDot);
+        TextView sumTitle = new TextView(this);
+        sumTitle.setText("AI 通道体检");
+        sumTitle.setTextSize(15);
+        sumTitle.setTextColor(L_INK);
+        sumTitle.setTypeface(sumTitle.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        sumTitle.setLayoutParams(
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        sumHead.addView(sumTitle);
+        TextView sumChev = new TextView(this);
+        sumChev.setText("›");
+        sumChev.setTextSize(17);
+        sumChev.setTextColor(Color.rgb(148, 163, 184));
+        sumHead.addView(sumChev);
+        healthSum.addView(sumHead);
+        LinearLayout sumDots = new LinearLayout(this);
+        sumDots.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams sumDotsLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        sumDotsLp.topMargin = dp(11);
+        sumDots.setLayoutParams(sumDotsLp);
+        String[] sumLabels = {"借道", "Key",
+                "Agent 供血", "机器人换供血"};
+        for (int i = 0; i < sumLabels.length; i++) {
+            LinearLayout mini = new LinearLayout(this);
+            mini.setOrientation(LinearLayout.HORIZONTAL);
+            mini.setGravity(Gravity.CENTER_VERTICAL);
+            mini.setLayoutParams(
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT, 1f));
+            View md = new View(this);
+            LinearLayout.LayoutParams mdLp =
+                    new LinearLayout.LayoutParams(dp(7),
+                            dp(7));
+            mdLp.rightMargin = dp(5);
+            md.setLayoutParams(mdLp);
+            setHealthDot(md, 0);
+            mini.addView(md);
+            TextView ml = new TextView(this);
+            ml.setText(sumLabels[i]);
+            ml.setTextSize(11.5f);
+            ml.setTextColor(Color.rgb(100, 116, 139));
+            ml.setSingleLine(true);
+            mini.addView(ml);
+            sumDots.addView(mini);
+            healthSumDots[i] = md;
+        }
+        healthSum.addView(sumDots);
+        healthSumVerdict = new TextView(this);
+        healthSumVerdict.setTextSize(12.5f);
+        healthSumVerdict.setTextColor(
+                Color.rgb(71, 85, 105));
+        LinearLayout.LayoutParams sumVerdictLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        sumVerdictLp.topMargin = dp(10);
+        healthSumVerdict.setLayoutParams(sumVerdictLp);
+        healthSum.addView(healthSumVerdict);
+        healthSum.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        jumpToHealthDetail();
+                    }
+                });
+        home.addView(healthSum);
 
         // ---- 面板示意卡 ----
         LinearLayout panel = new LinearLayout(this);
@@ -3474,6 +3627,27 @@ public class MainActivity extends Activity {
             "排队", "突破"};
     private static final int QUIET_INDIGO = Color.rgb(99, 102, 241);
 
+    /** v1027: 静默规则入口卡——合并页落地后主页只留
+     *  一行导航（与「数据与关于」卡的功耗统计行同款：
+     *  flatCard + flatNavRow + flatChevron），点开
+     *  QuietRulesActivity 合并页。 */
+    private View buildQuietRulesEntryCard() {
+        LinearLayout card = flatCard();
+        card.setPadding(dp(16), dp(6), dp(16), dp(6));
+        LinearLayout row = flatNavRow("静默规则",
+                "临时静默 · 场景 · 应用名单，都在这一页");
+        row.addView(flatChevron());
+        row.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this,
+                        QuietRulesActivity.class));
+            }
+        });
+        card.addView(row);
+        return card;
+    }
+
     /**
      * v528: 安静规则展开卡（wei 实测 v527 后定：不开单独页，
      * 整块收回主页）。上半 = 临时静默全套（状态/开启取消/时长
@@ -3979,10 +4153,11 @@ public class MainActivity extends Activity {
     private android.content.BroadcastReceiver aicyTestReceiver;
     private boolean aicyTestRunning;
 
-    // v912: 两通道指示灯（两卡头右上角小圆点）与自动
-    // 探测状态——灯状态 0 未测/测中（暗灰过渡）、1 绿
-    // （连接成功）、2 红（失败）；节流戳记进程内上次
-    // 探测时刻（30 秒内不重复测同一通道）。
+    // v912: 两通道指示灯与自动探测状态——灯状态 0
+    // 未测/测中（暗灰过渡）、1 绿（连接成功）、2 红
+    // （失败）；节流戳记进程内上次探测时刻（30 秒
+    // 内不重复测同一通道）。v1023: 灯本体自两卡头
+    // 迁进借道体检块（字段与探测逻辑不变）。
     private View aiLampSys;
     private View aiLampKey;
     private int aiLampSysState;
@@ -4001,6 +4176,26 @@ public class MainActivity extends Activity {
     private int agentSupplyLampState;
     private int brainSupplyLampState;
     private long supplyProbeAt;
+
+    // v1023: 借道体检（预览 borrow-health-preview
+    // 定稿）——Ai 卡「AI 通道」组内的详情块 + 主页
+    // 顶部摘要卡。两通道的灯自本版起从通道卡头搬进
+    // 体检块（aiLampSys / aiLampKey 字段不变、绑的
+    // 视图换成体检行里的灯）。详情行按序：0 借道 /
+    // 1 自带 Key / 2 Agent 供血 / 3 机器人换供血 /
+    // 4 证余量 / 5 上次唤醒 / 6 今日借道。
+    private View healthBlockView;
+    private final View[] healthDots = new View[7];
+    private final TextView[] healthVals = new TextView[7];
+    private final TextView[] healthSubs = new TextView[7];
+    private TextView healthFailBox;
+    private TextView healthCheckBtn;
+    private boolean healthCheckRunning;
+    // 主页摘要卡：总点 + 四小点（借道/Key/Agent 供
+    // 血/机器人换供血）+ 总评。
+    private View healthSumTotalDot;
+    private final View[] healthSumDots = new View[4];
+    private TextView healthSumVerdict;
 
     /** v626: AI 卡「系统 AI」状态检测：向 Aicy 进程发
      * PING，3.5 秒内收到 PONG(ok) 显示已连接，否则提示
@@ -4230,6 +4425,26 @@ public class MainActivity extends Activity {
         }
         phase[0] = 2;
         FileLog.i(log);
+        // v1023: 借道探测结果落 flymebobo_ai（体检
+        // 块/主页摘要卡的灯与「最近失败」在页面重建
+        // 后靠它恢复，不再只活在进程字段里）。
+        try {
+            String code = "";
+            if (!ok && log != null
+                    && log.startsWith("Aicy test fail ")) {
+                code = BorrowHealth.mapErr(
+                        log.substring("Aicy test fail "
+                                .length()));
+            }
+            getSharedPreferences("flymebobo_ai",
+                    MODE_PRIVATE).edit()
+                    .putLong("borrowProbeAt",
+                            System.currentTimeMillis())
+                    .putBoolean("borrowProbeOk", ok)
+                    .putString("borrowProbeCode", code)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
         try {
             unregisterReceiver(receiver);
         } catch (Throwable ignored) {
@@ -4247,7 +4462,8 @@ public class MainActivity extends Activity {
 
     /** v912: 通道指示灯上色——state：0 未测/测中
      * （暗灰过渡，近乎不亮）、1 绿（连接成功）、
-     * 2 红（失败）。灯本体在 buildAiCard 两卡头里。 */
+     * 2 红（失败）。灯本体 v1023 起在借道体检块的
+     * 借道/Key 两行里（buildHealthBlock 绑定）。 */
     private void setAiLamp(View lamp, int state) {
         if (lamp == null) {
             return;
@@ -4285,12 +4501,14 @@ public class MainActivity extends Activity {
                 public void run() {
                     aiLampSysState = 1;
                     setAiLamp(aiLampSys, 1);
+                    refreshHealthViews();
                 }
             }, new Runnable() {
                 @Override
                 public void run() {
                     aiLampSysState = 2;
                     setAiLamp(aiLampSys, 2);
+                    refreshHealthViews();
                 }
             });
         }
@@ -4311,14 +4529,803 @@ public class MainActivity extends Activity {
                         public void run() {
                             aiLampKeyState = 1;
                             setAiLamp(aiLampKey, 1);
+                            refreshHealthViews();
                         }
                     }, new Runnable() {
                         @Override
                         public void run() {
                             aiLampKeyState = 2;
                             setAiLamp(aiLampKey, 2);
+                            refreshHealthViews();
                         }
                     });
+        }
+    }
+
+    // ================= v1023 借道体检 =================
+
+    private static final int HV_OK = Color.rgb(13, 159, 138);
+    private static final int HV_WARN = Color.rgb(217, 119, 6);
+    private static final int HV_BAD = Color.rgb(220, 38, 38);
+    private static final int HV_DIM = Color.rgb(100, 116, 139);
+
+    /** 体检点上色（与 setAiLamp 分工：两通道灯仍走
+     *  setAiLamp，本法给供血点/证点/主页摘要点用）：
+     *  0 灰 / 1 青绿 / 2 橙 / 3 红。 */
+    private void setHealthDot(View v, int state) {
+        if (v == null) {
+            return;
+        }
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable
+                        .GradientDrawable();
+        g.setShape(android.graphics.drawable
+                .GradientDrawable.OVAL);
+        g.setColor(state == 1 ? HV_OK
+                : state == 2 ? Color.rgb(245, 158, 11)
+                        : state == 3 ? HV_BAD
+                                : Color.rgb(203, 213, 225));
+        v.setBackground(g);
+    }
+
+    private void setHealthVal(int idx, String text,
+            int color) {
+        if (healthVals[idx] != null) {
+            healthVals[idx].setText(text);
+            healthVals[idx].setTextColor(color);
+        }
+    }
+
+    private void setHealthSub(int idx, String text) {
+        if (healthSubs[idx] != null) {
+            healthSubs[idx].setText(text);
+        }
+    }
+
+    /** 时刻显示：今天只给 HH:mm，往日带 M/d。 */
+    private static String fmtHealthClock(long ms) {
+        java.util.Date d = new java.util.Date(ms);
+        String hm = new java.text.SimpleDateFormat(
+                "HH:mm", java.util.Locale.ROOT).format(d);
+        java.util.Calendar c = java.util.Calendar
+                .getInstance();
+        c.setTimeInMillis(ms);
+        java.util.Calendar n = java.util.Calendar
+                .getInstance();
+        if (c.get(java.util.Calendar.YEAR)
+                == n.get(java.util.Calendar.YEAR)
+                && c.get(java.util.Calendar.DAY_OF_YEAR)
+                        == n.get(java.util.Calendar
+                                .DAY_OF_YEAR)) {
+            return hm;
+        }
+        return new java.text.SimpleDateFormat(
+                "M/d HH:mm", java.util.Locale.ROOT)
+                .format(d);
+    }
+
+    private static String trimHealth(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        String t = s.replaceAll("\\s+", " ").trim();
+        return t.length() > max
+                ? t.substring(0, max) + "…" : t;
+    }
+
+    /** 模型名展示：去掉 models/ 前缀、过长截断。 */
+    private static String shortModelName(String m) {
+        if (m == null) {
+            return "";
+        }
+        String t = m.trim();
+        if (t.startsWith("models/")) {
+            t = t.substring("models/".length());
+        }
+        return trimHealth(t, 30);
+    }
+
+    /** 借道失败原因码 -> 人话（预览口径：为什么 +
+     *  接下来会怎样）。 */
+    private static String humanBorrowFail(String code,
+            String detail) {
+        if (BorrowHealth.CODE_TOKEN.equals(code)) {
+            return "证过期，已自动清，等下次唤醒续证。"
+                    + "这期间的 AI 功能自动走自带 Key，"
+                    + "不耽误用。";
+        }
+        if (BorrowHealth.CODE_ACCOUNT.equals(code)) {
+            return "Flyme 账号还没就绪，打开一次 Aicy "
+                    + "再试。";
+        }
+        if (BorrowHealth.CODE_NOCLIENT.equals(code)) {
+            return "Aicy 还没准备好（客户端未就绪），"
+                    + "打开一次 Aicy 再试。";
+        }
+        if (BorrowHealth.CODE_WAKE.equals(code)) {
+            return "Aicy 没能唤醒起来，这次先回退了。";
+        }
+        if (BorrowHealth.CODE_DNS.equals(code)) {
+            return "网络解析失败（域名解析不出来），"
+                    + "检查网络或分流工具的设置。";
+        }
+        if (BorrowHealth.CODE_TIMEOUT.equals(code)) {
+            return "借道超时，已自动回退。";
+        }
+        if (BorrowHealth.CODE_QUOTA.equals(code)) {
+            return "今日免费额度已用完，明天恢复；"
+                    + "这期间自动走自带 Key。";
+        }
+        if (BorrowHealth.CODE_ANCHOR.equals(code)) {
+            return "借道组件对不上（Aicy 可能刚更新），"
+                    + "先走自带 Key，等适配跟上。";
+        }
+        String d = trimHealth(detail, 48);
+        if (BorrowHealth.CODE_HTTP.equals(code)) {
+            return "借道请求失败" + (d.isEmpty() ? "。"
+                    : "：" + d);
+        }
+        return "借道失败" + (d.isEmpty() ? "。"
+                : "：" + d);
+    }
+
+    /** Key 测试原始 err -> 人话（HTTP 码优先）。 */
+    private static String humanKeyErr(String err) {
+        if (err == null || err.trim().isEmpty()) {
+            return "未知错误";
+        }
+        String e = err.trim();
+        if (e.contains("HTTP 401")
+                || e.contains("HTTP 403")) {
+            return "密钥不对或无权限";
+        }
+        if (e.contains("HTTP 429")) {
+            return "额度不足或被限流";
+        }
+        if (e.contains("HTTP 404")) {
+            return "模型不存在或接口地址不对";
+        }
+        if (e.startsWith("HTTP")) {
+            return trimHealth(e, 44);
+        }
+        if (e.contains("UnknownHost")) {
+            return "网络不通（域名解析失败）";
+        }
+        if (e.contains("timeout") || e.contains("Timeout")
+                || e.contains("timed out")) {
+            return "连接超时";
+        }
+        return trimHealth(e, 44);
+    }
+
+    /** 体检详情一行：左名+副文案、右点+值；引用存
+     *  healthDots/Vals/Subs[idx]。 */
+    private View buildHealthRow(int idx, String name) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(2), dp(11), dp(2), dp(11));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutParams(
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        TextView nm = new TextView(this);
+        nm.setText(name);
+        nm.setTextSize(14.5f);
+        nm.setTextColor(L_INK);
+        nm.setTypeface(nm.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        texts.addView(nm);
+        TextView sb = new TextView(this);
+        sb.setTextSize(11.5f);
+        sb.setTextColor(L_SUB);
+        LinearLayout.LayoutParams sbLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbLp.topMargin = dp(1);
+        sb.setLayoutParams(sbLp);
+        texts.addView(sb);
+        row.addView(texts);
+        View dot = new View(this);
+        LinearLayout.LayoutParams dotLp =
+                new LinearLayout.LayoutParams(dp(9), dp(9));
+        dotLp.rightMargin = dp(7);
+        dot.setLayoutParams(dotLp);
+        setHealthDot(dot, 0);
+        row.addView(dot);
+        TextView val = new TextView(this);
+        val.setTextSize(14);
+        val.setTypeface(val.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        val.setTextColor(L_INK);
+        row.addView(val);
+        healthDots[idx] = dot;
+        healthVals[idx] = val;
+        healthSubs[idx] = sb;
+        return row;
+    }
+
+    /** 体检详情块本体（Ai 卡「AI 通道」组内、两张
+     *  通道卡之后）：小节标 + 四行状态 + 证/唤醒/今
+     *  日三行 + 失败原因框 + 立即体检钮。两通道的
+     *  灯在此绑定（aiLampSys/aiLampKey 自卡头迁
+     *  来），页面重建时按 prefs 里上次探测结果恢复
+     *  灯态。 */
+    private void buildHealthBlock() {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        healthBlockView = block;
+        block.addView(hairline());
+        TextView label = new TextView(this);
+        label.setText("借道体检");
+        label.setTextSize(13);
+        label.setTextColor(L_SUB);
+        label.setPadding(dp(2), dp(10), dp(2), dp(2));
+        block.addView(label);
+        String[] names = {"借道连接", "自带 Key",
+                "Agent 供血", "机器人换供血", "证余量",
+                "上次唤醒 Aicy", "今日借道"};
+        for (int i = 0; i < names.length; i++) {
+            if (i > 0) {
+                block.addView(hairline());
+            }
+            block.addView(buildHealthRow(i, names[i]));
+        }
+        // 两通道灯绑定到体检行（0=借道、1=Key），并
+        // 按上次探测记录恢复灯态（进程字段为 0 时）。
+        aiLampSys = healthDots[0];
+        aiLampKey = healthDots[1];
+        try {
+            android.content.SharedPreferences aiP =
+                    getSharedPreferences("flymebobo_ai",
+                            MODE_PRIVATE);
+            if (aiLampSysState == 0
+                    && aiP.getLong("borrowProbeAt", 0) > 0) {
+                aiLampSysState = aiP.getBoolean(
+                        "borrowProbeOk", false) ? 1 : 2;
+            }
+            if (aiLampKeyState == 0
+                    && aiP.getLong("keyTestAt", 0) > 0
+                    && !"empty-config".equals(aiP.getString(
+                            "keyTestErr", ""))) {
+                aiLampKeyState = aiP.getBoolean(
+                        "keyTestOk", false) ? 1 : 2;
+            }
+        } catch (Throwable ignored) {
+        }
+        setAiLamp(aiLampSys, aiLampSysState);
+        setAiLamp(aiLampKey, aiLampKeyState);
+        // 失败原因框（预览 failbox：浅底圆角一段话，
+        // 颜色随状态在 refreshHealthViews 里换）。
+        healthFailBox = new TextView(this);
+        healthFailBox.setTextSize(12.5f);
+        healthFailBox.setLineSpacing(0, 1.65f);
+        healthFailBox.setPadding(dp(13), dp(11),
+                dp(13), dp(11));
+        LinearLayout.LayoutParams fbLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        fbLp.topMargin = dp(10);
+        healthFailBox.setLayoutParams(fbLp);
+        block.addView(healthFailBox);
+        block.addView(hairline());
+        healthCheckBtn = new TextView(this);
+        healthCheckBtn.setText("立即体检");
+        healthCheckBtn.setTextSize(14.5f);
+        healthCheckBtn.setTextColor(PILL_TEAL);
+        healthCheckBtn.setTypeface(
+                healthCheckBtn.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        healthCheckBtn.setGravity(Gravity.CENTER);
+        healthCheckBtn.setPadding(0, dp(15), 0, dp(13));
+        healthCheckBtn.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        runHealthCheckNow();
+                    }
+                });
+        block.addView(healthCheckBtn);
+        aiChannelFoldBlock.addView(block);
+        lightAiSubViews.put("aiHealthBlock", block);
+    }
+
+    /** 供血行（idx 2/3）刷新：关=灰未开启；开=绿，
+     *  借道坏时转红并注「受借道影响」。 */
+    private void paintSupplyHealthRow(int idx,
+            boolean on, boolean borrowBad,
+            String modeTxt, long lastAt,
+            String timeLabel, String affectTxt) {
+        if (healthVals[idx] == null) {
+            return;
+        }
+        if (!on) {
+            setHealthDot(healthDots[idx], 0);
+            setHealthVal(idx, "未开启", HV_DIM);
+            setHealthSub(idx, "未开启");
+            return;
+        }
+        setHealthDot(healthDots[idx],
+                borrowBad ? 3 : 1);
+        setHealthVal(idx, "已开启",
+                borrowBad ? HV_BAD : HV_OK);
+        StringBuilder sb = new StringBuilder("已开启");
+        if (modeTxt != null) {
+            sb.append(" · ").append(modeTxt);
+        }
+        if (borrowBad) {
+            sb.append(" · 受借道影响：")
+                    .append(affectTxt);
+        } else if (lastAt > 0) {
+            sb.append(" · ").append(timeLabel)
+                    .append(fmtHealthClock(lastAt));
+        } else {
+            sb.append(" · 暂无记录");
+        }
+        setHealthSub(idx, sb.toString());
+    }
+
+    private void styleHealthFailBox(int style) {
+        if (healthFailBox == null) {
+            return;
+        }
+        if (style == 2) {
+            healthFailBox.setBackground(rounded(
+                    Color.rgb(254, 242, 242), dp(14)));
+            healthFailBox.setTextColor(
+                    Color.rgb(153, 27, 27));
+        } else if (style == 1) {
+            healthFailBox.setBackground(rounded(
+                    Color.rgb(255, 251, 235), dp(14)));
+            healthFailBox.setTextColor(
+                    Color.rgb(146, 64, 14));
+        } else {
+            healthFailBox.setBackground(rounded(
+                    Color.rgb(248, 250, 252), dp(14)));
+            healthFailBox.setTextColor(
+                    Color.rgb(71, 85, 105));
+        }
+    }
+
+    /** 体检刷新总口：只读现成状态（体检簿文件 /
+     *  BizTokenStore / PowerStats / prefs），重画详
+     *  情块与主页摘要卡，绝不发请求。所有调用点
+     *  （展开、回前台、探测回调）共用。 */
+    private void refreshHealthViews() {
+        try {
+            refreshHealthViewsInner();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void refreshHealthViewsInner() {
+        long now = System.currentTimeMillis();
+        BorrowHealth h = BorrowHealth.read(this);
+        android.content.SharedPreferences aiP =
+                getSharedPreferences("flymebobo_ai",
+                        MODE_PRIVATE);
+        // ---- 证余量 ----
+        // v1024: 优先读体检簿 tokenExp（NS 在语音
+        // 证推送/换证成功点记下的 exp）——证本体
+        // 存 Aicy 侧，本进程 BizTokenStore 常读不
+        // 到（wei 真机：借道连着却显「暂无存
+        // 证」）；簿里没有才回落 BizTokenStore。
+        String[] tk = BizTokenStore.load(this);
+        boolean tokenKnown = false;
+        boolean tokenExpired = false;
+        long tokenDaysLeft = -1;
+        if (h.tokenExp > 0) {
+            long margin = h.tokenExp - now / 1000;
+            tokenKnown = true;
+            if (margin < 0) {
+                tokenExpired = true;
+            } else {
+                tokenDaysLeft = margin / 86400;
+            }
+        } else if (tk != null) {
+            try {
+                long exp = Long.parseLong(tk[1].trim());
+                long margin = BizTokenStore.marginSec(
+                        exp, now / 1000);
+                if (margin != Long.MAX_VALUE) {
+                    tokenKnown = true;
+                    if (margin < 0) {
+                        tokenExpired = true;
+                    } else {
+                        tokenDaysLeft = margin / 86400;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        boolean tokenWarn = tokenKnown && !tokenExpired
+                && tokenDaysLeft < 3;
+        boolean borrowBad = aiLampSysState == 2
+                || tokenExpired;
+        // ---- 自带 Key 状态 ----
+        String keyPlain = AiKey.decrypt(
+                aiP.getString("aiKey", ""));
+        String base = aiP.getString("aiBase", "");
+        String model = aiP.getString("aiModel", "");
+        boolean keyConfigured = keyPlain != null
+                && !keyPlain.trim().isEmpty()
+                && base != null && !base.trim().isEmpty()
+                && model != null && !model.trim().isEmpty();
+        long keyTestAt = aiP.getLong("keyTestAt", 0);
+        boolean keyTestOk = aiP.getBoolean(
+                "keyTestOk", false);
+        long keyTestMs = aiP.getLong("keyTestMs", 0);
+        String keyTestErr = aiP.getString(
+                "keyTestErr", "");
+        boolean keyRecorded = keyTestAt > 0
+                && !"empty-config".equals(keyTestErr);
+        boolean keyOk = keyConfigured && keyRecorded
+                && keyTestOk;
+        boolean keyBad = keyConfigured && keyRecorded
+                && !keyTestOk;
+        boolean keyActive = "byok".equals(
+                aiP.getString("aiChannel", "aicy"))
+                || (borrowBad && keyConfigured);
+        // ---- 详情行 0：借道 ----
+        if (healthVals[0] != null) {
+            if (aiLampSysState == 1) {
+                setHealthVal(0, "已连接", HV_OK);
+                setHealthSub(0, "超级 Aicy 已连接");
+            } else if (aiLampSysState == 2) {
+                setHealthVal(0, "未连接", HV_BAD);
+                setHealthSub(0, "超级 Aicy 未连接");
+            } else {
+                setHealthVal(0, "未检测", HV_DIM);
+                setHealthSub(0, "展开通道组时自动检测");
+            }
+        }
+        // ---- 详情行 1：自带 Key ----
+        if (healthVals[1] != null) {
+            if (!keyConfigured) {
+                setHealthDot(healthDots[1], 0);
+                setHealthVal(1, "未配置", HV_DIM);
+                setHealthSub(1,
+                        "在上方自带 Key 卡里填好后可用");
+            } else {
+                if (keyOk) {
+                    setHealthVal(1, "已连通", HV_OK);
+                } else if (keyBad) {
+                    setHealthVal(1, "未连通", HV_BAD);
+                } else {
+                    setHealthVal(1, "未测试", HV_DIM);
+                }
+                StringBuilder sb = new StringBuilder();
+                if (keyActive) {
+                    sb.append("当前走这条 · ");
+                }
+                sb.append("模型 ")
+                        .append(shortModelName(model));
+                if (keyBad) {
+                    sb.append(" · ")
+                            .append(humanKeyErr(
+                                    keyTestErr));
+                } else if (keyRecorded) {
+                    sb.append(" · 上次测试 ")
+                            .append(keyTestMs)
+                            .append("ms");
+                }
+                setHealthSub(1, sb.toString());
+            }
+        }
+        // ---- 详情行 2/3：供血 ----
+        boolean agentOn = isOn("agentSwap");
+        boolean brainOn = isOn("robotBrainSwap");
+        String modeTxt = "key".equals(
+                prefs.getString("agentSwapMode", "free"))
+                        ? "自费档" : "免费档";
+        String affectTxt = tokenExpired
+                ? "证已过期" : "借道未连接";
+        paintSupplyHealthRow(2, agentOn, borrowBad,
+                modeTxt, h.swapRunAt, "最近供血成功 ",
+                affectTxt);
+        paintSupplyHealthRow(3, brainOn, borrowBad,
+                null, h.brainRunAt, "最近动脑 ",
+                affectTxt);
+        // ---- 详情行 4：证余量 ----
+        if (healthVals[4] != null) {
+            setHealthSub(4, "BizToken，到期自动续");
+            if (tk == null && h.tokenExp <= 0) {
+                setHealthVal(4, "暂无存证", HV_DIM);
+                healthDots[4].setVisibility(View.GONE);
+            } else if (!tokenKnown) {
+                setHealthVal(4, "长期有效", L_INK);
+                healthDots[4].setVisibility(View.GONE);
+            } else if (tokenExpired) {
+                setHealthVal(4, "已过期", HV_BAD);
+                healthDots[4].setVisibility(View.GONE);
+            } else if (tokenWarn) {
+                setHealthVal(4, tokenDaysLeft <= 0
+                        ? "还剩不到 1 天"
+                        : "还剩 " + tokenDaysLeft + " 天",
+                        HV_WARN);
+                healthDots[4].setVisibility(
+                        View.VISIBLE);
+                setHealthDot(healthDots[4], 2);
+            } else {
+                setHealthVal(4,
+                        "还剩 " + tokenDaysLeft + " 天",
+                        L_INK);
+                healthDots[4].setVisibility(View.GONE);
+            }
+        }
+        // ---- 详情行 5：上次唤醒 ----
+        if (healthVals[5] != null) {
+            setHealthSub(5, "借道前无脸唤醒");
+            healthDots[5].setVisibility(View.GONE);
+            if (h.wakeAt <= 0) {
+                // v1024: 体检簿还没正式记录时，回
+                // 落读唤醒门的共享落戳（任一侧真敲
+                // 过门都留戳）——只显时间，成败未知
+                // 不带成败字样；有正式记录后以记录
+                // 为准（走下面两支）。
+                long stampMs = 0;
+                try {
+                    stampMs = AicyWakeGate
+                            .lastSharedWakeMs();
+                } catch (Throwable ignored) {
+                }
+                if (stampMs > 0) {
+                    setHealthVal(5,
+                            fmtHealthClock(stampMs),
+                            L_INK);
+                } else {
+                    setHealthVal(5, "暂无记录", HV_DIM);
+                }
+            } else if (h.wakeOk) {
+                setHealthVal(5, fmtHealthClock(h.wakeAt)
+                        + " · 成功", L_INK);
+            } else {
+                setHealthVal(5, fmtHealthClock(h.wakeAt)
+                        + " · 失败", HV_BAD);
+            }
+        }
+        // ---- 详情行 6：今日借道 ----
+        if (healthVals[6] != null) {
+            setHealthSub(6, "与功耗统计同源");
+            healthDots[6].setVisibility(View.GONE);
+            long okN = h.todayOk();
+            long failN = h.todayFail();
+            long total = okN + failN;
+            try {
+                PowerStats.Snapshot s =
+                        PowerStats.readToday();
+                if (s != null && s.aiBorrow > total) {
+                    total = s.aiBorrow;
+                }
+            } catch (Throwable ignored) {
+            }
+            // v1024: 总数是全天口径（含装本版前），
+            // 成败拆分装后才开始记——拆分还是 0 而
+            // 总数 >0 时明说「明细从本版起记」，不
+            // 再摆误导的成功 0 · 失败 0；拆分一旦
+            // 有数照常显示。
+            if (okN + failN == 0 && total > 0) {
+                setHealthVal(6, "调用 " + total
+                        + " · 成败明细从本版起记",
+                        L_INK);
+            } else {
+                setHealthVal(6, "调用 " + total
+                        + " · 成功 " + okN + " · 失败 "
+                        + failN, L_INK);
+            }
+        }
+        // ---- 失败原因框 ----
+        if (healthFailBox != null) {
+            boolean hasFail = h.lastFailAt > 0
+                    && h.lastFailCode != null
+                    && !h.lastFailCode.isEmpty();
+            if (borrowBad || hasFail) {
+                String reason;
+                if (hasFail) {
+                    reason = humanBorrowFail(
+                            h.lastFailCode,
+                            h.lastFailDetail);
+                } else if (tokenExpired) {
+                    reason = humanBorrowFail(
+                            BorrowHealth.CODE_TOKEN, "");
+                } else {
+                    reason = "借道未连接，打开一次 "
+                            + "Aicy 或点立即体检再试。";
+                }
+                healthFailBox.setText(
+                        "最近一次失败：" + reason);
+                styleHealthFailBox(borrowBad ? 2 : 0);
+            } else if (tokenWarn) {
+                healthFailBox.setText("提醒：证还剩 "
+                        + (tokenDaysLeft <= 0
+                                ? "不到 1" : tokenDaysLeft)
+                        + " 天（不足 3 天变橙）。借道侧"
+                        + "会在临期时顺手续证，一般不用"
+                        + "管；真过期了会自动清证、下次"
+                        + "唤醒时重新换。");
+                styleHealthFailBox(1);
+            } else {
+                healthFailBox.setText("最近一次失败：无");
+                styleHealthFailBox(0);
+            }
+        }
+        // ---- 主页摘要卡 ----
+        if (healthSumVerdict != null) {
+            int dBorrow = borrowBad ? 3
+                    : tokenWarn ? 2
+                            : aiLampSysState == 1 ? 1
+                                    : aiLampSysState == 2
+                                            ? 3 : 0;
+            int dKey = !keyConfigured ? 0
+                    : keyBad ? 3 : keyOk ? 1 : 0;
+            int dAgent = !agentOn ? 0
+                    : borrowBad ? 3 : 1;
+            int dBrain = !brainOn ? 0
+                    : borrowBad ? 3 : 1;
+            int[] ds = {dBorrow, dKey, dAgent, dBrain};
+            boolean anyRed = false;
+            boolean anyOrange = false;
+            for (int d : ds) {
+                if (d == 3) {
+                    anyRed = true;
+                }
+                if (d == 2) {
+                    anyOrange = true;
+                }
+            }
+            int totalState = anyRed ? 3
+                    : anyOrange ? 2
+                            : dBorrow == 1 ? 1 : 0;
+            setHealthDot(healthSumTotalDot, totalState);
+            for (int i = 0; i < 4; i++) {
+                setHealthDot(healthSumDots[i], ds[i]);
+            }
+            if (borrowBad) {
+                healthSumVerdict.setText(keyConfigured
+                        ? "借道已断开，正在走自带 Key"
+                        : "借道已断开，自带 Key 未配置");
+                healthSumVerdict.setTextColor(HV_BAD);
+            } else if (tokenWarn) {
+                healthSumVerdict.setText("借道证剩 "
+                        + (tokenDaysLeft <= 0
+                                ? "不到 1" : tokenDaysLeft)
+                        + " 天，留意");
+                healthSumVerdict.setTextColor(HV_WARN);
+            } else if (aiLampSysState == 1) {
+                healthSumVerdict.setText("一切正常");
+                healthSumVerdict.setTextColor(
+                        Color.rgb(71, 85, 105));
+            } else {
+                healthSumVerdict.setText(
+                        "点开查看通道状态");
+                healthSumVerdict.setTextColor(
+                        Color.rgb(71, 85, 105));
+            }
+        }
+    }
+
+    /** 「立即体检」：真跑一遍——借道试问 + Key 测
+     *  试连接 + 供血见证重推，逐项回来逐项刷新；两
+     *  路都收尾后恢复按钮文案。已有探测在跑的一路
+     *  不重复发（它的回调照样刷新本块）。 */
+    private void runHealthCheckNow() {
+        if (healthCheckRunning) {
+            return;
+        }
+        healthCheckRunning = true;
+        if (healthCheckBtn != null) {
+            healthCheckBtn.setText("体检中…");
+        }
+        final int[] pending = new int[]{0};
+        final Runnable oneDone = new Runnable() {
+            @Override
+            public void run() {
+                pending[0]--;
+                if (pending[0] <= 0) {
+                    healthCheckRunning = false;
+                    if (healthCheckBtn != null) {
+                        healthCheckBtn.setText("立即体检");
+                    }
+                }
+                refreshHealthViews();
+            }
+        };
+        long now = System.currentTimeMillis();
+        if (!aicyTestRunning) {
+            pending[0]++;
+            aiProbeSysAt = now;
+            aiLampSysState = 0;
+            setAiLamp(aiLampSys, 0);
+            probeAicyConnection(new Runnable() {
+                @Override
+                public void run() {
+                    aiLampSysState = 1;
+                    setAiLamp(aiLampSys, 1);
+                    oneDone.run();
+                }
+            }, new Runnable() {
+                @Override
+                public void run() {
+                    aiLampSysState = 2;
+                    setAiLamp(aiLampSys, 2);
+                    oneDone.run();
+                }
+            });
+        }
+        if (!aiKeyProbeRunning) {
+            pending[0]++;
+            aiProbeKeyAt = now;
+            aiLampKeyState = 0;
+            setAiLamp(aiLampKey, 0);
+            android.content.SharedPreferences aiP =
+                    getSharedPreferences("flymebobo_ai",
+                            MODE_PRIVATE);
+            probeAiConnection(
+                    aiP.getString("aiBase", ""),
+                    AiKey.decrypt(aiP.getString(
+                            "aiKey", "")),
+                    aiP.getString("aiModel", ""),
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            aiLampKeyState = 1;
+                            setAiLamp(aiLampKey, 1);
+                            oneDone.run();
+                        }
+                    }, new Runnable() {
+                        @Override
+                        public void run() {
+                            aiLampKeyState = 2;
+                            setAiLamp(aiLampKey, 2);
+                            oneDone.run();
+                        }
+                    });
+        }
+        maybeRefreshSupplyLamps(true);
+        if (pending[0] == 0) {
+            healthCheckRunning = false;
+            if (healthCheckBtn != null) {
+                healthCheckBtn.setText("立即体检");
+            }
+            refreshHealthViews();
+        } else if (healthCheckBtn != null) {
+            // 兜底看门狗：万一某路探测被防重入静默
+            // 吞掉（回调永不来），35 秒后强制收尾，
+            // 别把按钮永远卡在「体检中…」。
+            healthCheckBtn.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (healthCheckRunning) {
+                        healthCheckRunning = false;
+                        if (healthCheckBtn != null) {
+                            healthCheckBtn.setText(
+                                    "立即体检");
+                        }
+                        refreshHealthViews();
+                    }
+                }
+            }, 35000);
+        }
+    }
+
+    /** 主页摘要卡点按：切设置页 + 展开 Ai 卡「AI
+     *  通道」组 + 滚到体检块（沿主页早报入口的时序
+     *  口径：切页后延时等布局完成再滚）。 */
+    private void jumpToHealthDetail() {
+        showSettingsPage(true);
+        expandCard("aichannelfold");
+        if (healthBlockView != null) {
+            healthBlockView.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    scrollToView(healthBlockView);
+                    flashView(healthBlockView);
+                }
+            }, 300);
         }
     }
 
@@ -4336,6 +5343,9 @@ public class MainActivity extends Activity {
                 ? 0 : w.brainGreen(now) ? 1 : 2;
         setAiLamp(brainSupplyLamp, brainSupplyLampState);
         updateBrainScopeHint(w, now);
+        // v1023: 供血见证重估后顺手刷体检块/摘要卡
+        // （只读重画，不发请求）。
+        refreshHealthViews();
     }
 
     /** v975: 「任务机器人换供血」的作用域提示显
@@ -4892,6 +5902,235 @@ public class MainActivity extends Activity {
                 null));
         lightAiSubViews.put("aiTagsFast", aiTagFastRow);
         aiSumFoldBlock.addView(aiTagFastRow);
+        // v1031: 打标自学状态行（wei 口径：不加开
+        // 关——AI 打标开着就跟着学；这一行只读状态
+        // + 清空重学）。不登记 lightAiSubViews：词
+        // 表在 AI 全关时照样命中打标，计数与清空也
+        // 必须在 AI 关着时可用，不随总开关置灰。
+        aiSumFoldBlock.addView(hairline());
+        LinearLayout learnedRow = new LinearLayout(this);
+        learnedRow.setOrientation(
+                LinearLayout.HORIZONTAL);
+        learnedRow.setGravity(Gravity.CENTER_VERTICAL);
+        learnedRow.setPadding(0, dp(11), 0, dp(11));
+        LinearLayout learnedTexts = new LinearLayout(this);
+        learnedTexts.setOrientation(LinearLayout.VERTICAL);
+        learnedTexts.setLayoutParams(
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        TextView learnedTitle = new TextView(this);
+        learnedTitle.setText("本地打标词表");
+        learnedTitle.setTextSize(15);
+        learnedTitle.setTextColor(L_INK);
+        learnedTitle.setTypeface(
+                learnedTitle.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        learnedTexts.addView(learnedTitle);
+        TextView learnedSub = new TextView(this);
+        learnedSub.setText("AI 打过的标会沉淀到这里，"
+                + "之后同类通知本地直接打标，AI 关了也能用");
+        learnedSub.setTextSize(12);
+        learnedSub.setTextColor(L_SUB);
+        learnedTexts.addView(learnedSub);
+        learnedRow.addView(learnedTexts);
+        learnedTagsCount = new TextView(this);
+        learnedTagsCount.setTextSize(12.5f);
+        learnedTagsCount.setTextColor(PILL_TEAL);
+        learnedTagsCount.setGravity(Gravity.RIGHT);
+        learnedRow.addView(learnedTagsCount);
+        aiSumFoldBlock.addView(learnedRow);
+        TextView learnedClearBtn = buildWhitePillButton(
+                "清空词表", PILL_TEAL);
+        LinearLayout.LayoutParams learnedClearLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        learnedClearLp.topMargin = dp(2);
+        learnedClearBtn.setLayoutParams(learnedClearLp);
+        learnedClearBtn.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        LearnedTags.clear();
+                        android.content.Intent clearIntent =
+                                new android.content.Intent(
+                                        NotificationService
+                                                .ACTION_TAG_TABLE_CLEAR);
+                        clearIntent.setPackage(
+                                "com.android.systemui");
+                        sendBroadcast(clearIntent);
+                        refreshLearnedTagsCount();
+                        Toast.makeText(MainActivity.this,
+                                "本地打标词表已清空，将重新学习",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                });
+        aiSumFoldBlock.addView(learnedClearBtn);
+        refreshLearnedTagsCount();
+        // v1034: 标签类型开关入口行（wei 点定：每
+        // 个标签类型一个开关）——紧挨词表行下方，
+        // 点开整页 TagSwitchActivity 逐类拨开关。
+        // 同词表行口径：不登记 lightAiSubViews——
+        // 类型开关同时管本地词表命中，AI 全关时也
+        // 要能进页拨动，不随总开关置灰。
+        aiSumFoldBlock.addView(hairline());
+        LinearLayout tagRow = new LinearLayout(this);
+        tagRow.setOrientation(LinearLayout.HORIZONTAL);
+        tagRow.setGravity(Gravity.CENTER_VERTICAL);
+        tagRow.setPadding(0, dp(11), 0, dp(11));
+        LinearLayout tagTexts = new LinearLayout(this);
+        tagTexts.setOrientation(LinearLayout.VERTICAL);
+        tagTexts.setLayoutParams(
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        TextView tagTitle = new TextView(this);
+        tagTitle.setText("标签类型开关");
+        tagTitle.setTextSize(15);
+        tagTitle.setTextColor(L_INK);
+        tagTitle.setTypeface(tagTitle.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        tagTexts.addView(tagTitle);
+        TextView tagSub = new TextView(this);
+        tagSub.setText("关掉的类型不再打标，"
+                + "本该打的归普通");
+        tagSub.setTextSize(12);
+        tagSub.setTextColor(L_SUB);
+        tagTexts.addView(tagSub);
+        tagRow.addView(tagTexts);
+        tagSwitchState = new TextView(this);
+        tagSwitchState.setTextSize(12.5f);
+        tagSwitchState.setTextColor(PILL_TEAL);
+        tagSwitchState.setGravity(Gravity.RIGHT);
+        tagRow.addView(tagSwitchState);
+        tagRow.addView(flatChevron());
+        tagRow.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        startActivity(new Intent(
+                                MainActivity.this,
+                                TagSwitchActivity.class));
+                    }
+                });
+        tagSwitchRow = tagRow;
+        aiSumFoldBlock.addView(tagRow);
+        refreshTagSwitchState();
+        // v1035: 标签位置分段（wei 点定：C 案和原
+        // 尾栈在设置里可换）——紧挨标签类型开关行
+        // 下方，与角标样式同款 chips 盒（标题 + 副
+        // 文案 + 两 chip）：正文前 body（v1034 C
+        // 案）/ 右端 tail（v1032 原尾栈）。默认正
+        // 文前 = v1034 现状，老用户升级不跳变。落
+        // 盘走 setTagPos（prefs + 镜像 + FEATURE_
+        // TOGGLE 的 show extra，SystemUI 即时换
+        // 档）。同标签类型开关行口径：不登记
+        // lightAiSubViews——本地打标的行也吃这个
+        // 位置，不随 AI 总开关置灰。
+        aiSumFoldBlock.addView(hairline());
+        LinearLayout tagPosBox = new LinearLayout(this);
+        tagPosBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tpBoxLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tpBoxLp.topMargin = dp(11);
+        tpBoxLp.bottomMargin = dp(11);
+        tagPosBox.setLayoutParams(tpBoxLp);
+        TextView tagPosLabel = new TextView(this);
+        tagPosLabel.setText("标签位置");
+        tagPosLabel.setTextSize(15);
+        tagPosLabel.setTextColor(L_INK);
+        tagPosLabel.setTypeface(
+                tagPosLabel.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        tagPosBox.addView(tagPosLabel);
+        TextView tagPosSub = new TextView(this);
+        tagPosSub.setText("正文前：标签在正文开头；"
+                + "右端：标签和时间叠在行尾");
+        tagPosSub.setTextSize(12);
+        tagPosSub.setTextColor(L_SUB);
+        LinearLayout.LayoutParams tpSubLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tpSubLp.topMargin = dp(2);
+        tagPosSub.setLayoutParams(tpSubLp);
+        tagPosBox.addView(tagPosSub);
+        LinearLayout tagPosRow = new LinearLayout(this);
+        tagPosRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams tpRowLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tpRowLp.topMargin = dp(6);
+        tagPosRow.setLayoutParams(tpRowLp);
+        tagPosChips.clear();
+        tagPosRow.addView(buildTagPosChip("body", "正文前"));
+        tagPosRow.addView(buildTagPosChip("tail", "右端"));
+        tagPosBox.addView(tagPosRow);
+        this.tagPosBox = tagPosBox;
+        aiSumFoldBlock.addView(tagPosBox);
+        refreshTagPosChips();
+        // v1039: 标签样式分段（wei 点定：chip 样式
+        // 设置里可换、默认饱和）——紧挨标签位置行
+        // 下方，与标签位置同款 chips 盒（标题 + 副
+        // 文案 + 三 chip）：浅底 light（现行款）/
+        // 饱和 sat（饱和底 + 白字，默认）/ 描边
+        // outline（透明底 + 标签色边与字）。落盘
+        // 走 setTagStyle（prefs + 镜像 + FEATURE_
+        // TOGGLE 的 show extra，SystemUI 即时换
+        // 档）。同标签位置行口径：不登记
+        // lightAiSubViews——本地打标的行也吃这个
+        // 样式，不随 AI 总开关置灰。
+        aiSumFoldBlock.addView(hairline());
+        LinearLayout tagStyleBox = new LinearLayout(this);
+        tagStyleBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tsBoxLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tsBoxLp.topMargin = dp(11);
+        tsBoxLp.bottomMargin = dp(11);
+        tagStyleBox.setLayoutParams(tsBoxLp);
+        TextView tagStyleLabel = new TextView(this);
+        tagStyleLabel.setText("标签样式");
+        tagStyleLabel.setTextSize(15);
+        tagStyleLabel.setTextColor(L_INK);
+        tagStyleLabel.setTypeface(
+                tagStyleLabel.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        tagStyleBox.addView(tagStyleLabel);
+        TextView tagStyleSub = new TextView(this);
+        tagStyleSub.setText("浅底：浅底深字；"
+                + "饱和：彩色底白字；"
+                + "描边：透明底、彩色边和字");
+        tagStyleSub.setTextSize(12);
+        tagStyleSub.setTextColor(L_SUB);
+        LinearLayout.LayoutParams tsSubLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tsSubLp.topMargin = dp(2);
+        tagStyleSub.setLayoutParams(tsSubLp);
+        tagStyleBox.addView(tagStyleSub);
+        LinearLayout tagStyleRow = new LinearLayout(this);
+        tagStyleRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams tsRowLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tsRowLp.topMargin = dp(6);
+        tagStyleRow.setLayoutParams(tsRowLp);
+        tagStyleChips.clear();
+        tagStyleRow.addView(buildTagStyleChip("light", "浅底"));
+        tagStyleRow.addView(buildTagStyleChip("sat", "饱和"));
+        tagStyleRow.addView(buildTagStyleChip("outline", "描边"));
+        tagStyleBox.addView(tagStyleRow);
+        this.tagStyleBox = tagStyleBox;
+        aiSumFoldBlock.addView(tagStyleBox);
+        refreshTagStyleChips();
         // v634: 昨日回顾 + 早报的 AI 开关（wei 定：
         // 都放 AI 卡里；用 AI 时走当前选的通道，不挑
         // 免费档；两个各有自己的快速模式开关，默认
@@ -5042,20 +6281,11 @@ public class MainActivity extends Activity {
         aiSysSub.setTextColor(L_SUB);
         aiSysTexts.addView(aiSysSub);
         aiSysHead.addView(aiSysTexts);
-        // v912: 通道指示灯（wei 定：去掉「测试连接」
-        // 文字钮，改自动测 + 卡头右上角小圆点）——与
-        // 通道名同一行、右对齐；绿 = 连接成功、红 =
-        // 失败，未出结果前暗灰。灯不可点（点击落卡头
-        // 走通道点选），上色走 setAiLamp、状态存
-        // aiLampSysState（重建页面时按上次结果恢复）。
-        aiLampSys = new View(this);
-        LinearLayout.LayoutParams aiLampSysLp =
-                new LinearLayout.LayoutParams(dp(10),
-                        dp(10));
-        aiLampSysLp.leftMargin = dp(8);
-        aiLampSys.setLayoutParams(aiLampSysLp);
-        aiSysHead.addView(aiLampSys);
-        setAiLamp(aiLampSys, aiLampSysState);
+        // v912: 通道指示灯原在此（卡头右上角小圆
+        // 点）。v1023: wei 定所有连接绿灯整合进借道
+        // 体检块——本卡头不再留灯，aiLampSys 字段改
+        // 绑体检块「借道连接」行的灯（见
+        // buildHealthBlock），探测与上色逻辑不动。
         final LinearLayout aiSysBody = new LinearLayout(this);
         aiSysBody.setOrientation(LinearLayout.VERTICAL);
         aiSysBody.setPadding(dp(12), 0, dp(12), dp(12));
@@ -5234,17 +6464,9 @@ public class MainActivity extends Activity {
         aiKeySub.setTextColor(L_SUB);
         aiKeyTexts.addView(aiKeySub);
         aiKeyHead.addView(aiKeyTexts);
-        // v912: 通道指示灯（与系统 AI 卡同款）——绿 =
-        // 连接成功、红 = 失败，未出结果前暗灰；状态存
-        // aiLampKeyState，上色走 setAiLamp。
-        aiLampKey = new View(this);
-        LinearLayout.LayoutParams aiLampKeyLp =
-                new LinearLayout.LayoutParams(dp(10),
-                        dp(10));
-        aiLampKeyLp.leftMargin = dp(8);
-        aiLampKey.setLayoutParams(aiLampKeyLp);
-        aiKeyHead.addView(aiLampKey);
-        setAiLamp(aiLampKey, aiLampKeyState);
+        // v912: 通道指示灯原在此。v1023: 同系统 AI
+        // 卡——灯整合进借道体检块，aiLampKey 改绑体
+        // 检块「自带 Key」行的灯，本卡头不再留灯。
         final LinearLayout aiKeyBody = new LinearLayout(this);
         aiKeyBody.setOrientation(LinearLayout.VERTICAL);
         aiKeyBody.setPadding(dp(12), 0, dp(12), dp(12));
@@ -5540,6 +6762,11 @@ public class MainActivity extends Activity {
                 "aiChannel", "aicy"))) {
             pingAiAicyStatus(aiAicyStatus);
         }
+        // v1023: 借道体检详情块（两张通道卡之后、
+        // 说明文案之前）——两通道灯自卡头迁入本块，
+        // 状态全是现读（见 buildHealthBlock）。
+        buildHealthBlock();
+        refreshHealthViews();
         TextView aiNote = new TextView(this);
         aiNote.setText("只在收纳内容变化时异步调用，"
                 + "只发标题与正文；验证码类永不发送。自带 "
@@ -5961,6 +7188,20 @@ public class MainActivity extends Activity {
         final String m = model == null ? "" : model.trim();
         if (b.isEmpty() || k.isEmpty() || m.isEmpty()) {
             FileLog.i("API probe skip empty-config");
+            // v1023: 体检簿（App 侧）记一笔未配置，
+            // Key 行据此显灰「未配置」而不是红。
+            try {
+                getSharedPreferences("flymebobo_ai",
+                        MODE_PRIVATE).edit()
+                        .putLong("keyTestAt",
+                                System.currentTimeMillis())
+                        .putBoolean("keyTestOk", false)
+                        .putLong("keyTestMs", 0)
+                        .putString("keyTestErr",
+                                "empty-config")
+                        .apply();
+            } catch (Throwable ignored) {
+            }
             onFail.run();
             return;
         }
@@ -6055,6 +7296,26 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         aiKeyProbeRunning = false;
+                        // v1023: 体检簿（App 侧）记一
+                        // 笔 Key 测试结果（成败/耗时/
+                        // 原始 err，显示侧翻人话）。
+                        try {
+                            getSharedPreferences(
+                                    "flymebobo_ai",
+                                    MODE_PRIVATE).edit()
+                                    .putLong("keyTestAt",
+                                            System
+                                                    .currentTimeMillis())
+                                    .putBoolean("keyTestOk",
+                                            fReply != null)
+                                    .putLong("keyTestMs", ms)
+                                    .putString("keyTestErr",
+                                            fErr == null
+                                                    ? ""
+                                                    : fErr)
+                                    .apply();
+                        } catch (Throwable ignored) {
+                        }
                         if (fReply != null) {
                             onOk.run();
                         } else {
@@ -7386,11 +8647,38 @@ public class MainActivity extends Activity {
         setChevronExpanded(voiceFoldChev, open);
     }
 
+    /** v1031: 打标自学词表计数刷新（已转正条数；
+     * 词表文件由 LearnedTags 按改时间缓存，读一
+     * 次很便宜）。 */
+    private void refreshLearnedTagsCount() {
+        if (learnedTagsCount != null) {
+            learnedTagsCount.setText("已学 "
+                    + LearnedTags.activeCount() + " 条");
+        }
+    }
+
+    /** v1034: 标签类型开关入口行状态文案——全开
+     * 显「全部开启」，有被关的显「已关 N 类」；
+     * 展开组时与词表计数一起刷新（从开关页拨完
+     * 回来、组还开着就重展对齐）。 */
+    private void refreshTagSwitchState() {
+        if (tagSwitchState != null) {
+            int off = TagSwitches.readDisabled(this)
+                    .size();
+            tagSwitchState.setText(off == 0
+                    ? "全部开启" : "已关 " + off + " 类");
+        }
+    }
+
     /** v908: Ai 卡「摘要与打标」折叠组展开/收起——组
      * 头点按与搜索跳转（expandCard "aisumfold"）共
      * 用；默认收起。 */
     private void setAiSumFoldExpanded(boolean open) {
         aiSumFoldOpen[0] = open;
+        if (open) {
+            refreshLearnedTagsCount();
+            refreshTagSwitchState();
+        }
         if (aiSumFoldBlock != null) {
             aiSumFoldBlock.setVisibility(open
                     ? View.VISIBLE : View.GONE);
@@ -7888,6 +9176,126 @@ public class MainActivity extends Activity {
         i.putExtra("show", mode);
         sendBroadcast(i);
         refreshBadgeStyleChips();
+    }
+
+    /** v1035: 标签位置 chip——与 buildBadgeStyleChip
+     * 同构，只换落盘键 aiTagPos（body = 正文前 /
+     * tail = 右端）。 */
+    private TextView buildTagPosChip(final String id,
+            String label) {
+        TextView chip = buildRecallTtlChip(label);
+        tagPosChips.put(id, chip);
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setTagPos(id);
+            }
+        });
+        return chip;
+    }
+
+    /** v1035: aiTagPos 类型安全读 + 存量毒值自愈
+     * （同 badgeStylePref 口径）——异类值 remove 清
+     * 掉按默认 body（正文前）走，绝不让 getString
+     * 直抛。 */
+    private String tagPosPref() {
+        try {
+            Object v = prefs.getAll().get("aiTagPos");
+            if (v instanceof String) {
+                return (String) v;
+            }
+            if (v != null) {
+                prefs.edit().remove("aiTagPos").commit();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "body";
+    }
+
+    private void refreshTagPosChips() {
+        String cur = FeatureFlags.parseAiTagPos(
+                tagPosPref());
+        for (java.util.Map.Entry<String, TextView> e
+                : tagPosChips.entrySet()) {
+            paintAiShowChip(e.getValue(),
+                    e.getKey().equals(cur));
+        }
+    }
+
+    /** v1035: 标签位置落盘——与 setBadgeStyle 同路
+     * （prefs + 备份 + FEATURE_TOGGLE 的 show
+     * extra），键 aiTagPos，默认 body（正文前）。 */
+    private void setTagPos(String mode) {
+        prefs.edit().putString("aiTagPos", mode)
+                .commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "aiTagPos");
+        i.putExtra("enabled", true);
+        i.putExtra("show", mode);
+        sendBroadcast(i);
+        refreshTagPosChips();
+    }
+
+    /** v1039: 标签样式 chip——与 buildTagPosChip
+     * 同构，只换落盘键 aiTagStyle（light = 浅底 /
+     * sat = 饱和 / outline = 描边）。 */
+    private TextView buildTagStyleChip(final String id,
+            String label) {
+        TextView chip = buildRecallTtlChip(label);
+        tagStyleChips.put(id, chip);
+        chip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setTagStyle(id);
+            }
+        });
+        return chip;
+    }
+
+    /** v1039: aiTagStyle 类型安全读 + 存量毒值自愈
+     * （同 tagPosPref 口径）——异类值 remove 清掉
+     * 按默认 sat（饱和）走，绝不让 getString 直
+     * 抛。 */
+    private String tagStylePref() {
+        try {
+            Object v = prefs.getAll().get("aiTagStyle");
+            if (v instanceof String) {
+                return (String) v;
+            }
+            if (v != null) {
+                prefs.edit().remove("aiTagStyle").commit();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "sat";
+    }
+
+    private void refreshTagStyleChips() {
+        String cur = FeatureFlags.parseAiTagStyle(
+                tagStylePref());
+        for (java.util.Map.Entry<String, TextView> e
+                : tagStyleChips.entrySet()) {
+            paintAiShowChip(e.getValue(),
+                    e.getKey().equals(cur));
+        }
+    }
+
+    /** v1039: 标签样式落盘——与 setTagPos 同路
+     * （prefs + 备份 + FEATURE_TOGGLE 的 show
+     * extra），键 aiTagStyle，默认 sat（饱和）。 */
+    private void setTagStyle(String mode) {
+        prefs.edit().putString("aiTagStyle", mode)
+                .commit();
+        SettingsStore.saveAll(MainActivity.this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", "aiTagStyle");
+        i.putExtra("enabled", true);
+        i.putExtra("show", mode);
+        sendBroadcast(i);
+        refreshTagStyleChips();
     }
 
     // v928: Agent 供血模式读取（类型安全自愈，同
@@ -10969,6 +12377,15 @@ public class MainActivity extends Activity {
                 target, expandKey));
     }
 
+    /** v1027: 子页面型搜索条目（SearchEntry 的 activity
+     *  构造器此前无调用方）——跳转 startActivity 并带
+     *  highlight 锚点参数，子页面自理定位。 */
+    private void addSearch(String title, String path, String keywords,
+            Class<?> activity, String highlight) {
+        searchIndex.add(new SearchEntry(title, path, keywords,
+                activity, highlight));
+    }
+
     /** 索引 = 主页卡片 + 卡内子项 + 子页面项；keywords 含同义词
      * （搜「安静」命中临时静默、搜「验证码」命中打码等）。 */
     private void buildSearchIndex() {
@@ -11025,6 +12442,24 @@ public class MainActivity extends Activity {
                     "ai 打标 标签 诈骗 促销 重要",
                     lightAiSubViews.get("aiTags"),
                     "aisumfold");
+            // v1034: 标签类型开关入口行（词表行下方，
+            // 点开整页逐类拨开关）。
+            addSearch("标签类型开关",
+                    "Ai › 摘要与打标 › 标签类型开关",
+                    "标签 类型 开关 打标 关闭 停用 分类 普通",
+                    tagSwitchRow, "aisumfold");
+            // v1035: 标签位置分段（标签类型开关行
+            // 下方，C 案正文前与原尾栈右端可换）。
+            addSearch("标签位置",
+                    "Ai › 摘要与打标 › 标签位置",
+                    "标签 位置 布局 正文前 右端 尾栈 chip 摆放",
+                    tagPosBox, "aisumfold");
+            // v1039: 标签样式分段（标签位置行下方，
+            // 浅底/饱和/描边三档可换，默认饱和）。
+            addSearch("标签样式",
+                    "Ai › 摘要与打标 › 标签样式",
+                    "标签 样式 饱和 描边 浅底 chip 颜色 饱和色",
+                    tagStyleBox, "aisumfold");
             // v839: 今日心语 / 跟随场景模式迁回本卡。
             // v908: 随改版入「摘要与打标」组，路径/展开
             // 键改记本组。
@@ -11067,6 +12502,15 @@ public class MainActivity extends Activity {
                     "Ai › AI 通道 › 来源标签",
                     "来源 标签 免费 付费 通道 摘要 心语 识别 标明",
                     aiSrcTagRow, "aichannelfold");
+            // v1023: 借道体检（AI 通道组内详情块）。
+            addSearch("借道体检",
+                    "Ai › AI 通道 › 借道体检",
+                    "体检 借道 状态 证 余量 唤醒 通道状态 连接 绿灯 健康 biztoken",
+                    healthBlockView, "aichannelfold");
+            addSearch("通道状态",
+                    "Ai › AI 通道 › 借道体检",
+                    "通道 状态 体检 借道 连接 证 供血 key",
+                    healthBlockView, "aichannelfold");
             // v928: Agent 供血（AI 通道组内小节）。
             addSearch("超级Aicy供血",
                     "Ai › AI 通道 › 超级Aicy供血",
@@ -11149,6 +12593,12 @@ public class MainActivity extends Activity {
         addSearch("锁屏显示通知", "常用 › 锁屏显示通知",
                 "锁屏 显示 通知 原通知 留在锁屏 锁屏上",
                 lockShowNotifRow, null);
+        // v1026: 连发合并（「常用」卡平铺行，无折
+        // 叠键）。v1037: 随开关改名「同应用折叠」，
+        // 旧名留作同义词、搜「连发合并」照样命中。
+        addSearch("同应用折叠", "常用 › 同应用折叠",
+                "同应用 折叠 连发 合并 爆发 刷屏 多条 同一应用 汇总",
+                burstMergeRow, null);
         // v907: 提醒卡整卡改折叠卡后补齐整卡索引（此
         // 前整卡缺失）——路径用卡头名「早报与消息提
         // 醒」，展开键 "remind"（跳转自动展开整卡）。
@@ -11169,6 +12619,16 @@ public class MainActivity extends Activity {
                 "早报与消息提醒 › 提醒带上内容",
                 "消息 提醒 内容 带上 打码 一起报",
                 "remindMsgContent", "remind");
+        // v1029: 耳机门两行（语音播报折叠组内，展开
+        // 键 voicefold——跳转先展开提醒卡再展开本组）。
+        addSearch("只在戴耳机时播报",
+                "早报与消息提醒 › 语音播报 › 只在戴耳机时播报",
+                "耳机 戴耳机 播报 只在耳机 蓝牙耳机 出声",
+                "remindVoiceHeadphone", "voicefold");
+        addSearch("指定耳机",
+                "早报与消息提醒 › 语音播报 › 指定耳机",
+                "耳机 指定耳机 蓝牙 配对 选耳机",
+                "remindVoiceHeadphoneDevice", "voicefold");
         // v838: 音乐卡片整区已搬入「面板卡片」卡——
         // 路径/跳转目标/展开键随之改记面板卡片。
         // v907: 音乐节随改版成「音乐卡」折叠组，路径
@@ -11262,17 +12722,21 @@ public class MainActivity extends Activity {
                 subRowViews.get("maskApps"), "code");
         // （打开方式条目 v838 已随音乐条目一并登记在上方。）
         // 安静规则（v528：收回主页展开卡，点结果展开卡定位）
+        // v1027: 合并页落地——六条改指 QuietRulesActivity
+        // 合并页锚点（highlight 参数，页面自理定位：临时
+        // 静默自动展开、其余滚到锚点行闪一下）。路径文案
+        // 不变，关键词覆盖一字不丢。
         addSearch("临时静默", "静默规则 › 临时静默",
                 "静默 勿扰 开会 午睡 午休 一段时间",
-                quietSilenceAnchor, "quiet");
+                QuietRulesActivity.class, "silence");
         addSearch("应用规则", "静默规则 › 应用名单",
                 "应用 规则 不弹 收纳 贴边 单个 每个应用 名单",
-                quietAppsAnchor, "quiet");
+                QuietRulesActivity.class, "apps");
         // v558: 「全部应用」全局默认行（贴边是老叫法，
         // 留作同义词还能搜到）。
         addSearch("全部应用", "静默规则 › 应用名单",
                 "全部 所有 应用 默认 全局 一键 弹出 收纳 贴边 永不弹",
-                quietAppsAnchor, "quiet");
+                QuietRulesActivity.class, "apps");
         // v835 定稿：「场景模式」就是这颗开关行（原
         // 「场景例外」导航行已撤销）；原名以整词留在关
         // 键词里作隐藏同义词，搜旧名仍落到这一行（hay
@@ -11280,19 +12744,22 @@ public class MainActivity extends Activity {
         // 目的场景类关键词一并并入，不丢搜索覆盖。
         addSearch("场景模式", "静默规则 › 场景模式",
                 "游戏 视频 全屏 场景 模式 排队 总开关 突破 横屏 场景例外 例外",
-                quietSceneModeAnchor, "quiet");
+                QuietRulesActivity.class, "scene");
         // v555: 安静规则两件套（应用名单下方的突破区）。
         addSearch("连发突破", "静默规则 › 连发突破",
                 "连发 突破 急事 连发三条 刷屏 排队",
-                quietBurstAnchor, "quiet");
+                QuietRulesActivity.class, "burst");
         addSearch("@我突破", "静默规则 › @我突破",
                 "@ 艾特 被@ 群聊 突破 提醒 排队",
-                quietMentionAnchor, "quiet");
+                QuietRulesActivity.class, "mention");
         // 页脚 / 标题行
         // v916: 重启丸已随顶部状态行删除搬进标题行。
         addSearch("重启系统界面", "标题行",
                 "重启 系统界面 systemui 卡死", "restart", null);
         addSearch("检查更新", "数据与关于", "更新 版本 新版", "update", null);
+        // v1019: 功耗统计（数据与关于）。
+        addSearch("功耗统计", "数据与关于 › 功耗统计",
+                "功耗 电量 耗电 电池 活动量 估算", "powerstats", null);
         // v843: 配置导入导出（数据与关于）。
         addSearch("导出配置", "数据与关于 › 导出配置",
                 "导出 备份 配置 文件 保存 迁移", "exportcfg", null);
@@ -11510,7 +12977,9 @@ public class MainActivity extends Activity {
      * 可展开段之前），键/副文案/默认关不变。
      * v983: wei 定——锁屏显示通知入本卡：平铺开关
      * 组排第五行（通知叠加之后、可展开段之前），
-     * 默认关。 */
+     * 默认关。
+     * v1026: 连发合并入本卡：平铺开关组排第六行
+     * （锁屏显示通知之后、可展开段之前），默认开。 */
     private View buildCommonCard() {
         LinearLayout card = flatCard();
         card.setPadding(dp(16), dp(6), dp(16), dp(6));
@@ -11558,6 +13027,23 @@ public class MainActivity extends Activity {
                 "", Color.rgb(59, 130, 246), "锁", false,
                 null));
         card.addView(lockShowNotifRow);
+        card.addView(hairline());
+        // v1026: 连发合并（wei 预览定版，默认开）——
+        // 预览挂「通知气泡」卡，该卡拆分后其平铺开
+        // 关组即本「常用」卡，行随通知叠加/锁屏显示
+        // 通知同组排在其后。键/默认开/接线走
+        // buildSubSwitch 通用路。
+        // v1037: 改名「同应用折叠」（wei 点定）——
+        // 面板改同应用折叠（同应用 ≥2 条即成簇），
+        // 键 "burstMerge" 不变、存量开关值不丢；
+        // 药丸侧连发合并（30 秒链 ≥3）随此开关一
+        // 起开关，与此前一致。
+        burstMergeRow = buildSubSwitch(new Feature(
+                "burstMerge", "同应用折叠",
+                "同一应用的通知在面板里折成一簇，点开看全部",
+                "", Color.rgb(59, 130, 246), "合", true,
+                null));
+        card.addView(burstMergeRow);
         // v835: 下载与安装 / 验证码与隐私——卡内可展开
         // 段（buildFeatureCard 已改成段落形态：行头 +
         // 卡内展开区），内容与接线原样。
@@ -12199,6 +13685,26 @@ public class MainActivity extends Activity {
         voiceFoldBlock.addView(voiceLockRow);
         searchTargets.put("remindVoiceLock", voiceLockRow);
         voiceFoldBlock.addView(hairline());
+        // v1029: 耳机门两行（wei 定版）——开关「只
+        // 在戴耳机时播报」默认关，紧贴锁屏播报下方
+        // （同属出口条件行）；开关下方「指定耳机」
+        // 导航行，开时可点、关时置灰（refreshVoice-
+        // HeadphoneLinkage）。判定在 VoiceAnnouncer
+        // 漏斗，试听不受此门限制。
+        View voiceHpOnlyRow = buildSubSwitch(new Feature(
+                "voiceHeadphoneOnly", "只在戴耳机时播报",
+                "开着时没戴耳机就不出声；试听照常出声",
+                "", Color.rgb(59, 130, 246), "耳", false,
+                "voiceAnnounce"));
+        voiceFoldBlock.addView(voiceHpOnlyRow);
+        searchTargets.put("remindVoiceHeadphone",
+                voiceHpOnlyRow);
+        View voiceHpDeviceRowV =
+                buildVoiceHeadphoneDeviceRow();
+        voiceFoldBlock.addView(voiceHpDeviceRowV);
+        searchTargets.put("remindVoiceHeadphoneDevice",
+                voiceHpDeviceRowV);
+        voiceFoldBlock.addView(hairline());
         View voiceArrivalRow = buildSubSwitch(new Feature(
                 "voiceScopeArrival", "播报普通通知",
                 "普通通知到达时念应用名和内容",
@@ -12626,6 +14132,99 @@ public class MainActivity extends Activity {
         return box;
     }
 
+    /** v1029: 指定耳机行——样式同音色行（粗标签 +
+     *  青绿值 + 箭头），点开自家风格选择页
+     *  （VoiceHeadphoneActivity，已配对蓝牙音频设
+     *  备 + 「任何耳机」一项）。当前值 = 指定耳机
+     *  名，未指定时显「任何耳机」。置灰不走
+     *  voiceChildRows：本行依附两层（语音总开关
+     *  AND 耳机开关），由 refreshVoiceHeadphone-
+     *  Linkage 单独管（开关关时置灰禁点）。 */
+    private View buildVoiceHeadphoneDeviceRow() {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(0, dp(10), 0, dp(10));
+        LinearLayout.LayoutParams blp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(8);
+        box.setLayoutParams(blp);
+        LinearLayout labelRow = new LinearLayout(this);
+        labelRow.setOrientation(LinearLayout.HORIZONTAL);
+        labelRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText("指定耳机");
+        label.setTextSize(14);
+        label.setTextColor(L_INK);
+        label.setTypeface(label.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        labelRow.addView(label);
+        final TextView val = new TextView(this);
+        val.setTextSize(13);
+        val.setTextColor(PILL_TEAL);
+        val.setTypeface(val.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        val.setText("任何耳机");
+        voiceHpDeviceVal = val;
+        labelRow.addView(val);
+        labelRow.addView(flatChevron());
+        box.addView(labelRow);
+        TextView sub = new TextView(this);
+        sub.setText("指定后只有连上这一副耳机才播报；"
+                + "「任何耳机」时有线耳机也算");
+        sub.setTextSize(12);
+        sub.setTextColor(L_SUB);
+        sub.setPadding(0, dp(3), 0, 0);
+        box.addView(sub);
+        box.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this,
+                        VoiceHeadphoneActivity.class));
+            }
+        });
+        voiceHpDeviceRow = box;
+        refreshVoiceHeadphoneVal();
+        refreshVoiceHeadphoneLinkage();
+        return box;
+    }
+
+    /** v1029: 指定耳机行当前值——prefs 里 addr 为
+     *  空显「任何耳机」，否则显存下的耳机名（名空
+     *  退显地址）。 */
+    private void refreshVoiceHeadphoneVal() {
+        if (voiceHpDeviceVal == null || prefs == null) {
+            return;
+        }
+        String addr = prefs.getString(
+                "voiceHeadphoneAddr", "");
+        String name = prefs.getString(
+                "voiceHeadphoneName", "");
+        if (addr == null || addr.isEmpty()) {
+            voiceHpDeviceVal.setText("任何耳机");
+        } else {
+            voiceHpDeviceVal.setText(name == null
+                    || name.isEmpty() ? addr : name);
+        }
+    }
+
+    /** v1029: 指定耳机行联动（wei 的规矩）：语音
+     *  总开关关、或耳机开关关 → 整行置灰禁点；
+     *  两者都开才可点进选择页。refreshVoice-
+     *  Linkage 末尾与耳机开关拨动时各调一次。 */
+    private void refreshVoiceHeadphoneLinkage() {
+        if (voiceHpDeviceRow == null || prefs == null) {
+            return;
+        }
+        boolean link = isOn("voiceAnnounce")
+                && isOn("voiceHeadphoneOnly");
+        voiceHpDeviceRow.setAlpha(link ? 1f : 0.45f);
+        setViewTreeEnabled(voiceHpDeviceRow, link);
+    }
+
     /** v1011: 普通通知播报详细程度行——紧贴「播报
      *  普通通知」开关行下方：标签 + 三档 chips（只
      *  报来源/应用名+标题/应用名和内容），样式与
@@ -12787,6 +14386,23 @@ public class MainActivity extends Activity {
         });
         card.addView(row);
         searchTargets.put("update", row);
+        card.addView(hairline());
+        // v1019: 功耗统计入口（v1014 定版恢复）——
+        // 模块自记活动量 + 估算耗电页。
+        LinearLayout powerRow = flatNavRow("功耗统计",
+                "模块自记活动量与估算耗电");
+        powerRow.addView(flatChevron());
+        powerRow.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        startActivity(new Intent(
+                                MainActivity.this,
+                                PowerStatsActivity.class));
+                    }
+                });
+        card.addView(powerRow);
+        searchTargets.put("powerstats", powerRow);
         card.addView(hairline());
         // 关于轻气泡（点开页脚同款信息：仓库/酷安/咖啡/GPL）。
         LinearLayout aboutRow = flatNavRow("关于轻气泡", null);
@@ -13721,12 +15337,17 @@ public class MainActivity extends Activity {
                 || "voiceScopeNudge".equals(f.key)
                 || "voiceScopeMorning".equals(f.key)
                 || "voiceScopeDownload".equals(f.key)
+                // v1029: 耳机开关同组口径换青绿。
+                || "voiceHeadphoneOnly".equals(f.key)
                 // v877: 通知叠加同口径换青绿（v895
                 // 迁「常用」卡，圈定按键名走、不受影响）。
                 || "pillStack".equals(f.key)
                 // v983: 锁屏显示通知同在「常用」卡平铺，
                 // 同口径换青绿。
                 || "lockShowNotif".equals(f.key)
+                // v1026: 连发合同在「常用」卡平铺，
+                // 同口径换青绿。
+                || "burstMerge".equals(f.key)
                 // v900: 通知卡大卡模式同口径换青绿。
                 || "lightNotifBigCard".equals(f.key)
                 || "aiEnabled".equals(f.key)
@@ -13793,6 +15414,7 @@ public class MainActivity extends Activity {
                 || "voiceScopeToday".equals(f.key)
                 || "voiceScopeNudge".equals(f.key)
                 || "voiceScopeMorning".equals(f.key)
+                || "voiceHeadphoneOnly".equals(f.key)
                 || "voiceScopeDownload".equals(f.key)) {
             voiceChildSwitches.put(f.key, sw);
         }
@@ -13926,6 +15548,12 @@ public class MainActivity extends Activity {
                 // 开关同步置灰/恢复（联动，同 mask 口径）。
                 if ("voiceAnnounce".equals(f.key)) {
                     refreshVoiceLinkage();
+                }
+                // v1029: 耳机开关——拨它时「指定耳机」
+                // 行同步置灰/恢复（联动，同总开关口径；
+                // refreshVoiceLinkage 末尾也会带一次）。
+                if ("voiceHeadphoneOnly".equals(f.key)) {
+                    refreshVoiceHeadphoneLinkage();
                 }
                 // v578: 轻气泡「音乐卡片」总开关——拨它时
                 // 三个办过来的子设置行跟着置灰/恢复（联动）。
@@ -14117,6 +15745,10 @@ public class MainActivity extends Activity {
         // 反，必须在此钉死）。子行（锁屏/借道/范围
         // 七档）默认开，落函数尾 true 即可、不逐个钉。
         if ("voiceAnnounce".equals(key)) return false;
+        // v1029: 只在戴耳机时播报默认关（行直建、
+        // 不在 FEATURES 表里，同 voiceAnnounce 必
+        // 须在此钉死）。
+        if ("voiceHeadphoneOnly".equals(key)) return false;
         // v877: 通知叠加默认关（行直建、不在
         // FEATURES 表里——不特判会落到函数尾的
         // 默认 true，开关会默认开，与 wei 定的
@@ -14134,6 +15766,10 @@ public class MainActivity extends Activity {
         // FEATURES 表里，同 pillStack 必须特判钉死，
         // 不然落到函数尾默认 true 会默认开）。
         if ("lockShowNotif".equals(key)) return false;
+        // v1026: 连发合并默认开（wei 预览定版；行
+        // 直建、不在 FEATURES 表里，特判钉明，免得
+        // 日后函数尾默认值翻转时跟着变）。
+        if ("burstMerge".equals(key)) return true;
         for (Feature f : FEATURES) {
             if (f.key.equals(key)) return f.def;
         }
@@ -14168,6 +15804,9 @@ public class MainActivity extends Activity {
                 setViewTreeEnabled(row, link);
             }
         }
+        // v1029: 指定耳机行还叠一层耳机开关，随本
+        // 联动一并刷新（两层口径在它自己的刷新里）。
+        refreshVoiceHeadphoneLinkage();
     }
 
     private void refreshMaskLinkage() {

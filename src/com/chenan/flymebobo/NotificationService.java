@@ -72,6 +72,11 @@ public class NotificationService extends NotificationListenerService {
     public static final String ACTION_LYRIC_LISTEN = "com.chenan.flymebobo.LYRIC_LISTEN";
     public static final String ACTION_AI_ANALYZE = "com.chenan.flymebobo.AI_ANALYZE";
     public static final String ACTION_AI_RESULT = "com.chenan.flymebobo.AI_RESULT";
+    // v1031: 打标自学词表被设置页清空——通知
+    // SystemUI 把本地来源的标签当场摘掉（词表文
+    // 件本身由设置页删，SystemUI 的文件缓存按改
+    // 时间自动失效，这条广播只管已显示的标签）。
+    public static final String ACTION_TAG_TABLE_CLEAR = "com.chenan.flymebobo.TAG_TABLE_CLEAR";
     // v693: 概览（最近任务）显隐——启动器进程的探针
     // 钩到后广播给 SystemUI 的 BubbleWindow 让位/恢复。
     public static final String ACTION_OVERVIEW = "com.chenan.flymebobo.OVERVIEW";
@@ -253,10 +258,33 @@ public class NotificationService extends NotificationListenerService {
                 String stringExtra = intent.getStringExtra("pkg");
                 String stringExtra2 = intent.getStringExtra("mode");
                 if (stringExtra != null) {
+                    // v1025: 收纳建议闭环——经广播把某
+                    // 应用设成收纳时，若它正在候选名单
+                    // 里，给它落一笔已提：日后改回跟随
+                    // 也不再提（wei 口径「提过即不再提」）。
+                    // 候选必须赶在落规则之前查：规则一
+                    // 变收纳，候选口径（未收纳才提）就
+                    // 会把自己排除，查晚了恒落空。
+                    boolean suggestCand = AppRules.parse(stringExtra2) == AppRules.EDGE
+                            && isSuggestCandidate(context, stringExtra);
                     AppRules.setRule(context, stringExtra, AppRules.parse(stringExtra2));
                     FileLog.i("SetAppRule pkg=" + stringExtra + " mode=" + stringExtra2);
+                    if (suggestCand) {
+                        StoreSuggest.markAsked(context, stringExtra);
+                    }
                     return;
                 }
+                return;
+            }
+            // v1025: 收纳建议面板行回执（SystemUI 只
+            // 读不写，落账统一在本进程）：已展示记
+            // 已提、点「不用了」记免提。
+            if (StoreSuggest.ACTION_ASKED.equals(intent.getAction())) {
+                StoreSuggest.markAsked(context, intent.getStringExtra(StoreSuggest.EXTRA_PKG));
+                return;
+            }
+            if (StoreSuggest.ACTION_BAN.equals(intent.getAction())) {
+                StoreSuggest.markBan(context, intent.getStringExtra(StoreSuggest.EXTRA_PKG));
                 return;
             }
             if (NotificationService.ACTION_SET_LIGHT_DOT_POS.equals(intent.getAction())) {
@@ -2917,6 +2945,32 @@ public class NotificationService extends NotificationListenerService {
         }
     }
 
+    /** v1025: 某应用此刻是否在收纳建议的候选名单
+     *  里。规则查询按 App 进程口径现读 readAll +
+     *  默认条目回退，与 AppRules.modeFor 同义。
+     *  fail-open 返回 false。 */
+    private boolean isSuggestCandidate(Context ctx, final String pkg) {
+        try {
+            if (pkg == null) {
+                return false;
+            }
+            final java.util.Map<String, Integer> all = AppRules.readAll(ctx);
+            return StoreSuggest.candidates(new StoreSuggest.ModeLookup() {
+                @Override
+                public int modeFor(String p) {
+                    Integer v = all.get(p);
+                    if (v != null) {
+                        return v;
+                    }
+                    Integer d = all.get(AppRules.KEY_DEFAULT);
+                    return d == null ? AppRules.DEFAULT : d.intValue();
+                }
+            }).contains(pkg);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private String appVersion() {
         try {
             PackageInfo packageInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
@@ -2935,6 +2989,10 @@ public class NotificationService extends NotificationListenerService {
         // v986: 带上 Context——看门狗自救（请求重绑
         // 监听 / 安排进程重启）要用。
         AppWatchdog.install(this);
+        // v1020: 功耗统计当日文件预建（监听一连上
+        // 就把 journal/base 空文件建好，跨日重连
+        // 也能补上新一天的）。
+        PowerStats.ensureTodayFiles();
         ensureMorningReceiver();
         ensureManualReceiver();
         ensureOcrAiReceiver();
@@ -2955,6 +3013,20 @@ public class NotificationService extends NotificationListenerService {
             FileLog.i("Prompt defaults migrated: cleared "
                     + promptCleared + " stale defaults");
         }
+        // v1032: 标签体系换代的两件一次性迁移（都
+        // 必须排在 migrateSpeakingDefaults 之后：
+        // 共用 aiPromptDefaultsRev 标记，顺序反了说
+        // 话组迁移会被版本号挡掉）——① 打标词存量
+        // 与旧默认一字不差才清、自定义不动；② 本
+        // 地打标词表 learned_tags 按新表一次性改写
+        // （先备份再改，细节在 LearnedTags 内）。
+        int tagsPromptCleared =
+                AiPrompts.migrateTagsDefault(this);
+        if (tagsPromptCleared > 0) {
+            FileLog.i("Tags prompt default migrated:"
+                    + " cleared stale default");
+        }
+        LearnedTags.migrateIfNeeded();
         // v990(P5): 下载判定规则线上层（延迟 + 每日
         // 至多一次的纯 GET 拉取，失败静默用现行规则）。
         maybeFetchDownloadRules();
@@ -2968,6 +3040,8 @@ public class NotificationService extends NotificationListenerService {
             intentFilter.addAction(ACTION_SET_APP_RULE);
             intentFilter.addAction(ACTION_SET_LIGHT_DOT_POS);
             intentFilter.addAction(ACTION_SET_MUSIC_SCREEN_LYRIC);
+            intentFilter.addAction(StoreSuggest.ACTION_ASKED);
+            intentFilter.addAction(StoreSuggest.ACTION_BAN);
             method.invoke(this, this.callControlReceiver, intentFilter, 2);
         } catch (Throwable th) {
             try {
@@ -2977,6 +3051,8 @@ public class NotificationService extends NotificationListenerService {
                 intentFilter2.addAction(ACTION_SET_APP_RULE);
                 intentFilter2.addAction(ACTION_SET_LIGHT_DOT_POS);
                 intentFilter2.addAction(ACTION_SET_MUSIC_SCREEN_LYRIC);
+                intentFilter2.addAction(StoreSuggest.ACTION_ASKED);
+                intentFilter2.addAction(StoreSuggest.ACTION_BAN);
                 registerReceiver(this.callControlReceiver, intentFilter2);
             } catch (Throwable th2) {
             }
@@ -3082,6 +3158,43 @@ public class NotificationService extends NotificationListenerService {
                                 context, FeatureFlags.robotBrainSwap,
                                 FeatureFlags.robotBrainMode,
                                 "ns-toggle");
+                    } else if ("aiTagsDisabled".equals(intent.getStringExtra("key"))) {
+                        // v1034: 标签类型开关被关集（逗
+                        // 号串，show extra 带整串）——更
+                        // 新内存活值，下一轮打标组装/解
+                        // 析即按新集走（SystemUI 侧
+                        // XposedEntry 同口径）。
+                        String show = intent.getStringExtra("show");
+                        if (show != null) {
+                            FeatureFlags.aiTagsDisabled =
+                                    TagSwitches.normalize(show);
+                        }
+                        FileLog.i("NS aiTagsDisabled -> " + (FeatureFlags.aiTagsDisabled.isEmpty() ? "(none)" : FeatureFlags.aiTagsDisabled));
+                    } else if ("aiTagPos".equals(intent.getStringExtra("key"))) {
+                        // v1035: 标签位置两档（show
+                        // extra 带 body/tail）——更新
+                        // 内存活值（NS 本端不见行、只
+                        // 记活值；SystemUI 侧
+                        // XposedEntry 同口径换档建行）。
+                        String show = intent.getStringExtra("show");
+                        if (show != null) {
+                            FeatureFlags.aiTagPos =
+                                    FeatureFlags.parseAiTagPos(show);
+                        }
+                        FileLog.i("NS aiTagPos -> " + FeatureFlags.aiTagPos);
+                    } else if ("aiTagStyle".equals(intent.getStringExtra("key"))) {
+                        // v1039: 标签样式三档（show
+                        // extra 带 sat/light/
+                        // outline）——更新内存活值
+                        // （NS 本端不见行、只记活值；
+                        // SystemUI 侧 XposedEntry 同
+                        // 口径换档建行）。
+                        String show = intent.getStringExtra("show");
+                        if (show != null) {
+                            FeatureFlags.aiTagStyle =
+                                    FeatureFlags.parseAiTagStyle(show);
+                        }
+                        FileLog.i("NS aiTagStyle -> " + FeatureFlags.aiTagStyle);
                     }
                 }
             }, new IntentFilter(ACTION_FEATURE_TOGGLE), 2);
@@ -3171,6 +3284,36 @@ public class NotificationService extends NotificationListenerService {
                                 context, FeatureFlags.robotBrainSwap,
                                 FeatureFlags.robotBrainMode,
                                 "ns-toggle");
+                    } else if ("aiTagsDisabled".equals(intent.getStringExtra("key"))) {
+                        // v1034: 标签类型开关被关集（与
+                        // 反射注册的那份接收器同口径，注
+                        // 释见彼处）。
+                        String show = intent.getStringExtra("show");
+                        if (show != null) {
+                            FeatureFlags.aiTagsDisabled =
+                                    TagSwitches.normalize(show);
+                        }
+                        FileLog.i("NS aiTagsDisabled -> " + (FeatureFlags.aiTagsDisabled.isEmpty() ? "(none)" : FeatureFlags.aiTagsDisabled));
+                    } else if ("aiTagPos".equals(intent.getStringExtra("key"))) {
+                        // v1035: 标签位置两档（与反射
+                        // 注册的那份接收器同口径，注
+                        // 释见彼处）。
+                        String show = intent.getStringExtra("show");
+                        if (show != null) {
+                            FeatureFlags.aiTagPos =
+                                    FeatureFlags.parseAiTagPos(show);
+                        }
+                        FileLog.i("NS aiTagPos -> " + FeatureFlags.aiTagPos);
+                    } else if ("aiTagStyle".equals(intent.getStringExtra("key"))) {
+                        // v1039: 标签样式三档（与反射
+                        // 注册的那份接收器同口径，注
+                        // 释见彼处）。
+                        String show = intent.getStringExtra("show");
+                        if (show != null) {
+                            FeatureFlags.aiTagStyle =
+                                    FeatureFlags.parseAiTagStyle(show);
+                        }
+                        FileLog.i("NS aiTagStyle -> " + FeatureFlags.aiTagStyle);
                     }
                     }
                 }, new IntentFilter(ACTION_FEATURE_TOGGLE));
@@ -5353,12 +5496,31 @@ public class NotificationService extends NotificationListenerService {
                             SupplyWitness.noteLine(
                                     NotificationService.this,
                                     msg);
+                            // v1023: 借道体检的供血/换
+                            // 脑真跑见证摘录（同一喂入
+                            // 口，只摘 fork OK / VERIFY
+                            // -OK 两类行）。
+                            BorrowHealth.noteLine(
+                                    NotificationService.this,
+                                    msg);
                         }
                         return;
                     }
                     if (AicyBorrow.ACTION_AICY_SWAPREQ
                             .equals(it.getAction())) {
                         pushAgentSwapConfig();
+                        return;
+                    }
+                    if (PowerStats.ACTION_STATS
+                            .equals(it.getAction())) {
+                        // v1022: 功耗统计跨进程中继——
+                        // SystemUI 等进程对共享文件路
+                        // 全被 SELinux 挡，它们的增量整
+                        // 行广播来此，并进本进程计数后
+                        // 走 App 进程的文件路落盘。
+                        PowerStats.addRemoteLine(
+                                it.getStringExtra(
+                                        "line"));
                         return;
                     }
                     if (AicyBorrow.ACTION_AICY_VISION_REPLY
@@ -5389,6 +5551,7 @@ public class NotificationService extends NotificationListenerService {
             f.addAction(AicyBorrow.ACTION_AICY_LOG);
             f.addAction(AicyBorrow.ACTION_AICY_SWAPREQ);
             f.addAction(AicyBorrow.ACTION_AICY_VISION_REPLY);
+            f.addAction(PowerStats.ACTION_STATS);
             try {
                 Context.class.getMethod("registerReceiver",
                         BroadcastReceiver.class,
@@ -5584,6 +5747,11 @@ public class NotificationService extends NotificationListenerService {
             if (!borrowWakeAndReady("vision")) {
                 FileLog.i("Pick image borrow skip"
                         + " (aicy not alive)");
+                // v1023: 没发出去不算调用（与功耗同
+                // 口径），只给体检簿留失败原因。
+                BorrowHealth.noteFailReason(this,
+                        BorrowHealth.CODE_WAKE,
+                        "vision not alive");
                 return null;
             }
         }
@@ -5600,6 +5768,9 @@ public class NotificationService extends NotificationListenerService {
             it.putExtra("system", system);
             it.putExtra("user", user);
             it.putExtra("img", img);
+            // v1019: 功耗统计——识图 ASK 真发出去才
+            // 记借道一次。
+            PowerStats.noteAiBorrow();
             sendBroadcast(it);
             FileLog.i("Pick image borrow ask bytes="
                     + (img == null ? 0 : img.length));
@@ -5610,17 +5781,28 @@ public class NotificationService extends NotificationListenerService {
             if (!done) {
                 FileLog.i("Pick image borrow timeout "
                         + awaitSec + "s -> fallback");
+                BorrowHealth.noteAskFail(this,
+                        BorrowHealth.CODE_TIMEOUT,
+                        "vision timeout " + awaitSec + "s");
                 return null;
             }
             String text = (String) slot[1];
             if (text == null || text.trim().isEmpty()) {
                 FileLog.i("Pick image borrow fail err="
                         + slot[2]);
+                BorrowHealth.noteAskFail(this,
+                        BorrowHealth.mapErr(
+                                (String) slot[2]),
+                        (String) slot[2]);
                 return null;
             }
+            BorrowHealth.noteAskOk(this);
             return text;
         } catch (Throwable t) {
             FileLog.i("Pick image borrow exc " + t);
+            BorrowHealth.noteAskFail(this,
+                    BorrowHealth.mapErr(String.valueOf(t)),
+                    String.valueOf(t));
             return null;
         } finally {
             aicyVisionPending.remove(id);
@@ -5685,11 +5867,16 @@ public class NotificationService extends NotificationListenerService {
                     "borrow-" + why);
             FileLog.i("Borrow wake why=" + why
                     + " fired=" + fired);
+            // v1023: 体检簿记唤醒定论——真敲过门才记
+            // （fired>=1）；fired==0 是节律内别人刚敲
+            // 过、归不了功过，不记。
+            boolean knocked = fired >= 1;
             if (fired == 2) {
                 lastBorrowWakeFailMs = System
                         .currentTimeMillis();
                 FileLog.i("Borrow wake routes dead"
                         + " why=" + why + " -> fallback");
+                BorrowHealth.noteWake(this, false);
                 return false;
             }
             long t0 = System.currentTimeMillis();
@@ -5701,6 +5888,9 @@ public class NotificationService extends NotificationListenerService {
                             + why + " waited="
                             + (System.currentTimeMillis()
                                     - t0) + "ms");
+                    if (knocked) {
+                        BorrowHealth.noteWake(this, true);
+                    }
                     return true;
                 }
                 try {
@@ -5713,6 +5903,9 @@ public class NotificationService extends NotificationListenerService {
                     .currentTimeMillis();
             FileLog.i("Borrow wake not-ready why="
                     + why + " -> fallback");
+            if (knocked) {
+                BorrowHealth.noteWake(this, false);
+            }
             return false;
         } catch (Throwable t) {
             FileLog.i("Borrow wake fail why=" + why
@@ -5741,8 +5934,15 @@ public class NotificationService extends NotificationListenerService {
         Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
-                AicyWakeGate.wakeOnce(ctx,
+                int r = AicyWakeGate.wakeOnce(ctx,
                         "borrow-direct");
+                // v1023: 体检簿记一笔顺手唤醒的定论
+                // （0=节律挡住没敲，不记）。
+                if (r == 1) {
+                    BorrowHealth.noteWake(ctx, true);
+                } else if (r == 2) {
+                    BorrowHealth.noteWake(ctx, false);
+                }
             }
         }, "borrow-warmup");
         t.setDaemon(true);
@@ -5953,6 +6153,20 @@ public class NotificationService extends NotificationListenerService {
 
     private String aicyAskInternal(String system, String user,
             boolean withPing, long awaitSec) {
+        // v1021: 回包接收器必须自保——此前它只靠
+        // aicyPing() 顺手注册（ensureAicyReceiver 的
+        // 唯一调用点），而手动链直问腿按 v809 口径
+        // 故意不 ping：NS 实例自监听重连后还没 ping
+        // 过时，接收器根本不存在，Aicy 那侧流收完
+        // 打了 ask ok、回包广播却无人接，等待方干
+        // 等满 7 秒判超时再转摘要路线重问一遍
+        // （wei 日志 00:30:05 ask ok → 00:30:08
+        // ask timeout 实锤；随后摘要路线先 ping
+        // 注册了接收器，第二问 3 秒就回——正反两
+        // 面都对得上）。识图腿 aicyVisionBorrow-
+        // Timed 一直是先 ensure 再发，这里对齐：
+        // 每次 ask 先确保接收器在册，再发广播。
+        ensureAicyReceiver();
         aicyAwaitTimedOut.set(Boolean.FALSE);
         // v863: 归属只认紧接着的这一次 ask，消费后即
         // 摘，免得串到同线程后续无关调用。
@@ -5964,6 +6178,11 @@ public class NotificationService extends NotificationListenerService {
             // 才按原口径判死、由调用方回退。
             if (!borrowWakeAndReady("ask")) {
                 FileLog.i("Light ai aicy: no pong");
+                // v1023: ASK 没发出去不算调用（与功
+                // 耗同口径），只给体检簿留失败原因。
+                BorrowHealth.noteFailReason(this,
+                        BorrowHealth.CODE_WAKE,
+                        "no pong after wake");
                 return null;
             }
         }
@@ -5998,6 +6217,9 @@ public class NotificationService extends NotificationListenerService {
                             android.content.Context
                                     .MODE_PRIVATE)
                             .getBoolean("aiAicyFast", true));
+            // v1019: 功耗统计——ASK 真发出去才记借道
+            // 一次（ping 不通的早退在上方，不记）。
+            PowerStats.noteAiBorrow();
             sendBroadcast(it);
             boolean done =
                     ((java.util.concurrent.CountDownLatch)
@@ -6017,6 +6239,16 @@ public class NotificationService extends NotificationListenerService {
                         ? "Light ai aicy: only no-client"
                                 + " replies"
                         : "Light ai aicy: ask timeout");
+                // v1023: 体检簿记一笔失败（只收到
+                // no-client 抢答的原因单列）。
+                BorrowHealth.noteAskFail(this,
+                        Boolean.TRUE.equals(slot[4])
+                                ? BorrowHealth.CODE_NOCLIENT
+                                : BorrowHealth.CODE_TIMEOUT,
+                        Boolean.TRUE.equals(slot[4])
+                                ? "only no-client replies"
+                                : "ask timeout " + awaitSec
+                                        + "s");
                 aicyPending.remove(id);
                 if (manualOwner != null) {
                     aicyManualDiscarded.put(id, manualOwner);
@@ -6024,6 +6256,9 @@ public class NotificationService extends NotificationListenerService {
                 return null;
             }
         } catch (Throwable t) {
+            BorrowHealth.noteAskFail(this,
+                    BorrowHealth.mapErr(String.valueOf(t)),
+                    String.valueOf(t));
             aicyPending.remove(id);
             if (manualOwner != null) {
                 aicyManualDiscarded.put(id, manualOwner);
@@ -6033,29 +6268,49 @@ public class NotificationService extends NotificationListenerService {
         aicyPending.remove(id);
         if (slot[2] != null) {
             FileLog.i("Light ai aicy err " + slot[2]);
+            BorrowHealth.noteAskFail(this,
+                    BorrowHealth.mapErr((String) slot[2]),
+                    (String) slot[2]);
             return null;
         }
-        return (String) slot[1];
+        String askOut = (String) slot[1];
+        if (askOut == null) {
+            BorrowHealth.noteAskFail(this,
+                    BorrowHealth.CODE_UNKNOWN,
+                    "empty reply");
+        } else {
+            BorrowHealth.noteAskOk(this);
+        }
+        return askOut;
     }
 
-    /** v670: 打标词表（15 类，wei 定细化）——AI 回
-     * 的 tag 在表内才收，防它自创词。 */
+    /** v670: 打标词表——AI 回的 tag 在表内才收，
+     * 防它自创词。v1032: 按重新设计的新表（18 类
+     * + 普通，预览定稿）：risk 替 suspect、media
+     * 替 video、job 并入 work、important 取消、
+     * 新增 ticket/money/shop/system/normal。旧
+     * key 不在此表——回递先过 LearnedTags.
+     * mapLegacyTag 垫片再验本表，未知归普通。 */
     private static boolean isKnownAiTag(String tag) {
-        return "suspect".equals(tag)
-                || "important".equals(tag)
-                || "promo".equals(tag)
-                || "express".equals(tag)
-                || "travel".equals(tag)
-                || "bill".equals(tag)
+        return "risk".equals(tag)
                 || "social".equals(tag)
                 || "work".equals(tag)
+                || "takeout".equals(tag)
+                || "express".equals(tag)
+                || "ticket".equals(tag)
+                || "travel".equals(tag)
+                || "money".equals(tag)
+                || "bill".equals(tag)
+                || "shop".equals(tag)
+                || "promo".equals(tag)
                 || "life".equals(tag)
-                || "job".equals(tag)
-                || "news".equals(tag)
-                || "video".equals(tag)
-                || "game".equals(tag)
                 || "health".equals(tag)
-                || "study".equals(tag);
+                || "study".equals(tag)
+                || "media".equals(tag)
+                || "game".equals(tag)
+                || "news".equals(tag)
+                || "system".equals(tag)
+                || "normal".equals(tag);
     }
 
     private void handleAiAnalyze(
@@ -6097,6 +6352,12 @@ public class NotificationService extends NotificationListenerService {
                 ? apiModel : fastPref.trim();
         final java.util.List<String> keys =
                 new java.util.ArrayList<>();
+        final java.util.List<String> titles =
+                new java.util.ArrayList<>();
+        final java.util.List<String> texts =
+                new java.util.ArrayList<>();
+        final java.util.List<String> pkgs =
+                new java.util.ArrayList<>();
         StringBuilder items = new StringBuilder();
         for (String ln : blob.split("\n")) {
             String[] parts = ln.split("\u0001", -1);
@@ -6108,27 +6369,114 @@ public class NotificationService extends NotificationListenerService {
                     .append(" 正文：").append(parts[2])
                     .append("\n");
             keys.add(parts[0]);
+            titles.add(parts[1]);
+            texts.add(parts[2]);
+            // v1031: 第 4 段是包名（打标自学沉淀
+            // 用；下载/音乐伪条目没有这一段，补空）。
+            pkgs.add(parts.length >= 4 ? parts[3] : "");
         }
         if (keys.isEmpty()) {
             return;
         }
         final String itemsText = items.toString();
         final int itemCount = keys.size();
-        if (wantTags) {
+        // v1031: 打标线程的食量与摘要分开走——发送
+        // 方另附 tagsBlob（只含没被本地词表命中的
+        // 条目，同为 4 段格式）；附了且为空 = 这轮
+        // 全部本地命中，打标线程整条跳过。没附
+        // （旧发送方）才回落用 blob 全量。
+        final java.util.List<String> tKeys =
+                new java.util.ArrayList<>();
+        final java.util.List<String> tTitles =
+                new java.util.ArrayList<>();
+        final java.util.List<String> tTexts =
+                new java.util.ArrayList<>();
+        final java.util.List<String> tPkgs =
+                new java.util.ArrayList<>();
+        final String tItemsText;
+        if (intent.hasExtra("tagsBlob")) {
+            StringBuilder tItems = new StringBuilder();
+            String tb = intent.getStringExtra("tagsBlob");
+            if (tb != null) {
+                for (String ln : tb.split("\n")) {
+                    String[] parts = ln.split("\u0001",
+                            -1);
+                    if (parts.length < 3) {
+                        continue;
+                    }
+                    tItems.append("[").append(tKeys.size())
+                            .append("] 标题：")
+                            .append(parts[1])
+                            .append(" 正文：")
+                            .append(parts[2])
+                            .append("\n");
+                    tKeys.add(parts[0]);
+                    tTitles.add(parts[1]);
+                    tTexts.add(parts[2]);
+                    tPkgs.add(parts.length >= 4
+                            ? parts[3] : "");
+                }
+            }
+            tItemsText = tItems.toString();
+        } else {
+            tKeys.addAll(keys);
+            tTitles.addAll(titles);
+            tTexts.addAll(texts);
+            tPkgs.addAll(pkgs);
+            tItemsText = itemsText;
+        }
+        if (wantTags && !tKeys.isEmpty()) {
             new Thread(new Runnable() {
                 @Override
                 public void run() {
                     aiFastOverride.set(Boolean.valueOf(
                             aiFastFor("aiTagsFast")));
+                    // v1034: 标签类型开关——被关类型从
+                    // 代码拼接段的可选集里剔除：输出格
+                    // 式的枚举只列还开着的 key、边界句
+                    // 只写还开着的类型的分界（组装在
+                    // TagSwitches.boundarySpec）；用户
+                    // 提示词文本（AiPrompts.get 那段）
+                    // 一字不动，被关类型靠枚举剔除 +
+                    // 边界段停用清单 + 解析端归普通三
+                    // 层拦住。
+                    final java.util.Set<String> tagsOff =
+                            TagSwitches.parse(
+                                    FeatureFlags.aiTagsDisabled);
+                    StringBuilder tagEnum =
+                            new StringBuilder();
+                    for (String k : TagSwitches
+                            .enabledKeys(tagsOff)) {
+                        if (tagEnum.length() > 0) {
+                            tagEnum.append('/');
+                        }
+                        tagEnum.append(k);
+                    }
                     String prompt = "下面是手机通知收纳盒里的"
-                            + itemCount
+                            + tKeys.size()
                             + "条通知，逐条打标后只输出一个 JSON 对象，不要解释。\n"
-                            + itemsText
-                            + "输出格式：{\"tags\":[{\"i\":序号,\"tag\":\"suspect/important/promo/express/travel/bill/social/work/life/job/news/video/game/health/study/none\"}]}。"
+                            + tItemsText
+                            + "输出格式：{\"tags\":[{\"i\":序号,\"tag\":\""
+                            + tagEnum
+                            + "\"}]}。"
                             + AiPrompts.get(
                                     NotificationService.this,
                                     AiPrompts.KEY_TAGS,
-                                    AiPrompts.TAGS_DEFAULT);
+                                    AiPrompts.TAGS_DEFAULT)
+                            // v1031: 外卖/快递边界（wei
+                            // 真机实锤：美团「骑手已成功
+                            // 取到商品」被打成快递）——
+                            // 写在代码拼接段，用户改提
+                            // 示词也改不掉这条。v1032:
+                            // 扩成新表的不可改边界组：
+                            // 风险优先、票务/出行、财务/
+                            // 账单、普通兜底一并钉死（用
+                            // 户存量自定义词仍是旧表时，
+                            // 这段与解析端垫片共同兜底）。
+                            // v1034: 边界段改由 TagSwitches
+                            // .boundarySpec 按类型开关组装
+                            // （全开时与 v1032 固定段等义）。
+                            + TagSwitches.boundarySpec(tagsOff);
                     String out = aiChatOnce(apiBase, apiKey,
                             fastModel, prompt);
                     if (out == null) {
@@ -6157,14 +6505,65 @@ public class NotificationService extends NotificationListenerService {
                                 int idx = t.optInt("i", -1);
                                 String tag = t.optString("tag",
                                         "none");
-                                if (idx >= 0 && idx < keys.size()
-                                        && isKnownAiTag(tag)) {
+                                // v1032: 旧 key 映射垫片
+                                // ——存量自定义提示词（旧
+                                // 表）可能还产 suspect/
+                                // important/video/job/
+                                // none，先映射到新 key；
+                                // 映射后仍不在新表内的未
+                                // 知 key 一律归普通（新体
+                                // 系下每条都有归属，不再
+                                // 静默丢标）。
+                                tag = LearnedTags
+                                        .mapLegacyTag(tag);
+                                if (!isKnownAiTag(tag)) {
+                                    tag = "normal";
+                                }
+                                if (idx >= 0
+                                        && idx < tKeys.size()) {
+                                    // v1031: 外卖纠偏——
+                                    // 美团/饿了么 + 骑手/
+                                    // 取餐/送餐特征被 AI
+                                    // 打成 express 的，在
+                                    // 回递与沉淀之前统一
+                                    // 改判 takeout（外卖
+                                    // 优先），不让旧误标
+                                    // 进面板、更不进词表。
+                                    tag = LearnedTags
+                                            .correctTag(
+                                                    tPkgs.get(idx),
+                                                    tTitles.get(idx),
+                                                    tTexts.get(idx),
+                                                    tag);
+                                    // v1034: 类型开关解析兜
+                                    // 底——AI 没听枚举/边界
+                                    // 段、仍回了被关类型，一
+                                    // 律归普通（在回递与沉
+                                    // 淀之前拦，关掉的类型
+                                    // 既不上面板、也不进词
+                                    // 表；learn 侧另有同口
+                                    // 径拦截防其他入口）。
+                                    if (tagsOff.contains(tag)) {
+                                        tag = "normal";
+                                    }
                                     tagsBlob.append(
-                                                    keys.get(idx))
+                                                    tKeys.get(idx))
                                             .append("\u0001")
                                             .append(tag)
                                             .append("\n");
                                     hit++;
+                                    // v1031: 打标自学沉
+                                    // 淀——AI 刚确认的
+                                    // （应用+特征词→标
+                                    // 签）记进本地词表，
+                                    // 同关联确认 ≥2 次
+                                    // 转正，之后同类通
+                                    // 知本地直接打标。
+                                    LearnedTags.learn(
+                                            tPkgs.get(idx),
+                                            tTitles.get(idx),
+                                            tTexts.get(idx),
+                                            tag);
                                 }
                             }
                         }
@@ -6964,8 +7363,23 @@ public class NotificationService extends NotificationListenerService {
                             ? null
                             : parseManualAiReply(bOut,
                                     text, false);
+                    // v1021: 借道腿自己判 none 且带回
+                    // 复文（结构化 JSON 可解析、结论明
+                    // 确）就是一份完整答案，直接采纳、
+                    // 不再转摘要路线把同一问题重问一
+                    // 遍（wei 那单借道与摘要两腿回的
+                    // 都是 kind=none+reply，白等一轮）。
+                    // 仍回退的只剩：没回包/超时（bOut
+                    // 空）、解析失败（aiFail，reply
+                    // 必空）、AI 报了种类却被本地验真
+                    // 拦下（borrow-rejected，复核设计
+                    // 不动）。
                     if (bOc != null
-                            && !"none".equals(bOc.kind)) {
+                            && (!"none".equals(bOc.kind)
+                                    || ("none".equals(
+                                            bOc.aiKind)
+                                            && !bOc.reply
+                                                    .isEmpty()))) {
                         kind = bOc.kind;
                         card = bOc.card;
                         codeArr = bOc.codeArr;
@@ -8248,6 +8662,11 @@ public class NotificationService extends NotificationListenerService {
             conn.setRequestProperty("Authorization",
                     "Bearer " + apiKey);
             conn.setDoOutput(true);
+            // v1019: 功耗统计——走到 Key 的 HTTP 发送
+            // 段才记一次（重试循环内只记首趟）。
+            if (attempt == 0) {
+                PowerStats.noteAiKey();
+            }
             java.io.OutputStream os =
                     conn.getOutputStream();
             os.write(req.toString().getBytes(
@@ -8544,6 +8963,12 @@ public class NotificationService extends NotificationListenerService {
             conn.setRequestProperty("Authorization",
                     "Bearer " + apiKey);
             conn.setDoOutput(true);
+            // v1019: 功耗统计——走到 Key 的 HTTP 发送
+            // 段才记一次（借道成功在上方已返回、不走
+            // 这里；重试循环内只记首趟）。
+            if (attempt == 0) {
+                PowerStats.noteAiKey();
+            }
             java.io.OutputStream os =
                     conn.getOutputStream();
             os.write(req.toString().getBytes(
@@ -8833,6 +9258,14 @@ public class NotificationService extends NotificationListenerService {
         try {
             Notification notification = statusBarNotification.getNotification();
             FileLog.i("Posted pkg=" + statusBarNotification.getPackageName() + " key=" + statusBarNotification.getKey() + " flags=" + notification.flags);
+            // v1019: 功耗统计——到达即记（含随后被收纳/
+            // 早退丢弃的），在 Posted 行后、任何早退前。
+            PowerStats.noteNotif();
+            // v1024: 最吵应用排行榜同点记账——按应用
+            // 分账，与 noteNotif 同口径（同一 Posted
+            // 点位、含被收纳的），总数对得上。
+            PowerStats.noteAppNotif(
+                    statusBarNotification.getPackageName());
             if (isCallNotification(statusBarNotification, notification)) return;
             MediaSession.Token token = null;
             Bundle bundle2 = notification.extras;

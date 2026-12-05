@@ -17,8 +17,9 @@ import java.io.FileOutputStream;
  * 自 v1004 起会无脸拉活 Aicy 换证；借道侧
  * （NotificationService，App 进程）自 v1006 起
  * 在文字/识图借道判不通时也要拉活再借。两边进
- * 程不同、静态字段不通气，靠 /sdcard/flymebobo
- * 下一枚落盘时间戳对表：任一侧真敲过门就落戳，
+ * 程不同、静态字段不通气，靠一枚落盘时间戳对
+ * 表（v1026 起多候选目录各存一份，见 stampDirs
+ * 注）：任一侧真敲过门就落戳，
  * 另一侧在节律窗口内不再重复敲（wei 定：没接
  * 通只尝试一次、不连敲）。戳文件只是节律对表，
  * 写坏/读不到一律当没敲过处理（FAIL-OPEN），绝
@@ -45,42 +46,77 @@ public final class AicyWakeGate {
     private AicyWakeGate() {
     }
 
-    private static File stampFile() {
-        return new File(SettingsStore.DIR_PUBLIC,
-                STAMP_NAME);
+    /** v1026: 落戳候选目录（与 PowerStats /
+     *  StoreSuggest 同列同序）。v1024 的体检回落
+     *  读恒为 0 的根因：旧实现只写 DIR_PUBLIC 一
+     *  处且失败静默——/sdcard/flymebobo 是别的
+     *  uid 建的目录，App 进程在里面新建文件恒
+     *  EACCES（v1020 实锤），SystemUI 侧更是被
+     *  SELinux 全挡（v1022 实锤），戳文件从来没
+     *  建成过；而 12:15 那次唤醒（日志实锤）正是
+     *  从 App 进程 wakeOnce 落的戳，静默失败。
+     *  改法：逐处都写一份（哪处写得进算哪处），
+     *  读时逐处扫取最大；App 进程自家专属目录
+     *  （EXT_DIR）恒可写，NS 唤醒的戳从此必落。 */
+    private static String[] stampDirs() {
+        return new String[]{
+                SettingsStore.DIR_PUBLIC,
+                SettingsStore.EXT_DIR,
+                "/data/local/tmp",
+        };
     }
 
-    /** 最近一次任一侧无脸唤醒的时刻（内存戳与落
-     *  盘戳取大者）；从没敲过返回 0。读盘结果缓存
-     *  1 秒，免得轮询期反复读文件。 */
+    private static long readStampFile(File f) {
+        try {
+            if (f == null || !f.isFile()) {
+                return 0L;
+            }
+            FileInputStream in = new FileInputStream(f);
+            try {
+                byte[] buf = new byte[32];
+                int n = in.read(buf);
+                if (n > 0) {
+                    return Long.parseLong(
+                            new String(buf, 0, n,
+                                    "UTF-8").trim());
+                }
+            } finally {
+                in.close();
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0L;
+    }
+
+    /** 最近一次任一侧无脸唤醒的时刻（内存戳与各
+     *  候选目录落盘戳取大者）；从没敲过返回 0。
+     *  读盘结果缓存 1 秒，免得轮询期反复读文件。
+     *  v1026: 读到比内存更新的盘戳时打一行来源锚
+     *  点（同一值只打一次——值变了才再打），真机
+     *  对账靠它定位戳到底落在哪处。 */
     public static long lastSharedWakeMs() {
         long now = System.currentTimeMillis();
         if (now - memStampReadAtMs < 1000L
                 && memStampMs > 0L) {
             return memStampMs;
         }
-        long fileMs = 0L;
-        try {
-            File f = stampFile();
-            if (f.isFile()) {
-                FileInputStream in = new FileInputStream(f);
-                try {
-                    byte[] buf = new byte[32];
-                    int n = in.read(buf);
-                    if (n > 0) {
-                        fileMs = Long.parseLong(
-                                new String(buf, 0, n,
-                                        "UTF-8").trim());
-                    }
-                } finally {
-                    in.close();
-                }
+        long bestMs = memStampMs;
+        String bestPath = null;
+        for (String d : stampDirs()) {
+            File f = new File(d, STAMP_NAME);
+            long v = readStampFile(f);
+            if (v > bestMs) {
+                bestMs = v;
+                bestPath = f.getAbsolutePath();
             }
-        } catch (Throwable ignored) {
-            fileMs = 0L;
         }
-        if (fileMs > memStampMs) {
-            memStampMs = fileMs;
+        if (bestPath != null) {
+            memStampMs = bestMs;
+            try {
+                FileLog.i("AicyWakeGate stamp read <- "
+                        + bestPath + " ms=" + bestMs);
+            } catch (Throwable ignored) {
+            }
         }
         memStampReadAtMs = now;
         return memStampMs;
@@ -88,23 +124,54 @@ public final class AicyWakeGate {
 
     /** 落戳：某侧刚真敲过门时调用（语音侧在
      *  wakeAicyFaceless 末尾补这一笔，让借道侧看
-     *  得见）。失败静默。 */
+     *  得见）。v1026: 逐处候选目录各写一份，首个
+     *  写成处打一行路径锚点；全灭也打一行（与旧
+     *  版的静默失败分开——再出「暂无记录」时日志
+     *  能直接定性）。 */
     public static void stampShared() {
+        // v1019: 功耗统计——两腿真敲门都只过这一处
+        // 落戳点，在此记唤醒一次。
+        PowerStats.noteWake();
         long now = System.currentTimeMillis();
         memStampMs = now;
         memStampReadAtMs = now;
+        byte[] bytes;
         try {
-            File f = stampFile();
-            File dir = f.getParentFile();
-            if (dir != null && !dir.isDirectory()) {
-                dir.mkdirs();
-            }
-            FileOutputStream out = new FileOutputStream(f);
+            bytes = String.valueOf(now).getBytes("UTF-8");
+        } catch (Throwable t) {
+            return;
+        }
+        String savedPath = null;
+        for (String d : stampDirs()) {
             try {
-                out.write(String.valueOf(now)
-                        .getBytes("UTF-8"));
-            } finally {
-                out.close();
+                File dir = new File(d);
+                if (!dir.isDirectory()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    dir.mkdirs();
+                }
+                File f = new File(dir, STAMP_NAME);
+                FileOutputStream out =
+                        new FileOutputStream(f);
+                try {
+                    out.write(bytes);
+                    out.getFD().sync();
+                } finally {
+                    out.close();
+                }
+                if (savedPath == null) {
+                    savedPath = f.getAbsolutePath();
+                }
+            } catch (Throwable ignored) {
+                // 这一处写不进换下一处。
+            }
+        }
+        try {
+            if (savedPath != null) {
+                FileLog.i("AicyWakeGate stamp saved -> "
+                        + savedPath + " ms=" + now);
+            } else {
+                FileLog.i("AicyWakeGate stamp FAILED"
+                        + " (all dirs) ms=" + now);
             }
         } catch (Throwable ignored) {
         }

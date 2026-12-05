@@ -25,15 +25,80 @@ public final class AiPrompts {
     public static final String KEY_MANUAL = "aiManualPrompt";
     public static final String KEY_LYRIC = "aiLyricPrompt";
 
+    // v1032: 标签体系重新设计落地（预览定稿
+    // tags-redesign-preview.html，wei 点头）——
+    // 18 类按钱/路/人/事/乐五域组织 + normal 普
+    // 通成正经标（wei 点定：无标就叫普通，AI 明
+    // 确打、面板挂 chip）；important 取消，改为
+    // 判断顺序里的横切规则（先判风险、再判分
+    // 类）；travel 拆出 ticket 票务、bill 拆出
+    // money 财务、job 并入 work、video 改名
+    // media 娱乐、suspect 改名 risk 风险，新增
+    // shop 购物与 system 系统。每标边界与易混
+    // 对分界线照预览逐标详解写死在本默认里；
+    // NS 打标提示词的代码拼接段另有不可改的边
+    // 界兜底（外卖/快递、票务/出行、财务/账单、
+    // 风险优先、普通兜底）。
     public static final String TAGS_DEFAULT =
+            "tag 定义：risk=风险（疑似诈骗、钓鱼、"
+            + "账户异常或被盗、资金风险警告，优先级"
+            + "最高）；social=社交（私人私聊群聊、@、"
+            + "点赞评论回复，发信方是人不是机构）；"
+            + "work=工作（会议、审批、排班、工作群，"
+            + "以及招聘求职：职位、HR、面试）；"
+            + "takeout=外卖（餐饮点餐、骑手取餐送餐、"
+            + "订单送达，这一顿饭的全周期）；express="
+            + "快递（包裹物流：揽收、派送、签收、运单"
+            + "号、待取件，含非餐饮即时配送）；ticket="
+            + "票务（一张票或订单成立：火车票、机票、"
+            + "电影票、演出票、酒店订单的出票、改签、"
+            + "退票确认）；travel=出行（人在路上的动"
+            + "态：打车进度、航班动态、晚点、检票登机"
+            + "提醒）；money=财务（钱已经动了：工资到"
+            + "账、转账收支、消费扣款、退款到账、余额"
+            + "变动）；bill=账单（该交钱了：还款提醒、"
+            + "水电物业话费、续费预告，有金额和截止日、"
+            + "等你处理）；shop=购物（电商订单本身的事"
+            + "务：下单确认、你关注的商品降价、售后退"
+            + "换货进度）；promo=促销（面向所有人的营"
+            + "销广播，与你没有具体事务）；life=生活"
+            + "（居住与公共服务：物业通知、停水停电、"
+            + "社区公告、政务提醒）；health=健康（挂号"
+            + "就诊、体检报告、医保结算、运动健康、吃"
+            + "药提醒）；study=学习（学校通知、课程更"
+            + "新、作业考试、培训打卡）；media=娱乐"
+            + "（追剧更新、主播开播、视频音乐上新推"
+            + "荐，点开为了消遣）；game=游戏（游戏内"
+            + "事务：版本更新、活动、体力提醒、公会消"
+            + "息）；news=资讯（新闻快讯、公众号文章，"
+            + "看完为了知道事）；system=系统（系统或"
+            + "应用更新、存储电量告警、无异常的例行安"
+            + "全提醒、备份同步状态）；normal=普通"
+            + "（哪类都不沾的一般通知，明确打这个，不"
+            + "要硬塞进别的类）。判断顺序：先看有没有"
+            + "风险信号——有就打 risk，压过一切分类；"
+            + "再按内容分类。每条都要给 tag，只能选"
+            + "一个最贴切的。易混分界：运的是这一顿"
+            + "饭打 takeout、包裹打 express；钱已动"
+            + "打 money、该交钱打 bill；出票改签退票"
+            + "打 ticket、行程动态打 travel；指向你"
+            + "的订单和关注打 shop、面向所有人的广播"
+            + "打 promo。";
+
+    // v1032: 上一版（v1031 及以前）的打标默认原
+    // 文，仅供存量比对清除用（见
+    // migrateTagsDefault），不再作生成默认。
+    private static final String OLD_TAGS_DEFAULT =
             "tag 定义：suspect=疑似诈骗或账户风险；"
             + "important=重要事务（别错过的要紧事）；"
-            + "promo=促销广告营销；express=快递物流、"
-            + "待取件；travel=出行行程（火车航班打车）；"
+            + "promo=促销广告营销；express=快递包裹"
+            + "物流（派送、签收、运单号、待取件）；"
+            + "takeout=外卖餐饮（点餐、骑手取餐送餐、"
+            + "订单送达）；travel=出行行程（火车航班打车）；"
             + "bill=账单缴费、账户变动、还款；social="
             + "社交聊天与互动（私聊群聊、点赞@）；"
             + "work=工作办公（会议审批工作群）；life="
-            + "生活服务（外卖、物业、生活提醒）；job="
+            + "生活服务（物业、生活提醒）；job="
             + "招聘求职（职位、HR、面试）；news=新闻"
             + "资讯；video=视频娱乐更新开播；game=游戏"
             + "活动与提醒；health=健康运动；study=学习"
@@ -272,6 +337,40 @@ public final class AiPrompts {
                 }
             }
             e.putInt("aiPromptDefaultsRev", 1008);
+            e.apply();
+        } catch (Throwable t) {
+            return cleared;
+        }
+        return cleared;
+    }
+
+    /** v1032 一次性迁移（标签体系换代）：打标词
+     * （KEY_TAGS）的存量值若与 v1031 旧默认一字
+     * 不差（trim 后比对），说明没被亲手改过，清
+     * 掉该键让新默认（18+1 新表）生效；亲手改过
+     * 的自定义原样保留——它产出的旧 key 由 NS 解
+     * 析端的映射垫片兜底（suspect→risk 等、未知
+     * 归普通）。与 migrateSpeakingDefaults 共用
+     * aiPromptDefaultsRev 标记，升到 1032 后不再
+     * 重复跑。返回清掉的键数（0 或 1）。 */
+    public static int migrateTagsDefault(
+            Context ctx) {
+        int cleared = 0;
+        try {
+            SharedPreferences p = ctx.getSharedPreferences(
+                    PREFS, Context.MODE_PRIVATE);
+            if (p.getInt("aiPromptDefaultsRev", 0)
+                    >= 1032) {
+                return 0;
+            }
+            String v = p.getString(KEY_TAGS, null);
+            SharedPreferences.Editor e = p.edit();
+            if (v != null && v.trim().equals(
+                    OLD_TAGS_DEFAULT.trim())) {
+                e.remove(KEY_TAGS);
+                cleared = 1;
+            }
+            e.putInt("aiPromptDefaultsRev", 1032);
             e.apply();
         } catch (Throwable t) {
             return cleared;

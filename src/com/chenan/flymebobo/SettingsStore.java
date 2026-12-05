@@ -1526,6 +1526,14 @@ public class SettingsStore {
                 || "lightSlimLen".equals(key)
                 || "lightBreathPeriodMs".equals(key)
                 || "lightDotColor".equals(key)
+                || "voiceHeadphoneAddr".equals(key)
+                || "voiceHeadphoneName".equals(key)
+                // v1034: 标签类型开关被关集（逗号串）。
+                || "aiTagsDisabled".equals(key)
+                // v1035: 标签位置两档（body/tail）。
+                || "aiTagPos".equals(key)
+                // v1039: 标签样式三档（sat/light/outline）。
+                || "aiTagStyle".equals(key)
                 || "lightPanelStyle".equals(key);
     }
 
