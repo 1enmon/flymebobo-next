@@ -630,6 +630,9 @@ public class MainActivity extends Activity {
     // "remind"）。
     private View remindBody;
     private TextView remindChev;
+    // v1062: 「信息卡自动入日历」行下的日历权限
+    // 提示行（缺权限才显示，onResume 重算）。
+    private TextView infoCalPermHint;
     // v1012: 「语音播报」小节改折叠组（wei 定：十四
     // 行摊开太长）——组头（标题+总开关+箭头）/内容
     // 块/展开态，口径同页内其余折叠组：默认收起，
@@ -930,6 +933,10 @@ public class MainActivity extends Activity {
         // 把 journal/base 空文件建好，其他进程只
         // 追加不新建，避开跨 uid 新建的 EACCES）。
         PowerStats.ensureTodayFiles();
+        // v1065: 桌面图标节日同步（App 打开时对一
+        // 次账：窗口翻篇/调试切换后图标跟上；常驻
+        // 对账在 NotificationService 侧）。
+        FestIconSync.apply(this);
         // v533: the flushed-count receipt comes from SystemUI
         // (another process), so the receiver must be exported
         // — same reflective 3-arg registerReceiver (flag 2)
@@ -1535,6 +1542,18 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // v1061: 面板借道异常告知条点按直达——启动
+        // 意图带 jumpHealth 时落到 Ai 卡体检详情
+        // （extra 用后即摘，避免每次回前台重复跳）。
+        try {
+            if (getIntent() != null
+                    && getIntent().getBooleanExtra(
+                            "jumpHealth", false)) {
+                getIntent().removeExtra("jumpHealth");
+                jumpToHealthDetail();
+            }
+        } catch (Throwable ignored) {
+        }
         refreshQuietSilence();
         // v1003: 从音色选择页改选回来，刷新音色行
         // 当前值（行在 buildVoiceSpeakerRow 登记）。
@@ -1559,6 +1578,9 @@ public class MainActivity extends Activity {
         // v1023: 回前台顺手重画体检（摘要卡 + 详情
         // 块，只读现成状态、不发请求）。
         refreshHealthViews();
+        // v1062: 日历权限提示行回前台重算（去系统
+        // 设置改完权限回来即翻面）。
+        refreshInfoCalPermHint();
         startStatusTicker();
         if (quietBody != null
                 && quietBody.getVisibility() == View.VISIBLE) {
@@ -1631,6 +1653,16 @@ public class MainActivity extends Activity {
                             .PERMISSION_GRANTED) {
                 missing.add(android.Manifest.permission
                         .READ_CALENDAR);
+            }
+            // v1062: 信息卡自动入日历要写日历——
+            // WRITE_CALENDAR 与 READ 同批一次申请
+            // （同一权限组、同一个系统框），不另弹。
+            if (checkSelfPermission(
+                    android.Manifest.permission.WRITE_CALENDAR)
+                    != android.content.pm.PackageManager
+                            .PERMISSION_GRANTED) {
+                missing.add(android.Manifest.permission
+                        .WRITE_CALENDAR);
             }
             if (checkSelfPermission(
                     android.Manifest.permission
@@ -3635,7 +3667,7 @@ public class MainActivity extends Activity {
         LinearLayout card = flatCard();
         card.setPadding(dp(16), dp(6), dp(16), dp(6));
         LinearLayout row = flatNavRow("静默规则",
-                "临时静默 · 场景 · 应用名单，都在这一页");
+                "免打扰 · 场景 · 应用名单，都在这一页");
         row.addView(flatChevron());
         row.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -3812,7 +3844,7 @@ public class MainActivity extends Activity {
         // 突破区迁入，见下）。长说明段、原大状态字/
         // 30sp 倒计时/状态副文案、整宽按钮全撤。
         body.addView(hairline());
-        LinearLayout silenceBar = flatNavRow("临时静默", "");
+        LinearLayout silenceBar = flatNavRow("免打扰模式", "");
         quietSilenceStateVal = new TextView(this);
         quietSilenceStateVal.setTextSize(13);
         quietSilenceStateVal.setTextColor(L_SUB);
@@ -4066,6 +4098,14 @@ public class MainActivity extends Activity {
         g.setColor(Color.WHITE);
         g.setCornerRadius(dp(12));
         g.setStroke(dp(1), L_LINE);
+        // v1065 摘除（wei 点「app里面就不变了」）：
+        // v1064 在此接的 App 本体皮肤（描边限定色+
+        // 底色罩染）整段撤下——App 内部页面不进皮
+        // 肤，节日期间保持原样；皮肤面收为八面
+        // （面板/药丸/信息卡/音乐卡/光幕音乐卡/便
+        // 签/普通通知/呼吸灯）+ 时光机。桌面图标
+        // 可随节变，走 FestIconSync 的 alias 通道，
+        // 与本页无关。
         return g;
     }
 
@@ -4830,6 +4870,30 @@ public class MainActivity extends Activity {
                     }
                 });
         block.addView(healthCheckBtn);
+        // v1061: 借道异常主动提醒两开关（预览定稿：
+        // 与体检同组）——总开关默认开：证临期/过期、
+        // 借道断开、连续失败时呼吸灯琥珀双闪 + 面板
+        // 顶部告知条；「夜间也闪灯」默认关：关时
+        // 23:00–7:00 只留条不闪灯。评估在
+        // BorrowAlert（只读体检账），显示在
+        // BubbleWindow。
+        block.addView(hairline());
+        View borrowAlertRow = buildSubSwitch(new Feature(
+                "borrowAlert", "借道异常主动提醒",
+                "证快过期、借道断开或连续失败时，呼吸灯"
+                        + "闪一轮、面板里留一行告知",
+                "", Color.rgb(37, 99, 235), "醒", true,
+                null));
+        block.addView(borrowAlertRow);
+        block.addView(hairline());
+        View borrowAlertNightRow = buildSubSwitch(
+                new Feature(
+                "borrowAlertNight", "夜间也闪灯",
+                "默认关：夜里 23:00–7:00 只留告知条、"
+                        + "不闪灯；开了夜间照常闪",
+                "", Color.rgb(37, 99, 235), "夜", false,
+                null));
+        block.addView(borrowAlertNightRow);
         aiChannelFoldBlock.addView(block);
         lightAiSubViews.put("aiHealthBlock", block);
     }
@@ -5232,6 +5296,10 @@ public class MainActivity extends Activity {
                     }
                 }
                 refreshHealthViews();
+                // v1061: 预览口径——「立即体检」跑完
+                // 顺带刷新借道异常告知条（重评一次，
+                // 结论没变不会重发广播）。
+                BorrowAlert.evaluate(MainActivity.this);
             }
         };
         long now = System.currentTimeMillis();
@@ -5316,6 +5384,10 @@ public class MainActivity extends Activity {
      *  通道」组 + 滚到体检块（沿主页早报入口的时序
      *  口径：切页后延时等布局完成再滚）。 */
     private void jumpToHealthDetail() {
+        // v1061: 走到体检详情 = 借道异常「已看过」，
+        // 当前异常降为只留条、不再闪（BorrowAlert
+        // 防扰账）。
+        BorrowAlert.markSeen(this);
         showSettingsPage(true);
         expandCard("aichannelfold");
         if (healthBlockView != null) {
@@ -12619,6 +12691,11 @@ public class MainActivity extends Activity {
                 "早报与消息提醒 › 提醒带上内容",
                 "消息 提醒 内容 带上 打码 一起报",
                 "remindMsgContent", "remind");
+        // v1062: 信息卡自动入日历（提醒卡尾行）。
+        addSearch("信息卡自动入日历",
+                "早报与消息提醒 › 信息卡自动入日历",
+                "日历 信息卡 火车票 机票 自动 写入 事件 提醒 退票",
+                "remindInfoCal", "remind");
         // v1029: 耳机门两行（语音播报折叠组内，展开
         // 键 voicefold——跳转先展开提醒卡再展开本组）。
         addSearch("只在戴耳机时播报",
@@ -12726,8 +12803,12 @@ public class MainActivity extends Activity {
         // 合并页锚点（highlight 参数，页面自理定位：临时
         // 静默自动展开、其余滚到锚点行闪一下）。路径文案
         // 不变，关键词覆盖一字不丢。
-        addSearch("临时静默", "静默规则 › 临时静默",
-                "静默 勿扰 开会 午睡 午休 一段时间",
+        // v1059: 临时静默改名「免打扰模式」并搬进场景主
+        // 卡作子卡——条目随之改名改路径；旧名「临时静默」
+        // 整词留在关键词里作同义词，搜旧名仍命中（与历次
+        // 改名同口径）。
+        addSearch("免打扰模式", "静默规则 › 场景 › 免打扰模式",
+                "免打扰 静默 勿扰 临时静默 开会 午睡 午休 一段时间",
                 QuietRulesActivity.class, "silence");
         addSearch("应用规则", "静默规则 › 应用名单",
                 "应用 规则 不弹 收纳 贴边 单个 每个应用 名单",
@@ -13861,6 +13942,31 @@ public class MainActivity extends Activity {
         voiceFoldBlock.addView(voicePitchRow);
         searchTargets.put("remindVoicePitch", voicePitchRow);
         refreshVoiceLinkage();
+        // v1062: 信息卡自动入日历（wei 亲点落点：
+        // 本卡）——票类信息卡一落卡就自动写系统日
+        // 历、带提前提醒，退票/取消自动删事件；判
+        // 定与落笔在 NS + InfoCalendar，本地只放开
+        // 关与权限提示行。总开关默认开；关了不再
+        // 自动写、已写事件不追溯删（退票联动删除
+        // 照常）。缺日历权限时写入侧静默跳过，本
+        // 行下方留一行提示，不弹窗。
+        body.addView(hairline());
+        View infoCalRow = buildSubSwitch(new Feature(
+                "infoCalAuto", "信息卡自动入日历",
+                "火车票、机票等信息卡一认出来就自动写进系统日历、带提前提醒；退票或取消会自动删掉",
+                "", Color.rgb(59, 130, 246), "历", true,
+                null));
+        body.addView(infoCalRow);
+        searchTargets.put("remindInfoCal", infoCalRow);
+        infoCalPermHint = new TextView(this);
+        infoCalPermHint.setText("还没拿到日历权限：去系统设置里给轻气泡打开「日历」权限，不然信息卡写不进日历");
+        infoCalPermHint.setTextSize(12);
+        infoCalPermHint.setTextColor(
+                Color.rgb(180, 83, 9));
+        infoCalPermHint.setPadding(0, dp(2), 0, dp(10));
+        infoCalPermHint.setLineSpacing(0, 1.3f);
+        body.addView(infoCalPermHint);
+        refreshInfoCalPermHint();
         // v839: 今日心语 / 跟随场景模式两行迁回 AI
         // 管家卡（wei 令：最后两个移动到 AI）——在
         // buildAiCard 同定义构建、同样登记
@@ -13868,6 +13974,29 @@ public class MainActivity extends Activity {
         // v895: 通知叠加迁「常用」卡（wei 令）——本
         // 卡到「提醒带上内容」为止。
         return card;
+    }
+
+    /** v1062: 日历权限提示行显隐重算——开关开着
+     * 且 WRITE_CALENDAR 没拿到才露行；授权了或
+     * 开关关了都不占位。构建时与 onResume 各算
+     * 一次（去系统设置改完权限回来即翻面）。 */
+    private void refreshInfoCalPermHint() {
+        if (infoCalPermHint == null) {
+            return;
+        }
+        boolean granted = false;
+        try {
+            granted = checkSelfPermission(
+                    android.Manifest.permission
+                            .WRITE_CALENDAR)
+                    == android.content.pm.PackageManager
+                            .PERMISSION_GRANTED;
+        } catch (Throwable ignored) {
+        }
+        boolean on = prefs == null
+                || prefs.getBoolean("infoCalAuto", true);
+        infoCalPermHint.setVisibility(!granted && on
+                ? View.VISIBLE : View.GONE);
     }
 
     /** v1000: 语速滑杆行——样式照呼吸周期行（浅色
@@ -14414,7 +14543,93 @@ public class MainActivity extends Activity {
             }
         });
         card.addView(aboutRow);
+        card.addView(hairline());
+        // v1064【临时调试行】节日皮肤强制指定——wei
+        // 点名加的真机调试口径：皮肤本身全自动、无开
+        // 关，本行只是把「当前强制生效哪套」写进单独
+        // 的 override 键（festSkinOverride，默认
+        // "auto"=跟随日期），选了立刻全九面换上，
+        // 不用改系统日期逐个验。正式发版前是否摘除
+        // 等 wei 后话。
+        final LinearLayout festRow = flatNavRow(
+                "节日皮肤（临时调试）",
+                "当前：" + FestSkin.nameOf(
+                        FeatureFlags.festSkinOverride)
+                        + " · 点选立即全界面换上，验完切回"
+                        + "「跟随日期」");
+        festRow.addView(flatChevron());
+        festRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showFestSkinPicker();
+            }
+        });
+        card.addView(festRow);
         return card;
+    }
+
+    /** v1064: 节日皮肤调试选择器（13 节日 + 24 节气
+     * + 跟随日期）。 */
+    private void showFestSkinPicker() {
+        final String[][] items = FestSkin.pickerItems();
+        CharSequence[] labels = new CharSequence[items.length];
+        int checked = 0;
+        for (int i = 0; i < items.length; i++) {
+            labels[i] = items[i][1];
+            if (items[i][0].equals(
+                    FeatureFlags.festSkinOverride)) {
+                checked = i;
+            }
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("节日皮肤 · 临时调试")
+                .setSingleChoiceItems(labels, checked,
+                        new android.content.DialogInterface
+                                .OnClickListener() {
+                            @Override
+                            public void onClick(
+                                    android.content.DialogInterface d,
+                                    int which) {
+                                setFestSkinOverride(
+                                        items[which][0]);
+                                d.dismiss();
+                                // 调试行：整页重建刷新本
+                                // 行「当前：X」显示（滚动
+                                // 位置不保留，调试口径可
+                                // 接受；App 本体不进皮肤
+                                // 见 lightCardBg v1065 注）。
+                                recreate();
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** v1064: 写调试 override 并广播（与
+     * setLightDotPos 同口径：prefs 落盘 +
+     * SettingsStore 镜像 + FEATURE_TOGGLE 广播带
+     * pos，SystemUI 当场重挂皮肤）。 */
+    private void setFestSkinOverride(String id) {
+        FeatureFlags.festSkinOverride =
+                FeatureFlags.parseFestSkinOverride(id);
+        getSharedPreferences("flymebobo_features",
+                MODE_PRIVATE).edit()
+                .putString("festSkinOverride",
+                        FeatureFlags.festSkinOverride)
+                .apply();
+        SettingsStore.saveAll(this);
+        Intent it = new Intent(
+                NotificationService.ACTION_FEATURE_TOGGLE);
+        it.setPackage(getPackageName());
+        it.putExtra("key", "festSkinOverride");
+        it.putExtra("pos", FeatureFlags.festSkinOverride);
+        sendBroadcast(it);
+        // v1065: 桌面图标跟调试切换当场同步。
+        FestIconSync.apply(this);
+        Toast.makeText(this, "节日皮肤调试："
+                + FestSkin.nameOf(
+                        FeatureFlags.festSkinOverride),
+                Toast.LENGTH_SHORT).show();
     }
 
     // ================= v843 配置导入导出 =================

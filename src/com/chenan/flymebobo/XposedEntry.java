@@ -663,6 +663,11 @@ public class XposedEntry extends XposedModule {
         filter.addAction(NotificationService.ACTION_AI_RESULT);
         filter.addAction(
                 NotificationService.ACTION_TAG_TABLE_CLEAR);
+        // v1061: 借道异常主动提醒（BorrowAlert 评估
+        // 后推来的级别/文案/闪请）——转 BubbleWindow
+        // 显示告知条 + 异常闪。
+        filter.addAction(
+                NotificationService.ACTION_BORROW_ALERT);
         filter.addAction(NotificationService.ACTION_OVERVIEW);
         filter.addAction(
                 NotificationService.ACTION_AI_INFO_RESULT);
@@ -1145,6 +1150,27 @@ public class XposedEntry extends XposedModule {
                                 // Window.applyLightDotPosLive）。
                                 bw.applyLightDotPosLive(
                                         "pos-slider");
+                            }
+                        }
+                    }
+                    // v1064: 节日皮肤【临时调试】强制指
+                    // 定——字符串键，借 pos extra 通道
+                    // （同 lightDotPos 口径）；SystemUI
+                    // 当场重挂皮肤（面板开着同步重建）。
+                    if ("festSkinOverride".equals(fkey)) {
+                        String pos = intent.getStringExtra("pos");
+                        if (pos != null) {
+                            FeatureFlags.festSkinOverride =
+                                    FeatureFlags
+                                            .parseFestSkinOverride(
+                                                    pos);
+                            FileLog.i("FestSkin override -> "
+                                    + FeatureFlags
+                                            .festSkinOverride);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.onFestSkinChanged();
                             }
                         }
                     }
@@ -1873,6 +1899,27 @@ public class XposedEntry extends XposedModule {
                     BubbleWindow bw = BubbleWindow.getInstance();
                     if (bw != null) {
                         bw.onLocalTagsCleared();
+                    }
+                    return;
+                }
+                // v1061: 借道异常主动提醒——BorrowAlert
+                // 的评估结论（级别/文案/是否闪一轮）转
+                // BubbleWindow 显示（面板告知条 + 呼吸
+                // 灯琥珀双闪）。
+                if (NotificationService.ACTION_BORROW_ALERT
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onBorrowAlert(
+                                intent.getIntExtra("red", 0),
+                                intent.getStringExtra("redTitle"),
+                                intent.getStringExtra("redSub"),
+                                intent.getIntExtra("expDays", -1),
+                                intent.getStringExtra("expTitle"),
+                                intent.getStringExtra("expSub"),
+                                intent.getBooleanExtra(
+                                        "flash", false),
+                                intent.getStringExtra("key"));
                     }
                     return;
                 }

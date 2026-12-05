@@ -50,17 +50,22 @@ import java.util.Set;
  * 原主页「静默规则」平铺卡与独立「应用规则」页
  * （AppRulesActivity，v504 老风格）合为一页：全部
  * 应用默认行（平时三档 + 场景里两档，合回一张卡）
- * / 场景（场景模式 + 场景中隐藏呼吸灯）/ 临时静默
- * 全套（菜单栏 + 时长单选 + 勿扰联动 + 授权提示）/
- * 搜索 / 应用名单（每行平时 + 场景里两排、已单独
- * 设置与全部应用分段、计数、建议收纳角标、排行榜
- * 跳入定位高亮）/ 连发突破 / @我突破（名单卡尾）。
+ * / 场景主卡 / 搜索 / 应用名单（每行平时 + 场景里
+ * 两排、已单独设置与全部应用分段、计数、建议收纳
+ * 角标、排行榜跳入定位高亮）/ 连发突破 / @我突破
+ * （名单卡尾）。
+ *
+ * v1059 场景主卡重构（wei 定案）：「场景模式」改可
+ * 展开主卡，展开三子卡——游戏模式、影视模式（两个
+ * 开关、默认都开、突破名单共用）与免打扰模式（原
+ * 「临时静默」改名并整套搬入：菜单栏 + 时长单选 +
+ * 勿扰联动 + 授权提示）；场景中隐藏呼吸灯留在主卡
+ * 内。老 sceneMode 键降为派生总闸（存量播种子开关）。
  *
  * 数据与判定链零迁移：平时档走 AppRules、场景档走
- * SceneExceptions、临时静默走 TempSilence、四颗开关
+ * SceneExceptions、免打扰走 TempSilence、各颗开关
  * 走 flymebobo_features prefs + FEATURE_TOGGLE 广播
- * （与 MainActivity.buildSwitch 同路），BubbleWindow
- * 判定一行未动。退役老页里的「静默时来电突破」不
+ * （与 MainActivity.buildSwitch 同路）。退役老页里的「静默时来电突破」不
  * 复活（现行以勿扰联动口径为准，persist 时 callBreak
  * 恒传 true，与主页卡 v836 后口径一致）。
  *
@@ -247,7 +252,13 @@ public class QuietRulesActivity extends Activity {
     private SegControl defaultRuleSeg;
     private SegControl defaultSceneSeg;
 
-    private SwitchRow sceneModeRow;
+    // v1059: 场景主卡展开三子卡——游戏/影视两颗子开关 +
+    // 展开区（sceneBlock）与主卡箭头。
+    private SwitchRow sceneGameRow;
+    private SwitchRow sceneVideoRow;
+    private LinearLayout sceneBlock;
+    private TextView sceneChev;
+    private boolean sceneOpen;
     private SwitchRow sceneHideRow;
     private SwitchRow linkRow;
     private SwitchRow burstRow;
@@ -381,7 +392,6 @@ public class QuietRulesActivity extends Activity {
         buildHeader();
         buildDefaultCard();
         buildSceneCard();
-        buildSilenceCard();
         buildListSection();
         buildFoot();
         setContentView(scrollView);
@@ -454,7 +464,7 @@ public class QuietRulesActivity extends Activity {
         row.addView(title);
         rootBox.addView(row);
         TextView sub = new TextView(this);
-        sub.setText("临时静默 · 场景 · 应用名单，都在这一页管完");
+        sub.setText("场景（含免打扰） · 应用名单，都在这一页管完");
         sub.setTextSize(12.5f);
         sub.setTextColor(SUB);
         sub.setPadding(dp(4), dp(2), dp(4), dp(14));
@@ -524,30 +534,117 @@ public class QuietRulesActivity extends Activity {
 
     // ================= 场景卡 =================
 
+    /** v1059: 场景主卡重构（wei 定案）——「场景模式」由
+     * 一行开关改为可展开主卡，展开后三张子卡：游戏模式
+     * / 影视模式（两个独立开关、默认都开、突破名单共用
+     * 一份）/ 免打扰模式（原临时静默整套搬入，本页原位
+     * 置的独立一节撤销）；场景中隐藏呼吸灯留在主卡内
+     * （展开区尾）。老「场景模式」开关（sceneMode 键）
+     * 降为派生总闸：存量值播种两个子开关（见
+     * sceneSubOn），FeatureFlags 侧同口径维护。 */
     private void buildSceneCard() {
         rootBox.addView(sectionTitle("场景"));
         LinearLayout card = whiteCard(6);
-        sceneModeRow = new SwitchRow("场景模式",
-                "游戏、视频全屏时，通知先排队",
-                isOn("sceneMode", true));
-        sceneModeRow.row.setOnClickListener(
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(0, dp(11), 0, dp(11));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView t = new TextView(this);
+        t.setText("场景模式");
+        t.setTextSize(14.5f);
+        t.setTextColor(INK);
+        t.setTypeface(t.getTypeface(), Typeface.BOLD);
+        texts.addView(t);
+        TextView s = new TextView(this);
+        s.setText("游戏、影视、免打扰，三个模式都在这张卡里");
+        s.setTextSize(11.5f);
+        s.setTextColor(FAINT);
+        s.setPadding(0, dp(2), 0, 0);
+        texts.addView(s);
+        bar.addView(texts);
+        sceneChev = new TextView(this);
+        sceneChev.setText("›");
+        sceneChev.setTextSize(20);
+        sceneChev.setTextColor(FAINT);
+        sceneChev.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams chLp = new LinearLayout
+                .LayoutParams(dp(24), dp(24));
+        chLp.leftMargin = dp(6);
+        sceneChev.setLayoutParams(chLp);
+        sceneChev.setPivotX(dp(12));
+        sceneChev.setPivotY(dp(12));
+        sceneChev.setRotation(90);
+        bar.addView(sceneChev);
+        bar.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                setSceneExpanded(!sceneOpen);
+            }
+        });
+        anchorScene = bar;
+        card.addView(bar);
+
+        sceneBlock = new LinearLayout(this);
+        sceneBlock.setOrientation(LinearLayout.VERTICAL);
+        sceneBlock.setVisibility(View.GONE);
+
+        // ---- 子卡 1：游戏模式 ----
+        LinearLayout gamePanel = subPanel();
+        sceneGameRow = new SwitchRow("游戏模式",
+                "游戏全屏时，通知先排队（突破名单与影视共用）",
+                sceneSubOn("sceneGame"));
+        sceneGameRow.row.setOnClickListener(
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        boolean now = toggleFeature("sceneMode",
-                                true);
-                        sceneModeRow.setOn(now);
+                        boolean now = toggleSceneSub(
+                                "sceneGame");
+                        sceneGameRow.setOn(now);
                         refreshSceneLinkage();
-                        // v531 同口径：拨到开播全屏回执
-                        // 动画（与主页开关同路）。
+                        // 拨到开播该模式自己的全屏回执
+                        // 动画（v1059 按模式选款）。
                         if (now) {
-                            showSceneStartAnim();
+                            showSceneStartAnim(
+                                    ImmersiveSceneGuard
+                                            .KIND_GAME);
                         }
                     }
                 });
-        anchorScene = sceneModeRow.row;
-        card.addView(sceneModeRow.row);
-        card.addView(hairline());
+        gamePanel.addView(sceneGameRow.row);
+        sceneBlock.addView(gamePanel);
+
+        // ---- 子卡 2：影视模式 ----
+        LinearLayout videoPanel = subPanel();
+        sceneVideoRow = new SwitchRow("影视模式",
+                "视频全屏时，通知先排队（突破名单与游戏共用）",
+                sceneSubOn("sceneVideo"));
+        sceneVideoRow.row.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        boolean now = toggleSceneSub(
+                                "sceneVideo");
+                        sceneVideoRow.setOn(now);
+                        refreshSceneLinkage();
+                        if (now) {
+                            showSceneStartAnim(
+                                    ImmersiveSceneGuard
+                                            .KIND_VIDEO);
+                        }
+                    }
+                });
+        videoPanel.addView(sceneVideoRow.row);
+        sceneBlock.addView(videoPanel);
+
+        // ---- 子卡 3：免打扰模式（原临时静默整套） ----
+        sceneBlock.addView(buildDndSubCard());
+
+        // ---- 主卡内尾行：场景中隐藏呼吸灯 ----
+        sceneBlock.addView(hairline());
         sceneHideRow = new SwitchRow("场景中隐藏呼吸灯",
                 "进游戏、视频全屏时，把呼吸灯也藏起来",
                 isOn("sceneHideDot", false));
@@ -560,15 +657,72 @@ public class QuietRulesActivity extends Activity {
                         sceneHideRow.setOn(now);
                     }
                 });
-        card.addView(sceneHideRow.row);
+        sceneBlock.addView(sceneHideRow.row);
+        card.addView(sceneBlock);
         rootBox.addView(card);
     }
 
-    // ================= 临时静默卡 =================
+    private void setSceneExpanded(boolean open) {
+        sceneOpen = open;
+        if (sceneBlock != null) {
+            sceneBlock.setVisibility(open
+                    ? View.VISIBLE : View.GONE);
+        }
+        if (sceneChev != null) {
+            sceneChev.setRotation(open ? -90 : 90);
+        }
+    }
 
-    private void buildSilenceCard() {
-        rootBox.addView(sectionTitle("临时静默"));
-        LinearLayout card = whiteCard(6);
+    /** v1059: 子开关现值——新键有存量按存量，无存量以老
+     * 「场景模式」开关的存量值播种（老开→开、老关→关），
+     * 再无存量默认开（wei 定默认都开启）。 */
+    private boolean sceneSubOn(String key) {
+        if (prefs.contains(key)) {
+            return prefs.getBoolean(key, true);
+        }
+        return isOn("sceneMode", true);
+    }
+
+    /** v1059: 子开关拨动——与 toggleFeature 同路（prefs
+     * commit + SettingsStore.saveAll + FEATURE_TOGGLE
+     * 广播），只是现值按 sceneSubOn 的播种口径取。 */
+    private boolean toggleSceneSub(String key) {
+        boolean now = !sceneSubOn(key);
+        prefs.edit().putBoolean(key, now).commit();
+        SettingsStore.saveAll(this);
+        Intent i = new Intent(
+                "com.chenan.flymebobo.FEATURE_TOGGLE");
+        i.putExtra("key", key);
+        i.putExtra("enabled", now);
+        sendBroadcast(i);
+        return now;
+    }
+
+    /** v1059: 主卡内的子卡面板（浅灰圆角，与白色主卡
+     * 分层）。 */
+    private LinearLayout subPanel() {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.setBackground(rounded(Color.rgb(246, 248, 251),
+                dp(16)));
+        p.setPadding(dp(14), dp(2), dp(14), dp(2));
+        LinearLayout.LayoutParams lp = new LinearLayout
+                .LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        lp.bottomMargin = dp(4);
+        p.setLayoutParams(lp);
+        return p;
+    }
+
+    // ================= 免打扰子卡（原临时静默卡） =================
+
+    /** v1059: 原独立「临时静默」卡整套搬进场景主卡作第
+     * 三张子卡，并改名「免打扰模式」（wei 定）。控件与
+     * 逻辑一行未动：菜单栏（状态值 + 展开）/ 时长单选 /
+     * 勿扰联动 / 授权提示，仍走 TempSilence 同一套。 */
+    private LinearLayout buildDndSubCard() {
+        LinearLayout card = subPanel();
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -578,7 +732,8 @@ public class QuietRulesActivity extends Activity {
         texts.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView t = new TextView(this);
-        t.setText("临时静默");
+        // v1059: 改名「免打扰模式」（wei 定，仅 UI 文案）。
+        t.setText("免打扰模式");
         t.setTextSize(14.5f);
         t.setTextColor(INK);
         t.setTypeface(t.getTypeface(), Typeface.BOLD);
@@ -641,7 +796,7 @@ public class QuietRulesActivity extends Activity {
         dndHint = buildDndHint();
         silenceBlock.addView(dndHint);
         card.addView(silenceBlock);
-        rootBox.addView(card);
+        return card;
     }
 
     private View buildDndHint() {
@@ -998,8 +1153,8 @@ public class QuietRulesActivity extends Activity {
     private void buildFoot() {
         TextView foot = new TextView(this);
         foot.setText("判定顺序：先看应用名单（永不弹一票否决）"
-                + "→ 再看场景（不在突破名单就排队）→ 最后临时"
-                + "静默（静默中一律排队、到点补弹）。口径：永"
+                + "→ 再看场景（不在突破名单就排队）→ 最后免打"
+                + "扰模式（开启时一律排队、到点补弹）。口径：永"
                 + "不弹 = 通知不进气泡（通知栏照常）· 收纳 = "
                 + "不弹胶囊、自动收进面板 · 跟随 = 按「全部应"
                 + "用」默认行走。翻面规则不变：「全部应用」设"
@@ -1659,11 +1814,14 @@ public class QuietRulesActivity extends Activity {
         return now;
     }
 
-    /** 场景模式关 → 名单所有「场景里」分段置灰不可点
+    /** 场景总闸关 → 名单所有「场景里」分段置灰不可点
      *  （与主页卡 refreshSceneLinkage 同口径，另加整
-     *  行变淡与旧页一致）。 */
+     *  行变淡与旧页一致）。v1059: 总闸 = 游戏、影视两
+     *  个子开关任一开（各自按播种口径取现值）——两个
+     *  都关才置灰。 */
     private void refreshSceneLinkage() {
-        boolean on = isOn("sceneMode", true);
+        boolean on = sceneSubOn("sceneGame")
+                || sceneSubOn("sceneVideo");
         for (Map.Entry<String, SegControl> en
                 : sceneSegs.entrySet()) {
             SegControl seg = en.getValue();
@@ -1696,8 +1854,14 @@ public class QuietRulesActivity extends Activity {
             return;
         }
         View target = anchorViewFor(anchorTarget);
+        // v1059: 免打扰已搬进场景主卡作子卡——落点展开
+        // 两层（主卡 + 免打扰子卡）；场景落点展开主卡。
         if ("silence".equals(anchorTarget)) {
+            setSceneExpanded(true);
             setSilenceExpanded(true);
+        }
+        if ("scene".equals(anchorTarget)) {
+            setSceneExpanded(true);
         }
         if (target != null) {
             scrollToView(target);
@@ -1837,13 +2001,21 @@ public class QuietRulesActivity extends Activity {
                         : SilenceAnim.subtitleSilenceExitEmpty());
     }
 
-    private void showSceneStartAnim() {
+    /** v1059: 拨开游戏/影视子开关的全屏回执——按模式
+     * 选款（游戏款/影视款：专属插图 + 点缀色 + 文案，
+     * 见 SilenceAnim 的 SCENE_GAME / SCENE_VIDEO）。 */
+    private void showSceneStartAnim(int kind) {
         long remain = SceneAnimCooldown.remainingMs();
         if (remain > 0) {
             return;
         }
-        boolean played = showFullscreenAnim(SilenceAnim.SCENE,
-                SilenceAnim.subtitleScene());
+        boolean played = showFullscreenAnim(
+                kind == ImmersiveSceneGuard.KIND_VIDEO
+                        ? SilenceAnim.SCENE_VIDEO
+                        : SilenceAnim.SCENE_GAME,
+                kind == ImmersiveSceneGuard.KIND_VIDEO
+                        ? SilenceAnim.subtitleSceneVideo()
+                        : SilenceAnim.subtitleSceneGame());
         if (played) {
             long ts = SceneAnimCooldown.markPlayed();
             try {

@@ -61,6 +61,10 @@ public final class BorrowHealth {
     String dayStamp = "";
     long dayOk;
     long dayFail;
+    // 最近一次借道成功（v1061 借道异常提醒加：成败
+    // 时序判定——失败是否「当前」看它有没有被后来的
+    // 成功盖过；此前簿里只有计数、无成功时刻）。
+    long lastOkAt;
     // 最近一次借道失败（跨日保留，带时刻）。
     long lastFailAt;
     String lastFailCode = "";
@@ -198,6 +202,7 @@ public final class BorrowHealth {
                 BorrowHealth h = state(ctx);
                 rollDay(h);
                 h.dayOk++;
+                h.lastOkAt = System.currentTimeMillis();
                 writeFile(ctx, h);
             }
         } catch (Throwable ignored) {
@@ -388,6 +393,8 @@ public final class BorrowHealth {
                         h.dayOk = Long.parseLong(v);
                     } else if ("dayFail".equals(k)) {
                         h.dayFail = Long.parseLong(v);
+                    } else if ("lastOkAt".equals(k)) {
+                        h.lastOkAt = Long.parseLong(v);
                     } else if ("lastFailAt".equals(k)) {
                         h.lastFailAt = Long.parseLong(v);
                     } else if ("lastFailCode".equals(k)) {
@@ -430,6 +437,7 @@ public final class BorrowHealth {
             fw.write("dayStamp=" + h.dayStamp + "\n");
             fw.write("dayOk=" + h.dayOk + "\n");
             fw.write("dayFail=" + h.dayFail + "\n");
+            fw.write("lastOkAt=" + h.lastOkAt + "\n");
             fw.write("lastFailAt=" + h.lastFailAt + "\n");
             fw.write("lastFailCode=" + h.lastFailCode
                     + "\n");
@@ -453,6 +461,8 @@ public final class BorrowHealth {
                             + "\n");
                     dw.write("dayOk=" + h.dayOk + "\n");
                     dw.write("dayFail=" + h.dayFail
+                            + "\n");
+                    dw.write("lastOkAt=" + h.lastOkAt
                             + "\n");
                     dw.write("lastFailAt=" + h.lastFailAt
                             + "\n");
@@ -481,5 +491,11 @@ public final class BorrowHealth {
                 }
             }
         }
+        // v1061: 借道异常主动提醒的评估钩——本簿的
+        // 每个记账点（唤醒/成败/失败原因/证 exp）都
+        // 经 writeFile 落盘，这里是唯一收口：账一
+        // 变就重评一次异常状态（BorrowAlert 内部
+        // fail-open，绝不反拖记账主链）。
+        BorrowAlert.afterLedger(ctx);
     }
 }

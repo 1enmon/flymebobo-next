@@ -1,0 +1,264 @@
+# v1070 / 2.5.8 大雪专版续修（只出测试包、不上线）：
+# wei 连点两条透明度定版：
+#  · 面板改不透明：大雪 panelAlpha 204（80%）
+#    → 255 全不透实底，supersede v1069 的 80%
+#    口径；面板式识别结果卡同读此值、一并实底
+#    （PanelBg/manualResultBg 均直读规格值，落
+#    点只在 FestSkin 大雪表后覆写块一处）。
+#  · 信息卡 75% 不透明：CardBg 信息模式在面板
+#    景之上、皮边框之下铺一层底衬——底色用信
+#    息卡原底色口径（白模式纯白 / 深色 rgb
+#    (19,28,46)，与 BubbleWindow 建 base 同
+#    值），只改不透明度为 75%（alpha 191），
+#    圆角 16dp 与 base 同形；文字区有衬底保清
+#    楚、又隐约透出面板景；内容排布/边框口径
+#    不动。音乐卡/通知卡维持全透明、便签纸面
+#    不动、药丸实底不动。横屏两行条按 v1057
+#    定案本就是透明条、不走 CardBg，本版未动。
+#  · 补项（wei 点「打标用饱和」）：皮肤期间标
+#    签 chip 一律走饱和档——落点在 Bubble-
+#    Window.buildTagChipSized 的样式读取处加
+#    FestSkin.current() 门（chip 唯一工厂，
+#    普通行/大卡/头行并列标/抽屉明细全覆盖）；
+#    只覆写建 chip 时的有效档，aiTagStyle 存
+#    档值不写、窗口过后逐值恢复。
+# —— 以下为 v1069 原注：
+# v1069 / 2.5.8 大雪专版续修（只出测试包、不上线）：
+#  · 面板边框审计定根（wei 装 v1068 浅色截图问「为
+#    什么还有边框」）：全路径审计结论——面板根容
+#    器 lightPanelRoot 无背景、盒 boxBg 皮肤期已被
+#    PanelBg 整替不画、底条 strip 无背景无分隔线；
+#    那圈边就是 PanelBg.draw 末尾沿盒轮廓的规格描
+#    边本身（skin.border，大雪=0xFF33506E）：浅色
+#    分支 1.5dp/alpha215 压提亮浅景、对比强成规整
+#    深线；深色分支 1dp/alpha210 同色压深景不显
+#    眼，故深色验过没露。修：带整幅景的皮肤
+#    （sceneTop 非 0）PanelBg 整段停画该描边，面
+#    板边框只剩 drawSnowRim 整圈雪壳；无景皮肤保
+#    留旧路。皮肤不在场 PanelBg 不挂、原 boxBg
+#    （含白模式 2dp 黑边）逐值恢复。
+#  · 数值定版（wei 点「背景改成不透明度80%」）：
+#    大雪 panelAlpha 250 → 204（255×0.8），覆盖
+#    v1068 的 250；面板式识别结果卡同读此值。
+#  · 卡层口径放松（wei 点）：信息卡/音乐卡皮肤期
+#    只保全透明，背景边框不做要求，本版不动卡。
+# —— 以下为 v1068 原注：
+#    抽屉填充整撤（TRANSPARENT），透出面板整幅雪
+#    景，行只剩当节限定描边与字；收纳压暗保留；皮
+#    肤不在场逐值恢复（通知区容器层本无底、未动）。
+#  · 药丸只剩套皮：PillSceneBg 原色内胶囊（白 245/
+#    深 240）整颗撤掉，整幅雪夜景填满全颗药丸、文
+#    字直接压景上（景中段三段渐变平滑深底保可读）；
+#    松枝锚点改到外皮右缘；padding 加厚值逐值保留
+#    （内容排布/尺寸与 v1067 不变）。
+#  · 面板背景改实：大雪 panelAlpha 232 → 250（规
+#    格字段改非 final、大雪表后覆写），近实底不再
+#    透出桌面图标；其余面固定 alpha 不动。
+#  · 面板边框整圈套皮：drawSnowRim 加 fullRim 参
+#    数（面板传 true）——左右底三边沿框雪壳（厚薄
+#    不匀、只占边框带）+ 左框小松；卡面/识别面传
+#    false 维持顶冠口径。
+#  · 边框二选一：皮肤边框在场时原边框不露——面板
+#    盒背景整替（原 boxBg 不挂）+ PanelBg 规格描
+#    边；药丸底整替 PillSceneBg；信息卡 base 整撤
+#    不画；音乐卡原描边被限定描边覆写；通知行/簇
+#    头原描边被限定描边覆写；抽屉原浅边换限定淡
+#    边；识别面 OuterSkinBg 在 rim 下先压一圈整圈
+#    规格描边盖掉 base 原描边；时光机 recall 行皮
+#    肤期本就是透明底+规格边。
+#  · 面板只留一幅景：信息卡 CardBg 场景分支停用
+#    （不上自己的景、不画 base、填充全透明，只剩
+#    rim 雪皮+规格描边+节气签，内容浮在面板景
+#    上，天气背景仍挡）；音乐卡填充整撤同透明；
+#    便签豁免（wei 点「便签不管」）保持 v1067 纸
+#    面；票面/缺口等内容脸未动（撕线设计依赖票面
+#    与底对比、且历条点名的是卡本体）。
+#  · 歌词胶囊套皮：皮肤期流光边框整退场（帧循环
+#    加 FestSkin 门 + applyLyricBorderFrame 防御
+#    门），胶囊只显示 PillSceneBg 套皮、原底不
+#    露；窗口过后流光逐帧重刷逐值恢复；歌词文字
+#    渐变（lyricFlow 染字）非边框、不动。
+#  · 大雪专属飘雪花：飘音符两层（面板 MusicFloat-
+#    View / 药丸 PillNoteFloatView）大雪期间新粒
+#    子生为雪花——FestSkin.drawSnowflake 自绘矢
+#    量（六臂分叉），自上而下飘落（音符为上飘、
+#    镜像出界/包络），大小/速度/摆幅/密度沿用音
+#    符参数，三态语义（播放飘/暂停冻/没了消散）
+#    不变；深色模式雪花走雪白、白模式沿用 ink；
+#    窗口过后新粒子恢复音符。
+# —— 以下为 v1067 原注（1067 脚本头）：
+# v1066 / 2.5.8 大雪专版（只出测试包、不上线）：
+# wei 定「去掉其他的，只给我大雪版本，用 2.5.8」
+# ——FestSkin 名单只剩大雪：13 节日 + 23 节气规格
+# 表项、公历/农历节日日期逻辑、36 个图标别名与
+# 图标资源全部摘除；调试切换器收为「跟随日期 /
+# 大雪」两项；大雪日期公式 C 值修正为 7.18（2026
+# 大雪 = 12/7、窗口 12/6–12/8）。v1065 其余口径
+# （三处修复/全部不跟随/双形态/时光机/便签/整幅
+# 雪景/App 内不变/图标自动换回）全保留。
+# v1067 / 2.5.8 大雪专版续修（只出测试包、不上线）：
+#  · 双形态同显整套摘除（wei 看后定「去掉两个标
+#    签显示」）：伴随视图/落位/窗口高加长/伴随宽
+#    窗口下限全摘，呼吸灯恢复用户所选单一形态；
+#    皮肤对呼吸灯的其余接管（限定色/流转停摆/
+#    小签光晕强制开/细边不强制点亮）不变。
+#  · 大雪整幅画（wei「整张设计」）：面板/信息卡/
+#    通知行改 drawSnowScene 一幅完整雪夜景（天/
+#    月/远山/近岭/雪原/松/动态落雪），代 v1065
+#    渐变+定籽雪点+压纹拼贴；构图分工：整幅画只
+#    作背景/卡面，小元素只落边框（drawSnowRim
+#    雪冠/冰挂/角枝）与呼吸灯；药丸文首徽摘除。
+#  · 皮肤优先于实时天气背景（wei 定版）：皮肤带
+#    整幅景时 wxBgOn 挡下，信息卡面就是皮肤景本
+#    身，v1065 叠层口径（CardBg overlay）整套摘除；
+#    窗口过后天气背景原样回来。
+#  · 药丸外皮（wei 收官口径）：PillSceneBg——不
+#    规则雪夜外皮套在规整内胶囊外（padding 撑皮
+#    厚、内容排布不动），松枝骑内胶囊边线、冠上
+#    微幅飘雪；歌词流光退场按皮肤口径还原景底。
+#  · 整幅景全动态：面板/信息卡（CardBg 节律）/
+#    通知行（SceneBg 节律）/药丸皮（微幅）落雪
+#    飘移，callback 守门、不在场停跑。
+#  · 识别两面补皮（wei 点）：忙碌药丸（边缘/居中
+#    两路）与识别结果浮卡（含失败黄便签）套
+#    OuterSkinBg 边框雪皮，浮卡雪冠避顶部胶带。
+#  · 普通通知行不重新设计（wei 边界）：v1065 的
+#    行面整幅 SceneBg 撤掉、SceneBg 类整类摘除，
+#    行面回原 rowBg，皮肤只到边框层（限定描边）；
+#    时光机 recall 行同为边框层（透明底+规格边）。
+#  · 透明度收尾（wei 点「都固定一下」）：逐面核
+#    对后堵三处漏网——大小卡簇头行 alpha 改走规
+#    格 rowAlphaPct+限定描边、信息卡缺口/票面跟
+#    卡面走 cardAlphaPct、面板式识别结果卡走规格
+#    panelAlpha；其余面 v1065 已走规格定值。
+#  · 小签翻案（wei 点）：变形签 SignBg 整套撤下
+#    （灯笼/满月/铃/圆灯造型全摘），小签保持原形，
+#    节日待遇只剩签面居中压当节小元素（SignElemBg
+#    包原签底）+ 限定色/光晕强制开（不变）。
+# —— 以下为 v1065 原注：
+# v1064 皮肤修复+口径收口（wei 截图与连点）：
+#  · 信息卡天气背景开着也上皮肤（叠层 CardBg：罩
+#    层+描边+印章，天气底保留）；大雪等场景皮信息
+#    卡/通知行整幅雪景卡面（SceneBg/drawSceneFace）。
+#  · 面板灯笼改挂盒内右上角（按断言后盒 LP 实测
+#    落位）；呼吸灯：流转/放歌流转在皮肤期停摆走
+#    限定纯色、伴随签窗口宽下限托底防裁。
+#  · 总接管（wei「全部不跟随」）：皮肤期面板/各卡
+#    alpha/圆角、呼吸灯色/光效全走 FestSkin 规格
+#    值，用户设置只存不用、过期原样恢复。
+#  · 节气面板整幅换当季景（大雪青灰蓝雪夜+松枝+
+#    落雪定值，余节气按主色推景）；便签重设计
+#    （规格染纸+压纹+描边，大雪冷白纸雾蓝双线边
+#    精做）；时光机上皮肤（页头徽+recall 行描边；
+#    页底即面板盒）；横屏条摘要气泡规格描边。
+#  · App 本体摘出皮肤（lightCardBg 还原）；桌面
+#    图标随节换装（activity-alias 38 别名 +
+#    FestIconSync 对账，图标 ic_fest_<id> 自绘）。
+#  · 在线下发本版不做（wei 撤下），规格保持内置。
+# —— 以下为 v1064 原注（皮肤系统本体）：
+# 节日/节气自动换肤系统（wei 点「开始做」，规格=
+# festival-skin-preview.html 图鉴 + 宪法口径）：
+#  · 新类 FestSkin：日期引擎（农历 ICU 换算/节气
+#    寿星公式本地算/不联网；日期表=代码内数据表，
+#    结构留在线更新口子）+ 13 节日独立规格 + 24 节
+#    气一副模板 + 31 种元素全自绘矢量 + 面板水印/
+#    动态背景 + 卡片印章/节气签 + 小签变形签。
+#  · 九面落点：面板(PanelBg+角挂件)/药丸(底染色+
+#    描边+文首徽，春节特例不变形——本版全节药丸都
+#    不变形)/信息卡/音乐卡(描边+音符)/光幕卡(光色
+#    一口)/便签(纸面罩染+角印)/普通通知(描边)/App
+#    本体(设置卡底)/呼吸灯(限定色经 lightDotColor
+#    Int 一口接管；细边只换色沿线不变形，小签变形)。
+#  · 光效强制：窗口期小签光晕强制开（syncLightGlow
+#    的 lightTabGlow 门加 FestSkin.activeNow 豁免；
+#    细边在 slim 分支先行返回、永不被点亮），过期
+#    回落用户原值。
+#  · 临时调试切换器（wei 点名）：设置页「数据与关
+#    于」卡尾行「节日皮肤（临时调试）」，键
+#    festSkinOverride（默认 auto=跟随日期），走
+#    FEATURE_TOGGLE 的 pos 通道（同 lightDotPos）。
+#  · 皮肤本身全自动、无开关；内容区几何逐像素不
+#    动（总纲）。管道沿 v1063（会议卡）不变。
+set -e
+export JDK=$HOME/workspace/tools/android-build/jdk
+export BT=$HOME/workspace/tools/android-build/sdk/build-tools/34.0.0
+export PATH=$JDK/bin:$BT:$PATH
+SRC=$HOME/workspace/flymebobo-next/src
+APKTOOL_DIR=$HOME/workspace/flymebobo-next/build/apktool
+OUT=$HOME/workspace/flymebobo-2.5.8-v1070-test.apk
+KOTLIN_STDLIB=$HOME/workspace/tools/android-build/sdk/cmdline-tools/latest/lib/external/org/jetbrains/kotlin/kotlin-stdlib/1.9.0/kotlin-stdlib-1.9.0.jar
+
+# 1. Compile (javac must use -source 17 -target 17; JDK 21 default is
+# class version 65 which d8 cannot eat).
+# v816: InputChannel/InputEventReceiver 是 @hide 类、不在 android.jar
+# 里——src-stubs 下有同名编译期桩，单独编译后只进 -cp 对符号，绝不
+# 打包（主编译的源文件列表里没有它们，产物目录里也不会有）。
+rm -rf /tmp/bb1070-classes /tmp/bb1070-dex /tmp/bb1070-stubs /tmp/bb1070-driver-classes /tmp/bb1070-driver-dex && mkdir -p /tmp/bb1070-classes /tmp/bb1070-dex /tmp/bb1070-stubs /tmp/bb1070-driver-classes /tmp/bb1070-driver-dex
+$JDK/bin/javac -nowarn -encoding UTF-8 -d /tmp/bb1070-stubs \
+  -cp "$HOME/workspace/tools/android-build/sdk/platforms/android-34/android.jar" \
+  $HOME/workspace/flymebobo-next/src-stubs/android/view/*.java
+$JDK/bin/javac -nowarn -encoding UTF-8 -source 17 -target 17 \
+  -cp "/tmp/bb1070-stubs:$HOME/workspace/tools/android-build/sdk/platforms/android-34/android.jar:$HOME/workspace/tools/android-build/libxposed-api.jar" \
+  -d /tmp/bb1070-classes $SRC/com/chenan/flymebobo/*.java
+
+# 1b. 驱动类（借识图收流 StreamDriver + v939
+# 工具直调 CallDriver）：照探针 driver-src 做
+# 法——单独编译+单独 dex 打成一个
+# stream_driver.bin，运行期以 dex 字节定义进
+# Aicy 宿主 classloader（其父加载器解析宿主的
+# kotlin 运行时）。kotlin-stdlib 只作编译期
+# 符号，不打包。
+$JDK/bin/javac -nowarn -encoding UTF-8 -source 17 -target 17 \
+  -cp "$KOTLIN_STDLIB" \
+  -d /tmp/bb1070-driver-classes \
+  $HOME/workspace/flymebobo-next/driver-src/com/kai/probe/driver/StreamDriver.java \
+  $HOME/workspace/flymebobo-next/driver-src/com/kai/probe/driver/CallDriver.java
+cd /tmp/bb1070-driver-classes && $JDK/bin/jar --create --file /tmp/bb1070-driver.jar .
+$JDK/bin/java -cp $HOME/workspace/tools/android-build/r8.jar com.android.tools.r8.D8 --min-api 26 \
+  --output /tmp/bb1070-driver-dex /tmp/bb1070-driver.jar
+
+# 2. Dex (must use r8 8.5.35 D8; build-tools r34's own d8 8.2.2 NPEs on
+# anonymous classes in field initializers).
+cd /tmp/bb1070-classes && $JDK/bin/jar --create --file /tmp/bb1070-classes.jar .
+$JDK/bin/java -cp $HOME/workspace/tools/android-build/r8.jar com.android.tools.r8.D8 --min-api 26 \
+  --lib $HOME/workspace/tools/android-build/sdk/platforms/android-34/android.jar \
+  --output /tmp/bb1070-dex /tmp/bb1070-classes.jar
+
+# 2b. Temp apktool copy: bump versionName to 2.4.5 (versionCode stays
+# 538) in the COPY only; the repo apktool.yml keeps 2.4.4.
+rm -rf /tmp/bb1070-apktool && cp -r $APKTOOL_DIR /tmp/bb1070-apktool
+sed -i -e 's/versionName: 2.4.4/versionName: 2.5.8/' -e 's/versionCode: 538/versionCode: 1070/' /tmp/bb1070-apktool/apktool.yml
+grep -E "versionCode|versionName" /tmp/bb1070-apktool/apktool.yml
+APKTOOL_DIR=/tmp/bb1070-apktool
+
+# 3. Resources (apktool must use --use-aapt2, else it falls back to the
+# system aapt1 and dies with "First type is not attr!").
+$JDK/bin/java -jar $HOME/workspace/tools/apktool.jar b --use-aapt2 $APKTOOL_DIR -o /tmp/bb1070-base.apk
+
+# 4. Assemble: replace dex + add META-INF/xposed from project files.
+# (zipfile append mode never replaces a same-name entry, so the whole
+# zip must be rebuilt — otherwise the APK ends up with two classes.dex.)
+python3 - <<'EOF'
+import zipfile, os
+zb = zipfile.ZipFile("/tmp/bb1070-base.apk")
+zo = zipfile.ZipFile("/tmp/bb1070-unsigned.apk", "w", zipfile.ZIP_DEFLATED)
+for item in zb.infolist():
+    if item.filename != "classes.dex":
+        zo.writestr(item, zb.read(item.filename))
+zo.write("/tmp/bb1070-dex/classes.dex", "classes.dex")
+zo.write("/tmp/bb1070-driver-dex/classes.dex", "assets/stream_driver.bin")
+xposed_dir = os.path.expanduser("~/workspace/flymebobo-next/build/apktool/original/META-INF/xposed")
+for name in ["module.prop", "scope.list", "java_init.list"]:
+    zo.write(os.path.join(xposed_dir, name), "META-INF/xposed/" + name)
+zo.close()
+EOF
+
+# 5. Align + sign (debug keystore, password android) + verify.
+$BT/zipalign -f 4 /tmp/bb1070-unsigned.apk /tmp/bb1070-aligned.apk
+$BT/apksigner sign --ks $HOME/workspace/tools/android-build/debug.keystore \
+  --ks-pass pass:android --key-pass pass:android \
+  --out /tmp/bb1070-signed.apk /tmp/bb1070-aligned.apk
+$BT/apksigner verify --verbose /tmp/bb1070-signed.apk
+cp /tmp/bb1070-signed.apk "$OUT"
+echo "DONE: $OUT"
+$BT/aapt2 dump badging "$OUT" | grep -E "package:|application-label"

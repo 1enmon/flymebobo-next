@@ -492,7 +492,11 @@ public class BubbleWindow {
                         // v2 fullscreen animation the settings
                         // switch plays (guard: sceneMode on,
                         // screen on, unlocked; once per entry).
-                        BubbleWindow.this.maybePlaySceneEnterAnim();
+                        // v1059: 带上守卫分辨出的种类，动画
+                        // 文案按游戏/影视分支。
+                        BubbleWindow.this.maybePlaySceneEnterAnim(
+                                BubbleWindow.this.sceneGuard
+                                        .immersiveKind());
                     } else {
                         // v998: 出场无窗口可恢复（进场没
                         // 藏过任何东西）——只剩消息补发、
@@ -508,7 +512,13 @@ public class BubbleWindow {
                         // flushed count feeds the exit subtitle.
                         int flushed =
                                 BubbleWindow.this.flushSuppressedQueue();
-                        BubbleWindow.this.maybePlaySceneExitAnim(flushed);
+                        // v1059: 出场动画按刚退出的场景种类
+                        // 选文案（immersiveKind 出场不清零，
+                        // 此刻读到的就是本场种类）。
+                        BubbleWindow.this.maybePlaySceneExitAnim(
+                                flushed,
+                                BubbleWindow.this.sceneGuard
+                                        .immersiveKind());
                         if (BubbleWindow.this.lightSceneDotOff) {
                             BubbleWindow.this.lightSceneDotOff
                                     = false;
@@ -526,6 +536,10 @@ public class BubbleWindow {
                         // 着）在这里接着闪；开关关时这只
                         // 是又一个常规恢复点，无副作用。
                         BubbleWindow.this.maybeFlashLightSummary();
+                        // v1061: 借道异常闪在场景中只留条
+                        // 不闪（预览口径）——出场时异常还
+                        // 在就补闪一轮。
+                        BubbleWindow.this.tryBorrowAlertFlash();
                     }
                 }
             });
@@ -855,6 +869,12 @@ public class BubbleWindow {
                     + " linkDnd=" + TempSilence.linkDnd);
             // v555: 命中突破 → 不排队，直弹（同场景门）。
             if (brk) {
+                // v1058: 盖突破标记——语音播报的临时
+                // 静默门按源通知问 shouldQueue 时据此
+                // 与画面侧同口径放行（画面放行的、播
+                // 报也放行，见 VoiceAnnouncer
+                // .tempSilenceGatePass）。
+                data.gateBrokeThrough = true;
                 onGateBreakThrough(data, brkBurst, brkMention,
                         brkFired);
             } else {
@@ -1049,6 +1069,10 @@ public class BubbleWindow {
         }
         if (!mine.isEmpty()) {
             for (final NotifData qd : mine) {
+                // v1058: 补弹 = 突破放行的一员——同样
+                // 盖标记，语音播报的临时静默门据此放
+                // 行（与触发条目同口径）。
+                qd.gateBrokeThrough = true;
                 handler.post(new Runnable() {
                     @Override
                     public void run() {
@@ -1445,6 +1469,20 @@ public class BubbleWindow {
     private volatile boolean lightBandRight;
     private boolean lightPanelSummoned;
     private android.animation.ValueAnimator lightBreath;
+    // v1061: 借道异常主动提醒（显示侧）——状态由
+    // BorrowAlert 评估后广播推来，本侧只存最近一份
+    // 结论：红条级别/文案 + 临期条天数/文案；闪待办
+    // 在本地门（免打扰/场景/夜间/音乐/锁屏）放行后
+    // 由 tryBorrowAlertFlash 点火。
+    private int borrowAlertRed;
+    private String borrowAlertRedTitle;
+    private String borrowAlertRedSub;
+    private int borrowAlertExpDays = -1;
+    private String borrowAlertExpTitle;
+    private String borrowAlertExpSub;
+    private boolean borrowAlertFlashPending;
+    private boolean borrowAlertFlashing;
+    private android.animation.ValueAnimator borrowAlertAnim;
     private boolean lightPulsing;
     // v575: 正在闪的到达药丸/副药丸是哪一条——点开它时
     // 立即停闪（wei：点开后立即收纳、不要再继续闪烁）。
@@ -2719,9 +2757,10 @@ public class BubbleWindow {
             // v991: 语音播报·消息提醒节点——与闪同点
             // 位、同组词；只念新条目（同 key 更新不
             // 重念）。续闪不经此地，不会念第二遍。
+            // v1058: 源通知一并递进去过临时静默门。
             VoiceAnnouncer.speak(app,
                     VoiceAnnouncer.NODE_MSG,
-                    msgRemindLabel(d));
+                    msgRemindLabel(d), d);
         } else if (AppRules.modeFor(d.pkg)
                 == AppRules.EDGE) {
             FileLog.i("Light collect quiet pkg=" + d.pkg);
@@ -4364,6 +4403,334 @@ public class BubbleWindow {
      * 也要能显示/打开（音乐卡控制、面板查看都可用；点行
      * 打开应用在锁屏上按系统规矩走解锁流程）。屏状态
      * 变化由 setScreenOn / 解锁广播顺带调。 */
+    // ------------------------------------------------
+    // v1061: 借道异常主动提醒（显示侧）——评估在
+    // BorrowAlert（App 进程，只读体检账），结论经
+    // ACTION_BORROW_ALERT 广播推来；本侧只做两件
+    // 事：面板顶部告知条（钉在信息卡上方、不进通
+    // 知流）与呼吸灯异常闪（琥珀 + 双闪一停，约
+    // 10 秒一轮）。恢复（级别归零）时条自动撤。
+    // ------------------------------------------------
+
+    /** BorrowAlert 结论入口（XposedEntry 广播分发
+     *  调）：存下最新状态、面板开着就重建行、带闪
+     *  请就记待办并试闪。 */
+    public void onBorrowAlert(final int red,
+            final String redTitle, final String redSub,
+            final int expDays, final String expTitle,
+            final String expSub, final boolean flash,
+            final String key) {
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                borrowAlertRed = red;
+                borrowAlertRedTitle = redTitle;
+                borrowAlertRedSub = redSub;
+                borrowAlertExpDays = expDays;
+                borrowAlertExpTitle = expTitle;
+                borrowAlertExpSub = expSub;
+                if (red == 0 && expDays < 0) {
+                    borrowAlertFlashPending = false;
+                } else if (flash) {
+                    borrowAlertFlashPending = true;
+                }
+                FileLog.i("BorrowAlert show red=" + red
+                        + " exp=" + expDays
+                        + " flash=" + flash
+                        + " key=" + key);
+                if (lightPanelAdded) {
+                    rebuildLightPanelRows();
+                }
+                tryBorrowAlertFlash();
+            }
+        });
+    }
+
+    /** 告知条组（临期条在上、异常条在下，与预览同
+     *  序）：无异常或总开关关时返回 null。钉在面板
+     *  顶部、信息卡上方，不进通知流、不被折叠。 */
+    private View buildBorrowAlertBars() {
+        if (!FeatureFlags.borrowAlert) {
+            return null;
+        }
+        if (borrowAlertRed == 0 && borrowAlertExpDays < 0) {
+            return null;
+        }
+        android.widget.LinearLayout col =
+                new android.widget.LinearLayout(app);
+        col.setOrientation(
+                android.widget.LinearLayout.VERTICAL);
+        android.widget.LinearLayout.LayoutParams colLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams
+                                .MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams
+                                .WRAP_CONTENT);
+        colLp.bottomMargin = dp(8);
+        col.setLayoutParams(colLp);
+        if (borrowAlertExpDays >= 0
+                && borrowAlertExpTitle != null) {
+            col.addView(buildBorrowAlertBar(
+                    borrowAlertExpTitle, borrowAlertExpSub,
+                    false));
+        }
+        if (borrowAlertRed != 0
+                && borrowAlertRedTitle != null) {
+            android.view.View bar = buildBorrowAlertBar(
+                    borrowAlertRedTitle, borrowAlertRedSub,
+                    true);
+            if (col.getChildCount() > 0) {
+                ((android.widget.LinearLayout.LayoutParams)
+                        bar.getLayoutParams()).topMargin =
+                        dp(8);
+            }
+            col.addView(bar);
+        }
+        if (col.getChildCount() == 0) {
+            return null;
+        }
+        return col;
+    }
+
+    private View buildBorrowAlertBar(String title,
+            String sub, boolean red) {
+        android.widget.LinearLayout bar =
+                new android.widget.LinearLayout(app);
+        bar.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(14), dp(12), dp(14), dp(12));
+        bar.setLayoutParams(
+                new android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams
+                                .MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams
+                                .WRAP_CONTENT));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(red ? 0xFFFEF2F2 : 0xFFFFFBEB);
+        bg.setStroke(dp(1), red ? 0xFFDC2626 : 0xFFF59E0B);
+        bg.setCornerRadius(dp(16));
+        bar.setBackground(bg);
+        android.widget.TextView icon =
+                new android.widget.TextView(app);
+        icon.setText("⚠");
+        icon.setTextSize(16);
+        icon.setTextColor(red ? 0xFFDC2626 : 0xFFF59E0B);
+        icon.setPadding(0, 0, dp(10), 0);
+        bar.addView(icon);
+        android.widget.LinearLayout texts =
+                new android.widget.LinearLayout(app);
+        texts.setOrientation(
+                android.widget.LinearLayout.VERTICAL);
+        texts.setLayoutParams(
+                new android.widget.LinearLayout.LayoutParams(
+                        0,
+                        android.view.ViewGroup.LayoutParams
+                                .WRAP_CONTENT, 1f));
+        android.widget.TextView t =
+                new android.widget.TextView(app);
+        t.setText(title);
+        t.setTextSize(13.5f);
+        t.setTextColor(0xFF1C1917);
+        t.setTypeface(t.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        texts.addView(t);
+        if (sub != null && !sub.isEmpty()) {
+            android.widget.TextView s =
+                    new android.widget.TextView(app);
+            s.setText(sub);
+            s.setTextSize(12);
+            s.setTextColor(0xFF78716C);
+            s.setLineSpacing(0, 1.5f);
+            texts.addView(s);
+        }
+        bar.addView(texts);
+        android.widget.TextView go =
+                new android.widget.TextView(app);
+        go.setText("去看看 ›");
+        go.setTextSize(13);
+        go.setTextColor(lpLinkC());
+        go.setTypeface(go.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        go.setPadding(dp(8), 0, 0, 0);
+        bar.addView(go);
+        bar.setClickable(true);
+        bar.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openBorrowHealthDetail();
+            }
+        });
+        return bar;
+    }
+
+    /** 告知条点按：打开 App 直达 Ai 卡体检详情
+     *  （MainActivity 侧 jumpHealth extra 落点 +
+     *  markSeen 降级闪请）。 */
+    private void openBorrowHealthDetail() {
+        try {
+            android.content.Intent i = app
+                    .getPackageManager()
+                    .getLaunchIntentForPackage(
+                            "com.chenan.flymebobo");
+            if (i != null) {
+                i.putExtra("jumpHealth", true);
+                openIntent(i, false);
+            }
+        } catch (Throwable ignored) {
+        }
+        dismissLightPanel();
+    }
+
+    private boolean borrowAlertNightNow() {
+        int hour = java.util.Calendar.getInstance().get(
+                java.util.Calendar.HOUR_OF_DAY);
+        return hour >= 23 || hour < 7;
+    }
+
+    /** 异常闪点火总口：本地门全过才闪。门的口径
+     *  （预览 + wei 定性）：免打扰开着不闪只留条
+     *  （全停优先，待办直接销）；场景中不闪只留
+     *  条、出场补闪（待办留着）；夜间默认不闪只
+     *  留条（待办销，「夜间也闪灯」开则放行）；
+     *  音乐流转中不插队、等停了再闪（待办留着）；
+     *  药丸正亮/面板正开/息屏锁屏都先攒着（待办
+     *  留着，refresh/出场/解锁等恢复点会再调本
+     *  函数）。 */
+    private void tryBorrowAlertFlash() {
+        if (!borrowAlertFlashPending || borrowAlertFlashing) {
+            return;
+        }
+        if (!FeatureFlags.lightMode
+                || !FeatureFlags.borrowAlert) {
+            borrowAlertFlashPending = false;
+            return;
+        }
+        if (lightDotTab == null || lightTabBg == null
+                || lightDotBody == null) {
+            return;
+        }
+        if (TempSilence.suppressionOn(app)) {
+            borrowAlertFlashPending = false;
+            FileLog.i("BorrowAlert flash dropped (dnd mode)");
+            return;
+        }
+        if (sceneSuppressed) {
+            FileLog.i("BorrowAlert flash held (scene)");
+            return;
+        }
+        if (!FeatureFlags.borrowAlertNight
+                && borrowAlertNightNow()) {
+            borrowAlertFlashPending = false;
+            FileLog.i("BorrowAlert flash dropped (night)");
+            return;
+        }
+        if (lightMusicPlaying && lightFlowActive()) {
+            FileLog.i("BorrowAlert flash held (music flow)");
+            return;
+        }
+        if (lightPanelAdded || lightSubShowing
+                || lightFlashKey != null || lightPulsing) {
+            return;
+        }
+        if (!isScreenInteractive() || isKeyguardLocked()) {
+            return;
+        }
+        startBorrowAlertFlash();
+    }
+
+    /** 琥珀双闪一停、一轮约 9.6 秒（1.6 秒周期 ×
+     *  6）：亮-灭-亮-长灭，与匀速呼吸一眼分得开。
+     *  闪期间暂停呼吸动画（同写 body 透明度会打
+     *  架），结束按 applyLightDotPos 恢复签色/底
+     *  纹，再 refreshLightDot 收尾显隐。 */
+    private void startBorrowAlertFlash() {
+        borrowAlertFlashPending = false;
+        borrowAlertFlashing = true;
+        FileLog.i("BorrowAlert flash start");
+        if (lightBreath != null && lightBreath.isRunning()) {
+            lightBreath.cancel();
+        }
+        // 栈空时签窗可能没挂——按 refreshLightDot 的
+        // 挂窗同款把窗挂回来，只为这一轮闪。
+        ensureLightDot();
+        if (!lightDotAdded && lightDotRoot != null) {
+            try {
+                wm.addView(lightDotRoot, lightDotParams);
+                lightDotAdded = true;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (lightDotVisualOff) {
+            restoreLightDotVisual();
+        }
+        if (lightDotTab != null) {
+            if (lightDotTab.getBackground() != lightTabBg) {
+                lightDotTab.setBackground(lightTabBg);
+            }
+            lightDotTab.setVisibility(View.VISIBLE);
+        }
+        lightTabBg.setColor(0xFFF59E0B);
+        android.animation.ValueAnimator a =
+                android.animation.ValueAnimator.ofFloat(
+                        0f, 1f);
+        a.setDuration(1600);
+        a.setRepeatCount(5);
+        a.addUpdateListener(
+                new android.animation.ValueAnimator
+                        .AnimatorUpdateListener() {
+                    @Override
+                    public void onAnimationUpdate(
+                            android.animation.ValueAnimator
+                                    anim) {
+                        float p = (Float)
+                                anim.getAnimatedValue();
+                        float al = (p < 0.14f
+                                || (p >= 0.30f && p < 0.44f))
+                                ? 1f : 0.10f;
+                        if (lightDotBody != null) {
+                            lightDotBody.setAlpha(al);
+                        }
+                        if (lightGlowRoot != null
+                                && lightGlowAdded) {
+                            lightGlowRoot.setAlpha(al);
+                        }
+                    }
+                });
+        a.addListener(
+                new android.animation.AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(
+                            android.animation.Animator anim) {
+                        endBorrowAlertFlash();
+                    }
+
+                    @Override
+                    public void onAnimationCancel(
+                            android.animation.Animator anim) {
+                        endBorrowAlertFlash();
+                    }
+                });
+        borrowAlertAnim = a;
+        a.start();
+    }
+
+    private void endBorrowAlertFlash() {
+        if (!borrowAlertFlashing) {
+            return;
+        }
+        borrowAlertFlashing = false;
+        borrowAlertAnim = null;
+        if (lightDotBody != null) {
+            lightDotBody.setAlpha(1f);
+        }
+        // 签色/底纹恢复 + 呼吸重启 + 显隐总闸收尾，
+        // 全走现行收口（栈空会把刚挂的窗再摘掉）。
+        applyLightDotPos();
+        refreshLightDot();
+        FileLog.i("BorrowAlert flash end");
+    }
+
     /** v997: 栈空总闸的输入（v597 口径，横竖屏共
      *  用一份判定）：常亮关 + 收纳栈空 + 无音乐 +
      *  无下载 + 无信息卡。refreshLightDot 的总闸与
@@ -4376,10 +4743,295 @@ public class BubbleWindow {
                 && lightInfoCards.isEmpty();
     }
 
+    // ================= v1064 节日/节气皮肤 =================
+
+    /** 皮肤重挂点：小签签面元素（不变形）+ 药丸
+     * 外皮景底 + 光晕色/强制光效（光效门在
+     * refreshLightGlow 里）。refreshLightDot 收敛处
+     * 与调试切换、跨日定时都汇到这里。皮肤过期 =
+     * 一切还原原样，无残留。细边形态不挂签面元素。 */
+    // v1067: 药丸整幅景底（皮肤期换上、过期还原
+    // 单色本底）+ 其皮肤 id 缓存（避免每次刷新重建
+    // 丢动画相位）。原 v1064 文首徽已摘——小元素
+    // 按分工只落在边框上（景底 Drawable 自带边框
+    // 缀饰），不再往药丸内容行里塞徽。
+    private FestSkin.PillSceneBg festPillSceneBg;
+    private String festPillSceneSkinId;
+    // v1067: 小签签面元素包装（SignElemBg）缓存——
+    // 按皮肤 id 复用，避免每次刷新重建。
+    private FestSkin.SignElemBg festSignElemBg;
+    private String festSignElemSkinId;
+    // v1071: 呼吸掉雪（定版）——细边侧撒雪层（挂
+    // 呼吸灯根窗、12dp 钉宽带内）与小签侧撒雪层
+    // （挂光晕窗内），撒种由呼吸峰值触发（见
+    // festShedOnBreath）；festShedArmed 为峰值武
+    // 装位（一轮呼吸只撒一簇）。
+    private FestSkin.ShedView festSlimShed;
+    private FestSkin.ShedView festSignShed;
+    private boolean festShedArmed = true;
+    // v1067: 双形态同显已整套摘除（wei 看后定
+    // 「去掉两个标签显示」）——呼吸灯恢复用户
+    // 所选单一形态，伴随视图/落位/窗口高加长全摘。
+
+    private float festDensity() {
+        return app.getResources().getDisplayMetrics()
+                .density;
+    }
+
+    private void applyFestDotAndPill() {
+        try {
+            FestSkin.Skin skin = FestSkin.current();
+            // 小签：v1067 翻案（wei 点「小签加元素
+            // 就可以了」「不改变形状了」）——签体不
+            // 变形：皮肤在场只给原签体底（lightTabBg，
+            // 填充=限定色经 lightDotColorInt 接管、
+            // 呼吸调制照旧）包一层 SignElemBg 在签
+            // 面上居中压当节小元素；不在场还原裸底。
+            // 变形签（旧 SignBg 造型）已整套撤下。
+            if (lightDotTab != null && lightTabBg != null
+                    && !FeatureFlags.lightSlimDot) {
+                if (skin != null) {
+                    if (festSignElemBg == null
+                            || !skin.id.equals(
+                                    festSignElemSkinId)) {
+                        festSignElemSkinId = skin.id;
+                        festSignElemBg =
+                                new FestSkin.SignElemBg(
+                                        lightTabBg, skin,
+                                        festDensity());
+                    }
+                    if (lightDotTab.getBackground()
+                            != festSignElemBg) {
+                        lightDotTab.setBackground(
+                                festSignElemBg);
+                    }
+                } else if (lightDotTab.getBackground()
+                        == festSignElemBg) {
+                    lightDotTab.setBackground(lightTabBg);
+                }
+            }
+            // 细边：v1071 定版（wei「细边呼吸的时
+            // 候掉点雪花」，supersede 同日早先的沿
+            // 线漂移口径）——细边本体（线形/落位/
+            // 呼吸/限定色）一字不动、底不包装；皮
+            // 肤在场只在呼吸灯根窗里备一层撒雪层
+            // （festSlimShed，12dp 钉宽带内、贴边
+            // gravity 与触摸钉宽块同侧），撒种由呼
+            // 吸峰值触发（festShedOnBreath）；不在
+            // 场收起本层。细边侧飘程受 12dp 钉宽
+            // 所限（v688 不挡点击优先），向内约
+            // 8dp。
+            if (FeatureFlags.lightSlimDot) {
+                if (skin != null
+                        && lightDotRoot != null) {
+                    if (festSlimShed == null) {
+                        festSlimShed =
+                                new FestSkin.ShedView(app);
+                        FrameLayout.LayoutParams slp =
+                                new FrameLayout
+                                        .LayoutParams(
+                                                dp(12),
+                                                FrameLayout
+                                                        .LayoutParams
+                                                                .MATCH_PARENT);
+                        festSlimShed.setLayoutParams(slp);
+                        lightDotRoot.addView(festSlimShed);
+                    }
+                    FrameLayout.LayoutParams slp =
+                            (FrameLayout.LayoutParams)
+                                    festSlimShed
+                                            .getLayoutParams();
+                    if (slp != null) {
+                        slp.gravity = Gravity.TOP
+                                | (lightDotRightEff()
+                                        ? Gravity.END
+                                        : Gravity.START);
+                        festSlimShed.setLayoutParams(slp);
+                    }
+                    festSlimShed.setVisibility(
+                            View.VISIBLE);
+                } else if (festSlimShed != null) {
+                    festSlimShed.setVisibility(View.GONE);
+                }
+            } else if (festSlimShed != null) {
+                festSlimShed.setVisibility(View.GONE);
+            }
+            // 药丸：底填充换限定底色 + 限定描边，文首
+            // 挂徽（节日印章/节气元素）。原填充/描边
+            // 首次接管时存下，过期原样还原。春节药丸
+            // 特例：只走这条（底/边/徽），不变形——
+            // 本实现所有节日药丸都不变形，内容区几何
+            // 零改动。
+            if (lightPillFillBg != null) {
+                if (skin != null) {
+                    lightPillFillBg.setColor(
+                            skin.pillTint);
+                    lightPillFillBg.setStroke(
+                            dp(1), skin.border);
+                } else {
+                    // 还原与 ensureLightDot 初建逐值一
+                    // 致（白模式白底+黑边、深色模式深
+                    // 底无边）。
+                    if (lpWhite()) {
+                        lightPillFillBg.setColor(Color.argb(
+                                245, 255, 255, 255));
+                        lightPillFillBg.setStroke(dp(1),
+                                Color.BLACK);
+                    } else {
+                        lightPillFillBg.setColor(Color.argb(
+                                240, 20, 24, 38));
+                        lightPillFillBg.setStroke(0, 0);
+                    }
+                }
+            }
+            if (lightPill != null) {
+                if (skin != null) {
+                    // v1067 药丸外皮（wei 收官口径：
+                    // 皮套在外面、可以不规则、小元素
+                    // 只在皮上）：皮肤期药丸底换
+                    // PillSceneBg——不规则雪夜外皮
+                    // + 边框松枝 + 冠上微幅飘雪，不再
+                    // 是单色底贴徽。v1068 定版：皮内
+                    // 的原色内胶囊已撤，可视面就是整
+                    // 幅景本身、文字直接压景上。
+                    // 歌词流光边框在场时不抢它的背景
+                    // ——v1068 起流光边框在皮肤期整退
+                    // 场（帧循环清掉它、落回景底，见
+                    // applyLyricBorderFrame 的皮肤
+                    // 门），本处守卫只防同帧抢位。
+                    if (festPillSceneBg == null
+                            || !skin.id.equals(
+                                    festPillSceneSkinId)) {
+                        festPillSceneSkinId = skin.id;
+                        festPillSceneBg =
+                                new FestSkin.PillSceneBg(
+                                        skin, festDensity(),
+                                        lpWhite());
+                    }
+                    if (lightPill.getBackground()
+                            != lyricBorderLayer) {
+                        lightPill.setBackground(
+                                festPillSceneBg);
+                    }
+                    // padding 维持 v1067 的加厚值
+                    // （原 (8,5,10,5) + 皮厚 (5,6,
+                    // 11,4)）：v1068 撤内胶囊后皮不
+                    // 再需要内容让位，但 wei 定内容
+                    // 排布/尺寸不变，padding 逐值保
+                    // 留、不许回退以免药丸几何跳动。
+                    lightPill.setPadding(dp(13), dp(11),
+                            dp(21), dp(9));
+                } else {
+                    // 皮肤过期：药丸底还原单色本底、
+                    // padding 还原初建值（歌词流光边
+                    // 框在场时背景不抢，padding 照
+                    // 还）。
+                    if (festPillSceneBg != null
+                            && lightPill.getBackground()
+                                    == festPillSceneBg) {
+                        lightPill.setBackground(
+                                lightPillFillBg);
+                    }
+                    lightPill.setPadding(dp(8), dp(5),
+                            dp(10), dp(5));
+                }
+            }
+        } catch (Throwable t) {
+            FileLog.i("FestSkin apply err: " + t);
+        }
+    }
+
+    /** src 在 dst 局部坐标里的矩形（都取屏上位
+     * 置作差，锚点数学全免）；任一没尺寸返回
+     * null。 */
+    private static android.graphics.Rect festRelRect(
+            View src, View dst) {
+        int[] a = screenRectOf(src);
+        int[] b = screenRectOf(dst);
+        if (a == null || b == null) {
+            return null;
+        }
+        return new android.graphics.Rect(a[0] - b[0],
+                a[1] - b[1], a[2] - b[0], a[3] - b[1]);
+    }
+
+    /** v1071 呼吸掉雪撒种（wei 定版）：呼吸动画
+     * 每帧调——值冲到峰值附近（≥0.97）且武装着
+     * 时撒一簇（3 粒）并卸装，值回落到 ≤0.80 重
+     * 新武装：一轮呼吸（一上一下、默认约 3.2
+     * 秒）恰好一簇，频率天生跟呼吸周期。细边走
+     * 根窗撒雪层（飘程 8dp、钉宽所限），小签走
+     * 光晕窗撒雪层（飘程 18dp）；当前形态哪种在
+     * 场就哪种掉（festSlimShed 的显隐由
+     * applyFestDotAndPill 收敛，小签侧认光晕窗
+     * 在场）。皮肤不在场直接回。 */
+    private void festShedOnBreath(float v) {
+        if (v <= 0.80f) {
+            festShedArmed = true;
+            return;
+        }
+        if (v < 0.97f || !festShedArmed) {
+            return;
+        }
+        festShedArmed = false;
+        if (FestSkin.current() == null
+                || lightDotTab == null) {
+            return;
+        }
+        try {
+            int inward = lightDotRightEff() ? -1 : 1;
+            if (FeatureFlags.lightSlimDot) {
+                if (festSlimShed != null
+                        && festSlimShed.getVisibility()
+                                == View.VISIBLE) {
+                    android.graphics.Rect r =
+                            festRelRect(lightDotTab,
+                                    festSlimShed);
+                    if (r != null) {
+                        festSlimShed.shed(3, r, inward,
+                                8f);
+                    }
+                }
+            } else if (festSignShed != null
+                    && lightGlowAdded) {
+                android.graphics.Rect r =
+                        festRelRect(lightDotTab,
+                                festSignShed);
+                if (r != null) {
+                    festSignShed.shed(3, r, inward,
+                            18f);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 调试切换 / 跨日到点：重挂皮肤 + 面板开着重建
+     * 一轮（与主题切换同款口径）。 */
+    public void onFestSkinChanged() {
+        FestSkin.invalidate();
+        applyFestDotAndPill();
+        syncLightGlow();
+        applyLightGlowColors();
+        // 呼吸灯落位/窗口高在 applyLightDotPos 里算
+        // ——切换当场重排一次，不等下次刷新。
+        try {
+            applyLightDotPosLive("fest-skin");
+        } catch (Throwable ignored) {
+        }
+        if (lightPanelAdded) {
+            dismissLightPanel();
+            showLightPanel();
+        }
+    }
+
     public void refreshLightDot() {
         if (app == null || wm == null) {
             return;
         }
+        // v1064: 每次收敛顺手重挂皮肤（跨日/窗口进出
+        // 都靠这条兜底，无需额外定时器）。
+        applyFestDotAndPill();
         if (!FeatureFlags.lightMode) {
             hideLightDot();
             hideLightSwipeZone();
@@ -4484,9 +5136,18 @@ public class BubbleWindow {
         restoreLightDotVisual();
         applyLightDotPos();
         updateLightBadge();
-        startLightBreathing();
+        // v1061: 借道异常闪进行时不重启呼吸（同写
+        // body 透明度会打架），闪收尾自己会 refresh。
+        if (!borrowAlertFlashing) {
+            startLightBreathing();
+        }
         syncLightGlow();
         maybeRequestAi();
+        // v1061: 借道异常闪的常规恢复点——药丸收尾/
+        // 解锁/音乐停等引起的本轮 refresh 顺手把攒
+        // 着的待闪再试一次（门在 tryBorrowAlertFlash
+        // 里，没待办时是空转）。
+        tryBorrowAlertFlash();
         // v719: 窗口（重）挂好后药丸若还亮着（让位恢复
         // 等不走闪入口的重显），把药丸看门狗挂上——孤
         // 儿药丸有兜底收尾；正主在闪时只是重置计时，其
@@ -5264,12 +5925,15 @@ public class BubbleWindow {
                 || "movie".equals(ic.kind)
                 || "show".equals(ic.kind)
                 || "bus".equals(ic.kind)
-                || "ticket".equals(ic.kind))
+                || "ticket".equals(ic.kind)
+                || "meeting".equals(ic.kind))
                 && (full.contains("退票成功")
                         || full.contains("已退票")
                         || full.contains("退款成功")
                         || full.contains("已取消")
-                        || full.contains("取消成功"))) {
+                        || full.contains("取消成功")
+                        || full.contains("会议取消")
+                        || full.contains("会议已取消"))) {
             InfoParse.Card tgt = lightInfoCards.get(ic.id);
             if (tgt == null && ic.fp != null) {
                 for (InfoParse.Card e
@@ -5288,8 +5952,80 @@ public class BubbleWindow {
                 saveLightInfoCards();
                 FileLog.i("Light info cancel kind="
                         + ic.kind + " id=" + tgt.id);
+                // v1062: 退票/取消撤卡 → 日历事件
+                // 一并删（联动撤销）。
+                sendInfoCalendar(false, tgt);
             }
             return;
+        }
+        // v1063: 会议改期/延期强信号——会议指纹含
+        // 开始时间，改期后指纹对不上原卡，走不了
+        // 下面的同指纹并卡；改按主题归一找原会议
+        // 卡，找到就按并卡同口径更新（时间/地点/
+        // 发起人换新、提醒重排、日历事件同步更
+        // 新），找不到原卡就落回下面的正常流程当
+        // 新卡。判定只认强信号词（改期/延期/推
+        // 迟/改到/调整到/调整至），普通会议更新
+        // 通知不走这条。
+        if ("meeting".equals(ic.kind)
+                && (full.contains("改期")
+                        || full.contains("延期")
+                        || full.contains("推迟")
+                        || full.contains("改到")
+                        || full.contains("调整到")
+                        || full.contains("调整至"))) {
+            String tk = meetingTopicKey(ic.fp);
+            InfoParse.Card tgt = null;
+            if (tk != null) {
+                for (InfoParse.Card e
+                        : lightInfoCards.values()) {
+                    if ("meeting".equals(e.kind)
+                            && tk.equals(
+                                    meetingTopicKey(e.fp))) {
+                        tgt = e;
+                        break;
+                    }
+                }
+            }
+            if (tgt != null) {
+                long oldEv = tgt.eventTime;
+                boolean evChanged = oldEv != ic.eventTime;
+                if (evChanged && oldEv > 0
+                        && FeatureFlags.infoRemind) {
+                    sendInfoRemind(false, tgt);
+                }
+                // 日历账本按指纹记账：先按旧指纹删
+                // 掉旧事件（没建过就是空删、无碍），
+                // 再换新指纹建新事件，防改期后日历
+                // 里留一条孤儿旧事件。
+                sendInfoCalendar(false, tgt);
+                tgt.title = ic.title;
+                tgt.sub = ic.sub;
+                tgt.extra = ic.extra;
+                tgt.copyText = ic.copyText;
+                tgt.eventTime = ic.eventTime;
+                tgt.endTime = ic.endTime;
+                tgt.fp = ic.fp;
+                tgt.ai = false;
+                String prevId3 = lightInfoKeyToId.put(
+                        d.key, tgt.id);
+                if (prevId3 != null
+                        && !prevId3.equals(tgt.id)
+                        && !lightInfoKeyToId.containsValue(
+                                prevId3)) {
+                    lightInfoCards.remove(prevId3);
+                }
+                FileLog.i("Light meeting rescheduled fp="
+                        + ic.fp + " into=" + tgt.id);
+                saveLightInfoCards();
+                if (evChanged && tgt.eventTime > 0
+                        && FeatureFlags.infoRemind) {
+                    sendInfoRemind(true, tgt);
+                }
+                sendInfoCalendar(true, tgt);
+                queueInfoAiCheck(d);
+                return;
+            }
         }
         // v606: 同票合并——指纹相同 = 同一张票，新短
         // 信更新原卡（改签换时间/座位也并进来、提醒
@@ -5311,6 +6047,7 @@ public class BubbleWindow {
                 e.extra = ic.extra;
                 e.copyText = ic.copyText;
                 e.eventTime = ic.eventTime;
+                e.endTime = ic.endTime;
                 e.ai = false;
                 String prevId2 = lightInfoKeyToId.put(
                         d.key, e.id);
@@ -5330,6 +6067,9 @@ public class BubbleWindow {
                 // v738: 同票并卡后顺手把栈里的取件
                 // 码并进来（码先到、卡后到）。
                 mergeStackCodesIntoCard(e);
+                // v1062: 同票更新（改签）→ 日历事
+                // 件同步更新。
+                sendInfoCalendar(true, e);
                 queueInfoAiCheck(d);
                 return;
             }
@@ -5351,14 +6091,35 @@ public class BubbleWindow {
     }
 
     /** v774: 票类种类判定（核心分层只管票类；
-     * 快递/账单维持现行落卡口径）。 */
+     * 快递/账单维持现行落卡口径）。
+     * v1063: 会议并入——同为「带开始时间的定时
+     * 卡」，核心分层挂起与日历联动（sendInfo-
+     * Calendar 的闸）与票类同等待遇。 */
     private static boolean isTicketKind(String kind) {
         return "train".equals(kind)
                 || "flight".equals(kind)
                 || "movie".equals(kind)
                 || "show".equals(kind)
                 || "bus".equals(kind)
-                || "ticket".equals(kind);
+                || "ticket".equals(kind)
+                || "meeting".equals(kind);
+    }
+
+    /** v1063: 会议指纹的主题归一段（fp 形如
+     * meeting|主题|日期 时间）——改期支按主题
+     * 找原卡用。主题本身不含 |（归一时已去空
+     * 白、主题清洗不收 |），取首尾两个 | 之间
+     * 的段；形状不对返回 null。 */
+    private static String meetingTopicKey(String fp) {
+        if (fp == null || !fp.startsWith("meeting|")) {
+            return null;
+        }
+        int e = fp.indexOf('|', "meeting|".length());
+        if (e < 0) {
+            return null;
+        }
+        String t = fp.substring("meeting|".length(), e);
+        return t.isEmpty() ? null : t;
     }
 
     /** v774: 本地卡落卡（从 maybeMakeInfoCard 尾
@@ -5377,6 +6138,7 @@ public class BubbleWindow {
                 + " new=" + isNew);
         saveLightInfoCards();
         noteInfoCardLanded(ic, isNew);
+        sendInfoCalendar(true, ic);
         if (isNew && ic.eventTime > 0
                 && FeatureFlags.infoRemind) {
             sendInfoRemind(true, ic);
@@ -5824,6 +6586,7 @@ public class BubbleWindow {
                     && !"show".equals(kind)
                     && !"bus".equals(kind)
                     && !"ticket".equals(kind)
+                    && !"meeting".equals(kind)
                     && !"bill".equals(kind)) {
                 continue;
             }
@@ -5874,6 +6637,7 @@ public class BubbleWindow {
                 lightInfoCards.put(ic.id, ic);
                 lightInfoKeyToId.put(key, ic.id);
                 noteInfoCardLanded(ic, aiIsNew);
+                sendInfoCalendar(true, ic);
                 // v738: AI 补出的快递卡同样并码。
                 mergeStackCodesIntoCard(ic);
                 FileLog.i("Light info ai card kind=" + kind
@@ -5884,7 +6648,8 @@ public class BubbleWindow {
                                 || "movie".equals(kind)
                                 || "show".equals(kind)
                                 || "bus".equals(kind)
-                                || "ticket".equals(kind))) {
+                                || "ticket".equals(kind)
+                                || "meeting".equals(kind))) {
                     sendInfoRemind(true, ic);
                 }
                 changed = true;
@@ -5902,9 +6667,13 @@ public class BubbleWindow {
                                 || "movie".equals(kind)
                                 || "show".equals(kind)
                                 || "bus".equals(kind)
-                                || "ticket".equals(kind))) {
+                                || "ticket".equals(kind)
+                                || "meeting".equals(kind))) {
                     sendInfoRemind(true, cur);
                 }
+                // v1062: AI 补上出发时间 → 日历
+                // 事件这时才够格建。
+                sendInfoCalendar(true, cur);
                 changed = true;
             } else {
                 FileLog.i("Light info ai verified kind="
@@ -6010,6 +6779,45 @@ public class BubbleWindow {
         }
     }
 
+    /** v1062: 信息卡自动入日历——落卡/并卡/改签
+     * 更新广播给 App 进程建/更新日历事件，退票撤
+     * 卡广播删事件（NS 侧 InfoCalendar 落笔 + 总
+     * 开关裁决）。账本键 = 票据指纹（与同票合并
+     * 同一把尺），无指纹退卡 id。只管票类；写入
+     * 要有出发时间，删除不要求（事件可能建在旧
+     * 时间上）。 */
+    private void sendInfoCalendar(boolean upsert,
+            InfoParse.Card ic) {
+        if (app == null || ic == null
+                || !isTicketKind(ic.kind)) {
+            return;
+        }
+        if (upsert && ic.eventTime <= 0) {
+            return;
+        }
+        android.content.Intent intent =
+                new android.content.Intent(upsert
+                        ? NotificationService
+                                .ACTION_INFO_CALENDAR
+                        : NotificationService
+                                .ACTION_INFO_CALENDAR_DELETE);
+        String ckey = ic.fp != null && !ic.fp.isEmpty()
+                ? ic.fp : ic.id;
+        intent.putExtra("ckey", ckey);
+        intent.putExtra("kind", ic.kind);
+        intent.putExtra("title", ic.title);
+        intent.putExtra("sub", ic.sub);
+        intent.putExtra("extra", ic.extra);
+        intent.putExtra("event", ic.eventTime);
+        // v1063: 结束时间（会议卡才有真值，其余
+        // 种类恒 0、日历侧照旧估时长）。
+        intent.putExtra("end", ic.endTime);
+        try {
+            app.sendBroadcast(intent);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** v601: 信息卡开关翻动（XposedEntry 调）：关掉
      * 就清掉全部信息卡（提醒一并取消）并重建面板。 */
     public void onInfoCardsChanged() {
@@ -6083,6 +6891,10 @@ public class BubbleWindow {
                         .append(mirrorField(ic.codeSrcKey))
                         .append('\t')
                         .append(ic.codeTime)
+                        .append('\t')
+                        // v1063: 结束时间（尾部追加，
+                        // 旧文件无此段、载入缺省 0）。
+                        .append(ic.endTime)
                         .append('\n');
             }
             java.io.File f = new java.io.File(INFO_CARDS_PATH);
@@ -6157,6 +6969,14 @@ public class BubbleWindow {
                             ? null : ck;
                     try {
                         ic.codeTime = Long.parseLong(p[16]);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                // v1063: 结束时间（尾部追加段，旧
+                // 文件没有、缺省 0）。
+                if (p.length > 17) {
+                    try {
+                        ic.endTime = Long.parseLong(p[17]);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -6493,6 +7313,14 @@ public class BubbleWindow {
                     String sv = mirrorUnfield(p[18]);
                     ic.source = sv.isEmpty() ? null : sv;
                 }
+                // v1063: 结束时间（T 行尾部追加段，
+                // 在 source 之后，旧快照无此段）。
+                if (p.length > 19) {
+                    try {
+                        ic.endTime = Long.parseLong(p[19]);
+                    } catch (Throwable ignored) {
+                    }
+                }
                 if (ic.id != null && !ic.id.isEmpty()) {
                     lightInfoTm.add(r);
                 }
@@ -6565,6 +7393,9 @@ public class BubbleWindow {
                         .append(ic.codeTime).append('\t')
                         .append(r.deletedAt).append('\t')
                         .append(mirrorField(ic.source))
+                        .append('\t')
+                        // v1063: 结束时间（尾部追加）。
+                        .append(ic.endTime)
                         .append('\n');
             }
             java.io.File f = new java.io.File(
@@ -6595,6 +7426,7 @@ public class BubbleWindow {
         c.ai = ic.ai;
         c.fp = ic.fp;
         c.eventTime = ic.eventTime;
+        c.endTime = ic.endTime;
         c.cores = ic.cores;
         c.createdAt = ic.createdAt;
         c.code = ic.code;
@@ -6711,6 +7543,7 @@ public class BubbleWindow {
                 && FeatureFlags.infoRemind) {
             sendInfoRemind(true, ic);
         }
+        sendInfoCalendar(true, ic);
         FileLog.i("Light info card restored fp="
                 + ic.fp);
         refreshLightDot();
@@ -6792,10 +7625,15 @@ public class BubbleWindow {
 
     /** v969: 流转是否正在细边上生效——只认细边形态
      * + 颜色选了「流转」；小签不扩围（wei 定），小签
-     * 下 flow 值照旧经 lightDotColorInt 回落蓝。 */
+     * 下 flow 值照旧经 lightDotColorInt 回落蓝。
+     * v1065 总接管：皮肤生效期间流转停摆——细边
+     * 只走 lightDotColorInt 的当节限定纯色，不出
+     * 彩虹渐变（wei 截图点名）；
+     * 窗口一过流转自动回来，用户设置不动。 */
     private boolean lightFlowActive() {
         return FeatureFlags.lightSlimDot
-                && FeatureFlags.lightDotFlow();
+                && FeatureFlags.lightDotFlow()
+                && !FestSkin.activeNow();
     }
 
     private void ensureLightFlowBg() {
@@ -6939,6 +7777,11 @@ public class BubbleWindow {
         if (lightPill == null || lightPillFillBg == null) {
             return;
         }
+        // v1068: 皮肤在场时不画（歌词胶囊只显示套
+        // 皮，帧循环处已退场，此为防御性同口径）。
+        if (FestSkin.current() != null) {
+            return;
+        }
         try {
             ensureLyricBorderLayer();
             if (lightPill.getBackground()
@@ -6974,7 +7817,14 @@ public class BubbleWindow {
             try {
                 if (lightPill.getBackground()
                         == lyricBorderLayer) {
-                    lightPill.setBackground(lightPillFillBg);
+                    // v1067: 皮肤期流光退场还原到整
+                    // 幅景底，不回单色本底。
+                    lightPill.setBackground(
+                            FestSkin.current() != null
+                                    && festPillSceneBg
+                                            != null
+                                    ? festPillSceneBg
+                                    : lightPillFillBg);
                 }
             } catch (Throwable ignored) {
             }
@@ -6990,8 +7840,35 @@ public class BubbleWindow {
                 GradientDrawable.RADIAL_GRADIENT);
         lightGlowBg.setGradientRadius(dp(80));
         applyLightGlowColors();
-        lightGlowRoot = new View(app);
-        lightGlowRoot.setBackground(lightGlowBg);
+        // v1071: 光晕根改容器——下层光晕视图（原根
+        // 本体）+ 上层小签撒雪层（festSignShed，呼
+        // 吸峰值撒种、见 festShedOnBreath）；根的
+        // add/remove/alpha 等既有引用全走容器、语
+        // 义不变（窗口本就 FLAG_NOT_TOUCHABLE）。
+        android.widget.FrameLayout glowBox =
+                new android.widget.FrameLayout(app);
+        View glowView = new View(app);
+        glowView.setBackground(lightGlowBg);
+        glowBox.addView(glowView,
+                new android.widget.FrameLayout
+                        .LayoutParams(
+                                android.widget.FrameLayout
+                                        .LayoutParams
+                                                .MATCH_PARENT,
+                                android.widget.FrameLayout
+                                        .LayoutParams
+                                                .MATCH_PARENT));
+        festSignShed = new FestSkin.ShedView(app);
+        glowBox.addView(festSignShed,
+                new android.widget.FrameLayout
+                        .LayoutParams(
+                                android.widget.FrameLayout
+                                        .LayoutParams
+                                                .MATCH_PARENT,
+                                android.widget.FrameLayout
+                                        .LayoutParams
+                                                .MATCH_PARENT));
+        lightGlowRoot = glowBox;
         lightGlowParams = new WindowManager.LayoutParams(
                 dp(84), dp(170),
                 persistentWindowType(),
@@ -7126,10 +8003,16 @@ public class BubbleWindow {
             removeLightGlow();
             return;
         }
-        if (!FeatureFlags.lightTabGlow) {
+        if (!FeatureFlags.lightTabGlow
+                && !FestSkin.activeNow()) {
             // v883: 光效开关关（wei 令给小签光晕加开
             // 关）——小签只剩本体，独立光晕窗口撤掉；
             // 开关行只在小签形态下出现在设置里。
+            // v1064: 节日/节气窗口期（含调试强制指定）
+            // 小签光晕【强制开启】——本门即强制接管落
+            // 点；细边形态在上方 slim 分支已返回、永不
+            // 被点亮（wei 口径：细边可以不开）；窗口
+            // 一过自动回落用户原值（存量不改动）。
             removeLightGlow();
             return;
         }
@@ -9174,7 +10057,8 @@ public class BubbleWindow {
                 lightTabBg.setCornerRadii(new float[]{
                         0, 0, r, r, r, r, 0, 0});
             }
-            if (!lightMusicPlaying) {
+            if (!lightMusicPlaying
+                    && !borrowAlertFlashing) {
                 lightTabBg.setColor(
                         FeatureFlags.lightDotColorInt());
             }
@@ -9190,12 +10074,14 @@ public class BubbleWindow {
                         fr, fr, fr, fr, fr, fr, fr, fr});
                 applyLightFlowFrame();
                 if (lightDotTab != null
+                        && !borrowAlertFlashing
                         && lightDotTab.getBackground()
                                 != lightFlowBg) {
                     lightDotTab.setBackground(lightFlowBg);
                 }
             } else if (lightDotTab != null
                     && lightFlowBg != null
+                    && !borrowAlertFlashing
                     && lightDotTab.getBackground()
                             == lightFlowBg) {
                 lightDotTab.setBackground(lightTabBg);
@@ -9500,6 +10386,11 @@ public class BubbleWindow {
                             lightDotBody.setAlpha(
                                     (Float) a.getAnimatedValue());
                         }
+                        // v1071: 皮肤期呼吸掉雪——峰值
+                        // 撒种（细边/小签同口径，见
+                        // festShedOnBreath）。
+                        festShedOnBreath(
+                                (Float) a.getAnimatedValue());
                         // v969: 细边流转同拍——逐帧平移
                         // 渐变相位（呼吸明暗由上面的 body
                         // 透明度同拍管，天然双叠加）。
@@ -9525,7 +10416,14 @@ public class BubbleWindow {
                         // 渐变（与文字渐变同相位/同明暗，
                         // 两开关互相独立）；不是歌词行就
                         // 把边框摘干净（逐帧自检防僵尸）。
+                        // v1068: 皮肤在场时流光边框整退场
+                        // （歌词胶囊只显示套皮——皮边框在
+                        // 场、原边框退场）：不进画帧支，
+                        // 已画的走 clearLyricBorder 落回
+                        // 景底；窗口过后条件自恢复、流光
+                        // 逐帧重刷逐值回来。
                         if (FeatureFlags.lyricBorderFlow
+                                && FestSkin.current() == null
                                 && lyricPillShowing()) {
                             applyLyricBorderFrame(
                                     (Float) a.getAnimatedValue());
@@ -9541,6 +10439,21 @@ public class BubbleWindow {
                         }
                         if (lightMusicPlaying
                                 && lightTabBg != null) {
+                            // v1065 总接管：皮肤期放歌也
+                            // 不流转彩虹——签底与光晕走
+                            // 当节限定纯色（lightDot-
+                            // ColorInt 皮肤优先层），呼
+                            // 吸明暗照旧；窗口过后放歌
+                            // 流转自动回来。
+                            if (FestSkin.activeNow()) {
+                                lightTabBg.setColor(
+                                        FeatureFlags
+                                                .lightDotColorInt());
+                                if (lightGlowBg != null
+                                        && lightGlowAdded) {
+                                    applyLightGlowColors();
+                                }
+                            } else {
                             float hue = (System
                                     .currentTimeMillis() % 9000L)
                                     / 9000f * 360f;
@@ -9561,6 +10474,7 @@ public class BubbleWindow {
                                                 Color.red(hc),
                                                 Color.green(hc),
                                                 Color.blue(hc))});
+                            }
                             }
                         }
                         // v970: 「变色」同拍——非放歌时逐帧
@@ -10738,6 +11652,20 @@ public class BubbleWindow {
         boxBg.setCornerRadius(
                 dp(FeatureFlags.lightPanelRadiusDp()));
         lightPanelBox.setBackground(boxBg);
+        // v1064: 节日/节气皮肤——面板盒背景换皮肤版
+        // （底色/alpha/圆角与 boxBg 逐值一致，只叠氛
+        // 围光+水印+限定描边+图鉴动态；水印浓度随
+        // panelAlpha 联动）。面板每次打开都新建盒，
+        // 皮肤过期下次打开自动无残留。
+        FestSkin.Skin festPanelSkin = FestSkin.current();
+        if (festPanelSkin != null) {
+            // v1065 总接管：PanelBg 内部走规格
+            // alpha/圆角，用户滑杆值（panelAlpha/
+            // lightPanelRadiusDp）皮肤期不读。
+            lightPanelBox.setBackground(
+                    FestSkin.panelBackground(app,
+                            festPanelSkin, lpWhite()));
+        }
         // v887: 底 padding 10dp → 6dp——wei 看截图定
         // 「时光机和今日处理下面留白少一点」：计数行
         // 之下原本是 strip 下边距 8dp + 盒底 padding
@@ -10781,6 +11709,44 @@ public class BubbleWindow {
         // assertLightPanelBoxTopMargin）。竖屏与平
         // 板横屏在断言内部门控短路、锚小签原样。
         assertLightPanelBoxTopMargin();
+        // v1064: 面板角挂件（春节灯笼/圣诞铃/元宵灯
+        // 等节日元素）；节气不挂件（克制档）。
+        // v1065 落位修正（wei 截图点名）：v1064 挂在
+        // 盒右上角【外侧】、半个身子露在面板外被裁
+        // ——改挂盒【内侧】右上角：从顶边内侧垂下、
+        // 整体在面板范围以内、离盒右缘内收 13dp 避
+        // 开圆角弧线、挂在首卡右上角的圆角空白带
+        // 上不压内容。落位全按断言后的盒实测 LP
+        // （顶距/左右距/盒宽）运行时算，不写死坐标。
+        if (festPanelSkin != null && festPanelSkin.festival) {
+            android.view.View festOrn = FestSkin.makeOrnament(
+                    app, festPanelSkin, dp(26));
+            if (festOrn != null) {
+                FrameLayout.LayoutParams boxNow =
+                        (FrameLayout.LayoutParams)
+                                lightPanelBox
+                                        .getLayoutParams();
+                FrameLayout.LayoutParams olp =
+                        new FrameLayout.LayoutParams(
+                                dp(26), dp(33));
+                olp.topMargin = boxNow.topMargin + dp(5);
+                if (right) {
+                    olp.gravity = Gravity.TOP
+                            | Gravity.RIGHT;
+                    olp.rightMargin =
+                            boxNow.rightMargin + dp(13);
+                } else {
+                    olp.gravity = Gravity.TOP
+                            | Gravity.LEFT;
+                    olp.leftMargin =
+                            boxNow.leftMargin
+                                    + boxNow.width
+                                    - dp(13) - dp(26);
+                }
+                festOrn.setLayoutParams(olp);
+                lightPanelRoot.addView(festOrn);
+            }
+        }
         // v879: 飘层挂根上、盖在盒之上；本层不接手
         // 势，事件穿透到盒与根。v885: wei 改定画在
         // 卡面之上（原挖洞垫底的画法空当太薄、看不
@@ -10962,6 +11928,24 @@ public class BubbleWindow {
                 mbg.setStroke(dp(1), Color.rgb(226, 232, 240));
             } else {
                 mbg.setColor(Color.argb(245, 24, 28, 40));
+            }
+            // v1071 定值（wei 截图点「长按40%透
+            // 明」）：皮肤期间长按菜单背景固定 40%
+            // 透明（不透明度 60%、填充 alpha 压
+            // 153；白模式描边同压 153），与信息卡
+            // 同为定值口径、不跟任何滑杆；菜单内
+            // 容/排布一字不动，窗口过后菜单恒走上
+            // 方原值逐值恢复。
+            if (FestSkin.current() != null) {
+                if (lpWhite()) {
+                    mbg.setColor(Color.argb(153,
+                            248, 250, 252));
+                    mbg.setStroke(dp(1), Color.argb(153,
+                            226, 232, 240));
+                } else {
+                    mbg.setColor(Color.argb(153,
+                            24, 28, 40));
+                }
             }
             mbg.setCornerRadius(dp(16));
             menu.setBackground(mbg);
@@ -11786,6 +12770,13 @@ public class BubbleWindow {
             bg.setStroke(dp(1), Color.rgb(187, 247, 208));
             accent = Color.rgb(22, 163, 74);
             kindLabel = "快递";
+        } else if ("meeting".equals(ic.kind)) {
+            // v1063: 会议白卡青绿描边（临时脸，与
+            // 分页议程脸同色系；定稿方向以预览为准）。
+            bg.setColor(Color.WHITE);
+            bg.setStroke(dp(1), Color.rgb(153, 246, 228));
+            accent = Color.rgb(13, 148, 136);
+            kindLabel = "会议";
         } else {
             bg.setColor(Color.WHITE);
             bg.setStroke(dp(1), Color.rgb(254, 215, 170));
@@ -13079,6 +14070,13 @@ public class BubbleWindow {
         // v741: 横排 strip 建过没有——建了，下面的收
         // 纳标题行与底部时光机入口行不再重复建。
         boolean countsStripBuilt = false;
+        // v1061: 借道异常告知条钉在面板最顶部、信息
+        // 卡上方（不进通知流、不被折叠收走）；无异
+        // 常时不建。横屏条形态下同样在条上方。
+        View borrowBars = buildBorrowAlertBars();
+        if (borrowBars != null) {
+            lightPanelBox.addView(borrowBars);
+        }
         if (FeatureFlags.lightTodayCard) {
             View todayCard = buildLightTodayCard();
             // v1051: 信息卡活引用——手机横屏菜单页
@@ -13780,6 +14778,24 @@ public class BubbleWindow {
                 .LayoutParams(0,
                         android.widget.LinearLayout.LayoutParams
                                 .WRAP_CONTENT, 1f));
+        // v1065 时光机皮肤·页头元素：面板页头（时
+        // 光机页为其主用户）在皮肤期于标题右侧挂
+        // 当节徽（节日印章/节气元素，BadgeView 自
+        // 绘），页头行高随内容钉高自适应、列表内
+        // 容排布不动。
+        FestSkin.Skin festHeadSkin = FestSkin.current();
+        if (festHeadSkin != null) {
+            FestSkin.BadgeView festBadge =
+                    new FestSkin.BadgeView(app,
+                            festHeadSkin);
+            android.widget.LinearLayout.LayoutParams
+                    festBlp = new android.widget
+                            .LinearLayout.LayoutParams(
+                                    dp(17), dp(17));
+            festBlp.leftMargin = dp(6);
+            festBadge.setLayoutParams(festBlp);
+            head.addView(festBadge);
+        }
         if (right != null) {
             android.widget.TextView r =
                     new android.widget.TextView(app);
@@ -14968,8 +15984,19 @@ public class BubbleWindow {
         row.setPadding(dp(6), dp(7), dp(6), dp(7));
         row.setClickable(true);
         GradientDrawable rowBg = new GradientDrawable();
-        int notifPct = FeatureFlags
-                .lightNotifCardAlphaPct();
+        // v1071 复原+定值（wei「全部复原」+「普通
+        // 卡100%」）：簇头行皮肤覆写全摘——填充恒
+        // 走原公式（v1068 的 TRANSPARENT 整撤
+        // 摘）、描边恒原描边（限定色覆写摘）；透
+        // 明度留定值例外：皮肤期间固定 100% 透
+        // 明（不透明度压 0、不跟滑杆，与普通行
+        // buildLightRow 同口径），窗口过后回滑
+        // 杆原值（收纳压暗在下方 row.setAlpha
+        // (0.62f) 处照旧保留）。
+        int notifPct = FestSkin.current() != null
+                ? 0
+                : FeatureFlags
+                        .lightNotifCardAlphaPct();
         if (lpWhite()) {
             rowBg.setColor(Color.argb(
                     Math.round(245f * notifPct / 100f),
@@ -15171,8 +16198,13 @@ public class BubbleWindow {
                 dp(11));
         row.setClickable(true);
         GradientDrawable rowBg = new GradientDrawable();
-        int notifPct = FeatureFlags
-                .lightNotifCardAlphaPct();
+        // v1071 复原+定值：同小卡簇头行——皮肤覆
+        // 写全摘（接管/整撤/限定描边），透明度留
+        // 定值例外（皮肤期固定 100% 透明、压 0）。
+        int notifPct = FestSkin.current() != null
+                ? 0
+                : FeatureFlags
+                        .lightNotifCardAlphaPct();
         if (lpWhite()) {
             rowBg.setColor(Color.argb(
                     Math.round(245f * notifPct / 100f),
@@ -15440,6 +16472,9 @@ public class BubbleWindow {
             bg.setStroke(dp(1),
                     Color.argb(18, 255, 255, 255));
         }
+        // v1071 复原：v1068 的抽屉皮肤覆写（填充
+        // 整撤 + 限定色淡档描边）整段摘除——抽屉
+        // 恒走上方原浅底浅边，皮肤期逐值原样。
         bg.setCornerRadius(dp(14));
         drawer.setBackground(bg);
         drawer.setPadding(dp(4), dp(3), dp(4), dp(3));
@@ -15817,6 +16852,18 @@ public class BubbleWindow {
         // （无底无边、字直接在面板上），中间值按比
         // 例，100 满面。
         int bgPct = notifPct;
+        // v1071 复原+定值（wei 连点「全部复原」后
+        // 又点「普通卡100%」）：行 alpha 的规格接
+        // 管（rowAlphaPct）已摘；但透明度留定值
+        // 例外——皮肤期间普通通知卡固定 100% 透
+        // 明（不透明度 0、不跟滑杆），生效值恒
+        // 压 0：填充与白模式描边 alpha 随公式同
+        // 归 0（v898 的无底无边观感），描边颜色/
+        // 公式等其余口径仍按复原回原样；窗口过
+        // 后恒回滑杆原值。
+        if (FestSkin.current() != null) {
+            bgPct = 0;
+        }
         // v905: 通知卡透明度探针（wei 报滑杆「没效
         // 果」的对账口）——建行实际取到的不透明值，
         // 只在值或形态变化时打一行（建行每重建跑一
@@ -15844,12 +16891,20 @@ public class BubbleWindow {
                     Math.round(242f * bgPct / 100f),
                     30, 36, 52));
         }
+        // v1071 复原：v1068 的皮肤期填充整撤
+        // （TRANSPARENT 覆写）与 v1064 的限定色
+        // 描边覆写一并摘除——行填充/描边恒走上方
+        // 原公式（滑杆 alpha + 原描边色），皮肤期
+        // 与无皮肤时逐值一致。
         rowBg.setCornerRadius(big ? dp(18) : dp(10));
         // v904: 卡面只挂面板模式——recall（时光机）
         // 行不挂任何背景（见上 v896 注的 v904 补记）。
         if (!recall) {
             row.setBackground(rowBg);
         }
+        // v1071 复原：v1065 给 recall 行加的皮肤期
+        // 规格描边（tmStroke）整段摘除——recall 行
+        // 皮肤期同无皮肤时一样无底无边。
         if (big) {
             // v1044: 大卡高改自然高——新规格全卡等
             // 高靠构造（meta/标题各一行 + 正文固定
@@ -16476,6 +17531,17 @@ public class BubbleWindow {
         GradientDrawable cg = new GradientDrawable();
         cg.setCornerRadius(dp(big ? 7 : 6));
         String style = FeatureFlags.aiTagStyle;
+        // v1070 补项（wei 点「打标用饱和」）：皮
+        // 肤期间标签一律走饱和档——属「皮肤期不
+        // 跟随用户外观」口径：只在本工厂建 chip
+        // 时覆写有效档，用户存档值（aiTagStyle）
+        // 一字不写，窗口过后建行自然逐值恢复。
+        // 本工厂是标签 chip 唯一出口（普通行/大
+        // 卡/头行并列标/抽屉明细全走这里），一
+        // 处门全覆盖。
+        if (FestSkin.current() != null) {
+            style = "sat";
+        }
         if ("sat".equals(style)) {
             chip.setTextColor(Color.WHITE);
             cg.setColor(lightTagColors(tag,
@@ -16704,6 +17770,35 @@ public class BubbleWindow {
             manualNoteBg() {
         // v860: 纸面换自绘折角纸（左下角卷起），
         // 见 NotePaperDrawable。
+        // v1065 便签皮肤重设计（代 v1064 罩染）：纸
+        // 色由纸面本体按规格染（冷暖随节：大雪冷白
+        // 纸+雾蓝折片），CardBg 只落压纹与描边；
+        // alpha 走规格 cardAlphaPct（总接管，不读
+        // 便签透明度滑杆）。纸形/折角/尺寸零改动。
+        FestSkin.Skin festNoteSkin = FestSkin.current();
+        if (festNoteSkin != null) {
+            int hi = FestSkin.mix(
+                    festNoteSkin.notePaper,
+                    Color.WHITE, 0.38f);
+            int lo = FestSkin.mix(
+                    festNoteSkin.notePaper,
+                    festNoteSkin.noteEdge, 0.16f);
+            int flapHi = FestSkin.mix(lo,
+                    festNoteSkin.noteEdge, 0.38f);
+            int flapLo = FestSkin.mix(hi,
+                    festNoteSkin.noteEdge, 0.14f);
+            int flapEdge = FestSkin.withAlpha(
+                    festNoteSkin.noteEdge, 110);
+            int aF = Math.round(255f
+                    * festNoteSkin.cardAlphaPct / 100f);
+            android.graphics.drawable.Drawable paper =
+                    new NotePaperDrawable(hi, lo,
+                            flapHi, flapLo, flapEdge, aF);
+            return new FestSkin.CardBg(paper,
+                    festNoteSkin,
+                    FestSkin.CardBg.MODE_NOTE,
+                    festDensity());
+        }
         return new NotePaperDrawable();
     }
 
@@ -16751,12 +17846,37 @@ public class BubbleWindow {
         // v896: 便签不透明度系数（0–255）——纸面/折片/
         // 描边/柔影四支画笔按各自基准 alpha 同比例压，
         // 默认 100 时系数 255、观感与从前一致。
-        private final int noteAlphaFactor = Math.round(
-                255f * FeatureFlags.lightNoteCardAlphaPct()
-                        / 100f);
+        private final int noteAlphaFactor;
         private int noteFwAlpha = 255;
+        // v1065: 纸面/折片色（缺省=原暖黄纸；皮肤期
+        // 由 manualNoteBg 按规格染纸传入）。
+        private final int paperHiC;
+        private final int paperLoC;
+        private final int flapHiC;
+        private final int flapLoC;
 
         NotePaperDrawable() {
+            this(NOTE_PAPER_HI, NOTE_PAPER_LO,
+                    Color.rgb(237, 194, 79),
+                    Color.rgb(255, 240, 166),
+                    Color.argb(76, 156, 116, 26),
+                    Math.round(255f * FeatureFlags
+                                    .lightNoteCardAlphaPct()
+                            / 100f));
+        }
+
+        /** v1065 皮肤纸面：纸色渐变/折片渐变/折边
+         * 色与 alpha 系数全走规格（alpha 走
+         * cardAlphaPct，不读便签透明度滑杆——总
+         * 接管）；纸形/折角/尺寸与缺省构造零差别。 */
+        NotePaperDrawable(int hi, int lo, int flapHi,
+                int flapLo, int flapEdge,
+                int alphaFactor) {
+            paperHiC = hi;
+            paperLoC = lo;
+            flapHiC = flapHi;
+            flapLoC = flapLo;
+            noteAlphaFactor = alphaFactor;
             shadowP.setColor(Color.argb(64, 84, 62, 8));
             shadowP.setMaskFilter(
                     new android.graphics.BlurMaskFilter(
@@ -16766,8 +17886,7 @@ public class BubbleWindow {
             flapEdgeP.setStyle(
                     android.graphics.Paint.Style.STROKE);
             flapEdgeP.setStrokeWidth(dp(1));
-            flapEdgeP.setColor(
-                    Color.argb(76, 156, 116, 26));
+            flapEdgeP.setColor(flapEdge);
             applyNoteAlphas();
         }
 
@@ -16845,8 +17964,8 @@ public class BubbleWindow {
             paperP.setShader(
                     new android.graphics.LinearGradient(
                             b.left, b.top, b.left,
-                            b.bottom, NOTE_PAPER_HI,
-                            NOTE_PAPER_LO,
+                            b.bottom, paperHiC,
+                            paperLoC,
                             android.graphics.Shader
                                     .TileMode.CLAMP));
             c.drawPath(paperPath, paperP);
@@ -16858,8 +17977,8 @@ public class BubbleWindow {
                             b.left + leg / 2f,
                             b.bottom - leg / 2f,
                             b.left + leg, b.bottom - leg,
-                            Color.rgb(237, 194, 79),
-                            Color.rgb(255, 240, 166),
+                            flapHiC,
+                            flapLoC,
                             android.graphics.Shader
                                     .TileMode.CLAMP));
             c.drawPath(flapPath, flapP);
@@ -17413,6 +18532,9 @@ public class BubbleWindow {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(6), dp(7), dp(6), dp(7));
         row.setClickable(true);
+        // v1071 复原：v1065 给本行加的皮肤期规格
+        // 描边（透明底 + 规格边）整段摘除——本行
+        // 无皮肤时本就无背景，皮肤期同原样无底。
         android.graphics.drawable.Drawable dr =
                 ic.source != null
                         ? lightAppIcon(ic.source, null)
@@ -17604,6 +18726,11 @@ public class BubbleWindow {
         }
         if ("ticket".equals(kind)) {
             return Color.rgb(202, 138, 4);
+        }
+        if ("meeting".equals(kind)) {
+            // v1063: 会议青绿（teal）——与汽车票
+            // 的蓝青（8,145,178）拉开：这个更绿。
+            return Color.rgb(13, 148, 136);
         }
         return Color.rgb(100, 116, 139);
     }
@@ -18037,6 +19164,9 @@ public class BubbleWindow {
      * 上下沿快照下来算淡入淡出包络。 */
     private static final class FloatParticle {
         String text;
+        // v1068 大雪专属：本颗是雪花（自绘矢量、
+        // 自上而下飘落），非音符字形（上飘）。
+        boolean flake;
         float baseX;
         float y;
         float vy;
@@ -18219,6 +19349,10 @@ public class BubbleWindow {
             FloatParticle p = new FloatParticle();
             String[] glyphs = {"♪", "♫", "♩", "♬"};
             p.text = glyphs[floatRnd.nextInt(glyphs.length)];
+            // v1068 大雪专属：大雪期间新粒子生为雪
+            // 花（大小/速度/摆幅沿用音符同套参数）。
+            p.flake = FestSkin.isDaxue(
+                    FestSkin.current());
             p.sizePx = dp(13) + floatRnd.nextInt(dp(9));
             p.vy = dp(7) + floatRnd.nextFloat() * dp(7);
             p.swayAmp = dp(4) + floatRnd.nextFloat() * dp(6);
@@ -18231,8 +19365,13 @@ public class BubbleWindow {
             p.y = scatter
                     ? range.top + floatRnd.nextFloat()
                             * Math.max(1f, range.height())
-                    : range.bottom - dp(2)
-                            - floatRnd.nextFloat() * dp(14);
+                    : p.flake
+                            ? range.top + dp(2)
+                                    + floatRnd.nextFloat()
+                                            * dp(14)
+                            : range.bottom - dp(2)
+                                    - floatRnd.nextFloat()
+                                            * dp(14);
             return p;
         }
 
@@ -18249,9 +19388,21 @@ public class BubbleWindow {
                 int maxAlpha, long animMs, float dt,
                 android.graphics.RectF range,
                 float alphaMul) {
-            p.y -= p.vy * dt;
-            if (p.y <= p.endY) {
-                return false;
+            // v1068 大雪专属：雪花反向——自上而下飘
+            // 落，落到范围底沿上 0.4 颗处算出界（与
+            // 音符的顶界 endY 镜像）；包络淡入淡出
+            // 两头对称、原公式不分方向照旧。
+            if (p.flake) {
+                p.y += p.vy * dt;
+                if (p.y >= p.rangeBottom
+                        - p.sizePx * 0.4f) {
+                    return false;
+                }
+            } else {
+                p.y -= p.vy * dt;
+                if (p.y <= p.endY) {
+                    return false;
+                }
             }
             float h = Math.max(1f,
                     p.rangeBottom - p.rangeTop);
@@ -18273,13 +19424,27 @@ public class BubbleWindow {
             // y 冻住了、x 还在左右摆。
             float x = p.baseX + (float) Math.sin(
                     animMs / 1700.0 + p.swayPhase) * p.swayAmp;
-            paint.setTextSize(p.sizePx);
-            paint.setColor(ink);
-            paint.setAlpha(Math.round(
-                    maxAlpha * env * alphaMul));
+            int a = Math.round(
+                    maxAlpha * env * alphaMul);
             canvas.save();
             canvas.clipRect(range);
-            canvas.drawText(p.text, x, p.y, paint);
+            if (p.flake) {
+                // 雪花自绘矢量（不用字形）：深色模
+                // 式下音符的限定深色画雪看不见，雪
+                // 花改走雪白；白模式沿用 ink（已压
+                // 深保可读）。
+                int flakeInk = lpWhite() ? ink
+                        : 0xFFEAF3FA;
+                FestSkin.drawSnowflake(canvas,
+                        x + p.sizePx / 2f,
+                        p.y - p.sizePx / 2f, p.sizePx,
+                        flakeInk, a, paint);
+            } else {
+                paint.setTextSize(p.sizePx);
+                paint.setColor(ink);
+                paint.setAlpha(a);
+                canvas.drawText(p.text, x, p.y, paint);
+            }
             canvas.restore();
             return true;
         }
@@ -18355,6 +19520,18 @@ public class BubbleWindow {
             int ink = lpWhite()
                     ? Color.rgb(6, 90, 78)
                     : Color.rgb(165, 243, 252);
+            // v1064: 节日窗口飘音符换限定色（音符的节
+            // 日造型在飘层以色承载；白模式压深保可读）。
+            FestSkin.Skin festFloatSkin =
+                    FestSkin.current();
+            if (festFloatSkin != null) {
+                ink = lpWhite() ? FestSkin.mix(
+                        festFloatSkin.accent,
+                        Color.rgb(10, 20, 16), 0.3f)
+                        : festFloatSkin.accent2 != 0
+                                ? festFloatSkin.accent2
+                                : festFloatSkin.accent;
+            }
             for (int i = 0; i < floatNotes.size(); i++) {
                 FloatParticle p = floatNotes.get(i);
                 if (!drawParticle(canvas, p, notePaint, ink,
@@ -18519,6 +19696,10 @@ public class BubbleWindow {
             String[] glyphs = {"♪", "♫", "♩", "♬"};
             p.text = glyphs[pillRnd.nextInt(
                     glyphs.length)];
+            // v1068 大雪专属：与面板飘层同口径——大
+            // 雪期间新粒子生为雪花。
+            p.flake = FestSkin.isDaxue(
+                    FestSkin.current());
             p.sizePx = dp(10) + pillRnd.nextInt(dp(6));
             p.vy = dp(5) + pillRnd.nextFloat() * dp(6);
             p.swayAmp = dp(3)
@@ -18534,8 +19715,13 @@ public class BubbleWindow {
             p.y = scatter
                     ? range.top + pillRnd.nextFloat()
                             * Math.max(1f, range.height())
-                    : range.bottom - dp(2)
-                            - pillRnd.nextFloat() * dp(8);
+                    : p.flake
+                            ? range.top + dp(2)
+                                    + pillRnd.nextFloat()
+                                            * dp(8)
+                            : range.bottom - dp(2)
+                                    - pillRnd.nextFloat()
+                                            * dp(8);
             if (p.y < p.endY + dp(2)) {
                 p.y = p.endY + dp(2);
             }
@@ -18551,9 +19737,19 @@ public class BubbleWindow {
                 FloatParticle p, int ink, float fadeMul,
                 long animMs, float dt,
                 android.graphics.RectF range) {
-            p.y -= p.vy * dt;
-            if (p.y <= p.endY) {
-                return false;
+            // v1068 大雪专属：雪花自上而下飘落（同
+            // 面板飘层 drawParticle 口径）。
+            if (p.flake) {
+                p.y += p.vy * dt;
+                if (p.y >= p.rangeBottom
+                        - p.sizePx * 0.4f) {
+                    return false;
+                }
+            } else {
+                p.y -= p.vy * dt;
+                if (p.y <= p.endY) {
+                    return false;
+                }
             }
             float h = Math.max(1f,
                     p.rangeBottom - p.rangeTop);
@@ -18575,13 +19771,25 @@ public class BubbleWindow {
             // 结时停摆），不再用全局时钟（同面板飘层）。
             float x = p.baseX + (float) Math.sin(
                     animMs / 1700.0 + p.swayPhase) * p.swayAmp;
-            notePaint.setTextSize(p.sizePx);
-            notePaint.setColor(ink);
-            notePaint.setAlpha(Math.round(
-                    105 * env * fadeMul));
+            int a = Math.round(105 * env * fadeMul);
             canvas.save();
             canvas.clipRect(range);
-            canvas.drawText(p.text, x, p.y, notePaint);
+            if (p.flake) {
+                // 雪花自绘矢量（同面板飘层口径：深
+                // 色模式走雪白、白模式沿用 ink）。
+                int flakeInk = lpWhite() ? ink
+                        : 0xFFEAF3FA;
+                FestSkin.drawSnowflake(canvas,
+                        x + p.sizePx / 2f,
+                        p.y - p.sizePx / 2f, p.sizePx,
+                        flakeInk, a, notePaint);
+            } else {
+                notePaint.setTextSize(p.sizePx);
+                notePaint.setColor(ink);
+                notePaint.setAlpha(a);
+                canvas.drawText(p.text, x, p.y,
+                        notePaint);
+            }
             canvas.restore();
             return true;
         }
@@ -18661,6 +19869,17 @@ public class BubbleWindow {
             int ink = lpWhite()
                     ? Color.rgb(6, 90, 78)
                     : Color.rgb(165, 243, 252);
+            // v1064: 药丸飘音符同面板飘层口径换限定色。
+            FestSkin.Skin festPillFloatSkin =
+                    FestSkin.current();
+            if (festPillFloatSkin != null) {
+                ink = lpWhite() ? FestSkin.mix(
+                        festPillFloatSkin.accent,
+                        Color.rgb(10, 20, 16), 0.3f)
+                        : festPillFloatSkin.accent2 != 0
+                                ? festPillFloatSkin.accent2
+                                : festPillFloatSkin.accent;
+            }
             for (int i = 0; i < pillNotes.size(); i++) {
                 FloatParticle p = pillNotes.get(i);
                 if (!drawPillNote(canvas, p, ink, fadeMul,
@@ -19080,7 +20299,11 @@ public class BubbleWindow {
         // v896: 音乐卡不透明度——卡面底色（与描边）
         // 按比例压 alpha，内容照旧（默认 100 = 现行
         // 245/242 的观感）。
-        int musicPct = FeatureFlags.lightMusicCardAlphaPct();
+        // v1071 复原（wei 点第 4 条「音乐卡也全部
+        // 复原」）：v1065 的 alpha 规格接管摘除，
+        // 恒读音乐卡透明度滑杆，皮肤期逐值原样。
+        int musicPct = FeatureFlags
+                .lightMusicCardAlphaPct();
         if (lpWhite()) {
             bg.setColor(Color.argb(
                     Math.round(245f * musicPct / 100f),
@@ -19095,6 +20318,13 @@ public class BubbleWindow {
         }
         bg.setCornerRadius(dp(14));
         card.setBackground(bg);
+        // v1071 复原：v1064/v1068 的音乐卡皮肤整段
+        // 摘除——透明填充覆写、限定描边覆写、
+        // CardBg 音乐模式包装（右上角音符皮造型）
+        // 全摘；音乐卡恒挂原 bg 本体（原填充+原
+        // 描边+滑杆 alpha），皮肤期与无皮肤时一
+        // 模一样。（飘浮音符换雪花是飘层口径、不
+        // 在卡面复原范围，见 FloatParticle 处。）
         card.setPadding(dp(10), dp(10), dp(10), dp(8));
         android.widget.LinearLayout.LayoutParams cardLp =
                 new android.widget.LinearLayout.LayoutParams(
@@ -19369,8 +20599,14 @@ public class BubbleWindow {
     // 青白辉光；白色模式面板深青 #065A4E 保可读。
 
     private int screenGlow() {
-        return lpWhite() ? Color.rgb(0x06, 0x5A, 0x4E)
-                : Color.rgb(103, 232, 249);
+        // v1064: 光幕音乐卡皮肤——本卡无背景（设计如
+        // 此），皮肤只接管光色一口：全卡辉光/图标/进
+        // 度同源此色，节日窗口换限定光色（音符的节
+        // 日造型由飘音符色与本光色共同承载）。
+        return FestSkin.screenGlow(
+                lpWhite() ? Color.rgb(0x06, 0x5A, 0x4E)
+                        : Color.rgb(103, 232, 249),
+                lpWhite());
     }
 
     private int screenInk() {
@@ -20308,12 +21544,14 @@ public class BubbleWindow {
             label = d.pkg;
         }
         if (d.code != null && d.isPickupCode) {
+            // v1058: 本函数各播报调用点都把源通知 d
+            // 递进 VoiceAnnouncer 过临时静默门，下同。
             VoiceAnnouncer.speak(app,
                     VoiceAnnouncer.NODE_ARRIVAL,
                     label + "："
                             + (d.codeLabel != null
                                     ? d.codeLabel : "取件码")
-                            + "到了");
+                            + "到了", d);
             return;
         }
         // v1011: 详细程度三档（FeatureFlags.
@@ -20332,13 +21570,13 @@ public class BubbleWindow {
         String detail = FeatureFlags.voiceNormalDetail;
         if ("app".equals(detail)) {
             VoiceAnnouncer.speakArrivalMerged(app,
-                    lightDisplayPkg(d), label);
+                    lightDisplayPkg(d), label, d);
             return;
         }
         if (PrivacyMask.shouldMask(app)) {
             VoiceAnnouncer.speak(app,
                     VoiceAnnouncer.NODE_ARRIVAL,
-                    label + "有一条新通知");
+                    label + "有一条新通知", d);
             return;
         }
         String t = d.title == null ? ""
@@ -20352,7 +21590,7 @@ public class BubbleWindow {
                     VoiceAnnouncer.NODE_ARRIVAL,
                     t.isEmpty()
                             ? label + "有一条新通知"
-                            : label + "提醒你，" + t);
+                            : label + "提醒你，" + t, d);
             return;
         }
         // full 档：标题是「人」时走「{应用名}
@@ -20389,7 +21627,7 @@ public class BubbleWindow {
         }
         VoiceAnnouncer.speak(app,
                 VoiceAnnouncer.NODE_ARRIVAL,
-                fullText);
+                fullText, d);
     }
 
     /** v1011 full 档事由式组词：「{应用名}提醒
@@ -20636,6 +21874,13 @@ public class BubbleWindow {
         // v899: 识别侧在场——早报让路（优先级本就
         // 最低），识别结束续场再闪。
         if (manualUiBlocking()) {
+            return;
+        }
+        // v1059: 免打扰闸——早报闪此前无场景门、无静默
+        // 门（审计缺口）。静默中不闪、卡片照常进面板，
+        // 静默结束补续闪（maybeFlushSilenceQueue 落沿）。
+        if (TempSilence.suppressionOn(app)) {
+            FileLog.i("Morning flash skipped (dnd mode)");
             return;
         }
         if (lightMusicData != null && lightLyricFollow) {
@@ -22388,6 +23633,15 @@ public class BubbleWindow {
             return buildPagerGateTicket(sp.card, ink,
                     faint);
         }
+        if ("meeting".equals(sp.kind)) {
+            // v1063: 会议独占一页——不套票面骨架
+            // （wei 定：会议不按票务面板设计），走
+            // 临时议程脸；定稿方向见
+            // meeting-card-preview.html，wei 点定
+            // 后另版对齐。
+            return buildPagerMeetingPage(sp.card, ink,
+                    faint);
+        }
         if ("code".equals(sp.kind)) {
             // v753: 码条目独占一页（取件/取餐/验证
             // 码同图纸，页内按种类分支）。
@@ -23486,9 +24740,12 @@ public class BubbleWindow {
                     android.graphics.Paint.Style.FILL);
             // v896: 缺口画的是信息卡底色——跟信息卡不
             // 透明度同压 alpha，两边观感一致。
+            // v1071 复原+定值：v1067 的 cardAlphaPct
+            // 接管摘除；改走 lightInfoAlphaPctEff
+            // （皮肤期固定 60% 不透明、与卡面同源
+            // 同值；无皮肤读滑杆原值）。
             int notchA = Math.round(255f
-                    * FeatureFlags.lightInfoCardAlphaPct()
-                    / 100f);
+                    * lightInfoAlphaPctEff() / 100f);
             notchPaint.setColor(lpWhite()
                     ? Color.argb(notchA, 255, 255, 255)
                     : Color.argb(notchA, 19, 28, 46));
@@ -23647,6 +24904,23 @@ public class BubbleWindow {
         }
     }
 
+    /** v1071 定值（wei 点「信息卡固定40%透
+     * 明」）：信息卡生效不透明度——皮肤期间固
+     * 定 60%（即 40% 透明、填充 alpha≈153），
+     * 不跟用户滑杆；无皮肤时读滑杆原值。卡面
+     * 本体（buildLightTodayCard）/撕线缺口
+     * （TearView）/票面（ticketHalf）三处同源
+     * 本值，守 v896「缺口跟卡面同压 alpha、两
+     * 边观感一致」口径；描边/天气背景/排布等
+     * 其余信息卡口径仍全复原（见各处 v1071
+     * 注）。 */
+    private static int lightInfoAlphaPctEff() {
+        return FestSkin.current() != null
+                ? 60
+                : FeatureFlags
+                        .lightInfoCardAlphaPct();
+    }
+
     /** v765: 半块脸工厂——颜色/圆角与整块
      * ticketFace 完全一致（黑：微提亮深蓝；白：
      * 近白 + 31/255 黑描边），stubSide=true 给
@@ -23655,7 +24929,11 @@ public class BubbleWindow {
             boolean stubSide) {
         // v896: 票面是信息卡分页里的卡面——跟信息卡
         // 不透明度同行（填充与描边按同比例压 alpha）。
-        int pct = FeatureFlags.lightInfoCardAlphaPct();
+        // v1071 复原+定值：v1067 的 cardAlphaPct
+        // 接管摘除；改走 lightInfoAlphaPctEff
+        // （皮肤期固定 60% 不透明、与卡面同源同
+        // 值；无皮肤读滑杆原值）。
+        int pct = lightInfoAlphaPctEff();
         int fillA = Math.round(255f * pct / 100f);
         // v984（wei 点版）：天气背景开且本卡真挂了
         // 背景层时，票面填充再乘 0.60 半透出背景
@@ -24440,6 +25718,13 @@ public class BubbleWindow {
             return ic.title != null
                     && !ic.title.isEmpty()
                     && ic.eventTime > 0 ? "ticket" : null;
+        }
+        if ("meeting".equals(ic.kind)) {
+            // v1063: 会议独占一页——复核口径同电影
+            // 票（主题 + 开始时间齐才成页）。
+            return ic.title != null
+                    && !ic.title.isEmpty()
+                    && ic.eventTime > 0 ? "meeting" : null;
         }
         return null;
     }
@@ -25455,6 +26740,274 @@ public class BubbleWindow {
                 weekday + (timeStr != null
                         ? " " + timeStr : ""),
                 null, seatLine, "开演");
+    }
+
+    /** v1063【临时脸】: 会议分页——议程风（左
+     * 时间块 + 竖线 + 右侧主题/地点/发起人纵列
+     * + 会议号复制片），是 meeting-card-preview
+     * 推荐方向 A 的先行实现，只为验管道（落卡/
+     * 日历/改期/取消全通）；wei 在预览上点定方
+     * 向后另出一小版把卡面对齐定稿。明确不套
+     * buildTicketFace 票面骨架（wei 定：会议不
+     * 按票务面板设计）。
+     * 字段反解与 InfoParse.tryMeeting 落位约定
+     * 对应：sub 首段「日期 时间 开始」、其后段
+     * 是地点或「线上会议」；extra 段是「发起人
+     * X」「会议号 N」「入会链接 L」。 */
+    private View buildPagerMeetingPage(
+            final InfoParse.Card ic, int ink,
+            int faint) {
+        String topic = ic.title == null ? "" : ic.title;
+        String place = null;
+        if (ic.sub != null) {
+            String[] segs = ic.sub.split(" · ");
+            if (segs.length > 1) {
+                place = segs[1].trim();
+            }
+        }
+        String organizer = null, meetInfo = null;
+        if (ic.extra != null) {
+            for (String sg : ic.extra.split(" · ")) {
+                String t = sg == null ? "" : sg.trim();
+                if (t.startsWith("发起人 ")) {
+                    organizer = t.substring(4).trim();
+                } else if (t.startsWith("会议号 ")
+                        || t.startsWith("入会链接 ")) {
+                    meetInfo = t;
+                }
+            }
+        }
+        java.text.SimpleDateFormat hm =
+                new java.text.SimpleDateFormat("HH:mm",
+                        java.util.Locale.CHINA);
+        String timeStr = ic.eventTime > 0
+                ? hm.format(new java.util.Date(ic.eventTime))
+                : "--:--";
+        String dateStr = ic.eventTime > 0
+                ? new java.text.SimpleDateFormat("M月d日 E",
+                        java.util.Locale.CHINA)
+                        .format(new java.util.Date(
+                                ic.eventTime))
+                : "";
+        String endStr = ic.endTime > ic.eventTime
+                ? "– " + hm.format(new java.util.Date(
+                        ic.endTime))
+                : null;
+        android.widget.LinearLayout page =
+                new android.widget.LinearLayout(app);
+        page.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        page.setGravity(Gravity.CENTER_VERTICAL);
+        page.setPadding(dp(10), dp(8), dp(10), dp(8));
+        // 左时间块：开始时刻大字 + 日期星期 + 结
+        // 束时刻（有真结束时间才显示）。
+        android.widget.LinearLayout left =
+                new android.widget.LinearLayout(app);
+        left.setOrientation(
+                android.widget.LinearLayout.VERTICAL);
+        left.setGravity(Gravity.CENTER_HORIZONTAL);
+        left.setLayoutParams(
+                new android.widget.LinearLayout.LayoutParams(
+                        dp(84),
+                        android.widget.LinearLayout
+                                .LayoutParams.WRAP_CONTENT));
+        android.widget.TextView timeTv =
+                new android.widget.TextView(app);
+        timeTv.setText(timeStr);
+        timeTv.setTextSize(24);
+        timeTv.setTextColor(ink);
+        timeTv.setTypeface(timeTv.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        timeTv.setSingleLine(true);
+        timeTv.setGravity(Gravity.CENTER);
+        left.addView(timeTv);
+        if (endStr != null) {
+            android.widget.TextView endTv =
+                    new android.widget.TextView(app);
+            endTv.setText(endStr);
+            endTv.setTextSize(11.5f);
+            endTv.setTextColor(faint);
+            endTv.setGravity(Gravity.CENTER);
+            left.addView(endTv);
+        }
+        android.widget.TextView dateTv =
+                new android.widget.TextView(app);
+        dateTv.setText(dateStr);
+        dateTv.setTextSize(11.5f);
+        dateTv.setTextColor(faint);
+        dateTv.setGravity(Gravity.CENTER);
+        android.widget.LinearLayout.LayoutParams dateLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout
+                                .LayoutParams.WRAP_CONTENT,
+                        android.widget.LinearLayout
+                                .LayoutParams.WRAP_CONTENT);
+        dateLp.topMargin = dp(3);
+        dateTv.setLayoutParams(dateLp);
+        left.addView(dateTv);
+        page.addView(left);
+        // 竖分隔线。
+        View div = new View(app);
+        div.setBackgroundColor(Color.argb(56,
+                Color.red(faint), Color.green(faint),
+                Color.blue(faint)));
+        android.widget.LinearLayout.LayoutParams divLp =
+                new android.widget.LinearLayout.LayoutParams(
+                        dp(1), dp(62));
+        divLp.leftMargin = dp(10);
+        divLp.rightMargin = dp(10);
+        div.setLayoutParams(divLp);
+        page.addView(div);
+        // 右列：主题 / 地点 / 发起人 / 来源 / 倒计
+        // 时 / 会议号片。
+        android.widget.LinearLayout right =
+                new android.widget.LinearLayout(app);
+        right.setOrientation(
+                android.widget.LinearLayout.VERTICAL);
+        right.setLayoutParams(
+                new android.widget.LinearLayout.LayoutParams(
+                        0,
+                        android.widget.LinearLayout
+                                .LayoutParams.WRAP_CONTENT,
+                        1f));
+        android.widget.TextView topicTv =
+                new android.widget.TextView(app);
+        topicTv.setText(topic.isEmpty() ? "会议" : topic);
+        topicTv.setTextSize(15.5f);
+        topicTv.setTextColor(ink);
+        topicTv.setTypeface(topicTv.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        topicTv.setSingleLine(true);
+        applyLightScroll(topicTv);
+        right.addView(topicTv);
+        if (place != null && !place.isEmpty()) {
+            android.widget.TextView placeTv =
+                    new android.widget.TextView(app);
+            placeTv.setText("线上会议".equals(place)
+                    ? "🌐 线上会议" : "📍 " + place);
+            placeTv.setTextSize(12.5f);
+            placeTv.setTextColor(ink);
+            placeTv.setSingleLine(true);
+            applyLightScroll(placeTv);
+            android.widget.LinearLayout.LayoutParams plp =
+                    new android.widget.LinearLayout
+                            .LayoutParams(
+                            android.widget.LinearLayout
+                                    .LayoutParams.MATCH_PARENT,
+                            android.widget.LinearLayout
+                                    .LayoutParams.WRAP_CONTENT);
+            plp.topMargin = dp(4);
+            placeTv.setLayoutParams(plp);
+            right.addView(placeTv);
+        }
+        if (organizer != null && !organizer.isEmpty()) {
+            android.widget.TextView orgTv =
+                    new android.widget.TextView(app);
+            orgTv.setText("👤 发起人 " + organizer);
+            orgTv.setTextSize(12);
+            orgTv.setTextColor(faint);
+            orgTv.setSingleLine(true);
+            android.widget.LinearLayout.LayoutParams olp =
+                    new android.widget.LinearLayout
+                            .LayoutParams(
+                            android.widget.LinearLayout
+                                    .LayoutParams.MATCH_PARENT,
+                            android.widget.LinearLayout
+                                    .LayoutParams.WRAP_CONTENT);
+            olp.topMargin = dp(3);
+            orgTv.setLayoutParams(olp);
+            right.addView(orgTv);
+        }
+        if (ic.source != null
+                && ic.source.contains(".")) {
+            android.widget.TextView srcTv =
+                    new android.widget.TextView(app);
+            srcTv.setText("来自 "
+                    + lightAppLabel(ic.source, null)
+                    + (ic.ai ? " · AI 识别" : ""));
+            srcTv.setTextSize(11);
+            srcTv.setTextColor(faint);
+            srcTv.setSingleLine(true);
+            android.widget.LinearLayout.LayoutParams slp =
+                    new android.widget.LinearLayout
+                            .LayoutParams(
+                            android.widget.LinearLayout
+                                    .LayoutParams.MATCH_PARENT,
+                            android.widget.LinearLayout
+                                    .LayoutParams.WRAP_CONTENT);
+            slp.topMargin = dp(3);
+            srcTv.setLayoutParams(slp);
+            right.addView(srcTv);
+        }
+        String cd = ticketCountdown(ic, "开始");
+        if (cd != null) {
+            android.widget.TextView cdTv =
+                    new android.widget.TextView(app);
+            cdTv.setText(cd);
+            cdTv.setTextSize(11.5f);
+            cdTv.setTextColor(lpWhite()
+                    ? Color.rgb(217, 147, 13)
+                    : Color.rgb(255, 217, 138));
+            cdTv.setSingleLine(true);
+            android.widget.LinearLayout.LayoutParams clp2 =
+                    new android.widget.LinearLayout
+                            .LayoutParams(
+                            android.widget.LinearLayout
+                                    .LayoutParams.MATCH_PARENT,
+                            android.widget.LinearLayout
+                                    .LayoutParams.WRAP_CONTENT);
+            clp2.topMargin = dp(4);
+            cdTv.setLayoutParams(clp2);
+            right.addView(cdTv);
+        }
+        if (meetInfo != null && ic.copyText != null
+                && !ic.copyText.isEmpty()) {
+            final android.widget.TextView chip =
+                    new android.widget.TextView(app);
+            chip.setText(meetInfo + " · 点按复制");
+            chip.setTextSize(12);
+            chip.setTextColor(Color.rgb(13, 148, 136));
+            chip.setPadding(dp(9), dp(4), dp(9), dp(4));
+            chip.setSingleLine(true);
+            GradientDrawable cb = new GradientDrawable();
+            cb.setColor(Color.rgb(204, 251, 241));
+            cb.setCornerRadius(dp(8));
+            chip.setBackground(cb);
+            android.widget.LinearLayout.LayoutParams chlp =
+                    new android.widget.LinearLayout
+                            .LayoutParams(
+                            android.widget.LinearLayout
+                                    .LayoutParams.WRAP_CONTENT,
+                            android.widget.LinearLayout
+                                    .LayoutParams.WRAP_CONTENT);
+            chlp.topMargin = dp(6);
+            chip.setLayoutParams(chlp);
+            chip.setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            try {
+                                android.content.ClipboardManager cm =
+                                        (android.content.ClipboardManager)
+                                                app.getSystemService(
+                                                        android.content.Context
+                                                                .CLIPBOARD_SERVICE);
+                                if (cm != null) {
+                                    cm.setPrimaryClip(
+                                            android.content.ClipData
+                                                    .newPlainText(
+                                                            "会议号",
+                                                            ic.copyText));
+                                    chip.setText("已复制");
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+            right.addView(chip);
+        }
+        page.addView(right);
+        return page;
     }
 
     /** v774: 从汽车票卡标题反解班次与站点——标
@@ -27681,6 +29234,14 @@ public class BubbleWindow {
         // 槽），文字切白色系压在背景上（下方各处颜
         // 色/阴影按 wxBgOn 分流）；关或无天气时完全
         // 回现行黑/白双模式。背景层在函数末尾组装。
+        // v1071 复原（wei 连点「信息卡普通通知这
+        // 些全部复原」）：信息卡在皮肤期间全部复
+        // 原成无皮肤时的原样——v1067 的「皮肤压
+        // 天气背景」门（festSkinFace 挡 wxBgOn）
+        // 摘除，天气背景恒走原判定；下方卡面
+        // alpha 的规格接管与 CardBg 信息模式包装
+        // （含 v1070 的 75% 底衬、rim、规格描边、
+        // 节气签）一并摘除（见下方两处 v1071 注）。
         final boolean wxBgOn = FeatureFlags.infoWxBg
                 && w != null;
         // v984: 票面半透分流位（ticketHalf 读）。
@@ -27784,11 +29345,15 @@ public class BubbleWindow {
         // ---- 完整版 ----
         lightTodayFullForm = true;
         GradientDrawable bg = new GradientDrawable();
-        // v896: 信息卡不透明度——只压卡面底色 alpha，
-        // 文字内容照旧全不透明（默认 100 = 现行观感）。
+        // v1071 复原+定值：卡面 alpha 的规格接管
+        // （cardAlphaPct）已摘；透明度留定值例
+        // 外——走 lightInfoAlphaPctEff（皮肤期
+        // 固定 60% 不透明=40% 透明、不跟滑杆；
+        // 无皮肤读滑杆原值），描边公式随 alpha
+        // 同步（下方白模式描边同乘 infoBgA、属
+        // 原公式非皮肤描边）。
         int infoBgA = Math.round(255f
-                * FeatureFlags.lightInfoCardAlphaPct()
-                / 100f);
+                * lightInfoAlphaPctEff() / 100f);
         bg.setColor(lpWhite()
                 ? Color.argb(infoBgA, 255, 255, 255)
                 : Color.argb(infoBgA, 19, 28, 46));
@@ -27801,6 +29366,11 @@ public class BubbleWindow {
         // 景层（末尾组装），内容层自身透明。
         if (!wxBgOn) {
             card.setBackground(bg);
+            // v1071 复原：v1064 起的 CardBg 信息模
+            // 式包装（印章/节气签→整幅景→全透明+
+            // rim→v1070 的 75% 底衬）整段摘除——
+            // 信息卡恒挂原 bg 本体（原填充+原描
+            // 边），皮肤期与无皮肤时一模一样。
         }
         card.setPadding(dp(16), dp(14), dp(16), dp(12));
         int faint = lpFaintC();
@@ -28229,6 +29799,10 @@ public class BubbleWindow {
                                             .LayoutParams
                                             .MATCH_PARENT));
             wxRoot.addView(wxBgView);
+            // v1071 复原：wxBgOn 已摘除皮肤门（见
+            // 函数头 v1071 注），本路皮肤期同无皮
+            // 肤时一样到达，天气背景层原样组装、不
+            // 挂任何皮肤。
             card.setLayoutParams(
                     new android.widget.FrameLayout
                             .LayoutParams(
@@ -28449,6 +30023,10 @@ public class BubbleWindow {
                     ? Color.argb(14, 0, 0, 0)
                     : Color.argb(24, 255, 255, 255));
             lineBg.setCornerRadius(dp(12));
+            // v1071 复原：v1065 给条形态摘要气泡加的
+            // 规格描边整段摘除——条是信息卡的横屏形
+            // 态、同属信息卡复原范围，气泡恒无描边
+            // 原样（v1057 口径）。
             android.widget.TextView lv =
                     new android.widget.TextView(app);
             lv.setBackground(lineBg);
@@ -28627,6 +30205,15 @@ public class BubbleWindow {
             FileLog.i("Summary flash skipped (scene follow)");
             return;
         }
+        // v1059: 免打扰闸（wei 定性：免打扰模式下所有主动
+        // 提醒全停）——摘要/心语此前只挂了场景门、没接临
+        // 时静默（已改名免打扰），静默中照常闪是审计缺口。
+        // 文本留着不闪，静默结束由 maybeFlushSilenceQueue
+        // 落沿补调本入口续闪（与场景门 pause/resume 同路）。
+        if (TempSilence.suppressionOn(app)) {
+            FileLog.i("Summary flash skipped (dnd mode)");
+            return;
+        }
         // v701: 「闪几下」档——闪满三轮就收，不再续。
         if ("few".equals(FeatureFlags.aiSummaryShow)
                 && lightAiFlashRounds >= 3) {
@@ -28765,6 +30352,13 @@ public class BubbleWindow {
         // v899: 识别侧在场——主动提醒让路，文本留
         // 着，识别结束续场再闪。
         if (manualUiBlocking()) {
+            return;
+        }
+        // v1059: 免打扰闸——主动提醒此前连场景门都没有，
+        // 静默中照常闪（审计缺口）。文本留着，静默结束
+        // 补续闪（maybeFlushSilenceQueue 落沿补调）。
+        if (TempSilence.suppressionOn(app)) {
+            FileLog.i("Nudge flash skipped (dnd mode)");
             return;
         }
         // v703: 与摘要共用显示三档（wei 定：所有会闪
@@ -29931,7 +31525,7 @@ public class BubbleWindow {
      * anyway), and while the screen is off or the keyguard
      * is up (never queued for later — same rule as the DND
      * silence receipt). */
-    public void maybePlaySceneEnterAnim() {
+    public void maybePlaySceneEnterAnim(final int kind) {
         handler.post(new Runnable() {
             @Override
             public void run() {
@@ -29941,6 +31535,24 @@ public class BubbleWindow {
                 if (!FeatureFlags.sceneMode) {
                     return;
                 }
+                // v1059: 文案按触发种类分支——游戏场景写
+                // 「游戏模式已开启」、影视写「影视模式已
+                // 开启」；种类不明（不应发生）回落通用款。
+                final SilenceAnim.Style sceneStyle =
+                        kind == ImmersiveSceneGuard.KIND_VIDEO
+                                ? SilenceAnim.SCENE_VIDEO
+                                : kind == ImmersiveSceneGuard
+                                        .KIND_GAME
+                                        ? SilenceAnim.SCENE_GAME
+                                        : SilenceAnim.SCENE;
+                final String sceneSubtitle =
+                        kind == ImmersiveSceneGuard.KIND_VIDEO
+                                ? SilenceAnim.subtitleSceneVideo()
+                                : kind == ImmersiveSceneGuard
+                                        .KIND_GAME
+                                        ? SilenceAnim
+                                                .subtitleSceneGame()
+                                        : SilenceAnim.subtitleScene();
                 try {
                     android.os.PowerManager pm =
                             (android.os.PowerManager) app
@@ -29971,8 +31583,8 @@ public class BubbleWindow {
                     final SilenceAnim.Handle[] hh =
                             new SilenceAnim.Handle[1];
                     SilenceAnim.Handle h = SilenceAnim.create(
-                            app, SilenceAnim.SCENE,
-                            SilenceAnim.subtitleScene(),
+                            app, sceneStyle,
+                            sceneSubtitle,
                             new Runnable() {
                                 @Override
                                 public void run() {
@@ -29996,7 +31608,8 @@ public class BubbleWindow {
                     // v541: 确实要播了才记冷却时间。
                     SceneAnimCooldown.markPlayed();
                     h.play();
-                    FileLog.i("SceneAnim play (enter scene)");
+                    FileLog.i("SceneAnim play (enter scene)"
+                            + " kind=" + kind);
                 } catch (Throwable t) {
                     sceneAnimVeil = null;
                 }
@@ -30007,7 +31620,8 @@ public class BubbleWindow {
     /** v532: leaving a game/video scene — the EXIT receipt,
      * the same v2 fullscreen animation as the entry (wei:
      * exit gets the fullscreen treatment too, only the copy
-     * changes). Title 「场景模式已退出」; the subtitle reports
+     * changes). Title 「游戏模式已退出」/「影视模式已退出」
+     * (v1059, branched by the exited scene's kind); the subtitle reports
      * the exit flush that just ran in the scene listener —
      * "N 条消息已补弹" with the real flushed count, or
      * "通知恢复正常" when nothing was queued. Called from
@@ -30017,7 +31631,8 @@ public class BubbleWindow {
      * transitions, so one exit plays once. Same guards as
      * the entry receipt: sceneMode off, screen off or
      * keyguard up → skip, never queued (logged). */
-    public void maybePlaySceneExitAnim(final int flushed) {
+    public void maybePlaySceneExitAnim(final int flushed,
+            final int kind) {
         handler.post(new Runnable() {
             @Override
             public void run() {
@@ -30027,6 +31642,15 @@ public class BubbleWindow {
                 if (!FeatureFlags.sceneMode) {
                     return;
                 }
+                // v1059: 退出文案与进场同分支（游戏/影视）。
+                final SilenceAnim.Style sceneExitStyle =
+                        kind == ImmersiveSceneGuard.KIND_VIDEO
+                                ? SilenceAnim.SCENE_VIDEO_EXIT
+                                : kind == ImmersiveSceneGuard
+                                        .KIND_GAME
+                                        ? SilenceAnim
+                                                .SCENE_GAME_EXIT
+                                        : SilenceAnim.SCENE_EXIT;
                 try {
                     android.os.PowerManager pm =
                             (android.os.PowerManager) app
@@ -30055,7 +31679,7 @@ public class BubbleWindow {
                     final SilenceAnim.Handle[] hh =
                             new SilenceAnim.Handle[1];
                     SilenceAnim.Handle h = SilenceAnim.create(
-                            app, SilenceAnim.SCENE_EXIT,
+                            app, sceneExitStyle,
                             flushed > 0
                                     ? SilenceAnim
                                             .subtitleSceneExitFlushed(
@@ -30086,7 +31710,8 @@ public class BubbleWindow {
                     SceneAnimCooldown.markPlayed();
                     h.play();
                     FileLog.i("SceneAnim play (exit scene)"
-                            + " flushed=" + flushed);
+                            + " flushed=" + flushed
+                            + " kind=" + kind);
                 } catch (Throwable t) {
                     sceneAnimVeil = null;
                 }
@@ -30135,6 +31760,14 @@ public class BubbleWindow {
             return;
         }
         if (TempSilence.suppressionOn(app)) {
+            // v1059: 压制升沿——正在闪的摘要/心语、主动提
+            // 醒、早报一并收下（只收药丸、文本全留），与
+            // 场景跟随门的 pause 同路；落沿在本函数下方
+            // 补续闪。三处 maybe 入口另有 suppressionOn
+            // 闸，升沿之后的新文本也不会闪出来。
+            if (!silenceSessionOn) {
+                pauseAiFlashesForSilence();
+            }
             silenceSessionOn = true;
             return;
         }
@@ -30156,6 +31789,49 @@ public class BubbleWindow {
         if (!"cancel".equals(endReason)) {
             maybePlaySilenceExitAnim(flushed);
         }
+        // v1059: 静默结束补续闪——免打扰期间被闸住/收下
+        // 的摘要/心语、主动提醒、早报按既有优先级（摘要
+        // → 主动提醒 → 早报，与收尾链同序）接着闪；各
+        // maybe 自行按在场状态决定是否真的亮，flush 补
+        // 弹的到达药丸占着时它们会在收尾链里再轮到。
+        maybeFlashLightSummary();
+        maybeFlashLightNudge();
+        maybeFlashMorning();
+    }
+
+    /** v1059: 免打扰升沿收闪——把三路 AI/定时闪当前亮着
+     * 的药丸收下（文本全留，落沿续闪）。摘要/心语走场景
+     * 跟随门现成的 pause（机制通用，只是名字带 Scene）；
+     * 早报的 stop 本就不清正文、只停闪，正合 pause 语义；
+     * 主动提醒补一个同款 pause（stopLightNudgeFlash 会
+     * 清文本，不能借用）。 */
+    private void pauseAiFlashesForSilence() {
+        pauseLightSummaryFlashForScene();
+        pauseLightNudgeFlash();
+        stopLightMorningFlash();
+        FileLog.i("AI flashes paused (dnd mode)");
+    }
+
+    /** v1059: 主动提醒的 pause 版——只收药丸、不清文本
+     * （与 pauseLightSummaryFlashForScene 同款配对），
+     * 静默结束由 maybeFlashLightNudge 续闪。 */
+    private void pauseLightNudgeFlash() {
+        if (!lightNudgeShowing || lightNudgeText == null
+                || lightFlashKey != null) {
+            return;
+        }
+        lightNudgeShowing = false;
+        handler.removeCallbacks(lightPulseEndRunnable);
+        lightPulsing = false;
+        if (lightPill != null) {
+            lightPill.setVisibility(View.GONE);
+        }
+        if (lightDotTab != null && !lightSubShowing) {
+            lightDotTab.setVisibility(View.VISIBLE);
+        }
+        applyLightDotPos();
+        updateLightBadge();
+        FileLog.i("Nudge flash paused (dnd mode)");
     }
 
     /** v533: tell the APP an end-of-silence flush ran and
@@ -31550,6 +33226,7 @@ public class BubbleWindow {
                     || "show".equals(kind)
                     || "bus".equals(kind)
                     || "ticket".equals(kind)
+                    || "meeting".equals(kind)
                     || "bill".equals(kind)) {
                 InfoParse.Card card = new InfoParse.Card();
                 card.kind = kind;
@@ -31561,6 +33238,8 @@ public class BubbleWindow {
                         intent.getStringExtra("cCopy");
                 card.eventTime = intent.getLongExtra(
                         "cEvent", 0L);
+                card.endTime = intent.getLongExtra(
+                        "cEnd", 0L);
                 card.fp = intent.getStringExtra("cFp");
                 card.ai = true;
                 card.source = "screen";
@@ -31814,6 +33493,7 @@ public class BubbleWindow {
                     || "show".equals(kind)
                     || "bus".equals(kind)
                     || "ticket".equals(kind)
+                    || "meeting".equals(kind)
                     || "bill".equals(kind)) {
                 InfoParse.Card card = new InfoParse.Card();
                 card.kind = kind;
@@ -31827,6 +33507,8 @@ public class BubbleWindow {
                         "cCopy");
                 card.eventTime = intent.getLongExtra(
                         "cEvent", 0L);
+                card.endTime = intent.getLongExtra(
+                        "cEnd", 0L);
                 card.fp = intent.getStringExtra("cFp");
                 card.ai = true;
                 card.source = "image";
@@ -31963,6 +33645,9 @@ public class BubbleWindow {
         if ("ticket".equals(kind)) {
             return "门票";
         }
+        if ("meeting".equals(kind)) {
+            return "会议";
+        }
         return "信息";
     }
 
@@ -32011,6 +33696,7 @@ public class BubbleWindow {
                             && FeatureFlags.infoRemind) {
                         sendInfoRemind(true, e);
                     }
+                    sendInfoCalendar(true, e);
                     // v738: OCR 落的快递卡同样并码。
                     mergeStackCodesIntoCard(e);
                     FileLog.i("OCR info card merge fp="
@@ -32028,6 +33714,7 @@ public class BubbleWindow {
             lightInfoCards.put(ic.id, ic);
             saveLightInfoCards();
             noteInfoCardLanded(ic, isNew);
+            sendInfoCalendar(true, ic);
             if (isNew && ic.eventTime > 0
                     && FeatureFlags.infoRemind) {
                 sendInfoRemind(true, ic);
@@ -32489,6 +34176,7 @@ public class BubbleWindow {
                     || "show".equals(aiKind)
                     || "bus".equals(aiKind)
                     || "ticket".equals(aiKind)
+                    || "meeting".equals(aiKind)
                     || "bill".equals(aiKind);
             if (!ticketKind) {
                 FileLog.i("Pick ai review none"
@@ -32526,6 +34214,12 @@ public class BubbleWindow {
                     "cEvent", 0L);
             if (e.eventTime == 0 && aiEv > 0) {
                 e.eventTime = aiEv;
+                changed = true;
+            }
+            long aiEnd = intent.getLongExtra(
+                    "cEnd", 0L);
+            if (e.endTime == 0 && aiEnd > 0) {
+                e.endTime = aiEnd;
                 changed = true;
             }
             String aiSub = intent.getStringExtra("cSub");
@@ -32622,6 +34316,9 @@ public class BubbleWindow {
                     && FeatureFlags.infoRemind) {
                 sendInfoRemind(true, e);
             }
+            // v1062: AI 复核改了卡（含时间）→ 日
+            // 历事件跟着同步。
+            sendInfoCalendar(true, e);
             if (lightPanelAdded
                     && !lightPanelRecallMode) {
                 rebuildLightPanelRows();
@@ -32725,6 +34422,7 @@ public class BubbleWindow {
                     || "show".equals(kind)
                     || "bus".equals(kind)
                     || "ticket".equals(kind)
+                    || "meeting".equals(kind)
                     || "bill".equals(kind)) {
                 InfoParse.Card card = new InfoParse.Card();
                 card.kind = kind;
@@ -32736,6 +34434,8 @@ public class BubbleWindow {
                         intent.getStringExtra("cCopy");
                 card.eventTime = intent.getLongExtra(
                         "cEvent", 0L);
+                card.endTime = intent.getLongExtra(
+                        "cEnd", 0L);
                 card.fp = intent.getStringExtra("cFp");
                 card.ai = true;
                 card.source = "screen";
@@ -32856,9 +34556,16 @@ public class BubbleWindow {
         android.graphics.drawable.GradientDrawable g =
                 new android.graphics.drawable
                         .GradientDrawable();
-        int alpha = Math.round(255f
-                * FeatureFlags.lightPanelAlphaPct()
-                / 100f);
+        // v1067 透明度收尾：识别面 alpha 固定——
+        // 皮肤期走规格 panelAlpha，不跟面板滑杆。
+        FestSkin.Skin festResultSkin =
+                FestSkin.current();
+        int alpha = festResultSkin != null
+                ? festResultSkin.panelAlpha
+                : Math.round(255f
+                        * FeatureFlags
+                                .lightPanelAlphaPct()
+                        / 100f);
         if (lpWhite()) {
             g.setColor(Color.argb(alpha, 255, 255, 255));
             g.setStroke(dp(2), Color.BLACK);
@@ -33200,6 +34907,20 @@ public class BubbleWindow {
             root = new android.widget.FrameLayout(app);
             android.widget.LinearLayout note =
                     manualNoteColumn();
+            // v1067: 结果浮卡（含识别失败的黄色便
+            // 签，同属这一家）套当节外皮——纸面本
+            // 底与内容排布不动，皮只占边框带（雪
+            // 冠避开顶部中段的胶带，capFull=false）。
+            FestSkin.Skin festFloatSkin =
+                    FestSkin.current();
+            if (festFloatSkin != null
+                    && note.getBackground() != null) {
+                note.setBackground(
+                        new FestSkin.OuterSkinBg(
+                                note.getBackground(),
+                                festFloatSkin, festDensity(),
+                                10f, false, false));
+            }
             // v853: 同 v795 教训——列重力显式钉
             // TOP，宿主环境不许把内容挪位。
             note.setGravity(android.view.Gravity.TOP);
@@ -34232,6 +35953,22 @@ public class BubbleWindow {
         }
     }
 
+    /** v1067: 识别忙碌药丸的外皮包装（wei 点：
+     * 识别中的表面也要设计）——皮肤在场时给药丸
+     * 本底套一层 FestSkin.OuterSkinBg（边框雪皮，
+     * 只占边框带、不进内部），不在场原样返回。 */
+    private android.graphics.drawable.Drawable
+            festBusyBg(
+                    android.graphics.drawable.Drawable
+                            base) {
+        FestSkin.Skin sk = FestSkin.current();
+        if (sk == null || base == null) {
+            return base;
+        }
+        return new FestSkin.OuterSkinBg(base, sk,
+                festDensity(), 999f, lpWhite(), true);
+    }
+
     private void showManualBusyPill() {
         manualPillStarting = true;
         try {
@@ -34269,7 +36006,7 @@ public class BubbleWindow {
                             .GradientDrawable();
             g.setColor(Color.argb(225, 15, 23, 42));
             g.setCornerRadius(dp(20));
-            row.setBackground(g);
+            row.setBackground(festBusyBg(g));
             if (lead != null) {
                 android.widget.ImageView iv =
                         new android.widget.ImageView(app);
@@ -34376,7 +36113,7 @@ public class BubbleWindow {
                                 24, 38));
                     }
                     eg.setCornerRadius(dp(999));
-                    row.setBackground(eg);
+                    row.setBackground(festBusyBg(eg));
                     lightPillCol.addView(row, 0,
                             new android.widget.LinearLayout
                                     .LayoutParams(

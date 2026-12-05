@@ -69,15 +69,27 @@ public final class SilenceAnim {
     public static final class Style {
         public final String asset;
         public final String title;
+        /** v1059: 点缀色（ARGB）；0 = 无点缀（旧款：白色
+         * 光晕、无标题下划线，视觉与从前一字不变）。游戏
+         * 款薄荷青 #3EE6C4、影视款琥珀金 #FFB454——用于
+         * 光晕环与标题下划线（预览 scene-anim-split 定稿）。 */
+        public final int accent;
 
         private Style(String asset, String title) {
+            this(asset, title, 0);
+        }
+
+        private Style(String asset, String title, int accent) {
             this.asset = asset;
             this.title = title;
+            this.accent = accent;
         }
     }
 
+    // v1059: 临时静默改名「免打扰模式」（wei 定）——只改
+    // 用户可见文案，内部类名/prefs 键一律不动。
     public static final Style SILENCE =
-            new Style("anim_silence.webp", "临时静默已开启");
+            new Style("anim_silence.webp", "免打扰模式已开启");
     public static final Style SCENE =
             new Style("anim_scene.webp", "场景模式已开启");
 
@@ -87,11 +99,47 @@ public final class SilenceAnim {
     public static final Style SCENE_EXIT =
             new Style("anim_scene.webp", "场景模式已退出");
 
+    /** v1059: 场景进/出动画按实际触发的模式分支（wei
+     * 逐字：「现在的场景模式动画改名游戏模式」+ 分开设
+     * 计预览定稿）——游戏场景写「游戏模式」、影视场景
+     * 写「影视模式」，不再笼统写「场景模式」；且两款
+     * 各用专属插图（手柄+准星+像素方块 / 宽银幕+播放
+     * 键+胶片齿孔+观众席剪影，出场款带完成勾）与点缀
+     * 色（游戏薄荷青 #3EE6C4 / 影视琥珀金 #FFB454，
+     * 落在光晕环与标题下划线）。SCENE / SCENE_EXIT 两
+     * 款通用文案保留给无具体场景上下文的旧调用点兜底，
+     * 骨架（渐变罩/圆图白环光晕/2.8s/不挡操作/冷却）
+     * 一律不变。 */
+    public static final Style SCENE_GAME =
+            new Style("anim_scene_game.webp", "游戏模式已开启",
+                    Color.rgb(62, 230, 196));
+    public static final Style SCENE_VIDEO =
+            new Style("anim_scene_video.webp", "影视模式已开启",
+                    Color.rgb(255, 180, 84));
+    public static final Style SCENE_GAME_EXIT =
+            new Style("anim_scene_game_exit.webp",
+                    "游戏模式已退出", Color.rgb(62, 230, 196));
+    public static final Style SCENE_VIDEO_EXIT =
+            new Style("anim_scene_video_exit.webp",
+                    "影视模式已退出", Color.rgb(255, 180, 84));
+
     /** v533: silence EXIT receipt — the moon illustration
      * again, exit copy (wei: silence gets the same exit
      * treatment the scene exit got in v532). */
     public static final Style SILENCE_EXIT =
-            new Style("anim_silence.webp", "临时静默已结束");
+            new Style("anim_silence.webp", "免打扰模式已结束");
+
+    /** v1060: 中间圆盘的静止尺寸（dp）与光晕扩散的峰值
+     * 倍率。承载区（discWrap）的边长由这两者算出
+     * （静止尺寸 × 峰值倍率），不再只按静止尺寸给——
+     * v1059 及之前 discWrap 只有 150dp，光晕在可见度
+     * 最高时直径已约 187dp、峰值 285dp，每一级父容
+     * 器又都默认 clipChildren=true，圆环被 150dp 的
+     * 方框截断（wei 真机：「动画中间窗口设置太小了，
+     * 动画会被截取」）。倍率常量同时供关键帧与承载
+     * 区尺寸计算引用，两边永远同值、不会漂移。 */
+    private static final int DISC_BASE_DP = 150;
+    private static final float HALO_PEAK_SCALE = 1.9f;
 
     private SilenceAnim() {
     }
@@ -132,6 +180,18 @@ public final class SilenceAnim {
     /** Subtitle for the scene-mode animation (both triggers). */
     public static String subtitleScene() {
         return "游戏、视频中 · 通知先排队，退出后补弹";
+    }
+
+    /** v1059: 游戏场景进场动画的副文案（与 SCENE_GAME
+     * 标题同分支）。 */
+    public static String subtitleSceneGame() {
+        return "游戏中 · 通知先排队，退出后补弹";
+    }
+
+    /** v1059: 影视场景进场动画的副文案（与 SCENE_VIDEO
+     * 标题同分支；预览定稿作「观影中」）。 */
+    public static String subtitleSceneVideo() {
+        return "观影中 · 通知先排队，退出后补弹";
     }
 
     /** v532: scene-exit subtitle when the exit flush actually
@@ -290,10 +350,17 @@ public final class SilenceAnim {
         // carries FLAG_NOT_TOUCHABLE).
         veil.setClickable(false);
         veil.setFocusable(false);
+        // v1060: 承载链不裁剪——光晕/圆图在动画峰值要
+        // 画出静止框外，由 discWrap 的峰值尺寸兜住，
+        // center 与 veil 这两级只放行、不许再截。
+        veil.setClipChildren(false);
+        veil.setClipToPadding(false);
 
         LinearLayout center = new LinearLayout(ctx);
         center.setOrientation(LinearLayout.VERTICAL);
         center.setGravity(Gravity.CENTER_HORIZONTAL);
+        center.setClipChildren(false);
+        center.setClipToPadding(false);
         FrameLayout.LayoutParams clp = new FrameLayout
                 .LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -302,19 +369,43 @@ public final class SilenceAnim {
         center.setLayoutParams(clp);
 
         // 光晕（白环）+ 插画圆图（细白边）
+        // v1060: 承载区按动画峰值占位给足——边长 =
+        // 静止尺寸 × 光晕峰值倍率（150dp × 1.9 =
+        // 285dp，随密度换算、构造时算出，不写死像素）。
+        // 多出的一圈用等量负 margin 抵回，圆盘在纵向
+        // 布局里仍只占静止尺寸的位，标题/副标题位置
+        // 与从前一字不变（放大的只是容纳范围，不是图
+        // 本身，图与光晕仍居中于承载区正中）。
         FrameLayout discWrap = new FrameLayout(ctx);
+        final int discBasePx = dp(ctx, DISC_BASE_DP);
+        final int discBoxPx = Math.round(
+                discBasePx * HALO_PEAK_SCALE);
         LinearLayout.LayoutParams dwLp = new LinearLayout
-                .LayoutParams(dp(ctx, 150), dp(ctx, 150));
+                .LayoutParams(discBoxPx, discBoxPx);
         dwLp.gravity = Gravity.CENTER_HORIZONTAL;
+        int discExtra = discBoxPx - discBasePx;
+        dwLp.topMargin = -(discExtra / 2);
+        dwLp.bottomMargin = -(discExtra - discExtra / 2);
         discWrap.setLayoutParams(dwLp);
+        discWrap.setClipChildren(false);
+        discWrap.setClipToPadding(false);
         final View halo = new View(ctx);
         GradientDrawable haloBg = new GradientDrawable();
         haloBg.setShape(GradientDrawable.OVAL);
-        haloBg.setStroke(dp(ctx, 2), Color.WHITE);
+        // v1059: 光晕环按点缀色走（游戏薄荷青/影视琥珀
+        // 金）；无点缀的旧款仍是白环，视觉不变。
+        haloBg.setStroke(dp(ctx, 2), style.accent != 0
+                ? style.accent : Color.WHITE);
         haloBg.setColor(Color.TRANSPARENT);
         halo.setBackground(haloBg);
-        halo.setLayoutParams(new FrameLayout.LayoutParams(
-                dp(ctx, 150), dp(ctx, 150)));
+        // v1060: 承载区放大后必须显式居中（此前盒子与
+        // 光晕同为 150dp、贴满即居中，无需 gravity；
+        // 盒子变大后不写 gravity 会贴左上、扩散中心
+        // 跟着偏掉）。尺寸仍是静止尺寸，不放大图本身。
+        FrameLayout.LayoutParams haloLp = new FrameLayout
+                .LayoutParams(discBasePx, discBasePx);
+        haloLp.gravity = Gravity.CENTER;
+        halo.setLayoutParams(haloLp);
         discWrap.addView(halo);
 
         final FrameLayout artWrap = new FrameLayout(ctx);
@@ -370,6 +461,26 @@ public final class SilenceAnim {
         bigLp.gravity = Gravity.CENTER_HORIZONTAL;
         big.setLayoutParams(bigLp);
         center.addView(big);
+
+        // v1059: 标题下划线（预览定稿：42dp × 3dp 点缀色
+        // 小横条）——只有点缀款（游戏/影视）有，旧款不加、
+        // 版式一字不变。
+        final View underline;
+        if (style.accent != 0) {
+            underline = new View(ctx);
+            GradientDrawable uBg = new GradientDrawable();
+            uBg.setColor(style.accent);
+            uBg.setCornerRadius(dp(ctx, 99));
+            underline.setBackground(uBg);
+            LinearLayout.LayoutParams uLp = new LinearLayout
+                    .LayoutParams(dp(ctx, 42), dp(ctx, 3));
+            uLp.topMargin = dp(ctx, 9);
+            uLp.gravity = Gravity.CENTER_HORIZONTAL;
+            underline.setLayoutParams(uLp);
+            center.addView(underline);
+        } else {
+            underline = null;
+        }
 
         final TextView small = new TextView(ctx);
         small.setText(subtitle);
@@ -433,13 +544,13 @@ public final class SilenceAnim {
         PropertyValuesHolder hScaleX = PropertyValuesHolder
                 .ofKeyframe("scaleX",
                         Keyframe.ofFloat(0f, 0.6f),
-                        Keyframe.ofFloat(0.64f, 1.9f),
-                        Keyframe.ofFloat(1f, 1.9f));
+                        Keyframe.ofFloat(0.64f, HALO_PEAK_SCALE),
+                        Keyframe.ofFloat(1f, HALO_PEAK_SCALE));
         PropertyValuesHolder hScaleY = PropertyValuesHolder
                 .ofKeyframe("scaleY",
                         Keyframe.ofFloat(0f, 0.6f),
-                        Keyframe.ofFloat(0.64f, 1.9f),
-                        Keyframe.ofFloat(1f, 1.9f));
+                        Keyframe.ofFloat(0.64f, HALO_PEAK_SCALE),
+                        Keyframe.ofFloat(1f, HALO_PEAK_SCALE));
         PropertyValuesHolder hAlpha = PropertyValuesHolder
                 .ofKeyframe("alpha",
                         Keyframe.ofFloat(0f, 0f),
@@ -460,6 +571,21 @@ public final class SilenceAnim {
                                 "translationY", dp(ctx, 8), 0f));
         bigAnim.setStartDelay(336);
         bigAnim.setDuration(340);
+        // v1059: 下划线跟标题同一拍入场（预览里它就是标
+        // 题的一部分）。
+        ObjectAnimator underlineAnim = null;
+        if (underline != null) {
+            underlineAnim = ObjectAnimator
+                    .ofPropertyValuesHolder(underline,
+                            PropertyValuesHolder.ofFloat(
+                                    "alpha", 0f, 1f),
+                            PropertyValuesHolder.ofFloat(
+                                    "translationY", dp(ctx, 8), 0f));
+            underlineAnim.setStartDelay(336);
+            underlineAnim.setDuration(340);
+            underline.setAlpha(0f);
+            underline.setTranslationY(dp(ctx, 8));
+        }
         ObjectAnimator smallAnim = ObjectAnimator
                 .ofPropertyValuesHolder(small,
                         PropertyValuesHolder.ofFloat(
@@ -481,8 +607,13 @@ public final class SilenceAnim {
         halo.setScaleX(0.6f);
         halo.setScaleY(0.6f);
 
-        set.playTogether(veilIn, veilOut, artAnim, haloAnim,
-                bigAnim, smallAnim);
+        if (underlineAnim != null) {
+            set.playTogether(veilIn, veilOut, artAnim, haloAnim,
+                    bigAnim, underlineAnim, smallAnim);
+        } else {
+            set.playTogether(veilIn, veilOut, artAnim, haloAnim,
+                    bigAnim, smallAnim);
+        }
         set.addListener(new Animator.AnimatorListener() {
             @Override
             public void onAnimationStart(Animator a) {

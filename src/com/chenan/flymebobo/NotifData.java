@@ -63,6 +63,15 @@ public class NotifData {
      * recall loop). Set by BubbleWindow when the recall handle
      * re-delivers it. */
     public boolean recalled;
+    /** v1058: 闸门突破标记——本条在 BubbleWindow
+     * .onNotification 的闸门处命中突破（连发/@我）
+     * 被放行：触发条目本身在临时静默闸门的 brk 分
+     * 支置位，onGateBreakThrough 顺带补弹的同发送
+     * 者已排队条目在补弹处置位。语音播报的临时静
+     * 默门据此与画面侧同口径放行（画面放行的、播
+     * 报也放行，见 VoiceAnnouncer.tempSilenceGate-
+     * Pass）。由 BubbleWindow 置位，默认 false。 */
+    public boolean gateBrokeThrough;
     /** v311: Amap live navigation capsule (foot/ride) — turn +
      * distance from the Amap hook, not from a notification.
      * Auto-pins on pop like a download. Set by BubbleWindow

@@ -161,7 +161,8 @@ public class TempSilenceActivity extends Activity {
         scroll.addView(root);
 
         TextView title = new TextView(this);
-        title.setText("临时静默");
+        // v1059: 改名「免打扰模式」（wei 定，仅 UI 文案）。
+        title.setText("免打扰模式");
         title.setTextSize(20);
         title.setTextColor(DARK);
         title.setTypeface(title.getTypeface(),
@@ -449,14 +450,14 @@ public class TempSilenceActivity extends Activity {
                     + (s.linkDnd ? " · 系统勿扰联动中" : ""));
             actionBtn.setText("提前取消，马上恢复");
         } else {
-            statusTitle.setText("临时静默未开启");
+            statusTitle.setText("免打扰模式未开启");
             countdown.setVisibility(View.GONE);
             statusSub.setText("按一下开启，"
                     + (selectedMinutes >= 60
                             ? (selectedMinutes / 60) + " 小时"
                             : selectedMinutes + " 分钟")
                     + "后自动恢复，随时能提前取消。");
-            actionBtn.setText("开启临时静默");
+            actionBtn.setText("开启免打扰模式");
         }
         dndHintBox.setVisibility(s.linkDnd && !policyGranted()
                 ? View.VISIBLE : View.GONE);

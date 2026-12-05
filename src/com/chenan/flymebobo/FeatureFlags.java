@@ -64,13 +64,33 @@ public class FeatureFlags {
     // v530: 场景模式总开关——游戏/视频全屏时通知排队（场景门）。
     // 默认开（保持一直以来的行为）；关掉后 BubbleWindow 的场景
     // 门整体跳过，全屏里通知照常弹，场景例外名单同时失效。
+    // v1059: 场景拆成游戏/影视两个子开关后（见 sceneGame /
+    // sceneVideo），本字段降为派生总闸 = sceneGame ||
+    // sceneVideo——load 与 set 两处统一维护，旧读点（场景门、
+    // 场景动画门）语义不变：两个子开关都关才整体不生效。
     public static volatile boolean sceneMode = true;
+    // v1059: 游戏模式 / 影视模式子开关（wei 定：场景主卡展
+    // 开三子卡、游戏与影视是两个开关、默认都开启、突破名单
+    // 共用一份）。守卫 detect 分辨出游戏/影视后按各自开关
+    // 放行。迁移：新键无存量时以老 sceneMode 的存量值播种
+    // （老开→都开、老关→都关），新装默认都开。
+    public static volatile boolean sceneGame = true;
+    public static volatile boolean sceneVideo = true;
     // v998: 场景中隐藏呼吸灯——独立开关，默认关。与
     // sceneMode（只管消息排队/突破）脱钩：开着时进场
     // 景（守卫判定 immersive）把呼吸灯藏起来（两形态
     // 都管、含光晕），出场景按 refreshLightDot 现行
     // 规则恢复；关着时场景对呼吸灯零干预。
     public static volatile boolean sceneHideDot = false;
+    // v1061: 借道异常主动提醒总开关（默认开）——证
+    // 临期/过期、借道断开、连续失败时呼吸灯琥珀双
+    // 闪 + 面板告知条；关掉后只剩体检页被动看。评
+    // 估在 BorrowAlert（App 进程读 prefs 同键），本
+    // 字段供 SystemUI 显示侧（告知条/闪的门）读。
+    public static volatile boolean borrowAlert = true;
+    // v1061: 夜间也闪灯（默认关）——关时 23:00–7:00
+    // 异常只留告知条、不闪灯；开时夜间照常闪。
+    public static volatile boolean borrowAlertNight = false;
     // v532: 视频App开关——视频 App（B站/抖音/腾讯视频等）播放
     // 时的播放器通知要不要收成音乐胶囊。音乐识别链路靠的是
     // CATEGORY_TRANSPORT / MediaSession token 这类通用信号，
@@ -776,6 +796,10 @@ public class FeatureFlags {
     // 开关与自动提醒默认都开。
     public static volatile boolean infoCards = true;
     public static volatile boolean infoRemind = true;
+    // v1062: 信息卡自动入日历总开关（默认开；裁
+    // 决在 NS 接收处读 prefs，此字段供同口径读
+    // 取/日志）。
+    public static volatile boolean infoCalAuto = true;
     // v564: 轻气泡小签位置——与已移除的两点同格式同刻度
     // （字符串 prefs + 文件镜像，fileOrPrefsString）：首字
     // L/R=贴左边/右边，尾数 0/1/2=靠上/中间/靠下。改位置
@@ -784,6 +808,14 @@ public class FeatureFlags {
     // v845: 默认改 "L0"（左·靠上）+ 自由高度默认
     // "0.122"（wei 令：以他导出的配置为新装默认）。
     public static volatile String lightDotPos = "L0";
+    // v1064: 节日皮肤【临时调试】强制指定（wei 点名加
+    // 的调试口径，不是皮肤开关——皮肤本身全自动、无
+    // 开关）：值 = FestSkin 的皮肤 id（节日/节气），
+    // "auto" = 跟随日期（默认）。设置页「数据与关于」
+    // 卡尾的临时调试行写入，走 FEATURE_TOGGLE 的 pos
+    // 通道同 lightDotPos 口径；正式发版前是否摘除等
+    // wei 后话。
+    public static volatile String festSkinOverride = "auto";
     // v666: 拖动自由停放的高度（签顶占屏高比例的文
     // 本，空 = 用档位）——wei 选自由停放、不再吸附。
     // v845: 没存过值时默认 "0.122"（wei 导出值）。
@@ -885,6 +917,14 @@ public class FeatureFlags {
      * 是预设名（老存量）走名→色映射，老用户颜色不
      * 变。芯/辉光/软晕/药丸点缀/停歌回落色全从这里取。 */
     public static int lightDotColorInt() {
+        // v1064: 节日/节气窗口期（含调试强制指定）限
+        // 定色接管——本口是全模块唯一的颜色解析口，
+        // 在此一处接管即全灯（签/光晕/回落色）同换；
+        // 窗口一过自动回落用户自选色，存量值不改动。
+        int festDot = FestSkin.dotColorOrMinus1();
+        if (festDot != -1) {
+            return festDot;
+        }
         // v970: 变色模式下整灯底色 = 当前呼吸相位采样
         // 色（全模块共用这个取值口，谁读到的都是此刻
         // 的颜色；逐帧推进由 BubbleWindow 呼吸动画回
@@ -1095,6 +1135,18 @@ public class FeatureFlags {
         return "L0";
     }
 
+    /** v1064: 节日皮肤调试 override 解析：合法皮肤
+     * id 直收，其余一律回 "auto"（跟随日期）。 */
+    public static String parseFestSkinOverride(String raw) {
+        if (raw != null) {
+            String s = raw.trim();
+            if (FestSkin.isKnownId(s)) {
+                return s;
+            }
+        }
+        return "auto";
+    }
+
     /** v564: 小签贴右边？ */
     public static boolean lightDotRight() {
         return lightDotPos != null && lightDotPos.startsWith("R");
@@ -1245,11 +1297,31 @@ public class FeatureFlags {
         } else if ("maskApps".equals(key)) {
             maskApps = enabled;
         } else if ("sceneMode".equals(key)) {
+            // v1059: 老总开关被拨动（旧路径/旧备份）→ 两个
+            // 子开关跟随同值，总闸即该值本身。
             sceneMode = enabled;
+            sceneGame = enabled;
+            sceneVideo = enabled;
             FileLog.i("SceneMode -> " + (enabled ? "on" : "off"));
+        } else if ("sceneGame".equals(key)) {
+            // v1059: 子开关拨动 → 总闸按「任一开即开」派生。
+            sceneGame = enabled;
+            sceneMode = sceneGame || sceneVideo;
+            FileLog.i("SceneGame -> " + (enabled ? "on" : "off"));
+        } else if ("sceneVideo".equals(key)) {
+            sceneVideo = enabled;
+            sceneMode = sceneGame || sceneVideo;
+            FileLog.i("SceneVideo -> " + (enabled ? "on" : "off"));
         } else if ("sceneHideDot".equals(key)) {
             sceneHideDot = enabled;
             FileLog.i("SceneHideDot -> " + (enabled ? "on" : "off"));
+        } else if ("borrowAlert".equals(key)) {
+            borrowAlert = enabled;
+            FileLog.i("BorrowAlert -> " + (enabled ? "on" : "off"));
+        } else if ("borrowAlertNight".equals(key)) {
+            borrowAlertNight = enabled;
+            FileLog.i("BorrowAlertNight -> "
+                    + (enabled ? "on" : "off"));
         } else if ("musicVideo".equals(key)) {
             musicVideo = enabled;
             FileLog.i("MusicVideo -> " + (enabled ? "on" : "off"));
@@ -1444,6 +1516,10 @@ public class FeatureFlags {
             infoRemind = enabled;
             FileLog.i("Light infoRemind -> "
                     + (enabled ? "on" : "off"));
+        } else if ("infoCalAuto".equals(key)) {
+            infoCalAuto = enabled;
+            FileLog.i("Light infoCalAuto -> "
+                    + (enabled ? "on" : "off"));
         } else if ("infoWxBg".equals(key)) {
             infoWxBg = enabled;
             FileLog.i("Light infoWxBg -> "
@@ -1497,9 +1573,27 @@ public class FeatureFlags {
             // v526: 普通应用也打码——v845 起默认开（wei 导出值）。
             maskApps = fileOrPrefsBool("maskApps", prefs, true);
             // v530: 场景模式总开关——默认开。
-            sceneMode = fileOrPrefsBool("sceneMode", prefs, true);
+            // v1059: 先读老总开关作播种源，再读两个子开关
+            // （无存量→用老值播种），最后总闸按派生口径
+            // 重算——老用户 sceneMode=false 时两子开关同
+            // 步为关、true 时都开，新装默认都开。
+            boolean sceneSeed = fileOrPrefsBool(
+                    "sceneMode", prefs, true);
+            sceneGame = fileOrPrefsBoolSeeded(
+                    "sceneGame", prefs, sceneSeed);
+            sceneVideo = fileOrPrefsBoolSeeded(
+                    "sceneVideo", prefs, sceneSeed);
+            sceneMode = sceneGame || sceneVideo;
+            FileLog.i("Scene load -> game=" + sceneGame
+                    + " video=" + sceneVideo
+                    + " seed=" + sceneSeed);
             // v998: 场景中隐藏呼吸灯——默认关。
             sceneHideDot = fileOrPrefsBool("sceneHideDot", prefs, false);
+            // v1061: 借道异常主动提醒——总开关默认开、
+            // 夜间也闪默认关。
+            borrowAlert = fileOrPrefsBool("borrowAlert", prefs, true);
+            borrowAlertNight = fileOrPrefsBool(
+                    "borrowAlertNight", prefs, false);
             // v532: 视频App进不进音乐胶囊——v845 起默认关（wei 导出值）。
             musicVideo = fileOrPrefsBool("musicVideo", prefs, false);
             // v540: 自动复制验证码——默认开（= v244 起的老行为）。
@@ -1690,11 +1784,16 @@ public class FeatureFlags {
                     "infoCards", prefs, true);
             infoRemind = fileOrPrefsBool(
                     "infoRemind", prefs, true);
+            infoCalAuto = fileOrPrefsBool(
+                    "infoCalAuto", prefs, true);
             // v980: 信息卡实时天气背景，默认开。
             infoWxBg = fileOrPrefsBool(
                     "infoWxBg", prefs, true);
             lightDotPos = parseLightDotPos(
                     fileOrPrefsString("lightDotPos", prefs, "L0"));
+            festSkinOverride = parseFestSkinOverride(
+                    fileOrPrefsString("festSkinOverride", prefs,
+                            "auto"));
             lightDotY = fileOrPrefsString(
                     "lightDotY", prefs, "0.122");
             lightDotYLand = fileOrPrefsString(
@@ -1750,6 +1849,24 @@ public class FeatureFlags {
             return v;
         }
         return prefs.getBoolean(key, def);
+    }
+
+    /** v1059: 带播种的读法——文件与 prefs 两处都没有该键
+     * 的存量时回 seed（迁移播种用，如 sceneGame/sceneVideo
+     * 以老 sceneMode 存量播种）；任一处有存量就按存量。 */
+    private static boolean fileOrPrefsBoolSeeded(String key,
+            SharedPreferences prefs, boolean seed) {
+        Boolean v = SettingsStore.fileFeature(key);
+        if (v != null) {
+            return v;
+        }
+        try {
+            if (prefs != null && prefs.contains(key)) {
+                return prefs.getBoolean(key, seed);
+            }
+        } catch (Throwable ignored) {
+        }
+        return seed;
     }
 
     /** v545: 字符串键的文件优先版（与 fileOrPrefsBool 同路）：

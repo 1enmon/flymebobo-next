@@ -159,6 +159,7 @@ public class InfoRemindReceiver extends BroadcastReceiver {
         }
         String head = "train".equals(kind) ? "发车提醒"
                 : "flight".equals(kind) ? "起飞提醒"
+                : "meeting".equals(kind) ? "会议提醒"
                 : "行程提醒";
         Intent open = new Intent();
         open.setClassName(ctx, "com.chenan.flymebobo.MainActivity");

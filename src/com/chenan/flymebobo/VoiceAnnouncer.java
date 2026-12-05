@@ -132,6 +132,29 @@ import java.util.concurrent.atomic.AtomicLong;
  * 与采样同通道）。记忆本没学到地点 / 没定位权
  * 限 / 定位取不到或太旧，一律算「不在熟地方」
  * 落回耳机门原判，全程 fail-open 回 v1029。
+ *
+ * v1058（wei 定版）：临时静默门——临时静默此前
+ * 只管画面侧（BubbleWindow 闸门排队），播报漏斗
+ * 没接它的账，静默期间照常出声。本版在出口漏斗
+ * 与耳机门同层（锁屏门之后、去重之前）补一道，
+ * workerLoop 交付前再复查一次（静默中途开启则丢
+ * 弃待播），做法与 v1029 耳机门对齐。判定不另立
+ * 一套、直接借画面侧同一本账：带源通知的条目
+ * （到达/消息节点，调用点把 NotifData 递进来）
+ * 问 TempSilence.shouldQueue 对这条通知的结论
+ * ——普通通知静默期被排队 → 不播；来电突破与
+ * 音乐/下载/实况豁免都在 shouldQueue 内部、照
+ * 常播；闸门处命中连发/@我突破被放行的，源通
+ * 知带 gateBrokeThrough 标记、照常播。没有源
+ * 通知的条目（摘要/心语/主动提醒/早报）问全局
+ * 压制结论 TempSilence.suppressionOn。试听
+ * （NODE_TEST，用户主动点）与下载完成
+ * （NODE_DOWNLOAD，其源恒为 shouldQueue 豁免
+ * 的下载类）不走本门。被本门丢的条目不占去重名
+ * 额（静默解除后同文再来仍可念），日志锚
+ * 「Voice gate temp-silence drop」。静默关着时
+ * 两道判定恒放行，行为与 v1057 一致；判定异常
+ * 按放行处理，守播报链全程 fail-open 的老规矩。
  */
 public class VoiceAnnouncer {
 
@@ -182,6 +205,13 @@ public class VoiceAnnouncer {
         // Key=null、mergeCount=0，不参与合并。
         String mergeKey;
         int mergeCount;
+        // v1058: 源通知（到达/消息节点在入队时递
+        // 进来）——临时静默门的入队判定与交付前
+        // 复查都按它问画面侧同一本账（见 temp-
+        // SilenceGatePass）；无源条目（摘要/心语/
+        // 主动提醒/早报/下载/试听）为 null，走全
+        // 局压制结论。
+        NotifData src;
 
         Item(int node, String text) {
             this.node = node;
@@ -487,6 +517,47 @@ public class VoiceAnnouncer {
         }
     }
 
+    /**
+     * v1058: 临时静默门——返回 true = 放行出声，
+     * false = 本次跳过（丢弃点的日志锚由调用点
+     * 打）。判定不另立一套、直接借画面侧同一本
+     * 账：带源通知的条目问 TempSilence
+     * .shouldQueue 对这条通知的结论（普通通知静
+     * 默期被排队 → 不播；来电突破与音乐/下载/实
+     * 况豁免都在 shouldQueue 内部 → 照常播；闸
+     * 门处命中连发/@我突破被放行的，源通知带
+     * gateBrokeThrough 标记 → 照常播）；没有源
+     * 通知的条目（摘要/心语/主动提醒/早报）问全
+     * 局压制结论 TempSilence.suppressionOn。试
+     * 听（NODE_TEST，用户主动点的）与下载完成
+     * （NODE_DOWNLOAD，其源恒为 shouldQueue 豁
+     * 免的下载类、画面侧照常弹）不走本门。静默
+     * 关着时两道判定恒为放行。判定异常按放行处
+     * 理并留日志——守播报链全程 fail-open 的老
+     * 规矩，绝不因这道门把播报拖崩。本函数三个
+     * 调用点（speak / speakArrivalMerged 入队门
+     * + workerLoop 交付前复查）同口径。
+     */
+    private static boolean tempSilenceGatePass(
+            Context ac, int node, NotifData src) {
+        if (node == NODE_TEST || node == NODE_DOWNLOAD) {
+            return true;
+        }
+        try {
+            if (src != null) {
+                if (src.gateBrokeThrough) {
+                    return true;
+                }
+                return !TempSilence.shouldQueue(ac, src);
+            }
+            return !TempSilence.suppressionOn(ac);
+        } catch (Throwable t) {
+            log("Voice gate temp-silence check fail "
+                    + t);
+            return true;
+        }
+    }
+
     // v1030: 熟地方名单缓存——学到的地点变得慢，
     // prefs+样本账的解析 5 分钟缓存一份；但「在
     // 不在」的距离判定每次现算、不缓存结论（交
@@ -743,6 +814,16 @@ public class VoiceAnnouncer {
     /** 唯一入口：BubbleWindow 各节点事件处调用。 */
     public static void speak(Context ctx, int node,
             String text) {
+        speak(ctx, node, text, null);
+    }
+
+    /** v1058: 带源通知的入口——到达/消息节点的调
+     *  用点把源 NotifData 一并递进来，临时静默门
+     *  按它在画面侧的结论判（见 tempSilenceGate-
+     *  Pass）；其余节点走三参版（src=null）。漏斗
+     *  本体与三参版共用，就是下面这一份。 */
+    public static void speak(Context ctx, int node,
+            String text, NotifData src) {
         try {
             if (ctx == null || text == null) {
                 return;
@@ -797,6 +878,16 @@ public class VoiceAnnouncer {
             if (!headphoneGatePass(ac, node)) {
                 return;
             }
+            // v1058: 临时静默门（与耳机门同层、去重
+            // 之前——被本门丢的条目同样不占去重名
+            // 额，静默解除后同文再来仍可念）。判定
+            // 借画面侧同一本账，见 tempSilenceGate-
+            // Pass。
+            if (!tempSilenceGatePass(ac, node, src)) {
+                log("Voice gate temp-silence drop node="
+                        + nodeName(node));
+                return;
+            }
             // 同文去重：30 秒内同一句只念一次（摘要
             // 重采用、下载完成帧重投这类重复投递在此
             // 收口）。
@@ -815,7 +906,9 @@ public class VoiceAnnouncer {
                 RECENT.put(clean, Long.valueOf(now));
             }
             ensureWorker();
-            if (!QUEUE.offer(new Item(node, clean))) {
+            Item ni = new Item(node, clean);
+            ni.src = src;
+            if (!QUEUE.offer(ni)) {
                 log("Voice drop queue-full node="
                         + nodeName(node));
             }
@@ -837,9 +930,13 @@ public class VoiceAnnouncer {
      *  过；同文去重只作用于新入队的计数句起点
      *  （已入队的合并改写不走去重，否则计数句永
      *  远改不动）。pkgKey 取显示口径包名（推送服
-     *  务还原来源后按真来源合并）。 */
+     *  务还原来源后按真来源合并）。v1058: 调用
+     *  点把源 NotifData 递进来过临时静默门（与
+     *  speak() 同层同口径）；合并改写的是已入队
+     *  条目——它入队时已过门，交付前还要再复查
+     *  一次，不在此处重判。 */
     public static void speakArrivalMerged(Context ctx,
-            String pkgKey, String label) {
+            String pkgKey, String label, NotifData src) {
         try {
             if (ctx == null || label == null
                     || label.isEmpty()) {
@@ -868,6 +965,14 @@ public class VoiceAnnouncer {
             }
             // v1029: 耳机门（与 speak() 同层同口径）。
             if (!headphoneGatePass(appCtx, NODE_ARRIVAL)) {
+                return;
+            }
+            // v1058: 临时静默门（与 speak() 同层同
+            // 口径，按源通知在画面侧的结论判）。
+            if (!tempSilenceGatePass(appCtx,
+                    NODE_ARRIVAL, src)) {
+                log("Voice gate temp-silence drop node="
+                        + nodeName(NODE_ARRIVAL));
                 return;
             }
             String key = pkgKey == null ? "" : pkgKey;
@@ -917,6 +1022,7 @@ public class VoiceAnnouncer {
                 Item ni = new Item(NODE_ARRIVAL, text);
                 ni.mergeKey = key;
                 ni.mergeCount = 1;
+                ni.src = src;
                 if (!QUEUE.offer(ni)) {
                     log("Voice drop queue-full node="
                             + nodeName(NODE_ARRIVAL));
@@ -969,6 +1075,18 @@ public class VoiceAnnouncer {
             if (appCtx != null
                     && !headphoneGatePass(appCtx,
                             it.node)) {
+                continue;
+            }
+            // v1058: 临时静默门交付前复查——入队时
+            // 静默还没开、排队期间被开启的，真正出
+            // 声时再问一次同一本账（判定与入队门同
+            // 函数、同源通知），别播了。
+            if (appCtx != null
+                    && !tempSilenceGatePass(appCtx,
+                            it.node, it.src)) {
+                log("Voice gate temp-silence drop"
+                        + " (at delivery) node="
+                        + nodeName(it.node));
                 continue;
             }
             try {

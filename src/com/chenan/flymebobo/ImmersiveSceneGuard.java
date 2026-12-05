@@ -178,11 +178,22 @@ public class ImmersiveSceneGuard {
             "com.chenan.flymebobo"
     ));
 
+    // v1059: 场景种类——detect 分辨游戏/影视，动画文案与
+    // 双开关过滤都按它走。
+    public static final int KIND_NONE = 0;
+    public static final int KIND_GAME = 1;
+    public static final int KIND_VIDEO = 2;
+
     private final Context app;
     private final Handler handler;
     private Listener listener;
     private boolean running;
     private boolean immersive;
+    /** v1059: 当前（或最近一次）沉浸场景的种类。进场时
+     * 置位、出场不清空——出场动画在 transition 之后读它
+     * 决定写「游戏模式已退出」还是「影视模式已退出」，
+     * 下次进场再覆写。 */
+    private int immersiveKind = KIND_NONE;
     private String lastTopPkg;
     // v510 diagnostics (see detect() / refresh()).
     private String lastTopCls;
@@ -244,6 +255,24 @@ public class ImmersiveSceneGuard {
         return immersive;
     }
 
+    /** v1059: 当前/最近一次沉浸场景的种类（KIND_GAME /
+     * KIND_VIDEO / KIND_NONE）——场景进/出动画按它选文案。 */
+    public int immersiveKind() {
+        return immersiveKind;
+    }
+
+    /** v1059: 该种类的子开关是否放行（FeatureFlags
+     * .sceneGame / sceneVideo，wei 定两开关默认都开）。 */
+    private static boolean kindEnabled(int kind) {
+        if (kind == KIND_GAME) {
+            return FeatureFlags.sceneGame;
+        }
+        if (kind == KIND_VIDEO) {
+            return FeatureFlags.sceneVideo;
+        }
+        return false;
+    }
+
     // v507: exit debounce — leaving a scene must be stable for
     // this long before it counts. Games flicker out of
     // "immersive" for portrait ads / menus / cutscenes; without
@@ -257,7 +286,17 @@ public class ImmersiveSceneGuard {
     /** 立即重算一次场景, 变化时回调 Listener。可在主线程安全调用。 */
     public synchronized void refresh() {
         peekShellTop();
-        boolean now = detect();
+        // v1059: detect 先分辨种类，再按该种类的子开关
+        // 过滤——游戏开关关 → 游戏场景不算沉浸；影视同
+        // 理；两个都关 → 整体不生效。出场防抖作用在过滤
+        // 后的有效值上，既有行为不变。
+        int kind = detectKind();
+        boolean now = kind != KIND_NONE && kindEnabled(kind);
+        if (now) {
+            // 沉浸中途种类变了（游戏切到视频前台）跟上，
+            // 出场动画按最后的种类写。
+            immersiveKind = kind;
+        }
         // v510 diagnostics: one line per foreground-app change,
         // so the next detection miss is self-explaining.
         if (lastTopPkg != null && !lastTopPkg.equals(peekedPkg)) {
@@ -292,7 +331,8 @@ public class ImmersiveSceneGuard {
         immersive = now;
         if (DEBUG_LOG) {
             try {
-                FileLog.i("ImmersiveSceneGuard scene -> " + (now ? "immersive(game/video)" : "normal")
+                FileLog.i("ImmersiveSceneGuard scene -> " + (now ? "immersive("
+                        + (immersiveKind == KIND_GAME ? "game" : "video") + ")" : "normal")
                         + " topPkg=" + lastTopPkg);
             } catch (Throwable ignored) {
             }
@@ -342,21 +382,25 @@ public class ImmersiveSceneGuard {
     // 识别本体
     // ------------------------------------------------------------------
 
-    private boolean detect() {
+    /** v1059: 原 detect() 改分辨种类版——游戏命中回
+     * KIND_GAME、视频命中回 KIND_VIDEO、都不是回
+     * KIND_NONE；判定顺序与口径一字未动（游戏在前、
+     * 视频在后）。是否算沉浸由 refresh() 按子开关过滤。 */
+    private int detectKind() {
         try {
             // 1) 必须是横屏
             Configuration cfg = app.getResources().getConfiguration();
             if (cfg == null || cfg.orientation != Configuration.ORIENTATION_LANDSCAPE) {
-                return false;
+                return KIND_NONE;
             }
 
             // 2) 拿前台包名 / Activity
             ComponentName top = topActivity();
-            if (top == null) return false;
+            if (top == null) return KIND_NONE;
             String pkg = top.getPackageName();
             lastTopPkg = pkg;
-            if (pkg == null || NEVER_SUPPRESS.contains(pkg)) return false;
-            if (isLauncher(pkg)) return false;
+            if (pkg == null || NEVER_SUPPRESS.contains(pkg)) return KIND_NONE;
+            if (isLauncher(pkg)) return KIND_NONE;
 
             // v510 diagnostics: stash what the guard sees, so a
             // detection miss explains itself in the log (see the
@@ -373,30 +417,30 @@ public class ImmersiveSceneGuard {
             lastCat = cat;
 
             // 3a) 游戏: 系统分类, 最可靠
-            if (cat == ApplicationInfo.CATEGORY_GAME) return true;
+            if (cat == ApplicationInfo.CATEGORY_GAME) return KIND_GAME;
 
             // 3a1) v510: 游戏包名兜底 (没声明分类的游戏)
-            if (GAME_PACKAGES.contains(pkg)) return true;
+            if (GAME_PACKAGES.contains(pkg)) return KIND_GAME;
 
             // 3a1b) v511: 线上游戏名单 (games.txt, 见 GamePackages)
-            if (GamePackages.contains(pkg)) return true;
+            if (GamePackages.contains(pkg)) return KIND_GAME;
 
             // 3a2) 游戏: 引擎 Activity 特征兜底 (没声明分类的游戏靠这行:
             // Unity/Unreal/Cocos/Godot 的主 Activity 类名都带这些特征)
-            if (cls != null && (cls.contains("UnityPlayer") || cls.contains("GameActivity") || cls.contains("Cocos2dx") || cls.contains("Unreal") || cls.contains("Godot"))) return true;
+            if (cls != null && (cls.contains("UnityPlayer") || cls.contains("GameActivity") || cls.contains("Cocos2dx") || cls.contains("Unreal") || cls.contains("Godot"))) return KIND_GAME;
 
             // 3b) 视频: 名单命中
-            if (VIDEO_PACKAGES.contains(pkg)) return true;
+            if (VIDEO_PACKAGES.contains(pkg)) return KIND_VIDEO;
 
             // 3c) 视频: Activity 特征兜底 (名单外的播放器 / 浏览器全屏播放等)
             if (cls != null) {
                 for (String hint : VIDEO_ACTIVITY_HINTS) {
-                    if (cls.contains(hint)) return true;
+                    if (cls.contains(hint)) return KIND_VIDEO;
                 }
             }
-            return false;
+            return KIND_NONE;
         } catch (Throwable th) {
-            return false;
+            return KIND_NONE;
         }
     }
 

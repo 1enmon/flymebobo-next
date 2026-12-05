@@ -72,6 +72,10 @@ public class NotificationService extends NotificationListenerService {
     public static final String ACTION_LYRIC_LISTEN = "com.chenan.flymebobo.LYRIC_LISTEN";
     public static final String ACTION_AI_ANALYZE = "com.chenan.flymebobo.AI_ANALYZE";
     public static final String ACTION_AI_RESULT = "com.chenan.flymebobo.AI_RESULT";
+    // v1061: 借道异常主动提醒——BorrowAlert 评估后
+    // 把结论（级别/文案/是否闪一轮）推给 SystemUI
+    // 显示（面板告知条 + 呼吸灯异常闪）。
+    public static final String ACTION_BORROW_ALERT = "com.chenan.flymebobo.BORROW_ALERT";
     // v1031: 打标自学词表被设置页清空——通知
     // SystemUI 把本地来源的标签当场摘掉（词表文
     // 件本身由设置页删，SystemUI 的文件缓存按改
@@ -123,6 +127,12 @@ public class NotificationService extends NotificationListenerService {
     // 本落地即记（沉淀 + pending 即时记）。
     public static final String ACTION_INFO_LANDED = "com.chenan.flymebobo.INFO_LANDED";
     public static final String ACTION_INFO_REMIND_CANCEL = "com.chenan.flymebobo.INFO_REMIND_CANCEL";
+    // v1062: 信息卡自动入日历（SystemUI → NS）——
+    // 落卡/并卡广播建/更新事件，退票撤卡广播删事
+    // 件；NS 侧 InfoCalendar 落笔，总开关
+    // infoCalAuto 只拦新建/更新、不拦删除。
+    public static final String ACTION_INFO_CALENDAR = "com.chenan.flymebobo.INFO_CALENDAR";
+    public static final String ACTION_INFO_CALENDAR_DELETE = "com.chenan.flymebobo.INFO_CALENDAR_DELETE";
     public static final String ACTION_MUSIC_CONTROL = "com.chenan.flymebobo.MUSIC_CONTROL";
     public static final String ACTION_MUSIC_PROGRESS = "com.chenan.flymebobo.MUSIC_PROGRESS";
     public static final String ACTION_FEATURE_TOGGLE = "com.chenan.flymebobo.FEATURE_TOGGLE";
@@ -3030,6 +3040,11 @@ public class NotificationService extends NotificationListenerService {
         // v990(P5): 下载判定规则线上层（延迟 + 每日
         // 至多一次的纯 GET 拉取，失败静默用现行规则）。
         maybeFetchDownloadRules();
+        // v1065: 桌面图标节日同步（监听连上对一
+        // 次账：跨日窗口翻篇后图标自动跟上/收回；
+        // 调试切换与 App 打开时的对账在
+        // MainActivity 侧）。
+        FestIconSync.apply(this);
         FileLog.i("Version: " + appVersion());
         startUpdateCheck();
         try {
@@ -3454,6 +3469,60 @@ public class NotificationService extends NotificationListenerService {
             }
         } catch (Throwable th18) {
         }
+        // v1062: 信息卡自动入日历——落卡/并卡建或
+        // 更新事件、退票撤卡删事件。总开关
+        // infoCalAuto（默认开）只拦写：关了不再自
+        // 动写，已写的事件不追溯删除，但退票/取消
+        // 的联动删除照常（那是清残留、不是新写）。
+        try {
+            IntentFilter intentFilter7 = new IntentFilter();
+            intentFilter7.addAction(ACTION_INFO_CALENDAR);
+            intentFilter7.addAction(ACTION_INFO_CALENDAR_DELETE);
+            BroadcastReceiver broadcastReceiver5 = new BroadcastReceiver() { // from class: com.chenan.flymebobo.NotificationService.18
+                @Override // android.content.BroadcastReceiver
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null) {
+                        return;
+                    }
+                    String ckey = intent.getStringExtra("ckey");
+                    if (ckey == null) {
+                        return;
+                    }
+                    if (NotificationService.ACTION_INFO_CALENDAR_DELETE.equals(intent.getAction())) {
+                        InfoCalendar.delete(NotificationService.this, ckey);
+                        return;
+                    }
+                    boolean on = true;
+                    try {
+                        on = NotificationService.this.getSharedPreferences(
+                                "flymebobo_features",
+                                android.content.Context.MODE_PRIVATE)
+                                .getBoolean("infoCalAuto", true);
+                    } catch (Throwable ignored) {
+                    }
+                    if (!on) {
+                        FileLog.i("InfoCal skip (switch off) key=" + ckey);
+                        return;
+                    }
+                    InfoCalendar.upsert(NotificationService.this, ckey,
+                            intent.getStringExtra("kind"),
+                            intent.getStringExtra("title"),
+                            intent.getStringExtra("sub"),
+                            intent.getStringExtra("extra"),
+                            intent.getLongExtra("event", 0L),
+                            intent.getLongExtra("end", 0L));
+                }
+            };
+            try {
+                Context.class.getMethod("registerReceiver", BroadcastReceiver.class, IntentFilter.class, Integer.TYPE).invoke(this, broadcastReceiver5, intentFilter7, 2);
+            } catch (Throwable th19) {
+                try {
+                    registerReceiver(broadcastReceiver5, intentFilter7);
+                } catch (Throwable th20) {
+                }
+            }
+        } catch (Throwable th21) {
+        }
     }
 
     /** v909: 信息卡落地即记——记忆本开着（且 AI 总
@@ -3567,6 +3636,7 @@ public class NotificationService extends NotificationListenerService {
         if ("movie".equals(kind)) return "电影票";
         if ("show".equals(kind)) return "演出票";
         if ("ticket".equals(kind)) return "门票";
+        if ("meeting".equals(kind)) return "会议";
         if ("courier".equals(kind)) return "快递";
         if ("bill".equals(kind)) return "账单";
         return "信息卡";
@@ -6668,19 +6738,20 @@ public class NotificationService extends NotificationListenerService {
                 ? "下面是一段文字（来自屏幕识"
                         + "别），判断它是不是火车票、"
                         + "机票、快递、账单、电影票、"
-                        + "演出票、汽车票、门票，或包"
-                        + "含取件码/取餐码。只输出一个"
-                        + " JSON 对象，不要解释。\n"
+                        + "演出票、汽车票、门票、会议邀"
+                        + "请，或包含取件码/取餐码。只"
+                        + "输出一个 JSON 对象，不要解"
+                        + "释。\n"
                 : "下面是一段文字（可能来自通知"
                         + "或屏幕识别），判断它是不是"
                         + "火车票、机票、快递、账单、"
                         + "电影票、演出票、汽车票、门"
-                        + "票，或包含取件码/取餐码。只"
-                        + "输出一个 JSON 对象，不要解"
-                        + "释。\n")
+                        + "票、会议邀请，或包含取件码/"
+                        + "取餐码。只输出一个 JSON 对"
+                        + "象，不要解释。\n")
                 + "格式：{\"kind\":"
                 + "\"train/flight/courier/bill/movie"
-                + "/show/bus/ticket/code/none\",\"code\":\"码"
+                + "/show/bus/ticket/meeting/code/none\",\"code\":\"码"
                 + "或空\",\"label\":\"取件码"
                 + "/取餐码或空\",\"reply\":"
                 + "\"kind 为 none 时用一句话"
@@ -6723,7 +6794,11 @@ public class NotificationService extends NotificationListenerService {
                 + "ticket 名称 title、场馆或地点 "
                 + "venue、使用日期 date、时间 "
                 + "time、票种 ttype、入园码或取票"
-                + "码 code；code 码填 code、label "
+                + "码 code；meeting 会议主题 "
+                + "title、地点 venue（线上会议填"
+                + "空）、日期 date、开始时间 "
+                + "time、发起人 source、会议号 "
+                + "code；code 码填 code、label "
                 + "填取件码或取餐码、出处（商家或"
                 + "驿站）source。所有字段只摘原文"
                 + "里有的，原样摘录，不许改写、不"
@@ -7087,6 +7162,7 @@ public class NotificationService extends NotificationListenerService {
                         || "show".equals(k)
                         || "bus".equals(k)
                         || "ticket".equals(k)
+                        || "meeting".equals(k)
                         || "bill".equals(k)) {
                     // v794: AI 摘字段 → 本地逐字
                     // 段验真组卡（assembleAiCard
@@ -7591,6 +7667,7 @@ public class NotificationService extends NotificationListenerService {
                 it.putExtra("cExtra", card.extra);
                 it.putExtra("cCopy", card.copyText);
                 it.putExtra("cEvent", card.eventTime);
+                it.putExtra("cEnd", card.endTime);
                 it.putExtra("cFp", card.fp);
                 it.putExtra("cId", card.id);
             }
@@ -8047,6 +8124,7 @@ public class NotificationService extends NotificationListenerService {
                 it.putExtra("cExtra", card.extra);
                 it.putExtra("cCopy", card.copyText);
                 it.putExtra("cEvent", card.eventTime);
+                it.putExtra("cEnd", card.endTime);
                 it.putExtra("cFp", card.fp);
                 it.putExtra("cId", card.id);
             }
@@ -8391,6 +8469,7 @@ public class NotificationService extends NotificationListenerService {
                                     || "show".equals(k)
                                     || "bus".equals(k)
                                     || "ticket".equals(k)
+                                    || "meeting".equals(k)
                                     || "bill".equals(k)) {
                                 InfoParse.AiCardResult
                                         ar = InfoParse
@@ -8561,6 +8640,7 @@ public class NotificationService extends NotificationListenerService {
                 it.putExtra("cExtra", card.extra);
                 it.putExtra("cCopy", card.copyText);
                 it.putExtra("cEvent", card.eventTime);
+                it.putExtra("cEnd", card.endTime);
                 it.putExtra("cFp", card.fp);
                 it.putExtra("cId", card.id);
             }
@@ -9066,7 +9146,7 @@ public class NotificationService extends NotificationListenerService {
                     if (arrayList.isEmpty()) {
                         return;
                     }
-                    sb.append("每条输出 {\"i\":序号,\"kind\":\"train/flight/courier/bill/movie/show/bus/ticket/none\",\"title\":\"...\",\"sub\":\"...\",\"event\":\"yyyy-MM-dd HH:mm 或空字符串\",\"copy\":\"快递单号或空字符串\"}。" + AiPrompts.get(NotificationService.this, AiPrompts.KEY_INFO, AiPrompts.INFO_DEFAULT));
+                    sb.append("每条输出 {\"i\":序号,\"kind\":\"train/flight/courier/bill/movie/show/bus/ticket/meeting/none\",\"title\":\"...\",\"sub\":\"...\",\"event\":\"yyyy-MM-dd HH:mm 或空字符串\",\"copy\":\"快递单号或空字符串\"}。" + AiPrompts.get(NotificationService.this, AiPrompts.KEY_INFO, AiPrompts.INFO_DEFAULT));
                     JSONObject jSONObject = new JSONObject();
                     jSONObject.put("model", string2);
                     JSONArray jSONArray = new JSONArray();

@@ -24,7 +24,7 @@ public class InfoParse {
 
     public static class Card {
         public String id;          // 去重主键
-        public String kind;        // train/flight/movie/show/bus/ticket/courier/bill
+        public String kind;        // train/flight/movie/show/bus/ticket/courier/bill/meeting
         public String title;
         public String sub;
         public String extra;
@@ -33,6 +33,10 @@ public class InfoParse {
         public boolean ai;         // v605: AI 兜底/核对产出的卡
         public String fp;          // v606: 票据指纹——判「同一张票」用（订单号优先）
         public long eventTime;     // 发车/起飞/到期，0=无
+        // v1063: 结束时间（目前只有会议解析填：原文
+        // 给了时间段/结束时刻才有），0=无。日历写
+        // 入时优先用它当 DTEND，没填按种类估时长。
+        public long endTime;
         public int cores;          // v774: 本地实际抠到的核心字段数（标识/时间/地点组/座位/码，票类落卡分层用，不落盘）
         public long createdAt;
         // v738: 快递一票一卡——并入的取件/取餐码（仅
@@ -287,6 +291,10 @@ public class InfoParse {
         if (c != null) {
             return c;
         }
+        c = tryMeeting(all, pkg, when);
+        if (c != null) {
+            return c;
+        }
         c = tryCourier(all, pkg, when);
         if (c != null) {
             return c;
@@ -321,6 +329,9 @@ public class InfoParse {
         }
         if ("ticket".equals(kind)) {
             return tryTicket(all, pkg, when);
+        }
+        if ("meeting".equals(kind)) {
+            return tryMeeting(all, pkg, when);
         }
         if ("courier".equals(kind)) {
             return tryCourier(all, pkg, when);
@@ -1152,6 +1163,358 @@ public class InfoParse {
         return c;
     }
 
+    // ---------- 会议（v1063） ----------
+
+    /** v1063: 会议语义门——明确会议词才进会议解
+     * 析（与各票类的上下文门同规矩）。先把「会
+     * 议室/会议厅」抠掉再判：那是地点词，快递
+     * 到驿站、促销文案里单独出现它不算有会议
+     * （真机离线自测实锤两条误报）。 */
+    private static boolean hasMeetingContext(String s) {
+        String t = s.replace("会议室", "")
+                .replace("会议厅", "");
+        return t.contains("会议") || t.contains("开会")
+                || t.contains("例会") || t.contains("评审会")
+                || t.contains("面试邀请")
+                || t.contains("面试通知")
+                || t.contains("研讨会")
+                || t.contains("讨论会")
+                || t.contains("座谈会")
+                || t.contains("站会") || t.contains("晨会")
+                || t.contains("周会") || t.contains("月会")
+                || t.contains("汇报会")
+                || t.contains("培训会")
+                || t.contains("碰头会")
+                || t.contains("沟通会")
+                || t.contains("同步会")
+                || t.contains("启动会")
+                || t.contains("复盘会")
+                || t.contains("董事会");
+    }
+
+    /** v1063: 会议日期——先认显式日期；没有时认
+     * 今天/明天/后天相对日（会议通知最常见的写
+     * 法，票类不用这条）。返回 findDate 同格式
+     * （年缺省 0）。 */
+    private static int[] meetingDate(String s) {
+        int[] d = findDate(s);
+        if (d != null) {
+            return d;
+        }
+        int add = -1;
+        if (s.contains("今天") || s.contains("今日")) {
+            add = 0;
+        } else if (s.contains("明天")
+                || s.contains("明日")) {
+            add = 1;
+        } else if (s.contains("后天")) {
+            add = 2;
+        }
+        if (add < 0) {
+            return null;
+        }
+        Calendar c = Calendar.getInstance();
+        c.add(Calendar.DAY_OF_YEAR, add);
+        return new int[]{0, c.get(Calendar.MONTH) + 1,
+                c.get(Calendar.DAY_OF_MONTH)};
+    }
+
+    /** v1063: 会议主题清洗——剥黏连的邀请/介词
+     * 前缀与日期前缀、尾巴上的「通知/提醒」字
+     * 样、书名号；泛称（会议/会议通知之类）与带
+     * 时间冒号的残渣不算主题，返回 null。 */
+    private static String cleanTopic(String t) {
+        if (t == null) {
+            return null;
+        }
+        t = t.replace("《", "").replace("》", "")
+                .trim();
+        // 「张三邀请你参加…」整段被短语正则吃进
+        // 来时，先把发起人+邀请前缀整段剥掉。
+        t = t.replaceFirst(
+                "^[^，,。；;、]{0,12}?邀请(?:你|您)?参加(?:的)?",
+                "");
+        String[] pres = {"邀请你参加", "邀请您参加",
+                "邀请参加", "诚邀参加", "请参加",
+                "参加", "召开", "举行", "关于", "有关",
+                "原定", "原计划"};
+        for (int round = 0; round < 2; round++) {
+            for (String p : pres) {
+                if (t.startsWith(p)
+                        && t.length() > p.length() + 1) {
+                    t = t.substring(p.length()).trim();
+                }
+            }
+            t = t.replaceFirst(
+                    "^(今天|明天|后天|今日|明日)"
+                            + "(上午|下午|晚上|早上|中午)?的?",
+                    "");
+            // 取消/改期通知爱写「原定12月8日
+            // 14:00的产品评审会」——短语正则从
+            // 冒号后起抓，主题头上会粘日期/时刻
+            // 残渣（00的…），剥掉才能和原卡的
+            // 主题归一对上（撤卡/改期靠它找卡）。
+            t = t.replaceFirst(
+                    "^\\d{1,2}月\\d{1,2}[日号]", "");
+            t = t.replaceFirst("^\\d{1,2}:\\d{2}", "");
+            t = t.replaceFirst("^\\d{1,4}的", "");
+        }
+        String[] sufs = {"邀请函", "的通知", "通知",
+                "提醒"};
+        for (String sf : sufs) {
+            if (t.endsWith(sf)
+                    && t.length() > sf.length() + 1) {
+                t = t.substring(0,
+                        t.length() - sf.length()).trim();
+            }
+        }
+        if (t.length() < 2 || t.length() > 40
+                || t.contains(":") || t.contains("：")
+                || t.contains("邀请")
+                || "会议".equals(t) || "开会".equals(t)
+                || "会议通知".equals(t)
+                || "开会通知".equals(t)
+                || "会议提醒".equals(t)
+                || "会议邀请".equals(t)
+                // 平台/媒介名是开会方式、不是主题。
+                || "腾讯会议".equals(t)
+                || "钉钉会议".equals(t)
+                || "飞书会议".equals(t)
+                || "线上会议".equals(t)
+                || "视频会议".equals(t)
+                || "电话会议".equals(t)) {
+            return null;
+        }
+        return t;
+    }
+
+    /** v1063: 会议——短信/微信/钉钉/邮件等渠道的
+     * 会议邀请与通知（来源不限）。上下文门（会
+     * 议语义）+ 硬门（可解析的开始时间，日期可
+     * 缺省/相对日）两者齐全才认，无时间不落卡
+     * 防误报。字段落位：title=会议主题（抠不到
+     * 退「线上会议/会议」）；sub 首段「日期 时
+     * 间 开始」，其后 · 地点（线上无地点写「线
+     * 上会议」）；extra=「发起人 X · 会议号
+     * N」；copyText=会议号（无号退入会链接）；
+     * eventTime=开始时刻；endTime=原文给了时
+     * 间段/结束时刻/时长才有。指纹 meeting|主
+     * 题归一|日期 时间（无主题退来源包名+时
+     * 间）——改期靠 BubbleWindow 的改期支按主
+     * 题归一找原卡更新，不靠指纹相等。核心计
+     * 数：主题 + 时间 + 地点组（地点或线上）+
+     * 发起人，满格 4。 */
+    private static Card tryMeeting(String s, String pkg,
+            long when) {
+        if (!hasMeetingContext(s)) {
+            return null;
+        }
+        int[] date = meetingDate(s);
+        int[] time = findTime(s, "开始", "召开", "举行",
+                "开会");
+        if (time == null) {
+            return null;
+        }
+        boolean pm = s.contains("下午")
+                || s.contains("晚上");
+        if (pm && time[0] >= 1 && time[0] < 12) {
+            time = new int[]{time[0] + 12, time[1]};
+        }
+        // 结束时间：时间段写法优先，其次「结束/
+        // 散会」附近，再退时长推算；与开始时刻相
+        // 同的当没抠到（findTime 的全局兜底会把
+        // 开始时间又报一遍）。
+        int[] endT = null;
+        Matcher em = Pattern.compile(
+                "(\\d{1,2})[:：](\\d{2})\\s*[-~～—–至]\\s*"
+                        + "(\\d{1,2})[:：](\\d{2})")
+                .matcher(s);
+        if (em.find()) {
+            endT = new int[]{Integer.parseInt(em.group(3)),
+                    Integer.parseInt(em.group(4))};
+        }
+        if (endT == null) {
+            int[] cand = findTime(s, "结束", "散会");
+            if (cand != null
+                    && (cand[0] != time[0]
+                            || cand[1] != time[1])) {
+                endT = cand;
+            }
+        }
+        if (endT != null && pm && endT[0] >= 1
+                && endT[0] < 12) {
+            endT = new int[]{endT[0] + 12, endT[1]};
+        }
+        Integer durH = null;
+        if (endT == null) {
+            String dh = find(s,
+                    "(?:时长|预计)\\s*(\\d{1,2})\\s*(?:小时|个小时|h)");
+            if (dh != null) {
+                try {
+                    durH = Integer.parseInt(dh);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        // 主题：书名号 → 标签 → 邀请句式 → 以会
+        // 议词收尾的名词短语，逐级退。
+        String topic = find(s, "《([^》]{1,40})》");
+        topic = cleanTopic(topic);
+        if (topic == null) {
+            topic = cleanTopic(find(s,
+                    "(?:会议主题|会议名称|主题|议题)[:：]\\s*([^\\n，,。；;]{2,40})"));
+        }
+        if (topic == null) {
+            topic = cleanTopic(find(s,
+                    "邀请(?:你|您)?参加(?:的)?\\s*([^，,。；;]{2,36})"));
+        }
+        if (topic == null) {
+            // 逐个候选验：以具体会种收尾（评审
+            // 会/讨论会/例会…）的优先；以泛称
+            // 「会议」收尾的多半是平台名/语境词
+            // （腾讯会议之类），只作兜底。
+            Matcher tm = Pattern.compile(
+                    "([\\u4e00-\\u9fa5A-Za-z0-9·]{2,24}?"
+                            + "(?:会议|例会|评审会|研讨会"
+                            + "|讨论会|座谈会|启动会|复盘会"
+                            + "|沟通会|同步会|碰头会|站会"
+                            + "|晨会|周会|月会|汇报会|培训会"
+                            + "|董事会|面试))")
+                    .matcher(s);
+            String fallback = null;
+            while (tm.find()) {
+                String cand = cleanTopic(tm.group(1));
+                if (cand == null) {
+                    continue;
+                }
+                if (tm.group(1).endsWith("会议")) {
+                    if (fallback == null) {
+                        fallback = cand;
+                    }
+                    continue;
+                }
+                topic = cand;
+                break;
+            }
+            if (topic == null) {
+                topic = fallback;
+            }
+        }
+        // 地点：标签优先，其次会议室类场所名。
+        String place = find(s,
+                "(?:会议地点|开会地点|地点|地址)[:：]\\s*([^，,。\\n；;]{2,24})");
+        if (place != null) {
+            place = cleanPlace(place.trim());
+            if (place != null && place.length() > 24) {
+                place = place.substring(0, 24);
+            }
+        }
+        if (place == null) {
+            place = find(s,
+                    "([\\u4e00-\\u9fa5A-Za-z0-9]{1,14}?"
+                            + "(?:会议室|会议厅|报告厅"
+                            + "|多功能厅)"
+                            + "(?:[（(][^）)]{1,10}[）)])?)");
+            if (place != null) {
+                place = cleanPlace(place);
+            }
+        }
+        boolean online = s.contains("腾讯会议")
+                || s.contains("钉钉会议")
+                || s.contains("飞书会议")
+                || s.contains("线上会议")
+                || s.contains("视频会议")
+                || s.contains("电话会议")
+                || s.contains("网络会议")
+                || s.contains("远程会议")
+                || s.contains("Zoom")
+                || s.contains("ZOOM");
+        String meetNo = find(s,
+                "(?:会议号|会议ID|会议 Id|入会码)[:：]?\\s*([0-9][0-9 ]{5,18}[0-9])");
+        if (meetNo != null) {
+            meetNo = meetNo.replace(" ", "");
+        }
+        String meetLink = find(s,
+                "(https?://[^\\s，,。；;）)]{6,80})");
+        if (meetLink != null
+                && !(meetLink.contains("meeting")
+                        || meetLink.contains("tencent")
+                        || meetLink.contains("dingtalk")
+                        || meetLink.contains("feishu")
+                        || meetLink.contains("lark")
+                        || meetLink.contains("zoom"))) {
+            meetLink = null;
+        }
+        if (meetNo != null || meetLink != null) {
+            online = true;
+        }
+        String organizer = find(s,
+                "(?:发起人|组织者|主持人|邀请人|召集人)[:：]\\s*([^，,。\\n；;]{2,12})");
+        if (organizer != null) {
+            organizer = organizer.trim();
+        }
+        if (organizer == null) {
+            organizer = find(s,
+                    "([\\u4e00-\\u9fa5A-Za-z0-9]{2,10})邀请(?:你|您)参加");
+        }
+        Card c = base("meeting", pkg, when);
+        c.title = topic != null ? topic
+                : (online ? "线上会议" : "会议");
+        StringBuilder sub = new StringBuilder();
+        if (date != null) {
+            sub.append(dateLabel(date)).append(" ");
+        }
+        sub.append(timeLabel(time)).append(" 开始");
+        if (place != null) {
+            sub.append(" · ").append(place);
+        } else if (online) {
+            sub.append(" · 线上会议");
+        }
+        c.sub = sub.toString();
+        StringBuilder ex = new StringBuilder();
+        if (organizer != null) {
+            ex.append("发起人 ").append(organizer);
+        }
+        if (meetNo != null) {
+            if (ex.length() > 0) {
+                ex.append(" · ");
+            }
+            ex.append("会议号 ").append(meetNo);
+        } else if (meetLink != null) {
+            if (ex.length() > 0) {
+                ex.append(" · ");
+            }
+            ex.append("入会链接 ").append(meetLink);
+        }
+        c.extra = ex.toString();
+        c.copyText = meetNo != null ? meetNo : meetLink;
+        c.eventTime = buildTime(date, time);
+        if (endT != null) {
+            long et = buildTime(date, endT);
+            if (et > c.eventTime) {
+                c.endTime = et;
+            }
+        } else if (durH != null && durH > 0
+                && durH <= 12) {
+            c.endTime = c.eventTime
+                    + durH * 3600_000L;
+        }
+        String topicKey = topic != null
+                ? topic.replaceAll("\\s+", "")
+                : "src:" + pkg;
+        String dl = date != null ? dateLabel(date) : "";
+        c.id = "meeting:" + topicKey + "|" + dl + "|"
+                + timeLabel(time);
+        c.fp = "meeting|" + topicKey + "|" + dl + " "
+                + timeLabel(time);
+        // v1063 核心计数：主题 + 时间（硬门已保
+        // 证）+ 地点组（地点或线上居一）+ 发起人。
+        c.cores = (topic != null ? 1 : 0) + 1
+                + (place != null || online ? 1 : 0)
+                + (organizer != null ? 1 : 0);
+        return c;
+    }
+
     // ---------- 快递 ----------
 
     private static Card tryCourier(String s, String pkg,
@@ -1435,6 +1798,13 @@ public class InfoParse {
                     || s.contains("扣款")
                     || s.contains("已消费")
                     || s.contains("待还"));
+        }
+        if ("meeting".equals(kind)) {
+            // v1063: 会议硬证据 = 会议语义 + 可解
+            // 析的开始时间（与本地硬门同口径）。
+            return hasMeetingContext(s)
+                    && findTime(s, "开始", "召开",
+                            "举行", "开会") != null;
         }
         return false;
     }
@@ -1747,6 +2117,14 @@ public class InfoParse {
                     + (f.get("status") != null ? 1 : 0)
                     + (f.get("venue") != null ? 1 : 0);
         }
+        if ("meeting".equals(kind)) {
+            // v1063: 会议核心 = 主题 + 时间 + 地
+            // 点（venue）+ 发起人（source），与
+            // 本地 tryMeeting 同套计数，满格 4。
+            return (title ? 1 : 0) + (time ? 1 : 0)
+                    + (f.get("venue") != null ? 1 : 0)
+                    + (f.get("source") != null ? 1 : 0);
+        }
         return 0;
     }
 
@@ -1827,7 +2205,8 @@ public class InfoParse {
                 || "show".equals(kind)
                 || "bus".equals(kind)
                 || "ticket".equals(kind)
-                || "courier".equals(kind);
+                || "courier".equals(kind)
+                || "meeting".equals(kind);
         if (gated && r.cores < 4) {
             return r;
         }
@@ -1907,6 +2286,13 @@ public class InfoParse {
                     && f.get("date") != null
                     && findDate(f.get("date")) != null;
         }
+        if ("meeting".equals(kind)) {
+            // v1063: 会议图片门——主题在、开始时
+            // 间可解析（与文本链硬门同义）。
+            return title != null
+                    && f.get("time") != null
+                    && findTime(f.get("time")) != null;
+        }
         return false;
     }
 
@@ -1957,7 +2343,8 @@ public class InfoParse {
                 || "show".equals(kind)
                 || "bus".equals(kind)
                 || "ticket".equals(kind)
-                || "courier".equals(kind);
+                || "courier".equals(kind)
+                || "meeting".equals(kind);
         if (gated && r.cores < 4) {
             return r;
         }
@@ -2044,12 +2431,22 @@ public class InfoParse {
         if (venue != null && c.sub != null
                 && ("movie".equals(kind)
                         || "show".equals(kind)
-                        || "ticket".equals(kind))
+                        || "ticket".equals(kind)
+                        || "meeting".equals(kind))
                 && !c.sub.contains(venue)) {
             String fixed = applyVerifiedToken(
                     c.sub, venue, body);
             c.sub = fixed != null ? fixed
                     : c.sub + " · " + venue;
+        }
+        // 发起人（meeting）：extra 里没有才补。
+        String org = f.get("source");
+        if (org != null && "meeting".equals(kind)
+                && c.extra != null
+                && !c.extra.contains(org)) {
+            c.extra = c.extra.isEmpty()
+                    ? "发起人 " + org
+                    : c.extra + " · 发起人 " + org;
         }
         // 影厅（movie）：没有就补在 sub 尾。
         String hall = f.get("hall");
@@ -2361,6 +2758,45 @@ public class InfoParse {
                     + (venue != null ? venue : "")
                     + "|" + dl + "|"
                     + (code != null ? code : "");
+            c.cores = aiCores(kind, f, code != null);
+            return c;
+        }
+        if ("meeting".equals(kind)) {
+            // v1063: AI 组会议卡——版式与本地
+            // tryMeeting 同一套（title=主题、
+            // sub 首段日期时间开始、其后 · 地
+            // 点，extra=发起人）。主题/时间缺一
+            // 不组。AI 字段没有结束时间，endTime
+            // 留空、日历侧按 60 分钟估。
+            if (title == null || time == null) {
+                return null;
+            }
+            String topic = title.replace("《", "")
+                    .replace("》", "").trim();
+            if (topic.isEmpty()) {
+                return null;
+            }
+            c.title = topic;
+            StringBuilder sub = new StringBuilder();
+            if (dl != null) {
+                sub.append(dl).append(" ");
+            }
+            sub.append(tl).append(" 开始");
+            if (venue != null) {
+                sub.append(" · ").append(venue);
+            }
+            c.sub = sub.toString();
+            c.extra = f.get("source") != null
+                    ? "发起人 " + f.get("source") : "";
+            c.eventTime = buildTime(date, time);
+            String topicKey = topic.replaceAll(
+                    "\\s+", "");
+            c.id = "meeting:" + topicKey + "|"
+                    + (dl != null ? dl : "") + "|"
+                    + tl;
+            c.fp = "meeting|" + topicKey + "|"
+                    + (dl != null ? dl : "") + " "
+                    + tl;
             c.cores = aiCores(kind, f, code != null);
             return c;
         }
