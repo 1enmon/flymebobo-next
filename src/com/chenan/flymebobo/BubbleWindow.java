@@ -1599,6 +1599,10 @@ public class BubbleWindow {
     // 只有这两个显式定高的孩子，滚动层顶由结构恒
     // 等于全部清除行底（见 rebuildLightPanelRows）。
     private android.widget.LinearLayout lightListZone;
+    // v1046: 时光机入口行（计数行不在场时它就是盒
+    // 尾的底行）的活引用——横屏菜单页切换时与计
+    // 数行同为「保留在原位」的底条成员。
+    private View lightTmEntryView;
     private String lightStackSig;
     private String lightGeomSig;
     // v773: 内嵌菜单展开/收起前钉住的滚动位置——菜单改
@@ -1606,6 +1610,25 @@ public class BubbleWindow {
     // 值，被长按行与其上方内容纹丝不动（-1 = 不钉，回复
     // 框那条路不经这里、行为照旧）。
     private int lightMenuPinScrollY = -1;
+    // v1046: 横屏长按菜单页（预览 landscape-longpress
+    // C 案「整列切换」定稿）——横屏长按时底条以上整
+    // 列换成菜单页：页根直接挂盒内首位，被换走的兄
+    // 弟只是置 GONE（不拆视图，滚动位/折叠态/卡状态
+    // 原样留着，退出即恢复），底条（计数行/时光机入
+    // 口行）原位不动。页内条目滚动层与条目列单独持
+    // 引用（高度夹取与回复框重夹要用）。打开前记下
+    // 通知滚动层的位置，退出时经 lightMenuPinScrollY
+    // 钉回。被藏兄弟的清单单独记，恢复时只恢复自己
+    // 藏过的（别把本来就 GONE 的孩子点亮）。
+    private android.widget.LinearLayout lightLandMenuPage;
+    private android.widget.ScrollView lightLandMenuScroll;
+    private android.widget.LinearLayout lightLandMenuItems;
+    private String lightLandMenuForKey;
+    private NotifData lightLandMenuData;
+    private int lightLandMenuSavedScrollY = -1;
+    private final java.util.ArrayList<View> lightLandMenuHidden =
+            new java.util.ArrayList<>();
+    private String lightLandMenuFitSig;
     // 面板音乐卡的活引用（进度 tick 原地刷新，不整表重建）。
     private android.widget.ProgressBar lightMusicBar;
     private android.widget.TextView lightMusicTime;
@@ -1782,6 +1805,8 @@ public class BubbleWindow {
     // 时用同一签名口径补打预算行。
     private int lightRowUnitH;
     private int lightRowsViewH;
+    // v1045: 横屏夹取日志（Light land fit）去重签名。
+    private String lightLandFitSig;
     private int lightBudgetSet, lightBudgetMusic,
             lightBudgetNotes, lightBudgetPageCards,
             lightBudgetCap;
@@ -8495,6 +8520,15 @@ public class BubbleWindow {
                                 public void run() {
                                     applyLightDotPos();
                                     applyLightGlowPos();
+                                    // v1045: 面板开着旋转——
+                                    // 按新方向整表重建（横屏
+                                    // 可用高夹取 / 竖屏原口
+                                    // 径都由重建内的 cap 按
+                                    // 当前方向重算，旧方向
+                                    // 的视口高不许带过来）。
+                                    if (lightPanelAdded) {
+                                        rebuildLightPanelRows();
+                                    }
                                 }
                             });
                             handler.postDelayed(new Runnable() {
@@ -10573,9 +10607,15 @@ public class BubbleWindow {
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.MATCH_PARENT));
         // 点盒外关闭（根点击 + DOWN 落在盒外，v557 同款防漏关）。
+        // v1046: 横屏菜单页在场时，盒外点/物理返回先回
+        // 通知列、不直接关面板（预览 C 口径）。
         lightPanelRoot.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (lightLandMenuPage != null) {
+                    closeLightLandMenuPage();
+                    return;
+                }
                 dismissLightPanel();
             }
         });
@@ -10594,9 +10634,32 @@ public class BubbleWindow {
                             + lightPanelBox.getWidth()
                             || y < loc[1] || y > loc[1]
                             + lightPanelBox.getHeight()) {
-                        dismissLightPanel();
+                        if (lightLandMenuPage != null) {
+                            closeLightLandMenuPage();
+                        } else {
+                            dismissLightPanel();
+                        }
                         return true;
                     }
+                }
+                return false;
+            }
+        });
+        // v1046: 物理返回——只在横屏菜单页在场时才有事
+        // 可做（页在场期间窗口临时可聚焦、根拿焦点，见
+        // showLightLandMenuPage）；其余时候原样放行，
+        // 面板平时的返回键行为一字不动。
+        lightPanelRoot.setOnKeyListener(new View.OnKeyListener() {
+            @Override
+            public boolean onKey(View v, int keyCode,
+                    android.view.KeyEvent e) {
+                if (keyCode == android.view.KeyEvent.KEYCODE_BACK
+                        && lightLandMenuPage != null) {
+                    if (e.getAction()
+                            == android.view.KeyEvent.ACTION_UP) {
+                        closeLightLandMenuPage();
+                    }
+                    return true;
                 }
                 return false;
             }
@@ -10674,6 +10737,13 @@ public class BubbleWindow {
     private void toggleLightInlineMenu(View row, final NotifData d) {
         if (row == null || d == null
                 || !(row.getParent() instanceof android.view.ViewGroup)) {
+            return;
+        }
+        // v1046: 横屏不走内嵌展开（窄列没高可拓、会把
+        // 底条挤出屏，wei 截图实证）——改走整列切换菜
+        // 单页（预览 C 案定稿），竖屏分支一字不动。
+        if (lightLandscapeNow()) {
+            toggleLightLandMenuPage(d);
             return;
         }
         boolean same = lightInlineMenu != null && d.key != null
@@ -10772,6 +10842,376 @@ public class BubbleWindow {
         applyLightScrollCap();
     }
 
+    /** v1046: 整表重建前摘菜单页的恢复凭据——页在场、
+     * 仍横屏、那条通知还在收纳栈里，三样齐了才返回它
+     * 的数据（重建落定后据此把页开回去）；任一不齐返
+     * 回 null（不恢复、回通知列——转竖屏走的就是这
+     * 条：平滑回列，不硬切竖屏内嵌菜单）。 */
+    private NotifData captureLightLandMenuRestore() {
+        if (lightLandMenuPage == null
+                || lightLandMenuData == null
+                || !lightLandscapeNow()) {
+            return null;
+        }
+        String key = lightLandMenuForKey;
+        if (key == null) {
+            return null;
+        }
+        for (NotifData nd : lightStack) {
+            if (key.equals(nd.key)) {
+                return lightLandMenuData;
+            }
+        }
+        return null;
+    }
+
+    /** v1046: 横屏长按菜单页开关（预览 C 案）——再长按
+     * 同一条 = 收起回通知列（与竖屏内嵌菜单同口径）；
+     * 长按另一条 = 先经 dismissMenu 收掉旧页再开新页。 */
+    private void toggleLightLandMenuPage(final NotifData d) {
+        boolean same = lightLandMenuPage != null && d.key != null
+                && d.key.equals(lightLandMenuForKey);
+        dismissMenu();
+        if (same) {
+            return;
+        }
+        showLightLandMenuPage(d);
+    }
+
+    /** v1046: 打开横屏菜单页——底条（计数行/时光机入
+     * 口行）之外的盒内兄弟全部置 GONE（视图不拆、状
+     * 态原样），菜单页插到盒首位：页头（‹ 返回 + 应
+     * 用名 + 标题）+ 条目滚动层 + 页脚。条目走现行
+     * buildMenuItems 全项（条件项原逻辑），行在页里
+     * 额外加纵向 padding 做成大行（只动页内副本，竖
+     * 屏内嵌菜单的行几何一字不动）。菜单页不参与通
+     * 知视口公式（v1045 的 cap 只量滚动层里的行，与
+     * 本页无涉）。物理返回：页在场时窗口临时可聚焦、
+     * 根拿焦点，返回键由根的 OnKeyListener 收页（见
+     * showLightPanel 挂载处）。 */
+    private void showLightLandMenuPage(final NotifData d) {
+        if (lightPanelBox == null || !lightPanelAdded
+                || d == null) {
+            return;
+        }
+        try {
+            lightLandMenuSavedScrollY = lightPanelScroll != null
+                    ? lightPanelScroll.getScrollY() : -1;
+            lightLandMenuData = d;
+            lightLandMenuForKey = d.key;
+            android.widget.LinearLayout page =
+                    new android.widget.LinearLayout(app);
+            page.setOrientation(
+                    android.widget.LinearLayout.VERTICAL);
+            page.setLayoutParams(
+                    new android.widget.LinearLayout.LayoutParams(
+                            android.widget.LinearLayout.LayoutParams
+                                    .MATCH_PARENT,
+                            android.widget.LinearLayout.LayoutParams
+                                    .WRAP_CONTENT));
+            // 页头：‹ + 应用名 + 标题（一行，超长省略）。
+            android.widget.LinearLayout head =
+                    new android.widget.LinearLayout(app);
+            head.setOrientation(
+                    android.widget.LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            head.setPadding(dp(2), dp(2), dp(2), dp(7));
+            android.widget.TextView back =
+                    new android.widget.TextView(app);
+            back.setText("←");
+            back.setTextSize(16);
+            back.setTextColor(lpLinkC());
+            back.setGravity(Gravity.CENTER);
+            back.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    closeLightLandMenuPage();
+                }
+            });
+            head.addView(back, new android.widget.LinearLayout
+                    .LayoutParams(dp(30),
+                            android.widget.LinearLayout.LayoutParams
+                                    .WRAP_CONTENT));
+            String appLabel = lightAppLabel(d.pkg, d);
+            android.widget.TextView appTv =
+                    new android.widget.TextView(app);
+            appTv.setText(appLabel != null && !appLabel.isEmpty()
+                    ? appLabel : d.pkg);
+            appTv.setTextSize(13.5f);
+            appTv.setTextColor(lpTitleC());
+            appTv.setTypeface(appTv.getTypeface(),
+                    android.graphics.Typeface.BOLD);
+            appTv.setSingleLine(true);
+            appTv.setEllipsize(
+                    android.text.TextUtils.TruncateAt.END);
+            android.widget.LinearLayout.LayoutParams alp =
+                    new android.widget.LinearLayout.LayoutParams(
+                            android.widget.LinearLayout.LayoutParams
+                                    .WRAP_CONTENT,
+                            android.widget.LinearLayout.LayoutParams
+                                    .WRAP_CONTENT);
+            alp.leftMargin = dp(2);
+            head.addView(appTv, alp);
+            String title = d.title != null && !d.title.isEmpty()
+                    ? d.title : d.text;
+            if (title != null && !title.isEmpty()) {
+                android.widget.TextView titleTv =
+                        new android.widget.TextView(app);
+                titleTv.setText(title);
+                titleTv.setTextSize(12);
+                titleTv.setTextColor(lpFaintC());
+                titleTv.setSingleLine(true);
+                titleTv.setEllipsize(
+                        android.text.TextUtils.TruncateAt.END);
+                android.widget.LinearLayout.LayoutParams tlp =
+                        new android.widget.LinearLayout.LayoutParams(
+                                0,
+                                android.widget.LinearLayout
+                                        .LayoutParams.WRAP_CONTENT,
+                                1f);
+                tlp.leftMargin = dp(8);
+                head.addView(titleTv, tlp);
+            }
+            page.addView(head);
+            View line = new View(app);
+            line.setBackgroundColor(lpWhite()
+                    ? Color.rgb(226, 232, 240)
+                    : Color.argb(18, 255, 255, 255));
+            android.widget.LinearLayout.LayoutParams llp =
+                    new android.widget.LinearLayout.LayoutParams(
+                            android.widget.LinearLayout.LayoutParams
+                                    .MATCH_PARENT, dp(1));
+            llp.bottomMargin = dp(6);
+            page.addView(line, llp);
+            // 条目滚动层：高由 clampLightLandMenuScroll 按
+            // 底条以上的可用高整条夹取（半行不露）。
+            android.widget.ScrollView ms =
+                    new android.widget.ScrollView(app);
+            ms.setLayoutParams(
+                    new android.widget.LinearLayout.LayoutParams(
+                            android.widget.LinearLayout.LayoutParams
+                                    .MATCH_PARENT,
+                            android.widget.LinearLayout.LayoutParams
+                                    .WRAP_CONTENT));
+            android.widget.LinearLayout items =
+                    new android.widget.LinearLayout(app);
+            items.setOrientation(
+                    android.widget.LinearLayout.VERTICAL);
+            items.setLayoutParams(
+                    new android.widget.FrameLayout.LayoutParams(
+                            android.view.ViewGroup.LayoutParams
+                                    .MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams
+                                    .WRAP_CONTENT));
+            menuForLightPanel = true;
+            buildMenuItems(items, d, actionsFor(d.key));
+            // 大行化：页内条目行纵向各 +5dp padding（回
+            // 复框不是行、不动它）。buildMenuRow 的共享
+            // 几何不改，竖屏菜单不受影响。
+            for (int i = 0; i < items.getChildCount(); i++) {
+                View c = items.getChildAt(i);
+                if (c == menuReplyBox) {
+                    continue;
+                }
+                c.setPadding(c.getPaddingLeft(),
+                        c.getPaddingTop() + dp(5),
+                        c.getPaddingRight(),
+                        c.getPaddingBottom() + dp(5));
+            }
+            ms.addView(items);
+            page.addView(ms);
+            android.widget.TextView ft =
+                    new android.widget.TextView(app);
+            ft.setText("点任意项执行并返回 · 点 ← 或空白处直接返回");
+            ft.setTextSize(11);
+            ft.setTextColor(lpAgoC());
+            ft.setGravity(Gravity.CENTER);
+            ft.setPadding(0, dp(7), 0, dp(1));
+            page.addView(ft);
+            // 点页内空白（非条目处）= 返回（预览 C 口径）。
+            page.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    closeLightLandMenuPage();
+                }
+            });
+            // 整列切换：底条成员之外的兄弟全藏（只藏、只
+            // 记自己藏过的），页插盒首。
+            lightLandMenuHidden.clear();
+            for (int i = 0; i < lightPanelBox.getChildCount();
+                    i++) {
+                View c = lightPanelBox.getChildAt(i);
+                if (c == lightCountsStripView
+                        || c == lightTmEntryView) {
+                    continue;
+                }
+                if (c.getVisibility() != View.GONE) {
+                    lightLandMenuHidden.add(c);
+                    c.setVisibility(View.GONE);
+                }
+            }
+            lightPanelBox.addView(page, 0);
+            lightLandMenuPage = page;
+            lightLandMenuScroll = ms;
+            lightLandMenuItems = items;
+            // 物理返回要窗口可聚焦（与回复框同路）：页在
+            // 场期间临时打开，根拿焦点，收页时恢复。
+            setLightPanelFocusable(true);
+            if (lightPanelRoot != null) {
+                lightPanelRoot.setFocusableInTouchMode(true);
+                lightPanelRoot.requestFocus();
+            }
+            clampLightLandMenuScroll();
+            FileLog.i("Light land menu open pkg=" + d.pkg);
+        } catch (Throwable t) {
+            FileLog.i("Light land menu fail err=" + t);
+            teardownLightLandMenuPage(false);
+        }
+    }
+
+    /** v1046: 用户路径收页（页头 ‹ / 点空白 / 面板外 /
+     * 物理返回）——拆页 + 恢复通知列 + 视口按 v1045
+     * 口径复位。 */
+    private void closeLightLandMenuPage() {
+        teardownLightLandMenuPage(true);
+    }
+
+    /** v1046: 菜单页拆除总口——摘页、把藏过的兄弟原样
+     * 点亮、清共用回复字段、窗口恢复不可聚焦。
+     * restoreCap=true 时按竖屏收内嵌菜单同路：先钉住打
+     * 开前记下的滚动位置，再调 applyLightScrollCap 让
+     * 视口高与钉位一并复断言（菜单页本身从没改过滚动
+     * 层的高，通常 from==target 直接落钉）。各收尾路
+     * 径（dismissMenu / 面板关闭 / 整表重建 / 旋转）都
+     * 只清状态、传 false。页不在场时整函数空转。 */
+    private void teardownLightLandMenuPage(boolean restoreCap) {
+        // 状态字段先清（show 半路失败时页可能还没挂上，
+        // data/key 不能留残值给重建恢复逻辑误判）。
+        lightLandMenuForKey = null;
+        lightLandMenuData = null;
+        if (lightLandMenuPage == null) {
+            lightLandMenuHidden.clear();
+            lightLandMenuSavedScrollY = -1;
+            return;
+        }
+        android.widget.LinearLayout page = lightLandMenuPage;
+        lightLandMenuPage = null;
+        lightLandMenuScroll = null;
+        lightLandMenuItems = null;
+        if (page.getParent() == lightPanelBox) {
+            lightPanelBox.removeView(page);
+        }
+        for (View c : lightLandMenuHidden) {
+            c.setVisibility(View.VISIBLE);
+        }
+        lightLandMenuHidden.clear();
+        dismissMenuNow();
+        setLightPanelFocusable(false);
+        if (restoreCap && lightPanelAdded
+                && lightPanelScroll != null) {
+            if (lightLandMenuSavedScrollY >= 0) {
+                lightMenuPinScrollY = lightLandMenuSavedScrollY;
+            }
+            applyLightScrollCap();
+        }
+        lightLandMenuSavedScrollY = -1;
+        FileLog.i("Light land menu close restoreCap="
+                + restoreCap);
+    }
+
+    /** v1046: 菜单页条目滚动层高度夹取——可用高 = 根
+     * 高 − 导航栏 inset − 盒顶偏移 − 盒上下 padding −
+     * 保留底条（计数行/时光机入口行）实测全高 − 页内
+     * 非滚动件（页头/分隔线/页脚）实测全高，与 v1045
+     * 的 avail 同账：菜单页只用底条以上的空间。条目
+     * 总高不超可用高时按自然高；超时按条目行高整条
+     * 向下取整（wei 硬规则：半行不露、多出页内滚）；
+     * 连一行都装不下时退可用高本身（底条保留优先于
+     * 整条，与 v1045 同口径）。量不到高时重试，落值
+     * 只此一个写手。 */
+    private void clampLightLandMenuScroll() {
+        final android.widget.ScrollView ms = lightLandMenuScroll;
+        if (ms == null || lightLandMenuPage == null) {
+            return;
+        }
+        ms.post(new Runnable() {
+            private int tries;
+
+            @Override
+            public void run() {
+                if (lightLandMenuScroll != ms
+                        || lightLandMenuPage == null
+                        || lightPanelRoot == null
+                        || lightPanelBox == null
+                        || lightLandMenuItems == null) {
+                    return;
+                }
+                int rootH = lightPanelRoot.getHeight();
+                int itemsH = lightLandMenuItems.getHeight();
+                int unit = 0;
+                for (int i = 0; i < lightLandMenuItems
+                        .getChildCount(); i++) {
+                    View c = lightLandMenuItems.getChildAt(i);
+                    if (c != menuReplyBox
+                            && c.getVisibility() == View.VISIBLE
+                            && c.getHeight() > 0) {
+                        unit = c.getHeight();
+                        break;
+                    }
+                }
+                if (rootH <= 0 || itemsH <= 0 || unit <= 0) {
+                    if (++tries <= 5) {
+                        ms.postDelayed(this, 50);
+                    }
+                    return;
+                }
+                int insetB = 0;
+                try {
+                    android.view.WindowInsets wi = lightPanelRoot
+                            .getRootWindowInsets();
+                    if (wi != null) {
+                        insetB = wi.getSystemWindowInsetBottom();
+                    }
+                } catch (Throwable ignored) {
+                }
+                int avail = rootH - insetB
+                        - lightPanelBox.getTop()
+                        - lightPanelBox.getPaddingTop()
+                        - lightPanelBox.getPaddingBottom();
+                avail -= lightViewFullH(lightCountsStripView);
+                avail -= lightViewFullH(lightTmEntryView);
+                for (int i = 0; i < lightLandMenuPage
+                        .getChildCount(); i++) {
+                    View c = lightLandMenuPage.getChildAt(i);
+                    if (c != ms) {
+                        avail -= lightViewFullH(c);
+                    }
+                }
+                int out;
+                if (avail <= 0 || itemsH <= avail) {
+                    out = itemsH;
+                } else {
+                    int fit = avail / unit;
+                    out = fit > 0 ? fit * unit : avail;
+                }
+                android.view.ViewGroup.LayoutParams lp =
+                        ms.getLayoutParams();
+                if (lp != null && lp.height != out) {
+                    lp.height = out;
+                    ms.setLayoutParams(lp);
+                }
+                String sig = avail + "|" + unit + "|"
+                        + itemsH + "|" + out;
+                if (!sig.equals(lightLandMenuFitSig)) {
+                    lightLandMenuFitSig = sig;
+                    FileLog.i("Light land menu fit avail="
+                            + avail + " unit=" + unit
+                            + " items=" + itemsH + " -> " + out);
+                }
+            }
+        });
+    }
+
     /** v570: 面板窗口聚焦开关——平时不可聚焦（不抢输入
      * 法），内嵌菜单的回复框展开时临时可聚焦，收起恢复。 */
     private void setLightPanelFocusable(boolean focusable) {
@@ -10822,6 +11262,9 @@ public class BubbleWindow {
         handler.removeCallbacks(lightCodeTickRunnable);
         lightInlineMenu = null;
         lightInlineForKey = null;
+        // v1046: 横屏菜单页随面板关闭一并拆（视图随根
+        // 摘除丢弃，这里只清状态与聚焦）。
+        teardownLightLandMenuPage(false);
         lightPanelScroll = null;
         lightPanelRows = null;
         // v1026: 连发折叠的展开状态不跨开面板保留
@@ -10831,6 +11274,7 @@ public class BubbleWindow {
         lightClearAllRowView = null;
         lightListZone = null;
         lightCountsStripView = null;
+        lightTmEntryView = null;
         lightClearAllPinnedH = 0;
         if (lightCapAnim != null) {
             lightCapAnim.cancel();
@@ -12108,6 +12552,27 @@ public class BubbleWindow {
         // v810: 时光机快照计数在收纳/回看两视图都
         // 要用，重建前先确保懒加载已过。
         ensureInfoTmLoaded();
+        // v1046: 横屏菜单页在场时整表重建（新通知/摘要
+        // 刷新）会连页带兄弟一起丢弃——先把页状态摘出
+        // 来：仍在横屏、那条通知还在栈里，就在重建落
+        // 定后把页原样开回去（预览 C 点名要防「菜单页
+        // 开着时新通知到达把人甩回通知列」）；转到竖屏
+        // 则不恢复——旋转回通知列（v1046 定版取舍）。
+        final NotifData landMenuRestore =
+                captureLightLandMenuRestore();
+        teardownLightLandMenuPage(false);
+        if (landMenuRestore != null) {
+            handler.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (lightPanelAdded && lightLandscapeNow()
+                            && !lightPanelRecallMode
+                            && lightLandMenuPage == null) {
+                        showLightLandMenuPage(landMenuRestore);
+                    }
+                }
+            });
+        }
         // v570: 整表重建会丢弃内嵌菜单视图，引用先清掉。
         lightInlineMenu = null;
         lightInlineForKey = null;
@@ -12139,6 +12604,7 @@ public class BubbleWindow {
         lightClearAllRowView = null;
         lightListZone = null;
         lightCountsStripView = null;
+        lightTmEntryView = null;
         lightClearAllPinnedH = 0;
         if (lightCapAnim != null) {
             lightCapAnim.cancel();
@@ -12740,6 +13206,10 @@ public class BubbleWindow {
                 }
             });
             lightPanelBox.addView(entry);
+            // v1046: 横屏菜单页切换时本行与计数行同为
+            // 保留在原位的底条成员，引用记下（见
+            // showLightLandMenuPage 的保留判定）。
+            lightTmEntryView = entry;
         }
         // v744: 计数行沉底——面板最后一行，无论列
         // 表长短、栈空与否都贴在面板底边（wei：
@@ -13135,6 +13605,138 @@ public class BubbleWindow {
                         lightRebuildPrevScrollH));
     }
 
+    /** v1045: 视图全高（本体高 + 纵向 margin）——
+     * 横屏可用高账里固定件的量法，与 lightRowUnit-
+     * Height 的含 margin 口径一致。 */
+    private int lightViewFullH(View v) {
+        if (v == null) {
+            return 0;
+        }
+        int h = v.getHeight();
+        android.view.ViewGroup.LayoutParams lp =
+                v.getLayoutParams();
+        if (lp instanceof android.view.ViewGroup
+                .MarginLayoutParams) {
+            android.view.ViewGroup.MarginLayoutParams m =
+                    (android.view.ViewGroup
+                            .MarginLayoutParams) lp;
+            h += m.topMargin + m.bottomMargin;
+        }
+        return h;
+    }
+
+    /** v1045: 横屏时通知滚动层的可用高（px）——wei
+     * 定版「自动取大小」：屏的实测可用底（根高 −
+     * 导航栏 inset）减盒顶偏移、盒上下 padding，再
+     * 逐个扣掉盒内全部固定件的布局后实测高（今日
+     * 卡 / 音乐卡 / 便签 / 全部清除行 / 只读提示行
+     * / 时光机入口行 / 沉底计数行）。底条（计数
+     * 行）在此先扣先留——wei 硬规则：它的空间先天
+     * 保留，通知区永远只能用扣完剩下的，长按菜单
+     * 等展开物同理（见 applyLightScrollCap 的同账
+     * 钳）。固定件全用布局落定后的 getHeight 实
+     * 测、不走 UNSPECIFIED 重测（v875 退役的那只
+     * 可用高钳正是死在重测量不准、视口忽高忽矮；
+     * 本版只读落定值，不重蹈）。非横屏 / 布局未落
+     * 定（根或盒高为 0）返回 -1 = 不夹——竖屏一字
+     * 不动。时光机分支盒内只有标题行 + 滚动层，
+     * 同账自洽。 */
+    private int lightLandAvailScrollH() {
+        if (!lightLandscapeNow()
+                || lightPanelRoot == null
+                || lightPanelBox == null
+                || lightPanelScroll == null) {
+            return -1;
+        }
+        int rootH = lightPanelRoot.getHeight();
+        if (rootH <= 0 || lightPanelBox.getHeight() <= 0) {
+            return -1;
+        }
+        int insetB = 0;
+        try {
+            android.view.WindowInsets wi =
+                    lightPanelRoot.getRootWindowInsets();
+            if (wi != null) {
+                insetB = wi.getSystemWindowInsetBottom();
+            }
+        } catch (Throwable ignored) {
+        }
+        int avail = rootH - insetB - lightPanelBox.getTop()
+                - lightPanelBox.getPaddingTop()
+                - lightPanelBox.getPaddingBottom();
+        for (int i = 0; i < lightPanelBox.getChildCount();
+                i++) {
+            View c = lightPanelBox.getChildAt(i);
+            if (c == lightPanelScroll) {
+                continue;
+            }
+            if (c == lightListZone
+                    && c instanceof android.view.ViewGroup) {
+                // 列表区内除滚动层外的孩子（全部清
+                // 除行）同样是固定件、照扣。
+                android.view.ViewGroup zone =
+                        (android.view.ViewGroup) c;
+                for (int j = 0; j < zone.getChildCount();
+                        j++) {
+                    View z = zone.getChildAt(j);
+                    if (z != lightPanelScroll) {
+                        avail -= lightViewFullH(z);
+                    }
+                }
+                continue;
+            }
+            avail -= lightViewFullH(c);
+        }
+        return avail;
+    }
+
+    /** v1045: 横屏视口高夹取——公式高 h 超过可用高
+     * 时，按单位高整条向下取整（wei 硬规则：露出
+     * 来的必须是整条、半条不露，多出的进卡内滚；
+     * 这正是 wei 横屏截图里第二条被面板底边切掉
+     * 一半的病）：fit =（avail + 尾间隔）/ 单位高，
+     * 夹后高 = fit × 单位高 − 尾间隔（普通模式尾
+     * 间隔 0；大卡单位高含一份卡间隔、公式同形，
+     * 见 lightNotifCardHeight 大卡分支——整卡取
+     * 整、半张不露）。单位高取 lightRowUnitH（公
+     * 式落值时刚回填的实测值）。条数不写死：可用
+     * 高 ÷ 单位高现算，装得下几条露几条。可用高
+     * 连一整条都装不下时退到可用高本身——底条保
+     * 留（wei 点名硬规则）优先于整条，首行半露、
+     * 卡内可滚看全。非横屏 / 量不到 / 公式本就不
+     * 超 / 无普通行时原样返回，竖屏一字不动。 */
+    private int clampLightScrollHLand(int h, int plain) {
+        if (h <= 0 || plain <= 0
+                || !lightLandscapeNow()) {
+            return h;
+        }
+        int avail = lightLandAvailScrollH();
+        if (avail <= 0 || h <= avail) {
+            return h;
+        }
+        int unit = lightRowUnitH;
+        int gap = lightBigCardMode() ? dp(10) : 0;
+        int out;
+        if (unit > gap) {
+            int fit = (avail + gap) / unit;
+            out = fit * unit - gap;
+            if (out <= 0) {
+                out = avail;
+            }
+        } else {
+            out = avail;
+        }
+        String sig = avail + "|" + unit + "|" + h + "|"
+                + out;
+        if (!sig.equals(lightLandFitSig)) {
+            lightLandFitSig = sig;
+            FileLog.i("Light land fit avail=" + avail
+                    + " unit=" + unit + " h=" + h
+                    + " -> " + out);
+        }
+        return out;
+    }
+
     /** v564: 列表可视高度封顶（拿真实行高求和，不用估
      * 高）。v746: 行高改显式 measure（见
      * lightRowsVisibleHeight），条数按 min(cap, 实际
@@ -13172,6 +13774,12 @@ public class BubbleWindow {
                     }
                     return;
                 }
+                // v1045: 横屏按可用高整条夹取（竖屏
+                // 在 clamp 内部门控短路、原样返回，
+                // 公式唯一写手的地位不变——夹取只
+                // 缩横屏的终值）。
+                h = clampLightScrollHLand(h,
+                        lightRowsCount(rows));
                 android.view.ViewGroup.LayoutParams lp =
                         scroll.getLayoutParams();
                 if (lp != null && lp.height != h) {
@@ -13255,6 +13863,10 @@ public class BubbleWindow {
                     }
                     return;
                 }
+                // v1045: 横屏整条夹取先行（与 cap 的
+                // post 同一口径，竖屏短路原样返回）；
+                // 菜单撑高在下面另有可用高钳兜底条。
+                h = clampLightScrollHLand(h, plain);
                 int target = h;
                 if (lightInlineMenu != null) {
                     int mh = lightInlineMenu.getHeight();
@@ -13279,6 +13891,16 @@ public class BubbleWindow {
                         .getDisplayMetrics().heightPixels * 0.72f);
                 if (target > maxH) {
                     target = maxH;
+                }
+                // v1045: 横屏时长按菜单等展开物同样不
+                // 得占用底条——目标高再过一遍可用高
+                // （底条已在 avail 账里先扣先留）。无
+                // 菜单时 target 已是整条夹后值、恒 ≤
+                // avail，此钳只实际作用于菜单撑高路；
+                // 竖屏 avail 恒 -1、原样不动。
+                int landAvail = lightLandAvailScrollH();
+                if (landAvail > 0 && target > landAvail) {
+                    target = landAvail;
                 }
                 // v894: v875 的可用高钳（avail2）退
                 // 役——同 lightNotifCardHeight 内注；
@@ -27901,6 +28523,30 @@ public class BubbleWindow {
             // v574: 回复框展开/收起，菜单变高/变矮，面板
             // 跟着撑开/缩回。
             applyLightScrollCap();
+        } else if (lightLandMenuPage != null) {
+            // v1046: 横屏菜单页里的回复框——窗口聚焦页在
+            // 场期间本来就开着（物理返回要用），这里只
+            // 按回复框重夹页内滚动层（页不参与通知视口
+            // 公式，不走 applyLightScrollCap），展开时把
+            // 回复框滚进页内可视区。
+            setLightPanelFocusable(true);
+            clampLightLandMenuScroll();
+            if (show && menuReplyBox != null
+                    && lightLandMenuScroll != null) {
+                final android.widget.ScrollView ms =
+                        lightLandMenuScroll;
+                final View box = menuReplyBox;
+                ms.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (lightLandMenuScroll == ms) {
+                            ms.smoothScrollTo(0,
+                                    Math.max(0, box.getTop()
+                                            - dp(4)));
+                        }
+                    }
+                });
+            }
         }
         if (show && menuReplyInput != null) {
             menuReplyInput.requestFocus();
@@ -27968,6 +28614,10 @@ public class BubbleWindow {
      * 正开着的菜单立即硬摘。旧版 FEATURE_TOGGLE 漏了
      * longPressMenu 分支，关开关收不掉开着的菜单。 */
     public void onLongPressMenuDisabled() {
+        // v1046: 横屏菜单页也是长按菜单的一员，关开关
+        // 同样立即收页（dismissMenuNow 只清共用字段、
+        // 拆不掉页）。
+        teardownLightLandMenuPage(true);
         dismissMenuNow();
     }
 
@@ -28094,6 +28744,10 @@ public class BubbleWindow {
         // v570: 轻气泡内嵌菜单归这里收——摘掉内嵌菜单
         // 本体，行刷新由动作路径（lightRemove 等）自己负责。
         collapseLightInlineMenu();
+        // v1046: 横屏菜单页同归这里收——条目点击第一步
+        // 就是 dismissMenu()，收页回通知列与竖屏收内嵌
+        // 菜单同口径，条目自身的执行语义零改动。
+        teardownLightLandMenuPage(true);
         dismissMenuNow();
     }
 

@@ -5067,20 +5067,36 @@ public final class RobotTool {
         return v != null ? v : singletonOf(t);
     }
 
-    /** 按类型造一个「空的真对象」：Map/List/
-     *  Set 给空集合、枚举给首常量、带 (Map)
-     *  单参构造的对象（kotlinx JsonObject 形，
-     *  如 Xh.w）给空 Map 造一个、同型静态单
-     *  例、无参构造，逐级退；都无路返回 null。 */
+    /** 按类型造一个「空的真对象」。
+     *  v1048 方向修正（本版总根）：旧版判据是
+     *  「Map.isAssignableFrom(t)」——Xh.w 自身
+     *  实现了 Map 接口，这条对它恒真，于是填充
+     *  器给 Xh.w 类型的参数/字段递了个裸
+     *  HashMap：newInstance 与 Field.set 都按
+     *  「值必须是 Xh.w 本尊」当场拒绝（a0 五路
+     *  构造全死于 argument has type Xh.w, got
+     *  HashMap；Unsafe 路的两只 Xh.w 字段同理
+     *  恒填不上、恒为 null）。(Map) 构造直造分
+     *  支 v1018 就写了，却被排在 Map 分支后面、
+     *  永远轮不到。修正后的口径：只有「HashMap
+     *  能合法填进 t」（t 是 Map/HashMap/抽象
+     *  Map/Object 等父类型）才给 HashMap；t 是
+     *  具体类时一律造 t 本尊的真实例
+     *  （constructRealInstance）。List/Set 同
+     *  理（ArrayList/HashSet 只给方向对得上的
+     *  槽）。 */
     private static Object emptyObjectFor(
             Class<?> t) {
-        if (Map.class.isAssignableFrom(t)) {
+        if (t == String.class) {
+            return null;
+        }
+        if (t.isAssignableFrom(HashMap.class)) {
             return new HashMap<>();
         }
-        if (List.class.isAssignableFrom(t)) {
+        if (t.isAssignableFrom(ArrayList.class)) {
             return new ArrayList<>();
         }
-        if (Set.class.isAssignableFrom(t)) {
+        if (t.isAssignableFrom(HashSet.class)) {
             return new HashSet<>();
         }
         if (t.isEnum()) {
@@ -5088,6 +5104,25 @@ public final class RobotTool {
             return cs != null && cs.length > 0
                     ? cs[0] : null;
         }
+        return constructRealInstance(t);
+    }
+
+    /** 造一个「类型 t 本尊」的空实例（具体宿
+     *  主类专用，如 Xh.w）：(Map) 构造 -> 同型
+     *  静态单例 -> 无参构造 -> (Collection)
+     *  构造，逐级退；造出即打一条形状侦察日
+     *  志（每类一次）。接口/抽象类不造，返回
+     *  null 交上层按 mask 口径处理。 */
+    private static Object constructRealInstance(
+            Class<?> t) {
+        if (t.isInterface()
+                || Modifier.isAbstract(
+                        t.getModifiers())
+                || t.isPrimitive() || t.isArray()) {
+            return null;
+        }
+        Object v = null;
+        String via = null;
         if (hasMapCtor(t)) {
             try {
                 for (Constructor<?> c
@@ -5098,25 +5133,118 @@ public final class RobotTool {
                             && pt[0].isAssignableFrom(
                                     HashMap.class)) {
                         c.setAccessible(true);
-                        return c.newInstance(
+                        v = c.newInstance(
                                 new HashMap<>());
+                        via = "(Map) ctor";
+                        break;
                     }
                 }
             } catch (Throwable ignored) {
             }
         }
-        Object s = singletonOf(t);
-        if (s != null) {
-            return s;
+        if (v == null) {
+            v = singletonOf(t);
+            if (v != null) {
+                via = "static singleton";
+            }
         }
+        if (v == null) {
+            try {
+                Constructor<?> c =
+                        t.getDeclaredConstructor();
+                c.setAccessible(true);
+                v = c.newInstance();
+                via = "no-arg ctor";
+            } catch (Throwable ignored) {
+            }
+        }
+        if (v == null) {
+            try {
+                for (Constructor<?> c
+                        : t.getDeclaredConstructors()) {
+                    Class<?>[] pt =
+                            c.getParameterTypes();
+                    if (pt.length == 1
+                            && pt[0].isAssignableFrom(
+                                    ArrayList.class)) {
+                        c.setAccessible(true);
+                        v = c.newInstance(
+                                new ArrayList<>());
+                        via = "(Collection) ctor";
+                        break;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (v != null) {
+            probeShapeOnce(t, via);
+        }
+        return v;
+    }
+
+    private static final ConcurrentHashMap<
+            Class<?>, Boolean> shapeProbed =
+            new ConcurrentHashMap<>();
+
+    /** 宿主类形状侦察（每类一次）：构造器签名
+     *  与字段表打进日志——填充器造的真实例是
+     *  不是对的形状、宿主下次改版漂移了哪儿，
+     *  日志里有据可查。只记形状，不按名取类
+     *  （形状锚口径）。 */
+    private static void probeShapeOnce(Class<?> t,
+            String via) {
         try {
-            Constructor<?> c =
-                    t.getDeclaredConstructor();
-            c.setAccessible(true);
-            return c.newInstance();
+            if (shapeProbed.putIfAbsent(t,
+                    Boolean.TRUE) != null) {
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            sb.append("ROBOT-TOOL filler: real"
+                    + " instance of ")
+                    .append(t.getName())
+                    .append(" via ").append(via)
+                    .append("; shape ctors=[");
+            boolean first = true;
+            for (Constructor<?> c
+                    : t.getDeclaredConstructors()) {
+                if (!first) {
+                    sb.append(" | ");
+                }
+                first = false;
+                sb.append("(");
+                Class<?>[] pt =
+                        c.getParameterTypes();
+                for (int i = 0; i < pt.length;
+                        i++) {
+                    if (i > 0) {
+                        sb.append(",");
+                    }
+                    sb.append(pt[i]
+                            .getSimpleName());
+                }
+                sb.append(")");
+            }
+            sb.append("] fields=[");
+            first = true;
+            for (Field f
+                    : t.getDeclaredFields()) {
+                if (Modifier.isStatic(
+                        f.getModifiers())) {
+                    continue;
+                }
+                if (!first) {
+                    sb.append(" | ");
+                }
+                first = false;
+                sb.append(f.getName()).append(":")
+                        .append(f.getType()
+                                .getSimpleName());
+            }
+            sb.append("]");
+            SwapLog.i(sb.toString());
         } catch (Throwable ignored) {
         }
-        return null;
     }
 
     /** 类型自带的同型静态单例（类自己声明的
@@ -5147,11 +5275,20 @@ public final class RobotTool {
         if (t.isPrimitive()) {
             return 0;
         }
-        if (Map.class.isAssignableFrom(t)) {
-            return new HashMap<>();
-        }
-        if (List.class.isAssignableFrom(t)) {
-            return new ArrayList<>();
+        if (Map.class.isAssignableFrom(t)
+                || List.class.isAssignableFrom(t)
+                || Set.class.isAssignableFrom(t)
+                || t.isEnum()) {
+            // v1048: 与 smartDefault 同口径走
+            // emptyObjectFor（方向修正版）——
+            // JDK 空集合只给方向对得上的槽，
+            // 具体宿主类（如 Xh.w）给真实例；
+            // mask 路线的该槽多半被类默认覆
+            // 盖，但反射调用先验类型，类型不
+            // 合法整条构造当场死（v1018 五路
+            // 全灭的死法）。造不出返回 null，
+            // 对被 mask 掉的槽合法。
+            return emptyObjectFor(t);
         }
         return null;
     }
@@ -5168,101 +5305,126 @@ public final class RobotTool {
             Method alloc = unsafeCls.getMethod(
                     "allocateInstance", Class.class);
             Object inst = alloc.invoke(unsafe, cls);
-            setFieldByName(inst, "a", ok);
-            setFieldByName(inst, "b", text);
-            // 让循环后面的读取安全：在场且为 null
-            // 的集合字段垫空集合。
-            fillIfNull(inst, "c", new HashMap<>());
-            fillIfNull(inst, "i", new ArrayList<>());
-            fillIfNull(inst, "m", new ArrayList<>());
-            // v963 形状兜底：名字没对上时按字段类
-            // 型直写（第一个 boolean / 第一个
-            // String），其余 null 的 Map/List 字段
-            // 一律垫空集合，与名字路线同效果。
+            // v1048: 全程记账——每个字段最终是什
+            // 么状态（写入 OK / 本就非空 / 垫了什
+            // 么 / 失败何因）逐项进 fill report，
+            // 不再有静默吞异常的填充。垫值统一走
+            // 方向修正版 emptyObjectFor：集合只给
+            // 方向对得上的槽，Xh.w 等宿主类造真
+            // 实例（旧版给 Xh.w 字段递 HashMap 被
+            // Field.set 当场拒绝、e/n 恒 null 的
+            // 老账就断在这条扫尾里）。
+            StringBuilder report =
+                    new StringBuilder();
+            fillLogged(inst, "a", ok, report);
+            fillLogged(inst, "b", text, report);
+            // v963 形状兜底：名字没对上时按字段
+            // 类型直写（第一个 boolean / 第一个
+            // String），成败同样记账。
             if (!verifyC0(inst, ok, text)) {
                 boolean doneB = false;
                 boolean doneS = false;
                 for (Field f : instanceFields(
                         inst.getClass())) {
+                    if (doneB && doneS) {
+                        break;
+                    }
+                    String tag = "shape:"
+                            + f.getName() + "("
+                            + f.getType()
+                                    .getSimpleName()
+                            + ")";
                     try {
                         f.setAccessible(true);
                         if (!doneB && f.getType()
                                 == boolean.class) {
                             f.setBoolean(inst, ok);
                             doneB = true;
-                        } else if (!doneS && f.getType()
-                                == String.class) {
+                            report.append(tag)
+                                    .append("=OK;");
+                        } else if (!doneS
+                                && f.getType()
+                                        == String.class) {
                             f.set(inst, text);
                             doneS = true;
+                            report.append(tag)
+                                    .append("=OK;");
                         }
-                    } catch (Throwable ignored) {
-                    }
-                    if (doneB && doneS) {
-                        break;
+                    } catch (Throwable t) {
+                        report.append(tag)
+                                .append("=FAIL:")
+                                .append(t.getClass()
+                                        .getSimpleName())
+                                .append(";");
                     }
                 }
             }
+            // 全字段扫尾：在场非空记 KEPT；null
+            // 的按类型垫空真对象（集合/枚举/宿
+            // 主类）；String/Object 保持 null——
+            // 非正文 String 在宿主自产实例里本
+            // 就是 null（可空），且 pixelUi 拼装
+            // 按其中一个是否为 null 分支，垫 ""
+            // 反而带偏（v1018 口径不变）。
             for (Field f : instanceFields(
                     inst.getClass())) {
+                String tag = f.getName() + "("
+                        + f.getType()
+                                .getSimpleName()
+                        + ")";
                 try {
                     f.setAccessible(true);
-                    if (f.get(inst) != null) {
+                    Class<?> ft = f.getType();
+                    if (ft.isPrimitive()) {
+                        report.append(tag)
+                                .append("=")
+                                .append(f.get(inst))
+                                .append(";");
                         continue;
                     }
-                    if (Map.class.isAssignableFrom(
-                            f.getType())) {
-                        f.set(inst, new HashMap<>());
-                    } else if (List.class
-                            .isAssignableFrom(
-                                    f.getType())) {
-                        f.set(inst, new ArrayList<>());
-                    } else if (Set.class
-                            .isAssignableFrom(
-                                    f.getType())) {
-                        f.set(inst, new HashSet<>());
-                    } else if (f.getType()
-                            .isEnum()) {
-                        Object[] cs = f.getType()
-                                .getEnumConstants();
-                        if (cs != null
-                                && cs.length > 0) {
-                            f.set(inst, cs[0]);
-                        }
-                    } else if (!f.getType()
-                            .isPrimitive()
-                            && f.getType()
-                                    != String.class
-                            && f.getType()
-                                    != Object.class) {
-                        // v1018: 其余对象字段按类
-                        // 型造空真对象——JsonObj-
-                        // ect 形（structuredData/
-                        // pixelUiActions 槽）走
-                        // (Map) 构造直造空对象、
-                        // 再退同型单例/无参构造。
-                        // v1013 只垫单例，而空
-                        // JsonObject 单例挂在别家
-                        // 类名下找不到，e/n 恒为
-                        // null——消费方（loop
-                        // ToolResult 构造器非空检
-                        // 查、hashCode、a0 序列化
-                        // 器）一碰就炸，是 v1015
-                        // 真机「正文没送达」的根。
-                        // String 字段不垫：非正文
-                        // 的 String 在宿主自产实例
-                        // 里本就是 null（可空），
-                        // 且 pixelUi 拼装按其中一
-                        // 个是否为 null 分支，垫
-                        // "" 反而带偏。
-                        Object s = emptyObjectFor(
-                                f.getType());
-                        if (s != null) {
-                            f.set(inst, s);
-                        }
+                    if (f.get(inst) != null) {
+                        report.append(tag)
+                                .append("=KEPT;");
+                        continue;
                     }
-                } catch (Throwable ignored) {
+                    if (ft == String.class
+                            || ft == Object.class
+                            || CharSequence.class
+                                    .isAssignableFrom(
+                                            ft)) {
+                        report.append(tag)
+                                .append("=NULL(kept);");
+                        continue;
+                    }
+                    Object pad = emptyObjectFor(
+                            ft);
+                    if (pad == null) {
+                        report.append(tag)
+                                .append("=NULL(nopad);");
+                        continue;
+                    }
+                    f.set(inst, pad);
+                    report.append(tag)
+                            .append("=FILLED ")
+                            .append(pad.getClass()
+                                    .getSimpleName())
+                            .append(";");
+                } catch (Throwable t) {
+                    report.append(tag)
+                            .append("=FAIL:")
+                            .append(t.getClass()
+                                    .getSimpleName())
+                            .append(";");
                 }
             }
+            SwapLog.i("ROBOT-TOOL c0 unsafe fill"
+                    + " report (" + cls.getName()
+                    + "): " + report);
+            String why = verifyC0Why(inst, ok,
+                    text);
+            SwapLog.i("ROBOT-TOOL c0 unsafe"
+                    + " verify after fill: "
+                    + (why == null ? "PASS" : why));
             return inst;
         } catch (Throwable t) {
             SwapLog.i("ROBOT-TOOL c0 unsafe route"
@@ -5271,12 +5433,21 @@ public final class RobotTool {
         }
     }
 
-    private static void setFieldByName(Object inst,
-            String name, Object value) {
+    /** Unsafe 路按名写一芯并记账：字段在不在、
+     *  写没写上、回读对不对，都进 fill report
+     *  （取代旧 setFieldByName/fillIfNull 的静
+     *  默吞异常）。 */
+    private static void fillLogged(Object inst,
+            String name, Object value,
+            StringBuilder report) {
         Field f = findField(inst.getClass(), name);
         if (f == null) {
+            report.append(name).append("=MISS;");
             return;
         }
+        String tag = name + "("
+                + f.getType().getSimpleName()
+                + ")";
         try {
             f.setAccessible(true);
             if (value instanceof Boolean) {
@@ -5285,22 +5456,17 @@ public final class RobotTool {
             } else {
                 f.set(inst, value);
             }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static void fillIfNull(Object inst,
-            String name, Object value) {
-        Field f = findField(inst.getClass(), name);
-        if (f == null) {
-            return;
-        }
-        try {
-            f.setAccessible(true);
-            if (f.get(inst) == null) {
-                f.set(inst, value);
-            }
-        } catch (Throwable ignored) {
+            Object back = f.get(inst);
+            boolean good = value == null
+                    ? back == null
+                    : value.equals(back);
+            report.append(tag).append(good
+                    ? "=OK;" : "=MISMATCH;");
+        } catch (Throwable t) {
+            report.append(tag).append("=FAIL:")
+                    .append(t.getClass()
+                            .getSimpleName())
+                    .append(";");
         }
     }
 
