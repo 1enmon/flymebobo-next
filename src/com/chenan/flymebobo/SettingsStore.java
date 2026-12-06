@@ -499,6 +499,134 @@ public class SettingsStore {
         }
     }
 
+    /** v1076: 节日皮肤两键（festSkinOverride /
+     * festSkinDismissed）的**同步**外科镜像——与
+     * syncRobotToolMirror 同法只改镜像文件里对应
+     * 一行，但**不排队、调用线程当场落盘**：这两
+     * 键的写方（调试选择器 / 切黑白撤下）写完紧接
+     * 着就可能有 Activity 重建（onCreate 的
+     * restoreToPrefs 读镜像文件）或广播触发的全
+     * 量重载（FeatureFlags.load 文件优先）——
+     * v1073 真机实测竞态：saveAll 自 v923 起是异
+     * 步登记，文件还没落新值，restore 就拿旧文件
+     * 值把 prefs 盖回、RELOAD 再把 SystemUI 侧
+     * load 回旧皮肤（首切因文件里还没这个键而幸
+     * 免、次切起必被打回）。故这两键写值后先同步
+     * 补行再发广播；异步 saveAll 照常登记作全量
+     * 兜底（执行时快照的 prefs 已是新值，两路不
+     * 冲突）。 */
+    public static void syncFestSkinMirrorNow(
+            Context appCtx, String key, String value,
+            String src) {
+        if (appCtx == null || key == null) {
+            return;
+        }
+        try {
+            Context app = appCtx.getApplicationContext();
+            Context use = app != null ? app : appCtx;
+            String val = value == null ? "" : value;
+            boolean any = false;
+            try {
+                File dir = new File(DIR_PUBLIC);
+                dir.mkdirs();
+                any |= patchFestSkinLine(
+                        new File(dir, FILE_NAME), use,
+                        key, val, true);
+            } catch (Throwable ignored) {
+            }
+            try {
+                File extDir = use.getExternalFilesDir(
+                        null);
+                if (extDir != null) {
+                    extDir.mkdirs();
+                    any |= patchFestSkinLine(
+                            new File(extDir, FILE_NAME),
+                            use, key, val, false);
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                any |= patchFestSkinLine(
+                        new File(FILE_TMP), use, key,
+                        val, false);
+            } catch (Throwable ignored) {
+            }
+            try {
+                FileLog.i("Mirror " + key + " -> "
+                        + val + " (sync, src=" + src
+                        + ", any=" + any + ")");
+            } catch (Throwable ignored) {
+            }
+        } catch (Throwable ignored) {
+            // 同步失败不影响主流程：prefs 本体已由
+            // 调用方落盘，异步 saveAll 与 bootHeal
+            // 会自愈镜像。
+        }
+    }
+
+    /** 把一个已存在的镜像文件里的 f.<key> 行改
+     * 成给定值（重复行只留第一行、缺失补到文件
+     * 尾），其余行逐行原样保留。与
+     * patchRobotToolLine 同法；文件不存在/读不到
+     * 返回 false（不凭空建文件——镜像的建立仍归
+     * saveAll 全量写）。写回走 writeFile 的
+     * temp+rename 原子落盘；主位置普通写失败时走
+     * su 兜底（与 saveAllSync 同口径）。 */
+    private static boolean patchFestSkinLine(File file,
+            Context appCtx, String key, String value,
+            boolean suFallback) {
+        try {
+            if (file == null || !file.exists()) {
+                return false;
+            }
+            String content = readTextRobust(
+                    file.getAbsolutePath());
+            if (content == null) {
+                return false;
+            }
+            String head = PREFIX_FEATURE + key + "=";
+            String want = head + value;
+            StringBuilder out = new StringBuilder();
+            boolean seen = false;
+            BufferedReader r = new BufferedReader(
+                    new java.io.StringReader(content));
+            try {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    String t = line.trim();
+                    if (t.startsWith(head)) {
+                        if (!seen) {
+                            out.append(want)
+                                    .append('\n');
+                            seen = true;
+                        }
+                        continue;
+                    }
+                    out.append(line).append('\n');
+                }
+            } finally {
+                r.close();
+            }
+            if (!seen) {
+                out.append(want).append('\n');
+            }
+            String next = out.toString();
+            if (next.equals(content)) {
+                // 已一致：文件存在且值正确，算同步
+                // 成功。
+                return true;
+            }
+            boolean ok = writeFile(file, next);
+            if (!ok && suFallback && appCtx != null) {
+                ok = writeFileViaSu(appCtx, file,
+                        next);
+            }
+            return ok;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /** v977: 天气接口（wxSrc=openmeteo/custom）的
      * 外科式镜像同步——与 syncRobotToolMirror 同
      * 法：只改镜像文件里的 f.wxSrc 一行，其余行原

@@ -367,6 +367,10 @@ public class MainActivity extends Activity {
     // v1073: 首页节日皮肤提示行（皮肤在场才建、撤下
     // 即藏；见 buildHomeRoot 与 dismissFestSkinIfActive）。
     private View festHintRow;
+    /** v1076: 调试选择器行的副文案（选完就地刷新，
+     * 代 recreate 整页重建——见 setFestSkinOverride
+     * 竞态修复注）。 */
+    private android.widget.TextView festRowSub;
     private TextView homeSummaryTitle;
     private TextView homeSummaryTag;
     private TextView homeSummaryBody;
@@ -14590,10 +14594,25 @@ public class MainActivity extends Activity {
         // 等 wei 后话。
         final LinearLayout festRow = flatNavRow(
                 "节日皮肤（临时调试）",
-                "当前：" + FestSkin.nameOf(
-                        FeatureFlags.festSkinOverride)
-                        + " · 点选立即全界面换上，验完切回"
-                        + "「跟随日期」");
+                festOverrideSubText());
+        // v1076: 抓住副文案 View，选完就地刷新（不
+        // 再 recreate 整页——竞态修复，见
+        // setFestSkinOverride 注）。flatNavRow 结
+        // 构：行 → flatTexts 列 → [标题, 副文案]。
+        try {
+            android.view.ViewGroup texts =
+                    (android.view.ViewGroup)
+                            festRow.getChildAt(0);
+            if (texts != null
+                    && texts.getChildCount() > 1
+                    && texts.getChildAt(1)
+                            instanceof android.widget
+                                    .TextView) {
+                festRowSub = (android.widget.TextView)
+                        texts.getChildAt(1);
+            }
+        } catch (Throwable ignored) {
+        }
         festRow.addView(flatChevron());
         festRow.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -14603,6 +14622,14 @@ public class MainActivity extends Activity {
         });
         card.addView(festRow);
         return card;
+    }
+
+    /** 调试行副文案（建行与选后就地刷新共用）。 */
+    private String festOverrideSubText() {
+        return "当前：" + FestSkin.nameOf(
+                FeatureFlags.festSkinOverride)
+                + " · 点选立即全界面换上，验完切回"
+                + "「跟随日期」";
     }
 
     /** v1064: 节日皮肤调试选择器（13 节日 + 24 节气
@@ -14630,12 +14657,16 @@ public class MainActivity extends Activity {
                                 setFestSkinOverride(
                                         items[which][0]);
                                 d.dismiss();
-                                // 调试行：整页重建刷新本
-                                // 行「当前：X」显示（滚动
-                                // 位置不保留，调试口径可
-                                // 接受；App 本体不进皮肤
-                                // 见 lightCardBg v1065 注）。
-                                recreate();
+                                // v1076 竞态修复：不再
+                                // recreate()——重建的
+                                // onCreate 会跑
+                                // restoreToPrefs，未落
+                                // 盘的旧镜像值曾把刚选
+                                // 的新皮肤盖回去（审计
+                                // 定根）。本行「当前：
+                                // X」已由
+                                // setFestSkinOverride
+                                // 就地刷新。
                             }
                         })
                 .setNegativeButton("取消", null)
@@ -14645,7 +14676,21 @@ public class MainActivity extends Activity {
     /** v1064: 写调试 override 并广播（与
      * setLightDotPos 同口径：prefs 落盘 +
      * SettingsStore 镜像 + FEATURE_TOGGLE 广播带
-     * pos，SystemUI 当场重挂皮肤）。 */
+     * pos，SystemUI 当场重挂皮肤）。
+     * v1076 竞态修复（审计定根，wei 真机「首切能
+     * 成、次切起切不动」）：旧链是 prefs apply →
+     * saveAll（v923 起异步登记、未必落盘）→ picker
+     * 回调 recreate() → 新 Activity onCreate 无条
+     * 件 restoreToPrefs（字符串键无条件以文件值覆
+     * 盖并报 changed）→ 广播 RELOAD → SystemUI
+     * FeatureFlags.load 文件优先读回旧值——新值被
+     * 自己触发的恢复盖死；首切因镜像文件里还没这
+     * 个键、restore 碰不到才幸免。修法：① 写值后
+     * 先用 syncFestSkinMirrorNow 对该键同步补行落
+     * 盘、再照常 saveAll + 广播（restore/load 此
+     * 后读到的都是新值）；② picker 不再 recreate
+     * （见 showFestSkinPicker），本行文案就地刷
+     * 新。restore 全局语义不动（不误伤其他设置）。 */
     private void setFestSkinOverride(String id) {
         FeatureFlags.festSkinOverride =
                 FeatureFlags.parseFestSkinOverride(id);
@@ -14654,6 +14699,9 @@ public class MainActivity extends Activity {
                 .putString("festSkinOverride",
                         FeatureFlags.festSkinOverride)
                 .apply();
+        SettingsStore.syncFestSkinMirrorNow(this,
+                "festSkinOverride",
+                FeatureFlags.festSkinOverride, "app");
         SettingsStore.saveAll(this);
         Intent it = new Intent(
                 NotificationService.ACTION_FEATURE_TOGGLE);
@@ -14663,6 +14711,11 @@ public class MainActivity extends Activity {
         sendBroadcast(it);
         // v1065: 桌面图标跟调试切换当场同步。
         FestIconSync.apply(this);
+        // v1076: 本行「当前：X」就地刷新（代
+        // recreate，见方法头竞态注）。
+        if (festRowSub != null) {
+            festRowSub.setText(festOverrideSubText());
+        }
         Toast.makeText(this, "节日皮肤调试："
                 + FestSkin.nameOf(
                         FeatureFlags.festSkinOverride),
@@ -14688,6 +14741,15 @@ public class MainActivity extends Activity {
                 .putString("festSkinDismissed",
                         FeatureFlags.festSkinDismissed)
                 .apply();
+        // v1076: 与 setFestSkinOverride 同款竞态
+        // 防护——撤下标记也是「写键 + 广播」模式，
+        // 黑白回调后若有重建/restore 或 RELOAD 全
+        // 量重载读镜像，未落盘的旧文件（还没有这
+        // 个标记）会让皮肤在本窗口内又盖回来。先
+        // 同步补行、再广播。
+        SettingsStore.syncFestSkinMirrorNow(this,
+                "festSkinDismissed",
+                FeatureFlags.festSkinDismissed, "app");
         SettingsStore.saveAll(this);
         Intent it = new Intent(
                 NotificationService.ACTION_FEATURE_TOGGLE);

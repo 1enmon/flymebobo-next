@@ -11739,23 +11739,44 @@ public class BubbleWindow {
                         (FrameLayout.LayoutParams)
                                 lightPanelBox
                                         .getLayoutParams();
+                // v1077: 落位改按盒的【渲染后】轮廓
+                // 算（wei 截图实锤：腊八角挂件粥碗
+                // 飘在面板右外侧、压在底下页面上）：
+                // 盒带整体缩放——入场动画终点 scale
+                // = 外观比例 styleScale、支点 (right
+                // ? 盒宽 : 0, 0)；旧公式拿未缩放的
+                // 布局右缘落位，左锚 + 比例 <1 时渲
+                // 染右缘比布局右缘内收 盒宽×(1−比
+                // 例)，挂件按布局坐标摆就被甩出渲染
+                // 面板之外（右锚时支点钉右缘、旧公
+                // 式恰好无碍）。渲染右缘 = 布局左 +
+                // 支点×(1−比例) + 盒宽×比例，与
+                // MusicFloatView.boxLocalToViewRect
+                // 同一套换算；支点 y=0、渲染顶 =
+                // 布局顶不变。挂件统一改左上锚点、
+                // 按渲染右缘内收 13dp 落位（v1065
+                // 设计口径不变），全按运行时量算。
+                float festScale = FeatureFlags
+                        .lightPanelScalePct() / 100f;
+                int rootW = app.getResources()
+                        .getDisplayMetrics().widthPixels;
+                int boxW = boxNow.width;
+                int layoutLeft = right
+                        ? rootW - boxNow.rightMargin
+                                - boxW
+                        : boxNow.leftMargin;
+                float rendRight = layoutLeft
+                        + (right ? boxW : 0)
+                                * (1f - festScale)
+                        + boxW * festScale;
                 FrameLayout.LayoutParams olp =
                         new FrameLayout.LayoutParams(
                                 dp(26), dp(33));
+                olp.gravity = Gravity.TOP
+                        | Gravity.LEFT;
+                olp.leftMargin = Math.round(rendRight)
+                        - dp(13) - dp(26);
                 olp.topMargin = boxNow.topMargin + dp(5);
-                if (right) {
-                    olp.gravity = Gravity.TOP
-                            | Gravity.RIGHT;
-                    olp.rightMargin =
-                            boxNow.rightMargin + dp(13);
-                } else {
-                    olp.gravity = Gravity.TOP
-                            | Gravity.LEFT;
-                    olp.leftMargin =
-                            boxNow.leftMargin
-                                    + boxNow.width
-                                    - dp(13) - dp(26);
-                }
                 festOrn.setLayoutParams(olp);
                 lightPanelRoot.addView(festOrn);
             }

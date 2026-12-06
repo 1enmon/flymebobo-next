@@ -285,7 +285,7 @@ public class FestSkin {
     // 素、粒子、短语、呼吸掉落、皮边规则/不规则）。
     private static final Skin[] FESTIVALS = {
         fest("laba", "腊八", 0x9C6642, 0xD9A05B, 0xC89B72,
-                "腊", EL_BOWL, WM_DOTS, DYN_NONE, true,
+                "腊", EL_BOWL, WM_DOTS, DYN_GLOW, true,
                 SHED_DOT, 0xFFD23B2E, "过了腊八，就是年"),
         fest("spring", "春节", 0xC8362B, 0xF5C15C, 0xE8A13C,
                 "福", EL_LANTERN, WM_FU, DYN_BURST, true,
@@ -435,6 +435,13 @@ public class FestSkin {
         // 其余节日/节气走构造缺省的按主色压景）。
         for (Skin s : FESTIVALS) {
             switch (s.id) {
+                case "laba":
+                    // v1076 样板重做：深暖陶土景底
+                    // （drawLabaScene 专属画法 + 药
+                    // 丸微缩景同读这两值）。
+                    s.sceneTop = c(0x2A170B);
+                    s.sceneBottom = c(0x6E3F1C);
+                    break;
                 case "spring":
                     s.sceneTop = c(0x3D0B08);
                     s.sceneBottom = c(0x7A2415);
@@ -867,6 +874,13 @@ public class FestSkin {
      * 的统一入口）。 */
     static boolean isDaxue(Skin s) {
         return s != null && "daxue".equals(s.id);
+    }
+
+    /** v1076: 腊八专属判定（专属整幅景
+     * drawLabaScene 的统一入口，同 isDaxue 口
+     * 径）。 */
+    static boolean isLaba(Skin s) {
+        return s != null && "laba".equals(s.id);
     }
 
     /** v1068: 自绘矢量雪花（六臂 + 分叉 + 中心
@@ -1685,9 +1699,20 @@ public class FestSkin {
                             System.currentTimeMillis(),
                             1.0f);
                     drawSnowRim(cv, b, skin, white,
-                            density, wmP, true, true);
+                            density, wmP, true, true,
+                            radiusPx);
+                } else if (isLaba(skin)) {
+                    // v1076 样板重做：腊八专属整幅
+                    // 景（陶土暖天 + 粥碗前景 + 热
+                    // 气，同 drawSnowScene 级的专
+                    // 属画法）+ 当节皮边。
+                    drawLabaScene(cv, b, radiusPx,
+                            skin, density, fillP,
+                            System.currentTimeMillis());
+                    drawSkinRim(cv, b, skin, radiusPx,
+                            density, wmP, true);
                 } else {
-                    // v1073 全量：其余 36 节走通用景
+                    // v1073 全量：其余 35 节走通用景
                     // 骨架（同五层构图、换色换元素）
                     // + 当节皮边。
                     drawGenericScene(cv, b, radiusPx,
@@ -2256,6 +2281,336 @@ public class FestSkin {
         p.setStyle(Paint.Style.FILL);
     }
 
+    /** 腊八整幅景（v1076 样板重做，wei 真机点名
+     * 通用景「是平带子」）：与 drawSnowScene 同级
+     * 的一气呵成画法——陶土暖天（深暖渐变 + 右上
+     * 一团灶火般的暖晕）/ 远山暖影（带琥珀色亮
+     * 线）/ 近岭深暖剪影 / 暖土地面带 / 前景一碗
+     * 腊八粥立于地面（碗体红棕漆面 + 粥面 + 红
+     * 枣/桂圆/莲子/花生/枸杞料点 + 热气三缕随时间
+     * 轻摆、热气微光点缓缓上浮）/ 右侧一碗小剪
+     * 影。文字区（中段）保持平滑暖深底、细节只在
+     * 上下两头，守总纲②。单一规格、无深浅变体
+     * （覆盖机制①）；动态相位由 tMs 驱动，调用
+     * 方负责节律 invalidate（dynamic=DYN_GLOW 只
+     * 借 PanelBg 的动画节律，本函数不走
+     * drawDynamic）。 */
+    static void drawLabaScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int top = skin.sceneTop;
+        int bot = skin.sceneBottom;
+        int amber = skin.accent2 != 0 ? skin.accent2
+                : 0xFFD9A05B;
+        int save = cv.save();
+        Path clip = new Path();
+        clip.addRoundRect(new RectF(b), radiusPx,
+                radiusPx, Path.Direction.CW);
+        cv.clipPath(clip);
+        // 1) 天空：深暖三段渐变（顶深棕 → 中陶土
+        // → 近地暖亮，地平线留气口）。
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(b.left, b.top,
+                b.left, b.bottom,
+                new int[]{top, mix(top, bot, 0.55f),
+                        mix(bot, amber, 0.30f)},
+                new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawRect(b, p);
+        p.setShader(null);
+        // 2) 暖晕（右上）：灶火/冬晨的暖光团——两
+        // 层晕 + 亮芯（同雪景月位的构图位）。
+        float mx = b.left + w * 0.76f;
+        float my = b.top + h * 0.19f;
+        float mr = Math.max(5f * density,
+                Math.min(w, h) * 0.070f);
+        p.setColor(withAlpha(amber, 30));
+        cv.drawCircle(mx, my, mr * 2.3f, p);
+        p.setColor(withAlpha(amber, 52));
+        cv.drawCircle(mx, my, mr * 1.55f, p);
+        p.setColor(withAlpha(mix(amber, Color.WHITE,
+                0.45f), 215));
+        cv.drawCircle(mx, my, mr, p);
+        // 3) 远山（暖影、淡，带琥珀亮线）。
+        Path far = ridgePath(b, 0.50f, 0.050f, 2.9f);
+        p.setColor(withAlpha(mix(bot, amber, 0.22f),
+                110));
+        cv.drawPath(far, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.1f * density);
+        p.setColor(withAlpha(amber, 64));
+        cv.drawPath(far, p);
+        p.setStyle(Paint.Style.FILL);
+        // 4) 近岭（深暖剪影、起伏大）。
+        Path near = ridgePath(b, 0.65f, 0.065f,
+                5.1f);
+        p.setColor(withAlpha(mix(top, 0xFF180B02,
+                0.35f), 175));
+        cv.drawPath(near, p);
+        // 5) 地面带：暖土缓丘 + 向下渐变 + 一处软
+        // 影（碗的落影区）。
+        float gy = b.top + h * 0.80f;
+        Path ground = new Path();
+        ground.moveTo(b.left, b.bottom);
+        ground.lineTo(b.left, gy + h * 0.02f);
+        ground.quadTo(b.left + w * 0.28f,
+                gy - h * 0.035f, b.left + w * 0.52f,
+                gy + h * 0.012f);
+        ground.quadTo(b.left + w * 0.78f,
+                gy + h * 0.05f, b.right,
+                gy - h * 0.01f);
+        ground.lineTo(b.right, b.bottom);
+        ground.close();
+        p.setShader(new LinearGradient(b.left, gy,
+                b.left, b.bottom,
+                mix(bot, amber, 0.38f),
+                mix(bot, 0xFF20100A, 0.30f),
+                Shader.TileMode.CLAMP));
+        cv.drawPath(ground, p);
+        p.setShader(null);
+        p.setColor(withAlpha(0xFF1A0C04, 52));
+        cv.drawOval(new RectF(b.left + w * 0.06f,
+                gy + h * 0.055f, b.left + w * 0.52f,
+                gy + h * 0.115f), p);
+        // 6) 前景：一碗腊八粥（左，精画）+ 一碗小
+        // 剪影（右，呼应雪景双松的构图）。
+        float bowlW = Math.min(w * 0.46f,
+                h * 0.60f);
+        drawLabaBowl(cv, b.left + w * 0.27f,
+                gy + h * 0.062f, bowlW, density, p,
+                tMs, true);
+        float bowl2W = bowlW * 0.52f;
+        drawLabaBowl(cv, b.left + w * 0.885f,
+                gy + h * 0.045f, bowl2W, density, p,
+                tMs, false);
+        // 7) 热气微光：暖点自粥面上方缓缓上浮 +
+        // 正弦呼吸（慢、淡，定籽分布）。
+        for (int i = 0; i < 10; i++) {
+            float seed = (i * 0.61803f) % 1f;
+            float speed = 0.010f
+                    + (i % 4) * 0.0026f;
+            float yy = 1f - ((seed + tMs * speed
+                    / 1000f) % 1f);
+            float xx = 0.10f + ((i * 0.75488f) % 1f)
+                    * 0.34f
+                    + (float) Math.sin(tMs / 2900f
+                            + i * 1.7f) * 0.014f;
+            double ph = tMs / 2100.0 + i * 1.31;
+            int a = (int) (30 + 26 * (0.5 + 0.5
+                    * Math.sin(ph)));
+            float r = (1.3f + (i % 3) * 0.6f)
+                    * density;
+            float px = b.left + xx * w;
+            float py = b.top + (0.16f + yy * 0.52f)
+                    * h;
+            p.setColor(withAlpha(amber, a / 3));
+            cv.drawCircle(px, py, r * 2.6f, p);
+            p.setColor(withAlpha(mix(amber,
+                    Color.WHITE, 0.35f), a));
+            cv.drawCircle(px, py, r, p);
+        }
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 一碗腊八粥（drawLabaScene 前景）：sizeW=
+     * 碗口宽，(cx, baseY)=碗底中心落点。精画版
+     * （detailed）：红棕漆碗体（竖向渐变）+ 粥面
+     * （暖粥色 + 红枣/桂圆/莲子/花生/枸杞料点，
+     * 定籽落在粥面椭圆内）+ 三缕热气（随 tMs 轻
+     * 摆、明暗呼吸）；剪影版只留深暖碗形 + 淡粥
+     * 面 + 一缕气。碗高 ≈ 0.42×碗宽。 */
+    private static void drawLabaBowl(Canvas cv,
+            float cx, float baseY, float sizeW,
+            float density, Paint p, long tMs,
+            boolean detailed) {
+        if (sizeW <= 0) {
+            return;
+        }
+        float bowlH = sizeW * 0.42f;
+        float rimY = baseY - bowlH;
+        float rimRx = sizeW / 2f;
+        float rimRy = sizeW * 0.115f;
+        // 落影。
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(0xFF140802, 70));
+        cv.drawOval(new RectF(cx - rimRx * 0.92f,
+                baseY - sizeW * 0.018f,
+                cx + rimRx * 0.92f,
+                baseY + sizeW * 0.045f), p);
+        // 碗体：口沿 → 两侧内收 → 碗底的闭合形。
+        Path body = new Path();
+        body.moveTo(cx - rimRx, rimY);
+        body.cubicTo(cx - rimRx * 0.98f,
+                rimY + bowlH * 0.52f,
+                cx - rimRx * 0.52f,
+                baseY - sizeW * 0.055f,
+                cx - rimRx * 0.30f,
+                baseY - sizeW * 0.028f);
+        body.lineTo(cx + rimRx * 0.30f,
+                baseY - sizeW * 0.028f);
+        body.cubicTo(cx + rimRx * 0.52f,
+                baseY - sizeW * 0.055f,
+                cx + rimRx * 0.98f,
+                rimY + bowlH * 0.52f,
+                cx + rimRx, rimY);
+        body.close();
+        if (detailed) {
+            p.setShader(new LinearGradient(cx,
+                    rimY, cx, baseY,
+                    new int[]{0xFF9A4526, 0xFF6E2A16,
+                            0xFF43190D},
+                    new float[]{0f, 0.45f, 1f},
+                    Shader.TileMode.CLAMP));
+        } else {
+            p.setColor(withAlpha(0xFF241105, 225));
+        }
+        cv.drawPath(body, p);
+        p.setShader(null);
+        // 碗足：一道小梯形（精画版）。
+        if (detailed) {
+            Path foot = new Path();
+            foot.moveTo(cx - rimRx * 0.30f,
+                    baseY - sizeW * 0.030f);
+            foot.lineTo(cx + rimRx * 0.30f,
+                    baseY - sizeW * 0.030f);
+            foot.lineTo(cx + rimRx * 0.24f, baseY);
+            foot.lineTo(cx - rimRx * 0.24f, baseY);
+            foot.close();
+            p.setColor(0xFF331708);
+            cv.drawPath(foot, p);
+            // 碗身高光：左侧一道软弧光。
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(sizeW * 0.020f);
+            p.setColor(withAlpha(0xFFE8B96F, 46));
+            Path hl = new Path();
+            hl.moveTo(cx - rimRx * 0.80f,
+                    rimY + bowlH * 0.30f);
+            hl.quadTo(cx - rimRx * 0.72f,
+                    rimY + bowlH * 0.62f,
+                    cx - rimRx * 0.44f,
+                    baseY - sizeW * 0.10f);
+            cv.drawPath(hl, p);
+            p.setStyle(Paint.Style.FILL);
+        }
+        // 粥面：口沿内椭圆。
+        RectF surf = new RectF(cx - rimRx * 0.94f,
+                rimY - rimRy * 0.92f,
+                cx + rimRx * 0.94f,
+                rimY + rimRy * 0.92f);
+        if (detailed) {
+            p.setShader(new LinearGradient(cx,
+                    surf.top, cx, surf.bottom,
+                    0xFFDFA75E, 0xFFB06E33,
+                    Shader.TileMode.CLAMP));
+            cv.drawOval(surf, p);
+            p.setShader(null);
+        } else {
+            p.setColor(withAlpha(0xFFD9A05B, 110));
+            cv.drawOval(surf, p);
+        }
+        // 口沿环：压住碗体与粥面的接缝（精画版）。
+        if (detailed) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(sizeW * 0.016f);
+            p.setColor(withAlpha(0xFFC98542, 200));
+            cv.drawOval(new RectF(cx - rimRx,
+                    rimY - rimRy, cx + rimRx,
+                    rimY + rimRy), p);
+            p.setStyle(Paint.Style.FILL);
+            // 粥面料点（定籽落在椭圆内）：红枣 3
+            // （深红长卵 + 高光点）/ 桂圆 2（深棕
+            // 圆 + 芯点）/ 莲子 3（奶白卵）/ 花生
+            // 2（陶土卵）/ 枸杞 5（小红点）。
+            float srx = rimRx * 0.80f;
+            float sry = rimRy * 0.62f;
+            int[] ingC = {0xFFA8231A, 0xFFA8231A,
+                    0xFFA8231A, 0xFF4A2A12,
+                    0xFF4A2A12, 0xFFF0DCAE,
+                    0xFFF0DCAE, 0xFFF0DCAE,
+                    0xFFD9A05B, 0xFFD9A05B};
+            for (int i = 0; i < ingC.length; i++) {
+                float fx = ((i * 0.61803f) % 1f)
+                        * 2f - 1f;
+                float fy = ((i * 0.75488f + 0.31f)
+                        % 1f) * 2f - 1f;
+                if (fx * fx + fy * fy > 0.92f) {
+                    fx *= 0.7f;
+                    fy *= 0.7f;
+                }
+                float ix = cx + fx * srx;
+                float iy = rimY + fy * sry;
+                float ir = sizeW * (i < 5
+                        ? 0.034f : 0.027f);
+                p.setColor(ingC[i]);
+                cv.drawOval(new RectF(ix - ir,
+                        iy - ir * 0.72f, ix + ir,
+                        iy + ir * 0.72f), p);
+                if (i < 3) {
+                    p.setColor(withAlpha(
+                            0xFFE86A4E, 150));
+                    cv.drawCircle(ix - ir * 0.3f,
+                            iy - ir * 0.25f,
+                            ir * 0.30f, p);
+                } else if (i < 5) {
+                    p.setColor(withAlpha(
+                            0xFF8A5A28, 170));
+                    cv.drawCircle(ix, iy,
+                            ir * 0.34f, p);
+                }
+            }
+            p.setColor(0xFFD8402E);
+            for (int i = 0; i < 5; i++) {
+                float fx = ((i * 0.38197f + 0.17f)
+                        % 1f) * 2f - 1f;
+                float fy = ((i * 0.61803f + 0.53f)
+                        % 1f) * 2f - 1f;
+                if (fx * fx + fy * fy > 0.92f) {
+                    fx *= 0.7f;
+                    fy *= 0.7f;
+                }
+                cv.drawCircle(cx + fx * srx,
+                        rimY + fy * sry,
+                        sizeW * 0.011f, p);
+            }
+        }
+        // 热气：精画三缕 / 剪影一缕——自粥面升起
+        // 的波线，摆幅与明暗随 tMs 相位（慢）。
+        int wisps = detailed ? 3 : 1;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = 0; i < wisps; i++) {
+            float wx = cx + (i - (wisps - 1) / 2f)
+                    * rimRx * 0.42f;
+            float sway = (float) Math.sin(
+                    tMs / 1500.0 + i * 1.9)
+                    * sizeW * 0.030f;
+            double ph = tMs / 1900.0 + i * 1.37;
+            int a = detailed
+                    ? (int) (52 + 34 * (0.5 + 0.5
+                            * Math.sin(ph)))
+                    : 40;
+            p.setStrokeWidth(sizeW * 0.020f);
+            p.setColor(withAlpha(0xFFF6E3C2, a));
+            float topY = rimY - sizeW * 0.34f;
+            Path steam = new Path();
+            steam.moveTo(wx, rimY - rimRy * 0.4f);
+            steam.cubicTo(wx + sway,
+                    rimY - sizeW * 0.13f,
+                    wx - sway,
+                    rimY - sizeW * 0.24f,
+                    wx + sway * 0.6f, topY);
+            cv.drawPath(steam, p);
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+    }
+
     /** 山脊线：base 线位 + 正弦叠出的峰谷，闭合
      * 到底边成剪影。 */
     private static Path ridgePath(Rect b,
@@ -2302,7 +2657,8 @@ public class FestSkin {
      * 口径。 */
     static void drawSnowRim(Canvas cv, Rect b,
             Skin skin, boolean white, float density,
-            Paint p, boolean capFull, boolean fullRim) {
+            Paint p, boolean capFull, boolean fullRim,
+            float radiusPx) {
         float w = b.width();
         float h = b.height();
         if (w <= 0 || h <= 0) {
@@ -2358,10 +2714,16 @@ public class FestSkin {
             cv.drawPath(tri, p);
         }
         // 角枝：右上角一枝松骑在边框线上（雪垫 +
-        // 松色两层）。
+        // 松色两层）。v1077：锚点改走 rimCorner-
+        // Center（弧 45° 点 + 钳回 b 内）——旧方角
+        // 锚点在大圆角下中心落进弧外透明三角、字
+        // 形还探出顶边 3dp（见 rimCornerCenter 注）。
         float brS = 15f * density;
-        float brX = b.right - brS * 0.42f;
-        float brY = b.top + brS * 0.30f;
+        float[] brC = rimCornerCenter(b.left, b.top,
+                b.right, b.bottom, radiusPx, brS,
+                false, true);
+        float brX = brC[0];
+        float brY = brC[1];
         int pineC = white ? mix(0xFF1E4634,
                 skin.noteEdge, 0.45f)
                 : mix(0xFF1E4634, skin.accent, 0.30f);
@@ -2434,7 +2796,11 @@ public class FestSkin {
             cv.drawPath(bsh, p);
             p.setColor(snowC);
             float sS = 11f * density;
-            float sX = b.left + sS * 0.30f;
+            // v1077：左框中段松原中心距左边仅
+            // 0.30·sS、字形半宽 0.5·sS，探出 b 左
+            // 缘约 2.2dp——钳回界内（仍压在侧带上）。
+            float sX = Math.max(b.left + sS / 2f,
+                    b.left + sS * 0.30f);
             float sY = b.top + h * 0.38f;
             drawElement(cv, sX, sY, sS, EL_PINE,
                     withAlpha(0xFFF4F8FC,
@@ -2445,6 +2811,43 @@ public class FestSkin {
                     sS, EL_PINE,
                     withAlpha(pineC, 235),
                     withAlpha(pineC, 200), p);
+            // v1076 四角口径（wei 定「加上面板的
+            // 四个角、覆盖一下原面板」）：右上角枝
+            // 之外，其余三角（左上/左下/右下）各补
+            // 一枝小松骑角收尾——雪垫 + 松色两层、
+            // 与右上角枝同技法略小一号；四角都有
+            // 雪壳皮形收尾，原面板的角一律不露头。
+            // 只在 fullRim（面板）走，卡面/识别面
+            // 的顶冠口径不变。
+            float cS = 12.5f * density;
+            // v1077：三角锚点同改 rimCornerCenter
+            // （弧 45° 点 + 钳回 b 内）——旧方角锚
+            // 点下底角两枝中心落进弧外透明三角、
+            // 只剩雪垫发虚（wei 点「下面两个角没
+            // 有覆盖上」），且字形探出底边 2.6dp。
+            float[][] cnrs = {
+                rimCornerCenter(b.left, b.top,
+                        b.right, b.bottom, radiusPx,
+                        cS, true, true),
+                rimCornerCenter(b.left, b.top,
+                        b.right, b.bottom, radiusPx,
+                        cS, true, false),
+                rimCornerCenter(b.left, b.top,
+                        b.right, b.bottom, radiusPx,
+                        cS, false, false)};
+            for (float[] cnr : cnrs) {
+                drawElement(cv, cnr[0],
+                        cnr[1] - 1.2f * density, cS,
+                        EL_PINE,
+                        withAlpha(0xFFF4F8FC,
+                                white ? 130 : 150),
+                        withAlpha(0xFFF4F8FC,
+                                white ? 130 : 150), p);
+                drawElement(cv, cnr[0], cnr[1], cS,
+                        EL_PINE,
+                        withAlpha(pineC, 235),
+                        withAlpha(pineC, 200), p);
+            }
             p.setStyle(Paint.Style.FILL);
         }
     }
@@ -2461,7 +2864,7 @@ public class FestSkin {
                 density, p,
                 System.currentTimeMillis(), 0.8f);
         drawSnowRim(cv, b, skin, white, density, p,
-                true, false);
+                true, false, radiusPx);
     }
 
     // ================= 通用整幅景（v1073 全量） =================
@@ -2589,11 +2992,44 @@ public class FestSkin {
         p.setStyle(Paint.Style.FILL);
     }
 
+    /** 骑角元素中心（v1077）：落在圆角弧 45° 点
+     * 上（骑皮轮廓线），再按字形边长把中心钳回
+     * 轮廓矩形内——字形整框不越出矩形。弧半径取
+     * radiusPx（上限短边之半）；无弧（r≤0）时退
+     * 化为角内 s/2 内收。v1076 的方角锚点（入
+     * 0.42·s / 上 0.30·s）在大圆角（面板 24–26dp）
+     * 下中心落进弧外未上漆的透明三角——底角尤甚
+     * （边带波形相位在底角最薄），只剩白色亮垫层
+     * 发虚、角等于没盖（wei 截图点名）；且字形探
+     * 出矩形顶/底边 3dp/2.6dp。drawSkinRim 两款与
+     * drawSnowRim 共用本口径，一处修全皮受益。
+     * 返回 {cx, cy}。 */
+    private static float[] rimCornerCenter(float bl,
+            float bt, float br, float bb,
+            float radiusPx, float s, boolean left,
+            boolean top) {
+        float r = Math.min(radiusPx,
+                Math.min(br - bl, bb - bt) / 2f);
+        float ia = r > 0 ? r * 0.2929f : 0f;
+        float cx = left ? bl + ia : br - ia;
+        float cy = top ? bt + ia : bb - ia;
+        float hw = s / 2f;
+        cx = Math.max(bl + hw, Math.min(br - hw, cx));
+        cy = Math.max(bt + hw, Math.min(bb - hw, cy));
+        return new float[]{cx, cy};
+    }
+
     /** 通用皮边（v1073）：跟景一起设计的皮肤自有
      * 边框——不规则款走波形带（顶冠 + fullRim 时左
-     * 右底三边续带）+ 右上角当节元素骑线；规整款走
-     * 一圈干净的限定色描边。两种都合法（wei 定
-     * 「可以规则也可以不规则，反正是套皮」）。 */
+     * 右底三边续带）；规整款走一圈干净的限定色描
+     * 边。两种都合法（wei 定「可以规则也可以不规
+     * 则，反正是套皮」）。v1076 四角口径（wei 定
+     * 「加上面板的四个角、覆盖一下原面板」）：两
+     * 款的四个角都各有一枚当节元素骑角收尾（见
+     * rimCornerElem），原面板的角与框一律不露
+     * 头；大雪雪壳同口径（drawSnowRim fullRim 补
+     * 三角骑角松枝）。v1077：角元素锚点改走
+     * rimCornerCenter（弧 45° 点 + 钳回矩形内）。 */
     static void drawSkinRim(Canvas cv, Rect b,
             Skin skin, float radiusPx, float density,
             Paint p, boolean fullRim) {
@@ -2611,6 +3047,35 @@ public class FestSkin {
             float r = Math.max(0f,
                     radiusPx - 0.8f * density);
             cv.drawRoundRect(inset, r, r, p);
+            p.setStyle(Paint.Style.FILL);
+            // v1076 四角口径（规则款同样适用）：
+            // 四个圆角弧的 45° 点上各骑一枚小一号
+            // 的当节元素收尾——描边盖角之外再加
+            // 皮形收尾，四角不露原框。v1077：中心
+            // 改由 rimCornerCenter 统一算（弧点 +
+            // 钳回内缩矩形内，与旧手算逐值等价、
+            // 仅多小半径时的防越界钳制）。
+            float cS = 11f * density;
+            float[] c1 = rimCornerCenter(inset.left,
+                    inset.top, inset.right,
+                    inset.bottom, r, cS, true, true);
+            float[] c2 = rimCornerCenter(inset.left,
+                    inset.top, inset.right,
+                    inset.bottom, r, cS, false, true);
+            float[] c3 = rimCornerCenter(inset.left,
+                    inset.top, inset.right,
+                    inset.bottom, r, cS, true, false);
+            float[] c4 = rimCornerCenter(inset.left,
+                    inset.top, inset.right,
+                    inset.bottom, r, cS, false, false);
+            rimCornerElem(cv, c1[0], c1[1], cS, skin,
+                    density, p);
+            rimCornerElem(cv, c2[0], c2[1], cS, skin,
+                    density, p);
+            rimCornerElem(cv, c3[0], c3[1], cS, skin,
+                    density, p);
+            rimCornerElem(cv, c4[0], c4[1], cS, skin,
+                    density, p);
             p.setStyle(Paint.Style.FILL);
             return;
         }
@@ -2691,18 +3156,57 @@ public class FestSkin {
             bsh.close();
             cv.drawPath(bsh, p);
         }
-        // 角元素：右上角当节元素骑在边框线上（亮垫
-        // + 本体两层），不进内部。
+        // 角元素（v1076 四角口径，wei 定「加上面
+        // 板的四个角、覆盖一下原面板」）：四个角各
+        // 有一枚当节元素骑在边框角上收尾（亮垫 +
+        // 本体两层），皮把原面板的角盖严、四角不
+        // 露原框。此前只有右上角一枚，其余三角只
+        // 有波形带擦过、无收尾。v1077：锚点改走
+        // rimCornerCenter——旧方角锚点（入 0.42·s、
+        // 上/下 0.30·s）在面板大圆角下中心落进弧
+        // 外透明三角（底角只剩亮垫发虚、等于没
+        // 盖）且字形探出顶/底边；改骑弧 45° 点并
+        // 按字形边长钳回 b 内。
         float brS = 15f * density;
-        float brX = b.right - brS * 0.42f;
-        float brY = b.top + brS * 0.30f;
+        float[] k1 = rimCornerCenter(b.left, b.top,
+                b.right, b.bottom, radiusPx, brS,
+                false, true);
+        rimCornerElem(cv, k1[0], k1[1], brS, skin,
+                density, p);
+        float[] k2 = rimCornerCenter(b.left, b.top,
+                b.right, b.bottom, radiusPx, brS,
+                true, true);
+        rimCornerElem(cv, k2[0], k2[1], brS, skin,
+                density, p);
+        float bS2 = brS * 0.88f;
+        float[] k3 = rimCornerCenter(b.left, b.top,
+                b.right, b.bottom, radiusPx, bS2,
+                true, false);
+        rimCornerElem(cv, k3[0], k3[1], bS2, skin,
+                density, p);
+        float[] k4 = rimCornerCenter(b.left, b.top,
+                b.right, b.bottom, radiusPx, bS2,
+                false, false);
+        rimCornerElem(cv, k4[0], k4[1], bS2, skin,
+                density, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 皮边角元素（v1076）：一枚当节元素骑在指
+     * 定角点上——亮垫（上偏 1.2dp）+ 本体（主色
+     * 面 + 副色芯）两层，与顶冠角枝同技法；只落
+     * 角点/边框带，不进内容区。drawSkinRim 规则/
+     * 不规则两路共用。 */
+    private static void rimCornerElem(Canvas cv,
+            float x, float y, float s, Skin skin,
+            float density, Paint p) {
         int glow = skin.accent2 != 0 ? skin.accent2
                 : skin.accent;
-        drawElement(cv, brX, brY - 1.2f * density,
-                brS, skin.element,
+        drawElement(cv, x, y - 1.2f * density, s,
+                skin.element,
                 withAlpha(0xFFF4F8FC, 130),
                 withAlpha(0xFFF4F8FC, 130), p);
-        drawElement(cv, brX, brY, brS, skin.element,
+        drawElement(cv, x, y, s, skin.element,
                 withAlpha(skin.accent, 235),
                 withAlpha(glow, 200), p);
         p.setStyle(Paint.Style.FILL);
@@ -2979,7 +3483,7 @@ public class FestSkin {
             p.setStyle(Paint.Style.FILL);
             if (isDaxue(skin)) {
                 drawSnowRim(cv, b, skin, white, density,
-                        p, capFull, false);
+                        p, capFull, false, r);
             } else if (skin.rimIrregular) {
                 // v1073 全量：不规则节走通用皮边（顶
                 // 冠波形带 + 角元素）；规整节的皮边就

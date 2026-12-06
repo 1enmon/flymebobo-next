@@ -2317,6 +2317,15 @@ public class XposedEntry extends XposedModule {
             if (FeatureFlags.lightMode) {
                 bw.onLightModeChanged(true);
             }
+            // v1076: 全量重载顺带收敛节日皮肤——
+            // load 已把 festSkinOverride /
+            // festSkinDismissed 读成新值，但皮肤的
+            // 撤/换此前只靠 onLightModeChanged 顺
+            // 带，面板开着时不保证当场生效；这里
+            // 显式补发一记（与 FEATURE_TOGGLE 的
+            // festSkin* 分支同落点），开着的面板
+            // 立即换/撤皮。
+            bw.onFestSkinChanged();
         }
     }
 
