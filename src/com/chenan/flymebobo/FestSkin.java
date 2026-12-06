@@ -466,6 +466,133 @@ public class FestSkin {
                     s.sceneTop = c(0x38090C);
                     s.sceneBottom = c(0x8A1F24);
                     break;
+                // v1078 精修补定值（专属景各自的
+                // 深底，色对齐预览设计表）。
+                case "qingming":
+                    s.sceneTop = c(0x1C2B1E);
+                    s.sceneBottom = c(0x42543C);
+                    break;
+                case "duanwu":
+                    s.sceneTop = c(0x0C2A1E);
+                    s.sceneBottom = c(0x2E6B4E);
+                    break;
+                case "chongyang":
+                    s.sceneTop = c(0x2E1A08);
+                    s.sceneBottom = c(0x7A4A1E);
+                    break;
+                case "labour":
+                    s.sceneTop = c(0x33200F);
+                    s.sceneBottom = c(0x8A5A28);
+                    break;
+                case "children":
+                    s.sceneTop = c(0x173A55);
+                    s.sceneBottom = c(0x3E74A6);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    static {
+        // v1078 精修：24 节气景色逐节手工定值（深
+        // 底单一规格，按季节与当节主色定，色对齐
+        // 预览设计表）——drawTermScene 的天空/远
+        // 近岭/地面全从这两值派生，逐节不同。
+        for (Skin s : TERMS) {
+            switch (s.id) {
+                case "lichun":
+                    s.sceneTop = c(0x1E3328);
+                    s.sceneBottom = c(0x40604C);
+                    break;
+                case "yushui":
+                    s.sceneTop = c(0x16283A);
+                    s.sceneBottom = c(0x3A5E7E);
+                    break;
+                case "jingzhe":
+                    s.sceneTop = c(0x331D1A);
+                    s.sceneBottom = c(0x7A4438);
+                    break;
+                case "chunfen":
+                    s.sceneTop = c(0x1E3320);
+                    s.sceneBottom = c(0x4A7040);
+                    break;
+                case "qingmingt":
+                    s.sceneTop = c(0x20301F);
+                    s.sceneBottom = c(0x4C6647);
+                    break;
+                case "guyu":
+                    s.sceneTop = c(0x2E1E2A);
+                    s.sceneBottom = c(0x6E4458);
+                    break;
+                case "lixia":
+                    s.sceneTop = c(0x14301C);
+                    s.sceneBottom = c(0x356B3A);
+                    break;
+                case "xiaoman":
+                    s.sceneTop = c(0x2E2410);
+                    s.sceneBottom = c(0x77622A);
+                    break;
+                case "mangzhong":
+                    s.sceneTop = c(0x2A2008);
+                    s.sceneBottom = c(0x6E5516);
+                    break;
+                case "xiazhi":
+                    s.sceneTop = c(0x0E2E24);
+                    s.sceneBottom = c(0x2F6B50);
+                    break;
+                case "xiaoshu":
+                    s.sceneTop = c(0x16304A);
+                    s.sceneBottom = c(0x3E6E9E);
+                    break;
+                case "dashu":
+                    s.sceneTop = c(0x38180A);
+                    s.sceneBottom = c(0xA85A28);
+                    break;
+                case "liqiu":
+                    s.sceneTop = c(0x2E1E0C);
+                    s.sceneBottom = c(0x7A521C);
+                    break;
+                case "chushu":
+                    s.sceneTop = c(0x232C3E);
+                    s.sceneBottom = c(0x55688A);
+                    break;
+                case "bailu":
+                    s.sceneTop = c(0x1E2E28);
+                    s.sceneBottom = c(0x4E6E5E);
+                    break;
+                case "qiufen":
+                    s.sceneTop = c(0x241A06);
+                    s.sceneBottom = c(0x8A6A24);
+                    break;
+                case "hanlu":
+                    s.sceneTop = c(0x2C1710);
+                    s.sceneBottom = c(0x74402C);
+                    break;
+                case "shuangjiang":
+                    s.sceneTop = c(0x2E1408);
+                    s.sceneBottom = c(0x7E3E1C);
+                    break;
+                case "lidong":
+                    s.sceneTop = c(0x2A2622);
+                    s.sceneBottom = c(0x5C5044);
+                    break;
+                case "xiaoxue":
+                    s.sceneTop = c(0x1E2E42);
+                    s.sceneBottom = c(0x44607E);
+                    break;
+                case "dongzhi":
+                    s.sceneTop = c(0x2C130C);
+                    s.sceneBottom = c(0x743C26);
+                    break;
+                case "xiaohan":
+                    s.sceneTop = c(0x1C2438);
+                    s.sceneBottom = c(0x47587C);
+                    break;
+                case "dahan":
+                    s.sceneTop = c(0x2A1A12);
+                    s.sceneBottom = c(0x6E4230);
+                    break;
                 default:
                     break;
             }
@@ -1712,10 +1839,12 @@ public class FestSkin {
                     drawSkinRim(cv, b, skin, radiusPx,
                             density, wmP, true);
                 } else {
-                    // v1073 全量：其余 35 节走通用景
-                    // 骨架（同五层构图、换色换元素）
+                    // v1078 全量精修：其余 36 节走精
+                    // 修分派（节日逐套独立构图专属
+                    // 景、节气季节模板 + 逐节标志前
+                    // 景精画；分派未命中回落通用景）
                     // + 当节皮边。
-                    drawGenericScene(cv, b, radiusPx,
+                    drawRefinedScene(cv, b, radiusPx,
                             skin, density, fillP,
                             System.currentTimeMillis());
                     drawSkinRim(cv, b, skin, radiusPx,
@@ -2608,6 +2737,3534 @@ public class FestSkin {
             cv.drawPath(steam, p);
         }
         p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // ================= 精修整幅景（v1078 全量） =================
+    // wei 令「都精加工一遍」：剩下 36 套按腊八样板
+    // （drawLabaScene）的工艺过一遍——每套有层次构
+    // 图（自家色天空渐变 / 天象主体 / 远景轮廓 / 近
+    // 景剪影 / 地面带 / 该节标志前景精画：形状 + 渐
+    // 变 + 高光画出实物感），不是通用景换色。12 节
+    // 日逐套独立构图；24 节气在季节模板（drawTerm-
+    // Scene）内逐个把标志元素精画到位。立冬/小雪复
+    // 用 drawSnowScene（各自景色定值）。大雪、腊八
+    // 不走本分派（PanelBg 前置专属路）。
+
+    /** 精修景分派：命中专属/模板画法，未命中回落
+     * 通用景（保险）。 */
+    static void drawRefinedScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        switch (skin.id) {
+            case "spring":
+                drawSpringScene(cv, b, radiusPx, skin,
+                        density, p, tMs);
+                return;
+            case "yuanxiao":
+                drawYuanxiaoScene(cv, b, radiusPx,
+                        skin, density, p, tMs);
+                return;
+            case "qingming":
+                drawQingmingScene(cv, b, radiusPx,
+                        skin, density, p, tMs);
+                return;
+            case "duanwu":
+                drawDuanwuScene(cv, b, radiusPx, skin,
+                        density, p, tMs);
+                return;
+            case "qixi":
+                drawQixiScene(cv, b, radiusPx, skin,
+                        density, p, tMs);
+                return;
+            case "zhongqiu":
+                drawZhongqiuScene(cv, b, radiusPx,
+                        skin, density, p, tMs);
+                return;
+            case "chongyang":
+                drawChongyangScene(cv, b, radiusPx,
+                        skin, density, p, tMs);
+                return;
+            case "christmas":
+                drawChristmasScene(cv, b, radiusPx,
+                        skin, density, p, tMs);
+                return;
+            case "newyear":
+                drawNewyearScene(cv, b, radiusPx,
+                        skin, density, p, tMs);
+                return;
+            case "labour":
+                drawLabourScene(cv, b, radiusPx, skin,
+                        density, p, tMs);
+                return;
+            case "children":
+                drawChildrenScene(cv, b, radiusPx,
+                        skin, density, p, tMs);
+                return;
+            case "national":
+                drawNationalScene(cv, b, radiusPx,
+                        skin, density, p, tMs);
+                return;
+            case "dongzhi":
+                drawDongzhiScene(cv, b, radiusPx,
+                        skin, density, p, tMs);
+                return;
+            case "lidong":
+            case "xiaoxue":
+                // 初雪/小雪：复用精修雪景本体（景
+                // 色走各自定值），雪量略收。
+                drawSnowScene(cv, b, radiusPx, skin,
+                        false, density, p, tMs, 0.75f);
+                drawSkinRimlessDyn(cv, b, skin,
+                        density, p);
+                return;
+            default:
+                if (!skin.festival) {
+                    drawTermScene(cv, b, radiusPx,
+                            skin, density, p, tMs);
+                    return;
+                }
+                drawGenericScene(cv, b, radiusPx, skin,
+                        density, p, tMs);
+        }
+    }
+
+    /** 立冬/小雪走 drawSnowScene 时其内部已画落雪
+     * （snowAmp 路），动态规格无需再叠 drawDynamic
+     * ——本方法仅为分派表可读性留名（无操作）。 */
+    private static void drawSkinRimlessDyn(Canvas cv,
+            Rect b, Skin skin, float density, Paint p) {
+        // no-op: drawSnowScene 自带动态落雪。
+    }
+
+    // ---------- 精修景共用小件 ----------
+
+    /** 圆角裁剪入栈，返回 save 计数（调用方负责
+     * restoreToCount）。 */
+    private static int refClip(Canvas cv, Rect b,
+            float radiusPx) {
+        int save = cv.save();
+        Path clip = new Path();
+        clip.addRoundRect(new RectF(b), radiusPx,
+                radiusPx, Path.Direction.CW);
+        cv.clipPath(clip);
+        return save;
+    }
+
+    /** 三段天空渐变（顶 → 中 → 地平线色）。 */
+    private static void refSky(Canvas cv, Rect b,
+            Paint p, int top, int mid, int horizon) {
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(b.left, b.top,
+                b.left, b.bottom,
+                new int[]{top, mid, horizon},
+                new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawRect(b, p);
+        p.setShader(null);
+    }
+
+    /** 光晕盘：两层晕 + 亮芯（日/月/灯光共用）。 */
+    private static void refGlowDisc(Canvas cv,
+            float cx, float cy, float r, int color,
+            Paint p, int coreAlpha) {
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(color, 26));
+        cv.drawCircle(cx, cy, r * 2.3f, p);
+        p.setColor(withAlpha(color, 48));
+        cv.drawCircle(cx, cy, r * 1.55f, p);
+        p.setColor(withAlpha(mix(color, Color.WHITE,
+                0.35f), coreAlpha));
+        cv.drawCircle(cx, cy, r, p);
+    }
+
+    /** 定籽星野（上 62% 区域，慢闪烁由 alpha 正弦
+     * 调制，幅度小）。 */
+    private static void refStars(Canvas cv, Rect b,
+            Paint p, float density, int n, int maxA,
+            long tMs, int salt) {
+        float w = b.width();
+        float h = b.height();
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < n; i++) {
+            float fx = ((i * 0.75488f + salt * 0.13f)
+                    % 1f);
+            float fy = ((i * 0.61803f + salt * 0.07f)
+                    % 1f) * 0.62f;
+            double ph = tMs / 2600.0 + i * 1.71;
+            int a = (int) (maxA * (0.55f + 0.45f
+                    * (0.5 + 0.5 * Math.sin(ph))));
+            float r = (0.8f + (i % 3) * 0.5f)
+                    * density;
+            p.setColor(Color.argb(a, 255, 255, 255));
+            cv.drawCircle(b.left + fx * w,
+                    b.top + fy * h, r, p);
+        }
+    }
+
+    /** 地面带：缓丘轮廓 + 纵向渐变 + 可选软影
+     * （雪景/腊八地面带的共用形，色由调用方给）。 */
+    private static void refGround(Canvas cv, Rect b,
+            Paint p, float gyFrac, int cTop, int cBot,
+            float shadowCx) {
+        float w = b.width();
+        float h = b.height();
+        float gy = b.top + h * gyFrac;
+        Path ground = new Path();
+        ground.moveTo(b.left, b.bottom);
+        ground.lineTo(b.left, gy + h * 0.02f);
+        ground.quadTo(b.left + w * 0.28f,
+                gy - h * 0.035f, b.left + w * 0.52f,
+                gy + h * 0.012f);
+        ground.quadTo(b.left + w * 0.78f,
+                gy + h * 0.05f, b.right,
+                gy - h * 0.01f);
+        ground.lineTo(b.right, b.bottom);
+        ground.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(b.left, gy,
+                b.left, b.bottom, cTop, cBot,
+                Shader.TileMode.CLAMP));
+        cv.drawPath(ground, p);
+        p.setShader(null);
+        if (shadowCx > 0f) {
+            p.setColor(withAlpha(0xFF0A0602, 46));
+            cv.drawOval(new RectF(
+                    b.left + w * (shadowCx - 0.19f),
+                    gy + h * 0.055f,
+                    b.left + w * (shadowCx + 0.19f),
+                    gy + h * 0.115f), p);
+        }
+    }
+
+    /** 远/近两道脊（色与浓度由调用方给，seed 错开
+     * 峰谷）。 */
+    private static void refRidges(Canvas cv, Rect b,
+            Paint p, float density, float seed,
+            int farC, int farA, int nearC, int nearA,
+            boolean farLine) {
+        Path far = ridgePath(b, 0.50f, 0.050f, seed);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(farC, farA));
+        cv.drawPath(far, p);
+        if (farLine) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.1f * density);
+            p.setColor(withAlpha(Color.WHITE, 46));
+            cv.drawPath(far, p);
+            p.setStyle(Paint.Style.FILL);
+        }
+        Path near = ridgePath(b, 0.65f, 0.065f,
+                seed + 2.6f);
+        p.setColor(withAlpha(nearC, nearA));
+        cv.drawPath(near, p);
+    }
+
+    /** 动态粒子收尾（规格 dynamic 非 NONE 才画，
+     * 与通用景同口径）。 */
+    private static void refDyn(Canvas cv, Rect b,
+            Skin skin, float density, Paint p) {
+        if (skin.dynamic != DYN_NONE) {
+            drawDynamic(cv, b, skin, density, p);
+        }
+    }
+
+    // ---------- 标志前景精画件 ----------
+
+    /** 精画灯笼：自 (cx, topY) 垂线悬挂——光晕 /
+     * 挂线 / 金盖 / 渐变灯身（内亮外暗如点亮）+ 竖
+     * 棱线 / 底盖 / 流苏。bodyC=灯身主色，trimC=金
+     * 色件。随 tMs 轻摆。 */
+    private static void drawLanternFine(Canvas cv,
+            float cx, float topY, float w, Paint p,
+            float density, int bodyC, int trimC,
+            long tMs, float phase, float squish) {
+        if (w <= 0) {
+            return;
+        }
+        float sway = (float) Math.sin(
+                tMs / 1800.0 + phase) * w * 0.022f;
+        float bx = cx + sway;
+        float cord = w * 0.14f;
+        float bodyH = w * squish;
+        float bodyTop = topY + cord;
+        float bodyCy = bodyTop + bodyH / 2f;
+        // 光晕（点亮感）。
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(trimC, 34));
+        cv.drawCircle(bx, bodyCy, w * 0.88f, p);
+        p.setColor(withAlpha(trimC, 52));
+        cv.drawCircle(bx, bodyCy, w * 0.62f, p);
+        // 挂线。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1f, w * 0.018f));
+        p.setColor(withAlpha(mix(trimC, 0xFF20100A,
+                0.3f), 210));
+        cv.drawLine(cx, topY, bx, bodyTop, p);
+        // 灯身：横向渐变（两缘暗、中央亮=内灯）。
+        RectF body = new RectF(bx - w / 2f, bodyTop,
+                bx + w / 2f, bodyTop + bodyH);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(body.left, 0,
+                body.right, 0,
+                new int[]{mix(bodyC, 0xFF180402, 0.42f),
+                        mix(bodyC, Color.WHITE, 0.30f),
+                        mix(bodyC, 0xFF180402, 0.42f)},
+                new float[]{0f, 0.5f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawOval(body, p);
+        p.setShader(null);
+        // 竖棱：内缩椭圆描边三道 + 中线。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(0.8f, w * 0.012f));
+        p.setColor(withAlpha(mix(bodyC, 0xFF180402,
+                0.45f), 110));
+        float[] fr = {0.30f, 0.58f, 0.82f};
+        for (float f : fr) {
+            float rx = w / 2f * f;
+            cv.drawOval(new RectF(bx - rx, bodyTop,
+                    bx + rx, bodyTop + bodyH), p);
+        }
+        cv.drawLine(bx, bodyTop, bx,
+                bodyTop + bodyH, p);
+        // 上下金盖（梯形）。
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(mix(trimC, 0xFF7A4A10, 0.25f));
+        Path cap = new Path();
+        float capW = w * 0.36f;
+        float capH = w * 0.085f;
+        cap.moveTo(bx - capW / 2f, bodyTop + capH);
+        cap.lineTo(bx - capW * 0.36f, bodyTop);
+        cap.lineTo(bx + capW * 0.36f, bodyTop);
+        cap.lineTo(bx + capW / 2f, bodyTop + capH);
+        cap.close();
+        cv.drawPath(cap, p);
+        float botY = bodyTop + bodyH;
+        Path cap2 = new Path();
+        cap2.moveTo(bx - capW / 2f, botY - capH);
+        cap2.lineTo(bx - capW * 0.36f, botY);
+        cap2.lineTo(bx + capW * 0.36f, botY);
+        cap2.lineTo(bx + capW / 2f, botY - capH);
+        cap2.close();
+        cv.drawPath(cap2, p);
+        // 流苏：珠 + 五缕线。
+        p.setColor(withAlpha(trimC, 220));
+        cv.drawCircle(bx, botY + w * 0.045f,
+                w * 0.030f, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(0.8f, w * 0.014f));
+        p.setColor(withAlpha(mix(bodyC, trimC, 0.4f),
+                190));
+        for (int i = -2; i <= 2; i++) {
+            float tx = bx + i * w * 0.045f;
+            cv.drawLine(tx, botY + w * 0.06f,
+                    tx + sway * 0.4f,
+                    botY + w * 0.20f, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 精画垂柳：(x, baseY) 立干、高 h——干身渐宽
+     * 曲线 + 五至七缕垂丝（随 tMs 轻摆）+ 丝上叶
+     * 点。 */
+    private static void drawWillowFine(Canvas cv,
+            float x, float baseY, float h, Paint p,
+            long tMs, int trunkC, int leafC) {
+        if (h <= 0) {
+            return;
+        }
+        float topY = baseY - h;
+        // 干身：自底向上的收分曲线带。
+        Path trunk = new Path();
+        float tw = h * 0.045f;
+        trunk.moveTo(x - tw, baseY);
+        trunk.quadTo(x - tw * 0.7f, baseY - h * 0.4f,
+                x - tw * 0.25f, baseY - h * 0.62f);
+        trunk.lineTo(x + tw * 0.55f, baseY - h * 0.62f);
+        trunk.quadTo(x + tw * 0.9f, baseY - h * 0.35f,
+                x + tw, baseY);
+        trunk.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(trunkC, 225));
+        cv.drawPath(trunk, p);
+        // 主枝两杈。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(h * 0.016f);
+        p.setColor(withAlpha(trunkC, 210));
+        float crownY = baseY - h * 0.62f;
+        cv.drawLine(x, crownY, x - h * 0.16f,
+                crownY - h * 0.13f, p);
+        cv.drawLine(x + h * 0.02f, crownY,
+                x + h * 0.17f, crownY - h * 0.12f, p);
+        // 垂丝：起点沿冠弧分布、长度错落。
+        int strands = 7;
+        for (int i = 0; i < strands; i++) {
+            float f = i / (float) (strands - 1);
+            float sx = x + (f - 0.5f) * h * 0.42f;
+            float sy = crownY - h * (0.10f
+                    + 0.06f * (1f - Math.abs(f - 0.5f)
+                            * 2f));
+            float len = h * (0.52f
+                    + 0.22f * (1f - Math.abs(f - 0.5f)
+                            * 1.6f));
+            float sway = (float) Math.sin(
+                    tMs / 2100.0 + i * 1.13)
+                    * h * 0.018f;
+            Path s = new Path();
+            s.moveTo(sx, sy);
+            s.quadTo(sx + sway + h * 0.03f,
+                    sy + len * 0.55f,
+                    sx + sway * 1.6f + h * 0.045f,
+                    sy + len);
+            p.setStrokeWidth(h * 0.011f);
+            p.setColor(withAlpha(leafC, 165));
+            cv.drawPath(s, p);
+            // 叶点：沿丝三枚小叶（短斜线）。
+            p.setStrokeWidth(h * 0.013f);
+            for (int k = 1; k <= 3; k++) {
+                float t = k / 4f;
+                float lx = sx + (sway * 1.6f
+                        + h * 0.045f) * t * t
+                        + h * 0.03f * t;
+                float ly = sy + len * t;
+                cv.drawLine(lx, ly, lx + h * 0.020f,
+                        ly + h * 0.012f, p);
+            }
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 精画粽子：(cx, baseY) 落点、s=宽——苇叶包
+     * 成的鼓身三角（竖向渐变 + 包叶斜线 + 棉线缠
+     * 绕 + 左侧高光）。 */
+    private static void drawZongziFine(Canvas cv,
+            float cx, float baseY, float s, Paint p,
+            int leafC) {
+        if (s <= 0) {
+            return;
+        }
+        float topY = baseY - s * 0.94f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(0xFF061008, 60));
+        cv.drawOval(new RectF(cx - s * 0.46f,
+                baseY - s * 0.03f, cx + s * 0.46f,
+                baseY + s * 0.05f), p);
+        Path body = new Path();
+        body.moveTo(cx, topY);
+        body.quadTo(cx + s * 0.52f, topY + s * 0.34f,
+                cx + s * 0.47f, baseY - s * 0.04f);
+        body.quadTo(cx, baseY + s * 0.05f,
+                cx - s * 0.47f, baseY - s * 0.04f);
+        body.quadTo(cx - s * 0.52f, topY + s * 0.34f,
+                cx, topY);
+        body.close();
+        p.setShader(new LinearGradient(cx, topY, cx,
+                baseY,
+                new int[]{mix(leafC, Color.WHITE, 0.22f),
+                        leafC,
+                        mix(leafC, 0xFF0A1A0C, 0.35f)},
+                new float[]{0f, 0.5f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawPath(body, p);
+        p.setShader(null);
+        // 包叶斜线（两道，自顶向两侧）。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(s * 0.016f);
+        p.setColor(withAlpha(mix(leafC, 0xFF0A1A0C,
+                0.4f), 130));
+        cv.drawLine(cx, topY + s * 0.04f,
+                cx - s * 0.40f, baseY - s * 0.10f, p);
+        cv.drawLine(cx, topY + s * 0.04f,
+                cx + s * 0.40f, baseY - s * 0.10f, p);
+        // 棉线缠绕：竖一道 + 横两道（米白）。
+        p.setColor(withAlpha(0xFFF2E6C8, 205));
+        p.setStrokeWidth(s * 0.020f);
+        cv.drawLine(cx, topY + s * 0.02f, cx,
+                baseY - s * 0.02f, p);
+        cv.drawLine(cx - s * 0.44f, baseY - s * 0.26f,
+                cx + s * 0.44f, baseY - s * 0.26f, p);
+        cv.drawLine(cx - s * 0.36f, baseY - s * 0.52f,
+                cx + s * 0.36f, baseY - s * 0.52f, p);
+        // 高光弧（左上）。
+        p.setStrokeWidth(s * 0.026f);
+        p.setColor(withAlpha(0xFFFFFFFF, 42));
+        Path hl = new Path();
+        hl.moveTo(cx - s * 0.28f, topY + s * 0.22f);
+        hl.quadTo(cx - s * 0.36f, topY + s * 0.48f,
+                cx - s * 0.28f, baseY - s * 0.24f);
+        cv.drawPath(hl, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 龙舟剪影：(cx, waterY) 水线、w=船长——船身
+     * 弧 + 龙头（右）翘尾（左）+ 桨列 + 鼓位，全剪
+     * 影单色。 */
+    private static void drawBoatFine(Canvas cv,
+            float cx, float waterY, float w, Paint p,
+            int color, int alpha) {
+        if (w <= 0) {
+            return;
+        }
+        float x0 = cx - w / 2f;
+        float hullH = w * 0.055f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(color, alpha));
+        Path hull = new Path();
+        hull.moveTo(x0, waterY - hullH * 0.4f);
+        hull.quadTo(x0 + w * 0.06f, waterY + hullH,
+                x0 + w * 0.22f, waterY + hullH * 1.05f);
+        hull.lineTo(x0 + w * 0.78f,
+                waterY + hullH * 1.05f);
+        hull.quadTo(x0 + w * 0.94f, waterY + hullH,
+                x0 + w, waterY - hullH * 0.4f);
+        hull.lineTo(x0 + w * 0.965f, waterY - hullH);
+        hull.lineTo(x0 + w * 0.86f, waterY - hullH * 0.5f);
+        hull.lineTo(x0 + w * 0.14f, waterY - hullH * 0.5f);
+        hull.lineTo(x0 + w * 0.035f, waterY - hullH);
+        hull.close();
+        cv.drawPath(hull, p);
+        // 龙头：颈斜上 + 头块 + 角。
+        Path head = new Path();
+        float hx = x0 + w * 0.94f;
+        head.moveTo(hx, waterY - hullH * 0.5f);
+        head.lineTo(hx + w * 0.045f, waterY - hullH * 2.2f);
+        head.lineTo(hx + w * 0.085f, waterY - hullH * 2.1f);
+        head.lineTo(hx + w * 0.075f, waterY - hullH * 1.4f);
+        head.lineTo(hx + w * 0.10f, waterY - hullH * 1.5f);
+        head.lineTo(hx + w * 0.095f, waterY - hullH * 0.9f);
+        head.lineTo(hx + w * 0.03f, waterY - hullH * 0.4f);
+        head.close();
+        cv.drawPath(head, p);
+        // 尾翘。
+        Path tail = new Path();
+        float tx = x0 + w * 0.06f;
+        tail.moveTo(tx + w * 0.03f, waterY - hullH * 0.5f);
+        tail.lineTo(tx - w * 0.01f, waterY - hullH * 1.9f);
+        tail.lineTo(tx + w * 0.035f, waterY - hullH * 1.75f);
+        tail.lineTo(tx + w * 0.055f, waterY - hullH * 0.6f);
+        tail.close();
+        cv.drawPath(tail, p);
+        // 鼓 + 桨列。
+        cv.drawCircle(x0 + w * 0.80f,
+                waterY - hullH * 1.15f, hullH * 0.52f, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(w * 0.006f);
+        p.setColor(withAlpha(color, alpha));
+        for (int i = 0; i < 5; i++) {
+            float px = x0 + w * (0.28f + i * 0.10f);
+            cv.drawLine(px, waterY + hullH * 0.7f,
+                    px - w * 0.018f,
+                    waterY + hullH * 1.9f, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 青团小盘：(cx, baseY) 落点、s=宽——盘 + 三
+     * 枚青团（圆体 + 高光）。 */
+    private static void drawQingtuanFine(Canvas cv,
+            float cx, float baseY, float s, Paint p,
+            int greenC) {
+        if (s <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(0xFF2A2018, 220));
+        cv.drawOval(new RectF(cx - s / 2f,
+                baseY - s * 0.10f, cx + s / 2f,
+                baseY + s * 0.06f), p);
+        float r = s * 0.17f;
+        float[] ox = {-0.24f, 0.22f, 0f};
+        float[] oy = {0f, -0.02f, -0.15f};
+        for (int i = 0; i < 3; i++) {
+            float bx = cx + ox[i] * s;
+            float by = baseY - s * 0.10f + oy[i] * s;
+            p.setColor(mix(greenC, 0xFF0E2410, 0.18f));
+            cv.drawCircle(bx, by, r, p);
+            p.setColor(withAlpha(mix(greenC,
+                    Color.WHITE, 0.35f), 200));
+            cv.drawCircle(bx - r * 0.32f, by - r * 0.34f,
+                    r * 0.38f, p);
+        }
+    }
+
+    /** 礼花绽放：(cx, cy) 心、r 半径——放射线 +
+     * 末端亮点 + 芯光。 */
+    private static void drawFireworkFine(Canvas cv,
+            float cx, float cy, float r, Paint p,
+            int color, int alpha, int rays, float rot) {
+        if (r <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(Math.max(1f, r * 0.045f));
+        p.setColor(withAlpha(color, alpha));
+        for (int i = 0; i < rays; i++) {
+            double a = rot + Math.PI * 2 * i / rays;
+            float x1 = cx + (float) Math.cos(a)
+                    * r * 0.30f;
+            float y1 = cy + (float) Math.sin(a)
+                    * r * 0.30f;
+            float x2 = cx + (float) Math.cos(a) * r;
+            float y2 = cy + (float) Math.sin(a) * r;
+            cv.drawLine(x1, y1, x2, y2, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < rays; i++) {
+            double a = rot + Math.PI * 2 * i / rays;
+            cv.drawCircle(cx + (float) Math.cos(a) * r,
+                    cy + (float) Math.sin(a) * r,
+                    Math.max(1f, r * 0.05f), p);
+        }
+        p.setColor(withAlpha(mix(color, Color.WHITE,
+                0.5f), alpha));
+        cv.drawCircle(cx, cy, r * 0.10f, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    /** 汤圆碗（元宵前景）：瓷碗（浅色渐变 + 口沿
+     * 线）+ 五枚汤圆（白圆 + 高光）+ 一缕热气。 */
+    private static void drawTangyuanBowl(Canvas cv,
+            float cx, float baseY, float sizeW,
+            Paint p, long tMs) {
+        if (sizeW <= 0) {
+            return;
+        }
+        float bowlH = sizeW * 0.40f;
+        float rimY = baseY - bowlH;
+        float rimRx = sizeW / 2f;
+        float rimRy = sizeW * 0.11f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(0xFF140802, 70));
+        cv.drawOval(new RectF(cx - rimRx * 0.92f,
+                baseY - sizeW * 0.018f,
+                cx + rimRx * 0.92f,
+                baseY + sizeW * 0.045f), p);
+        Path body = new Path();
+        body.moveTo(cx - rimRx, rimY);
+        body.cubicTo(cx - rimRx * 0.98f,
+                rimY + bowlH * 0.52f,
+                cx - rimRx * 0.52f,
+                baseY - sizeW * 0.05f,
+                cx - rimRx * 0.28f,
+                baseY - sizeW * 0.026f);
+        body.lineTo(cx + rimRx * 0.28f,
+                baseY - sizeW * 0.026f);
+        body.cubicTo(cx + rimRx * 0.52f,
+                baseY - sizeW * 0.05f,
+                cx + rimRx * 0.98f,
+                rimY + bowlH * 0.52f,
+                cx + rimRx, rimY);
+        body.close();
+        p.setShader(new LinearGradient(cx, rimY, cx,
+                baseY,
+                new int[]{0xFFF4E8D2, 0xFFD9BE96,
+                        0xFF9A7448},
+                new float[]{0f, 0.45f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawPath(body, p);
+        p.setShader(null);
+        // 汤面 + 汤圆。
+        RectF surf = new RectF(cx - rimRx * 0.94f,
+                rimY - rimRy * 0.92f,
+                cx + rimRx * 0.94f,
+                rimY + rimRy * 0.92f);
+        p.setColor(0xFFEFC9A0);
+        cv.drawOval(surf, p);
+        float br = sizeW * 0.075f;
+        float[][] balls = {{-0.52f, 0.1f}, {-0.18f,
+                -0.3f}, {0.2f, 0.18f}, {0.52f, -0.22f},
+                {0.02f, -0.02f}};
+        for (float[] bl : balls) {
+            float bx = cx + bl[0] * rimRx * 0.8f;
+            float by = rimY + bl[1] * rimRy * 0.8f;
+            p.setColor(0xFFFFF6E6);
+            cv.drawCircle(bx, by, br, p);
+            p.setColor(withAlpha(0xFFFFFFFF, 190));
+            cv.drawCircle(bx - br * 0.3f, by - br * 0.32f,
+                    br * 0.36f, p);
+        }
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(sizeW * 0.016f);
+        p.setColor(withAlpha(0xFFB98A54, 200));
+        cv.drawOval(new RectF(cx - rimRx, rimY - rimRy,
+                cx + rimRx, rimY + rimRy), p);
+        // 热气一缕。
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(sizeW * 0.018f);
+        double ph = tMs / 1900.0;
+        int a = (int) (46 + 26 * (0.5 + 0.5
+                * Math.sin(ph)));
+        p.setColor(withAlpha(0xFFF6E3C2, a));
+        float sway = (float) Math.sin(tMs / 1500.0)
+                * sizeW * 0.03f;
+        Path steam = new Path();
+        steam.moveTo(cx, rimY - rimRy * 0.4f);
+        steam.cubicTo(cx + sway, rimY - sizeW * 0.12f,
+                cx - sway, rimY - sizeW * 0.22f,
+                cx + sway * 0.6f, rimY - sizeW * 0.32f);
+        cv.drawPath(steam, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // ---------- 节日专属景（逐套独立构图） ----------
+
+    /** 春节：深红夜空 + 两朵礼花 + 屋脊般远山 +
+     * 大小两盏灯笼自顶垂挂（左大右小）+ 深红地
+     * 面。短句「灯笼高挂，爆竹迎春」。 */
+    static void drawSpringScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.55f),
+                mix(skin.sceneBottom, skin.accent2,
+                        0.25f));
+        float wu = Math.min(w, h);
+        // 礼花两朵（静态精画，动态光晕由规格粒子补）。
+        drawFireworkFine(cv, b.left + w * 0.68f,
+                b.top + h * 0.16f, wu * 0.085f, p,
+                skin.accent2, 120, 12, 0.3f);
+        drawFireworkFine(cv, b.left + w * 0.88f,
+                b.top + h * 0.30f, wu * 0.055f, p,
+                0xFFF2E6C8, 96, 10, 0.9f);
+        // 远山（深红、带金线）+ 近岭。
+        refRidges(cv, b, p, density, 2.2f,
+                mix(skin.sceneBottom, skin.accent2,
+                        0.15f), 105,
+                mix(skin.sceneTop, 0xFF140202, 0.3f),
+                175, true);
+        // 地面带（深红渐变）。
+        refGround(cv, b, p, 0.80f,
+                mix(skin.sceneBottom, skin.accent,
+                        0.30f),
+                mix(skin.sceneTop, 0xFF140202, 0.35f),
+                0.27f);
+        // 灯笼：左大右小自顶垂挂。
+        drawLanternFine(cv, b.left + w * 0.20f, b.top,
+                w * 0.21f, p, density, skin.accent,
+                skin.accent2, tMs, 0f, 1.04f);
+        drawLanternFine(cv, b.left + w * 0.86f, b.top,
+                w * 0.125f, p, density, skin.accent,
+                skin.accent2, tMs, 1.7f, 1.04f);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 元宵：暖琥珀夜 + 远山一线灯海（花灯如昼）
+     * + 左大圆灯垂挂 + 右汤圆碗落地面。 */
+    static void drawYuanxiaoScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.55f),
+                mix(skin.sceneBottom, skin.accent2,
+                        0.30f));
+        float wu = Math.min(w, h);
+        // 月（淡、右上）。
+        refGlowDisc(cv, b.left + w * 0.80f,
+                b.top + h * 0.15f, wu * 0.045f,
+                0xFFF7E3B0, p, 150);
+        // 远山 + 山线灯海（两排定籽暖点）。
+        Path far = ridgePath(b, 0.50f, 0.050f, 4.6f);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(mix(skin.sceneBottom,
+                Color.WHITE, 0.22f), 105));
+        cv.drawPath(far, p);
+        for (int row = 0; row < 2; row++) {
+            float ly = 0.545f + row * 0.045f;
+            for (int i = 0; i < 16; i++) {
+                float fx = (i * 0.61803f + row * 0.31f)
+                        % 1f;
+                float fy = ly + ((i * 0.38197f) % 1f)
+                        * 0.016f;
+                int dc = i % 3 == 0 ? 0xFFF2B879
+                        : (i % 3 == 1 ? 0xFFF7CE8B
+                                : 0xFFE88A5C);
+                p.setColor(withAlpha(dc, 52));
+                cv.drawCircle(b.left + fx * w,
+                        b.top + fy * h,
+                        wu * 0.016f, p);
+                p.setColor(withAlpha(dc, 170));
+                cv.drawCircle(b.left + fx * w,
+                        b.top + fy * h,
+                        wu * 0.0062f, p);
+            }
+        }
+        Path near = ridgePath(b, 0.65f, 0.065f, 7.2f);
+        p.setColor(withAlpha(mix(skin.sceneTop,
+                0xFF180B02, 0.3f), 172));
+        cv.drawPath(near, p);
+        refGround(cv, b, p, 0.80f,
+                mix(skin.sceneBottom, skin.accent2,
+                        0.30f),
+                mix(skin.sceneTop, 0xFF180B02, 0.3f),
+                0.80f);
+        // 大圆灯（左、垂挂）+ 汤圆碗（右、地面）。
+        drawLanternFine(cv, b.left + w * 0.21f, b.top,
+                w * 0.20f, p, density, 0xFFE07840,
+                skin.accent2, tMs, 0.6f, 0.94f);
+        drawTangyuanBowl(cv, b.left + w * 0.80f,
+                b.top + h * 0.865f, w * 0.30f, p, tMs);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 清明：青绿雨幕天 + 雾远山 + 双柳（左大右
+     * 小）+ 湿地面涟漪 + 青团小盘。 */
+    static void drawQingmingScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.55f),
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.20f));
+        refRidges(cv, b, p, density, 6.1f,
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.30f), 84,
+                mix(skin.sceneTop, 0xFF0A140A, 0.25f),
+                160, false);
+        // 湿地面（青绿带）+ 涟漪三组。
+        refGround(cv, b, p, 0.80f,
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.18f),
+                mix(skin.sceneTop, 0xFF0A140A, 0.2f),
+                0f);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1f * density);
+        float[][] rip = {{0.30f, 0.90f}, {0.58f, 0.945f},
+                {0.82f, 0.885f}};
+        for (float[] rp : rip) {
+            for (int k = 0; k < 3; k++) {
+                float rx = (0.020f + k * 0.016f) * w;
+                p.setColor(withAlpha(0xFFDCEBD8,
+                        66 - k * 16));
+                cv.drawOval(new RectF(
+                        b.left + rp[0] * w - rx,
+                        b.top + rp[1] * h - rx * 0.30f,
+                        b.left + rp[0] * w + rx,
+                        b.top + rp[1] * h + rx * 0.30f),
+                        p);
+            }
+        }
+        p.setStyle(Paint.Style.FILL);
+        float gy = b.top + h * 0.855f;
+        // 双柳 + 青团。
+        drawWillowFine(cv, b.left + w * 0.17f, gy,
+                h * 0.52f, p, tMs,
+                mix(skin.sceneTop, 0xFF2A1A0C, 0.35f),
+                mix(skin.accent, Color.WHITE, 0.18f));
+        drawWillowFine(cv, b.left + w * 0.90f, gy,
+                h * 0.34f, p, tMs + 700,
+                mix(skin.sceneTop, 0xFF2A1A0C, 0.35f),
+                mix(skin.accent, Color.WHITE, 0.12f));
+        drawQingtuanFine(cv, b.left + w * 0.62f,
+                b.top + h * 0.895f, w * 0.17f, p,
+                skin.accent);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 端午：青绿天 + 水面地面（波纹）+ 龙舟剪影
+     * 横贯中下 + 粽簇前景（左大右小，落在近岸）。 */
+    static void drawDuanwuScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.55f),
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.14f));
+        // 日光晕（右上、青白）。
+        float wu = Math.min(w, h);
+        refGlowDisc(cv, b.left + w * 0.78f,
+                b.top + h * 0.16f, wu * 0.05f,
+                0xFFEAF6E8, p, 130);
+        refRidges(cv, b, p, density, 3.4f,
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.26f), 100,
+                mix(skin.sceneTop, 0xFF06120C, 0.25f),
+                165, true);
+        // 水面：自 0.68 起的渐变 + 三排波纹短线。
+        float wy = b.top + h * 0.68f;
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(b.left, wy,
+                b.left, b.bottom,
+                mix(skin.sceneBottom, 0xFF3E7CB1, 0.25f),
+                mix(skin.sceneTop, 0xFF0A2A3A, 0.30f),
+                Shader.TileMode.CLAMP));
+        Path water = new Path();
+        water.moveTo(b.left, b.bottom);
+        water.lineTo(b.left, wy + h * 0.015f);
+        water.quadTo(b.left + w * 0.3f, wy - h * 0.02f,
+                b.left + w * 0.55f, wy + h * 0.008f);
+        water.quadTo(b.left + w * 0.8f, wy + h * 0.03f,
+                b.right, wy - h * 0.006f);
+        water.lineTo(b.right, b.bottom);
+        water.close();
+        cv.drawPath(water, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1f * density);
+        for (int row = 0; row < 3; row++) {
+            float ly = wy + h * (0.075f + row * 0.075f);
+            for (int i = 0; i < 7; i++) {
+                float fx = ((i * 0.75488f + row * 0.37f)
+                        % 1f);
+                float sx = b.left + fx * w;
+                p.setColor(withAlpha(0xFFCFEAD8,
+                        58 - row * 10));
+                cv.drawLine(sx, ly, sx + w * 0.045f, ly,
+                        p);
+            }
+        }
+        p.setStyle(Paint.Style.FILL);
+        // 龙舟剪影（中下横贯）。
+        drawBoatFine(cv, b.left + w * 0.52f,
+                b.top + h * 0.775f, w * 0.62f, p,
+                mix(skin.sceneTop, 0xFF04140C, 0.35f),
+                215);
+        // 近岸（底缘深带）+ 粽簇。
+        p.setColor(withAlpha(mix(skin.sceneTop,
+                0xFF04140C, 0.45f), 235));
+        cv.drawRect(b.left, b.bottom - h * 0.055f,
+                b.right, b.bottom, p);
+        float by = b.bottom - h * 0.048f;
+        drawZongziFine(cv, b.left + w * 0.155f, by,
+                w * 0.15f, p, skin.accent);
+        drawZongziFine(cv, b.left + w * 0.245f,
+                by + h * 0.004f, w * 0.105f, p,
+                mix(skin.accent, Color.WHITE, 0.10f));
+        drawZongziFine(cv, b.left + w * 0.885f, by,
+                w * 0.115f, p, skin.accent);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 喜鹊小影：(cx, cy) 心、s=翼展——身弧 + 双
+     * 翼 + 长尾，全剪影。 */
+    private static void drawMagpieFine(Canvas cv,
+            float cx, float cy, float s, Paint p,
+            int color, int alpha, float flap) {
+        if (s <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(color, alpha));
+        // 身：斜置卵。
+        cv.save();
+        cv.rotate(-18f, cx, cy);
+        cv.drawOval(new RectF(cx - s * 0.20f,
+                cy - s * 0.085f, cx + s * 0.20f,
+                cy + s * 0.085f), p);
+        cv.restore();
+        // 翼：两道弧面（flap 控开合）。
+        Path wing = new Path();
+        wing.moveTo(cx - s * 0.05f, cy - s * 0.03f);
+        wing.quadTo(cx - s * 0.30f,
+                cy - s * (0.28f + flap * 0.12f),
+                cx - s * 0.52f, cy - s * 0.10f);
+        wing.quadTo(cx - s * 0.28f, cy + s * 0.02f,
+                cx - s * 0.02f, cy + s * 0.04f);
+        wing.close();
+        cv.drawPath(wing, p);
+        Path wing2 = new Path();
+        wing2.moveTo(cx + s * 0.05f, cy - s * 0.03f);
+        wing2.quadTo(cx + s * 0.28f,
+                cy - s * (0.24f + flap * 0.10f),
+                cx + s * 0.46f, cy - s * 0.06f);
+        wing2.quadTo(cx + s * 0.24f, cy + s * 0.03f,
+                cx + s * 0.02f, cy + s * 0.04f);
+        wing2.close();
+        cv.drawPath(wing2, p);
+        // 长尾：两缕下垂线带。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1f, s * 0.045f));
+        p.setColor(withAlpha(color, alpha));
+        cv.drawLine(cx - s * 0.16f, cy + s * 0.05f,
+                cx - s * 0.30f, cy + s * 0.34f, p);
+        cv.drawLine(cx - s * 0.10f, cy + s * 0.06f,
+                cx - s * 0.18f, cy + s * 0.36f, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 桂枝：自 (x, y) 向右下伸展的枝 + 金桂簇
+     * （小四瓣点团）+ 两三枚叶。 */
+    private static void drawOsmanthusFine(Canvas cv,
+            float x, float y, float len, Paint p,
+            int branchC, int flowerC, int leafC) {
+        if (len <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(len * 0.030f);
+        p.setColor(withAlpha(branchC, 220));
+        Path br = new Path();
+        br.moveTo(x, y);
+        br.quadTo(x + len * 0.5f, y + len * 0.10f,
+                x + len, y + len * 0.30f);
+        cv.drawPath(br, p);
+        Path br2 = new Path();
+        br2.moveTo(x + len * 0.42f, y + len * 0.075f);
+        br2.quadTo(x + len * 0.62f, y + len * 0.20f,
+                x + len * 0.80f, y + len * 0.36f);
+        cv.drawPath(br2, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        // 叶：三枚斜卵。
+        p.setStyle(Paint.Style.FILL);
+        float[][] lv = {{0.30f, 0.02f}, {0.58f, 0.16f},
+                {0.86f, 0.30f}};
+        for (float[] l : lv) {
+            float lx = x + l[0] * len;
+            float ly = y + l[1] * len;
+            cv.save();
+            cv.rotate(38f, lx, ly);
+            p.setColor(withAlpha(leafC, 200));
+            cv.drawOval(new RectF(lx - len * 0.055f,
+                    ly - len * 0.020f, lx + len * 0.055f,
+                    ly + len * 0.020f), p);
+            cv.restore();
+        }
+        // 金桂簇：沿枝五团（每团 4-5 小点 + 芯）。
+        float[][] cl = {{0.18f, 0.05f}, {0.40f, 0.10f},
+                {0.55f, 0.22f}, {0.74f, 0.26f},
+                {0.95f, 0.33f}};
+        for (int ci = 0; ci < cl.length; ci++) {
+            float ccx = x + cl[ci][0] * len;
+            float ccy = y + cl[ci][1] * len
+                    + len * 0.03f;
+            float cr = len * 0.020f;
+            p.setColor(withAlpha(flowerC, 235));
+            for (int k = 0; k < 4; k++) {
+                double a = Math.PI / 2 * k + ci;
+                cv.drawCircle(ccx + (float) Math.cos(a)
+                                * cr * 0.9f,
+                        ccy + (float) Math.sin(a)
+                                * cr * 0.9f, cr * 0.72f,
+                        p);
+            }
+            p.setColor(withAlpha(mix(flowerC,
+                    Color.WHITE, 0.4f), 235));
+            cv.drawCircle(ccx, ccy, cr * 0.5f, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 月饼：(cx, baseY) 落盘、s=径——盘 + 饼体
+     * （金棕渐变）+ 沿环模印（外环线 + 内圈点纹 +
+     * 中心方印）。 */
+    private static void drawMooncakeFine(Canvas cv,
+            float cx, float baseY, float s, Paint p) {
+        if (s <= 0) {
+            return;
+        }
+        float cy = baseY - s * 0.16f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(0xFF1A0E04, 200));
+        cv.drawOval(new RectF(cx - s * 0.62f,
+                baseY - s * 0.10f, cx + s * 0.62f,
+                baseY + s * 0.05f), p);
+        p.setShader(new LinearGradient(cx, cy - s / 2f,
+                cx, cy + s / 2f,
+                new int[]{0xFFE0AA58, 0xFFB57A30,
+                        0xFF8A5518},
+                new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawCircle(cx, cy, s / 2f, p);
+        p.setShader(null);
+        // 模印：外环 + 点纹圈 + 中心方印。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(s * 0.022f);
+        p.setColor(withAlpha(0xFF7A4A12, 170));
+        cv.drawCircle(cx, cy, s * 0.40f, p);
+        cv.drawCircle(cx, cy, s * 0.30f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(0xFF7A4A12, 150));
+        for (int i = 0; i < 12; i++) {
+            double a = Math.PI * 2 * i / 12;
+            cv.drawCircle(cx + (float) Math.cos(a)
+                            * s * 0.35f,
+                    cy + (float) Math.sin(a) * s * 0.35f,
+                    s * 0.016f, p);
+        }
+        p.setColor(withAlpha(0xFF8A5518, 190));
+        cv.drawRect(cx - s * 0.11f, cy - s * 0.11f,
+                cx + s * 0.11f, cy + s * 0.11f, p);
+        // 顶光。
+        p.setColor(withAlpha(0xFFFFFFFF, 36));
+        cv.drawOval(new RectF(cx - s * 0.30f,
+                cy - s * 0.42f, cx + s * 0.05f,
+                cy - s * 0.18f), p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 菊花：(cx, cy) 心、r 半径——两层细瓣（外
+     * 层长瓣、内层短瓣）+ 花芯点团。petalC/centerC
+     * 由调用方给。 */
+    private static void drawChrysFine(Canvas cv,
+            float cx, float cy, float r, Paint p,
+            int petalC, int centerC, float rot) {
+        if (r <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.FILL);
+        int petals = 14;
+        for (int ring = 0; ring < 2; ring++) {
+            float rr = ring == 0 ? r : r * 0.62f;
+            int n = ring == 0 ? petals : petals - 3;
+            for (int i = 0; i < n; i++) {
+                double a = rot + Math.PI * 2 * i / n
+                        + ring * 0.22;
+                float px = cx + (float) Math.cos(a)
+                        * rr * 0.55f;
+                float py = cy + (float) Math.sin(a)
+                        * rr * 0.55f;
+                cv.save();
+                cv.translate(px, py);
+                cv.rotate((float) Math.toDegrees(a),
+                        0, 0);
+                p.setColor(withAlpha(ring == 0
+                        ? petalC : mix(petalC,
+                                Color.WHITE, 0.22f),
+                        225));
+                cv.drawOval(new RectF(-rr * 0.52f,
+                        -rr * 0.13f, rr * 0.52f,
+                        rr * 0.13f), p);
+                cv.restore();
+            }
+        }
+        p.setColor(centerC);
+        cv.drawCircle(cx, cy, r * 0.20f, p);
+        p.setColor(withAlpha(mix(centerC, Color.WHITE,
+                0.35f), 200));
+        for (int i = 0; i < 5; i++) {
+            double a = Math.PI * 2 * i / 5 + rot;
+            cv.drawCircle(cx + (float) Math.cos(a)
+                            * r * 0.10f,
+                    cy + (float) Math.sin(a) * r * 0.10f,
+                    r * 0.045f, p);
+        }
+    }
+
+    /** 茱萸枝：(x, baseY) 立枝、高 h——枝干 + 红
+     * 果簇（圆果 + 高光）+ 两叶。 */
+    private static void drawDogwoodFine(Canvas cv,
+            float x, float baseY, float h, Paint p,
+            int branchC) {
+        if (h <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(h * 0.020f);
+        p.setColor(withAlpha(branchC, 215));
+        Path stem = new Path();
+        stem.moveTo(x, baseY);
+        stem.quadTo(x + h * 0.05f, baseY - h * 0.5f,
+                x + h * 0.02f, baseY - h);
+        cv.drawPath(stem, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+        // 叶两枚。
+        float[][] lv = {{-0.10f, 0.42f}, {0.13f, 0.62f}};
+        for (float[] l : lv) {
+            float lx = x + l[0] * h;
+            float ly = baseY - l[1] * h;
+            cv.save();
+            cv.rotate(l[0] < 0 ? -32f : 32f, lx, ly);
+            p.setColor(withAlpha(0xFF5E7A3A, 205));
+            cv.drawOval(new RectF(lx - h * 0.075f,
+                    ly - h * 0.026f, lx + h * 0.075f,
+                    ly + h * 0.026f), p);
+            cv.restore();
+        }
+        // 果簇：枝顶与中段两团。
+        float[][] cl = {{0.03f, 0.97f}, {0.10f, 0.78f},
+                {-0.05f, 0.85f}};
+        for (float[] c0 : cl) {
+            float ccx = x + c0[0] * h;
+            float ccy = baseY - c0[1] * h;
+            float fr = h * 0.052f;
+            p.setColor(0xFFC03028);
+            cv.drawCircle(ccx, ccy, fr, p);
+            p.setColor(withAlpha(0xFFFFFFFF, 170));
+            cv.drawCircle(ccx - fr * 0.3f,
+                    ccy - fr * 0.32f, fr * 0.34f, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 圣诞树：(cx, baseY) 落地、高 h——三层波边
+     * 枝层（深绿渐变 + 雪盖白边）+ 树干 + 彩球
+     * （多色圆 + 高光）+ 顶星 + 树下礼物盒两只。 */
+    private static void drawChristmasTree(Canvas cv,
+            float cx, float baseY, float h, Paint p,
+            int greenC, long tMs) {
+        if (h <= 0) {
+            return;
+        }
+        float wMax = h * 0.62f;
+        // 礼物盒（先画、压在树脚后）。
+        p.setStyle(Paint.Style.FILL);
+        float gw = h * 0.11f;
+        p.setColor(0xFFB03030);
+        cv.drawRect(cx - wMax * 0.52f, baseY - gw * 0.8f,
+                cx - wMax * 0.52f + gw, baseY, p);
+        p.setColor(0xFF3E6EA5);
+        cv.drawRect(cx + wMax * 0.30f,
+                baseY - gw * 0.62f,
+                cx + wMax * 0.30f + gw * 0.78f, baseY, p);
+        p.setColor(withAlpha(0xFFF5C15C, 230));
+        cv.drawRect(cx - wMax * 0.52f + gw * 0.42f,
+                baseY - gw * 0.8f,
+                cx - wMax * 0.52f + gw * 0.58f, baseY, p);
+        cv.drawRect(cx + wMax * 0.30f + gw * 0.30f,
+                baseY - gw * 0.62f,
+                cx + wMax * 0.30f + gw * 0.44f, baseY, p);
+        // 树干。
+        p.setColor(0xFF4A2E18);
+        cv.drawRect(cx - h * 0.022f, baseY - h * 0.09f,
+                cx + h * 0.022f, baseY, p);
+        // 三层枝：波边下摆的三角层。
+        float[] tierBase = {0.06f, 0.34f, 0.60f};
+        float[] tierTop = {0.44f, 0.68f, 0.90f};
+        float[] tierW = {1.0f, 0.74f, 0.46f};
+        for (int t = 0; t < 3; t++) {
+            float yB = baseY - h * tierBase[t];
+            float yT = baseY - h * tierTop[t];
+            float halfW = wMax / 2f * tierW[t];
+            Path tier = new Path();
+            tier.moveTo(cx, yT);
+            int seg = 7;
+            for (int i = 1; i <= seg; i++) {
+                float f = i / (float) seg;
+                float px = cx - halfW
+                        + 2 * halfW * f;
+                float py = yT + (yB - yT) * f
+                        + (i % 2 == 0 ? h * 0.018f
+                                : -h * 0.006f);
+                tier.lineTo(px, py);
+            }
+            tier.lineTo(cx + halfW, yB);
+            tier.lineTo(cx - halfW, yB);
+            tier.close();
+            p.setShader(new LinearGradient(cx, yT, cx,
+                    yB,
+                    mix(greenC, Color.WHITE, 0.10f),
+                    mix(greenC, 0xFF06160C, 0.30f),
+                    Shader.TileMode.CLAMP));
+            cv.drawPath(tier, p);
+            p.setShader(null);
+            // 雪盖：沿层底一道白波。
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(h * 0.016f);
+            p.setColor(withAlpha(0xFFF2F7FB, 150));
+            Path snow = new Path();
+            snow.moveTo(cx - halfW * 0.94f,
+                    yB - h * 0.012f);
+            for (int i = 1; i <= 6; i++) {
+                float f = i / 6f;
+                snow.lineTo(cx - halfW * 0.94f
+                                + 2 * halfW * 0.94f * f,
+                        yB - h * 0.012f
+                                + (i % 2 == 0
+                                        ? h * 0.012f
+                                        : -h * 0.004f));
+            }
+            cv.drawPath(snow, p);
+            p.setStyle(Paint.Style.FILL);
+        }
+        // 彩球（定籽落在树冠内）+ 微光闪。
+        int[] ornC = {0xFFE0402E, 0xFFF5C15C,
+                0xFF5C9AE0, 0xFFF2F2F2, 0xFFE88AC0};
+        for (int i = 0; i < 11; i++) {
+            float f = (i * 0.61803f) % 1f;
+            float fy = 0.16f + ((i * 0.75488f) % 1f)
+                    * 0.66f;
+            float maxHalf = wMax / 2f
+                    * (fy < 0.40f ? 0.94f
+                            : fy < 0.66f ? 0.68f : 0.40f);
+            float ox = (f * 2f - 1f) * maxHalf * 0.82f;
+            float ocx = cx + ox;
+            float ocy = baseY - h * fy;
+            float or2 = h * 0.020f;
+            double ph = tMs / 1700.0 + i * 1.93;
+            int glow = (int) (26 + 22 * (0.5 + 0.5
+                    * Math.sin(ph)));
+            p.setColor(withAlpha(ornC[i % ornC.length],
+                    glow));
+            cv.drawCircle(ocx, ocy, or2 * 2.1f, p);
+            p.setColor(ornC[i % ornC.length]);
+            cv.drawCircle(ocx, ocy, or2, p);
+            p.setColor(withAlpha(0xFFFFFFFF, 180));
+            cv.drawCircle(ocx - or2 * 0.3f,
+                    ocy - or2 * 0.32f, or2 * 0.34f, p);
+        }
+        // 顶星：四角星光形。
+        float sx = cx;
+        float sy = baseY - h * 0.955f;
+        float sr = h * 0.045f;
+        p.setColor(0xFFF5C15C);
+        Path star = new Path();
+        star.moveTo(sx, sy - sr);
+        star.lineTo(sx + sr * 0.26f, sy - sr * 0.26f);
+        star.lineTo(sx + sr, sy);
+        star.lineTo(sx + sr * 0.26f, sy + sr * 0.26f);
+        star.lineTo(sx, sy + sr);
+        star.lineTo(sx - sr * 0.26f, sy + sr * 0.26f);
+        star.lineTo(sx - sr, sy);
+        star.lineTo(sx - sr * 0.26f, sy - sr * 0.26f);
+        star.close();
+        cv.drawPath(star, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 七夕：靛蓝星空 + 斜贯银河（软带 + 密星）
+     * + 牛郎织女两亮星 + 鹊桥弧点 + 远山 + 左下枝
+     * 头双鹊。 */
+    static void drawQixiScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.55f),
+                mix(skin.sceneBottom, 0xFF9A97D4,
+                        0.18f));
+        float wu = Math.min(w, h);
+        refStars(cv, b, p, density, 46, 150, tMs, 3);
+        // 银河：斜带（旋转坐标内画软渐变带 + 密星）。
+        cv.save();
+        cv.translate(b.left + w * 0.5f, b.top + h * 0.30f);
+        cv.rotate(-24f);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(0, -h * 0.13f,
+                0, h * 0.13f,
+                new int[]{withAlpha(0xFFB9C4F0, 0),
+                        withAlpha(0xFFB9C4F0, 52),
+                        withAlpha(0xFFB9C4F0, 0)},
+                new float[]{0f, 0.5f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawRect(-w * 0.75f, -h * 0.13f, w * 0.75f,
+                h * 0.13f, p);
+        p.setShader(null);
+        for (int i = 0; i < 60; i++) {
+            float fx = ((i * 0.75488f) % 1f) * 1.4f
+                    - 0.7f;
+            float fy = (((i * 0.61803f) % 1f) - 0.5f)
+                    * 0.20f * (1f - Math.abs(fx) * 0.6f);
+            int a = 40 + (i % 4) * 26;
+            p.setColor(Color.argb(a, 235, 238, 255));
+            cv.drawCircle(fx * w, fy * h,
+                    (0.7f + (i % 3) * 0.45f) * density,
+                    p);
+        }
+        cv.restore();
+        // 牛郎/织女：两颗亮星 + 鹊桥虚弧（小鹊点列）。
+        float ax = b.left + w * 0.30f;
+        float ay = b.top + h * 0.20f;
+        float vx = b.left + w * 0.70f;
+        float vy = b.top + h * 0.36f;
+        refGlowDisc(cv, ax, ay, wu * 0.016f,
+                0xFFE8ECFF, p, 235);
+        refGlowDisc(cv, vx, vy, wu * 0.016f,
+                0xFFFFE3EC, p, 235);
+        for (int i = 1; i < 7; i++) {
+            float t = i / 7f;
+            float qx = ax + (vx - ax) * t;
+            float qy = ay + (vy - ay) * t
+                    - (float) Math.sin(t * Math.PI)
+                            * h * 0.045f;
+            drawMagpieFine(cv, qx, qy, wu * 0.030f, p,
+                    0xFF0E1030, 200, (i % 2) * 0.5f);
+        }
+        refRidges(cv, b, p, density, 8.4f,
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.16f), 92,
+                mix(skin.sceneTop, 0xFF05060F, 0.3f),
+                175, false);
+        refGround(cv, b, p, 0.80f,
+                mix(skin.sceneBottom, 0xFF9A97D4, 0.14f),
+                mix(skin.sceneTop, 0xFF05060F, 0.35f),
+                0f);
+        // 左下枝头双鹊。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(h * 0.008f);
+        p.setColor(withAlpha(0xFF0A0C22, 220));
+        Path br = new Path();
+        br.moveTo(b.left, b.top + h * 0.90f);
+        br.quadTo(b.left + w * 0.14f, b.top + h * 0.845f,
+                b.left + w * 0.30f, b.top + h * 0.855f);
+        cv.drawPath(br, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        drawMagpieFine(cv, b.left + w * 0.13f,
+                b.top + h * 0.845f, wu * 0.075f, p,
+                0xFF14163A, 235, 0.2f);
+        drawMagpieFine(cv, b.left + w * 0.235f,
+                b.top + h * 0.838f, wu * 0.062f, p,
+                0xFF14163A, 235, 0.7f);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 中秋：深蓝夜 + 巨月（右上、带影斑）+ 左上
+     * 桂枝垂入 + 月饼落左下地面 + 金瓣飘（规格动
+     * 态）。 */
+    static void drawZhongqiuScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.55f),
+                mix(skin.sceneBottom, skin.accent2,
+                        0.16f));
+        float wu = Math.min(w, h);
+        refStars(cv, b, p, density, 22, 110, tMs, 7);
+        // 巨月：三层晕 + 月盘 + 影斑。
+        float mx = b.left + w * 0.74f;
+        float my = b.top + h * 0.235f;
+        float mr = wu * 0.115f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(0xFFF0C96B, 22));
+        cv.drawCircle(mx, my, mr * 2.5f, p);
+        p.setColor(withAlpha(0xFFF0C96B, 42));
+        cv.drawCircle(mx, my, mr * 1.6f, p);
+        p.setShader(new LinearGradient(mx - mr,
+                my - mr, mx + mr, my + mr,
+                new int[]{0xFFFBEFC4, 0xFFF0C96B,
+                        0xFFD9A83E},
+                new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawCircle(mx, my, mr, p);
+        p.setShader(null);
+        p.setColor(withAlpha(0xFFD9A83E, 52));
+        cv.drawCircle(mx - mr * 0.34f, my - mr * 0.18f,
+                mr * 0.20f, p);
+        cv.drawCircle(mx + mr * 0.24f, my + mr * 0.32f,
+                mr * 0.13f, p);
+        cv.drawCircle(mx + mr * 0.05f, my - mr * 0.48f,
+                mr * 0.09f, p);
+        refRidges(cv, b, p, density, 5.3f,
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.20f), 96,
+                mix(skin.sceneTop, 0xFF050914, 0.3f),
+                172, false);
+        refGround(cv, b, p, 0.80f,
+                mix(skin.sceneBottom, skin.accent2,
+                        0.20f),
+                mix(skin.sceneTop, 0xFF050914, 0.35f),
+                0.24f);
+        // 桂枝（左上垂入）+ 月饼（左下地面）。
+        drawOsmanthusFine(cv, b.left + w * 0.015f,
+                b.top + h * 0.055f, w * 0.30f, p,
+                mix(skin.sceneTop, 0xFF241A08, 0.3f),
+                0xFFF0C96B,
+                mix(skin.accent, 0xFF2E4A1E, 0.4f));
+        drawMooncakeFine(cv, b.left + w * 0.24f,
+                b.top + h * 0.885f, w * 0.145f, p);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 重阳：暖金天 + 低日 + 三叠远山（登高）+
+     * 菊丛前景（左）+ 茱萸枝（右）。 */
+    static void drawChongyangScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.55f),
+                mix(skin.sceneBottom, skin.accent2,
+                        0.30f));
+        float wu = Math.min(w, h);
+        refGlowDisc(cv, b.left + w * 0.80f,
+                b.top + h * 0.17f, wu * 0.055f,
+                0xFFF5C15C, p, 205);
+        // 三叠山：远（淡）/ 中 / 近。
+        Path far = ridgePath(b, 0.44f, 0.045f, 3.9f);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(mix(skin.sceneBottom,
+                Color.WHITE, 0.30f), 88));
+        cv.drawPath(far, p);
+        Path mid = ridgePath(b, 0.56f, 0.055f, 6.4f);
+        p.setColor(withAlpha(mix(skin.sceneBottom,
+                Color.WHITE, 0.10f), 128));
+        cv.drawPath(mid, p);
+        Path near = ridgePath(b, 0.68f, 0.06f, 9.0f);
+        p.setColor(withAlpha(mix(skin.sceneTop,
+                0xFF180B02, 0.28f), 172));
+        cv.drawPath(near, p);
+        refGround(cv, b, p, 0.80f,
+                mix(skin.sceneBottom, skin.accent2,
+                        0.28f),
+                mix(skin.sceneTop, 0xFF180B02, 0.32f),
+                0.22f);
+        // 菊丛（左，三朵错落）+ 茱萸（右）。
+        float gy = b.top + h * 0.875f;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(wu * 0.006f);
+        p.setColor(withAlpha(0xFF4A6428, 220));
+        cv.drawLine(b.left + w * 0.13f, gy,
+                b.left + w * 0.145f, gy - wu * 0.075f,
+                p);
+        cv.drawLine(b.left + w * 0.20f, gy,
+                b.left + w * 0.195f, gy - wu * 0.055f,
+                p);
+        cv.drawLine(b.left + w * 0.075f, gy,
+                b.left + w * 0.07f, gy - wu * 0.048f,
+                p);
+        p.setStyle(Paint.Style.FILL);
+        drawChrysFine(cv, b.left + w * 0.145f,
+                gy - wu * 0.085f, wu * 0.052f, p,
+                0xFFF0B95E, 0xFFC4761B, 0.4f);
+        drawChrysFine(cv, b.left + w * 0.20f,
+                gy - wu * 0.062f, wu * 0.038f, p,
+                0xFFF7CE8B, 0xFFC4761B, 1.3f);
+        drawChrysFine(cv, b.left + w * 0.072f,
+                gy - wu * 0.054f, wu * 0.032f, p,
+                0xFFE88A3E, 0xFFB85C14, 2.2f);
+        drawDogwoodFine(cv, b.left + w * 0.885f, gy,
+                h * 0.16f, p,
+                mix(skin.sceneTop, 0xFF2A1608, 0.3f));
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 圣诞：深绿夜空 + 星 + 雪原 + 圣诞树（左大
+     * 右小）+ 礼物，落雪走规格动态。 */
+    static void drawChristmasScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.55f),
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.16f));
+        float wu = Math.min(w, h);
+        refStars(cv, b, p, density, 30, 130, tMs, 11);
+        refGlowDisc(cv, b.left + w * 0.82f,
+                b.top + h * 0.15f, wu * 0.038f,
+                0xFFF2F7FB, p, 190);
+        refRidges(cv, b, p, density, 4.1f,
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.30f), 100,
+                mix(skin.sceneTop, 0xFF04120A, 0.3f),
+                168, true);
+        // 雪原（浅带）。
+        refGround(cv, b, p, 0.79f,
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.55f),
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.30f), 0.20f);
+        float gy = b.top + h * 0.885f;
+        drawChristmasTree(cv, b.left + w * 0.21f, gy,
+                h * 0.44f, p,
+                mix(skin.accent, 0xFF1E5638, 0.35f),
+                tMs);
+        drawChristmasTree(cv, b.left + w * 0.87f,
+                b.top + h * 0.865f, h * 0.26f, p,
+                mix(skin.accent, 0xFF1E5638, 0.35f),
+                tMs + 900);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 齿轮日：(cx, cy) 心、r 外径——齿环（旋转
+     * rot）+ 盘面渐变 + 内圈。 */
+    private static void drawGearSunFine(Canvas cv,
+            float cx, float cy, float r, Paint p,
+            int color, float rot) {
+        if (r <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(color, 44));
+        cv.drawCircle(cx, cy, r * 1.9f, p);
+        p.setColor(withAlpha(color, 66));
+        cv.drawCircle(cx, cy, r * 1.4f, p);
+        cv.save();
+        cv.translate(cx, cy);
+        cv.rotate(rot);
+        p.setColor(mix(color, 0xFF7A4A10, 0.20f));
+        int teeth = 12;
+        for (int i = 0; i < teeth; i++) {
+            cv.save();
+            cv.rotate(360f * i / teeth);
+            cv.drawRect(-r * 0.13f, -r * 1.12f,
+                    r * 0.13f, -r * 0.78f, p);
+            cv.restore();
+        }
+        cv.restore();
+        p.setShader(new LinearGradient(cx, cy - r, cx,
+                cy + r,
+                new int[]{mix(color, Color.WHITE, 0.30f),
+                        color,
+                        mix(color, 0xFF7A4A10, 0.25f)},
+                new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawCircle(cx, cy, r * 0.86f, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(r * 0.07f);
+        p.setColor(withAlpha(mix(color, 0xFF7A4A10,
+                0.35f), 190));
+        cv.drawCircle(cx, cy, r * 0.52f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(mix(color, Color.WHITE,
+                0.45f), 200));
+        cv.drawCircle(cx, cy, r * 0.16f, p);
+    }
+
+    /** 麦穗：(x, baseY) 立秆、高 h——秆弧 + 两列
+     * 麦粒（斜置卵、渐变）+ 芒丝。gold=粒色。 */
+    private static void drawWheatFine(Canvas cv,
+            float x, float baseY, float h, Paint p,
+            int gold, float lean) {
+        if (h <= 0) {
+            return;
+        }
+        float topX = x + lean * h;
+        float topY = baseY - h;
+        float earTop = baseY - h * 0.98f;
+        float earBot = baseY - h * 0.52f;
+        // 芒丝（先画、在粒后）。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(0.7f, h * 0.004f));
+        p.setColor(withAlpha(mix(gold, Color.WHITE,
+                0.25f), 130));
+        for (int i = 0; i < 5; i++) {
+            float f = i / 4f;
+            float sx = x + (topX - x) * (0.55f
+                    + f * 0.4f);
+            float sy = baseY - h * (0.55f + f * 0.38f);
+            cv.drawLine(sx, sy, sx + (f - 0.5f)
+                            * h * 0.05f + lean * h * 0.3f,
+                    sy - h * 0.20f, p);
+        }
+        // 秆。
+        p.setStrokeWidth(h * 0.014f);
+        p.setColor(withAlpha(mix(gold, 0xFF6E4E10,
+                0.35f), 220));
+        Path stem = new Path();
+        stem.moveTo(x, baseY);
+        stem.quadTo(x + lean * h * 0.3f,
+                baseY - h * 0.5f, topX, topY);
+        cv.drawPath(stem, p);
+        // 麦粒：沿穗轴两列斜卵。
+        p.setStyle(Paint.Style.FILL);
+        int grains = 7;
+        for (int i = 0; i < grains; i++) {
+            float f = i / (float) (grains - 1);
+            float gy2 = earBot + (earTop - earBot) * f;
+            float gx = x + lean * h
+                    * (0.52f + f * 0.46f);
+            float gr = h * (0.052f - f * 0.012f);
+            for (int side = -1; side <= 1; side += 2) {
+                cv.save();
+                cv.translate(gx + side * gr * 0.55f,
+                        gy2);
+                cv.rotate(side * 32f);
+                p.setColor(mix(gold, Color.WHITE,
+                        0.10f + f * 0.12f));
+                cv.drawOval(new RectF(-gr * 0.42f,
+                        -gr, gr * 0.42f, gr), p);
+                cv.restore();
+            }
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 气球：(cx, cy) 心、r 半径——纵向渐变球体
+     * + 高光 + 结 + 波线绳（垂到 by）。 */
+    private static void drawBalloonFine(Canvas cv,
+            float cx, float cy, float r, Paint p,
+            int color, float by, long tMs, float phase) {
+        if (r <= 0) {
+            return;
+        }
+        float sway = (float) Math.sin(
+                tMs / 1600.0 + phase) * r * 0.08f;
+        float bx = cx + sway;
+        // 绳（先画）。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(0.8f, r * 0.03f));
+        p.setColor(withAlpha(0xFFEAF2F8, 150));
+        Path str = new Path();
+        str.moveTo(bx, cy + r * 1.12f);
+        str.cubicTo(bx + r * 0.2f, cy + r * 1.7f,
+                cx - r * 0.15f, by - r * 0.6f, cx, by);
+        cv.drawPath(str, p);
+        // 球体。
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(bx - r,
+                cy - r * 1.15f, bx + r, cy + r * 1.15f,
+                new int[]{mix(color, Color.WHITE, 0.38f),
+                        color,
+                        mix(color, 0xFF0A1A2A, 0.25f)},
+                new float[]{0f, 0.5f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawOval(new RectF(bx - r, cy - r * 1.12f,
+                bx + r, cy + r * 1.12f), p);
+        p.setShader(null);
+        // 结 + 高光。
+        p.setColor(mix(color, 0xFF0A1A2A, 0.25f));
+        Path knot = new Path();
+        knot.moveTo(bx - r * 0.14f, cy + r * 1.10f);
+        knot.lineTo(bx + r * 0.14f, cy + r * 1.10f);
+        knot.lineTo(bx, cy + r * 1.26f);
+        knot.close();
+        cv.drawPath(knot, p);
+        p.setColor(withAlpha(0xFFFFFFFF, 150));
+        cv.drawOval(new RectF(bx - r * 0.52f,
+                cy - r * 0.78f, bx - r * 0.14f,
+                cy - r * 0.30f), p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 纸飞机：(cx, cy) 心、s=长——双三角面（明
+     * 暗两面）+ 机脊线。 */
+    private static void drawPaperPlaneFine(Canvas cv,
+            float cx, float cy, float s, Paint p,
+            int color) {
+        if (s <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.FILL);
+        Path top = new Path();
+        top.moveTo(cx + s * 0.55f, cy - s * 0.05f);
+        top.lineTo(cx - s * 0.5f, cy - s * 0.30f);
+        top.lineTo(cx - s * 0.18f, cy + s * 0.02f);
+        top.close();
+        p.setColor(mix(color, Color.WHITE, 0.30f));
+        cv.drawPath(top, p);
+        Path bot = new Path();
+        bot.moveTo(cx + s * 0.55f, cy - s * 0.05f);
+        bot.lineTo(cx - s * 0.18f, cy + s * 0.02f);
+        bot.lineTo(cx - s * 0.34f, cy + s * 0.30f);
+        bot.close();
+        p.setColor(mix(color, 0xFF3A5A78, 0.25f));
+        cv.drawPath(bot, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 红旗：(poleX, baseY) 立杆、高 h——杆 + 飘
+     * 旗（波形旗面、随 tMs 摆）+ 金星点。 */
+    private static void drawFlagFine(Canvas cv,
+            float poleX, float baseY, float h, Paint p,
+            long tMs) {
+        if (h <= 0) {
+            return;
+        }
+        float topY = baseY - h;
+        // 旗面：上/下边波形闭合。
+        float fw = h * 0.52f;
+        float fh = h * 0.30f;
+        float wave = (float) Math.sin(tMs / 900.0)
+                * fh * 0.08f;
+        Path flag = new Path();
+        int seg = 8;
+        flag.moveTo(poleX, topY);
+        for (int i = 1; i <= seg; i++) {
+            float f = i / (float) seg;
+            flag.lineTo(poleX + fw * f,
+                    topY + (float) Math.sin(
+                            f * 4.2 + tMs / 900.0)
+                            * fh * 0.10f * f);
+        }
+        for (int i = seg; i >= 0; i--) {
+            float f = i / (float) seg;
+            flag.lineTo(poleX + fw * f,
+                    topY + fh + (float) Math.sin(
+                            f * 4.2 + tMs / 900.0 + 0.7)
+                            * fh * 0.10f * f);
+        }
+        flag.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(poleX, topY,
+                poleX + fw, topY,
+                new int[]{0xFFD92B2B, 0xFFC0272D,
+                        0xFF9E1B20},
+                new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawPath(flag, p);
+        p.setShader(null);
+        // 金星：一大四小（点式）。
+        p.setColor(0xFFF5C15C);
+        cv.drawCircle(poleX + fw * 0.14f,
+                topY + fh * 0.30f + wave * 0.3f,
+                fh * 0.075f, p);
+        float[][] sm = {{0.30f, 0.16f}, {0.34f, 0.30f},
+                {0.33f, 0.45f}, {0.28f, 0.58f}};
+        for (float[] s0 : sm) {
+            cv.drawCircle(poleX + fw * s0[0],
+                    topY + fh * s0[1], fh * 0.038f, p);
+        }
+        // 杆（后画压旗根）+ 杆头球。
+        p.setColor(0xFFD8D2C4);
+        cv.drawRect(poleX - h * 0.008f, topY - h * 0.02f,
+                poleX + h * 0.008f, baseY, p);
+        p.setColor(0xFFF5C15C);
+        cv.drawCircle(poleX, topY - h * 0.028f,
+                h * 0.018f, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 城楼剪影：(cx, baseY) 底心、w=宽——台基 +
+     * 双层檐（梯形）+ 柱洞微光，全剪影。 */
+    private static void drawGateFine(Canvas cv,
+            float cx, float baseY, float w, Paint p,
+            int color) {
+        if (w <= 0) {
+            return;
+        }
+        float x0 = cx - w / 2f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(color, 225));
+        // 台基。
+        cv.drawRect(x0 + w * 0.06f, baseY - w * 0.16f,
+                x0 + w * 0.94f, baseY, p);
+        // 楼身。
+        cv.drawRect(x0 + w * 0.22f, baseY - w * 0.30f,
+                x0 + w * 0.78f, baseY - w * 0.16f, p);
+        // 双层檐（梯形、上小下大）。
+        Path roof1 = new Path();
+        roof1.moveTo(x0 + w * 0.16f, baseY - w * 0.30f);
+        roof1.lineTo(x0 + w * 0.84f, baseY - w * 0.30f);
+        roof1.lineTo(x0 + w * 0.74f, baseY - w * 0.375f);
+        roof1.lineTo(x0 + w * 0.26f, baseY - w * 0.375f);
+        roof1.close();
+        cv.drawPath(roof1, p);
+        cv.drawRect(x0 + w * 0.32f, baseY - w * 0.44f,
+                x0 + w * 0.68f, baseY - w * 0.375f, p);
+        Path roof2 = new Path();
+        roof2.moveTo(x0 + w * 0.27f, baseY - w * 0.44f);
+        roof2.lineTo(x0 + w * 0.73f, baseY - w * 0.44f);
+        roof2.lineTo(x0 + w * 0.65f, baseY - w * 0.50f);
+        roof2.lineTo(x0 + w * 0.35f, baseY - w * 0.50f);
+        roof2.close();
+        cv.drawPath(roof2, p);
+        // 门洞微光（台基三洞）。
+        p.setColor(withAlpha(0xFFF5C15C, 120));
+        for (int i = -1; i <= 1; i++) {
+            cv.drawOval(new RectF(cx + i * w * 0.20f
+                            - w * 0.045f,
+                    baseY - w * 0.115f,
+                    cx + i * w * 0.20f + w * 0.045f,
+                    baseY), p);
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 枯枝剪影：(x, baseY) 立干、高 h——干 + 三
+     * 四杈枝，全剪影（元旦前景）。 */
+    private static void drawBareTreeFine(Canvas cv,
+            float x, float baseY, float h, Paint p,
+            int color) {
+        if (h <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(withAlpha(color, 225));
+        p.setStrokeWidth(h * 0.030f);
+        cv.drawLine(x, baseY, x + h * 0.03f,
+                baseY - h * 0.55f, p);
+        p.setStrokeWidth(h * 0.018f);
+        float midY = baseY - h * 0.55f;
+        cv.drawLine(x + h * 0.03f, midY,
+                x - h * 0.20f, baseY - h * 0.82f, p);
+        cv.drawLine(x + h * 0.03f, midY,
+                x + h * 0.24f, baseY - h * 0.86f, p);
+        cv.drawLine(x + h * 0.03f, midY,
+                x + h * 0.06f, baseY - h * 0.95f, p);
+        p.setStrokeWidth(h * 0.010f);
+        cv.drawLine(x - h * 0.20f, baseY - h * 0.82f,
+                x - h * 0.30f, baseY - h * 0.97f, p);
+        cv.drawLine(x + h * 0.24f, baseY - h * 0.86f,
+                x + h * 0.36f, baseY - h * 0.94f, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 饺子碗（冬至前景）：青花瓷碗（白底渐变 +
+     * 蓝口沿 + 碗身蓝纹弧）+ 饺子五只（白月牙 +
+     * 褶边）+ 热气两缕。detailed=false 时剪影版
+     * （深碗 + 淡面 + 一缕气）。 */
+    private static void drawDumplingBowl(Canvas cv,
+            float cx, float baseY, float sizeW,
+            Paint p, long tMs, boolean detailed) {
+        if (sizeW <= 0) {
+            return;
+        }
+        float bowlH = sizeW * 0.42f;
+        float rimY = baseY - bowlH;
+        float rimRx = sizeW / 2f;
+        float rimRy = sizeW * 0.115f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(0xFF140802, 70));
+        cv.drawOval(new RectF(cx - rimRx * 0.92f,
+                baseY - sizeW * 0.018f,
+                cx + rimRx * 0.92f,
+                baseY + sizeW * 0.045f), p);
+        Path body = new Path();
+        body.moveTo(cx - rimRx, rimY);
+        body.cubicTo(cx - rimRx * 0.98f,
+                rimY + bowlH * 0.52f,
+                cx - rimRx * 0.52f,
+                baseY - sizeW * 0.055f,
+                cx - rimRx * 0.30f,
+                baseY - sizeW * 0.028f);
+        body.lineTo(cx + rimRx * 0.30f,
+                baseY - sizeW * 0.028f);
+        body.cubicTo(cx + rimRx * 0.52f,
+                baseY - sizeW * 0.055f,
+                cx + rimRx * 0.98f,
+                rimY + bowlH * 0.52f,
+                cx + rimRx, rimY);
+        body.close();
+        if (detailed) {
+            p.setShader(new LinearGradient(cx, rimY,
+                    cx, baseY,
+                    new int[]{0xFFF6F1E6, 0xFFDCD4C2,
+                            0xFFA89C84},
+                    new float[]{0f, 0.45f, 1f},
+                    Shader.TileMode.CLAMP));
+        } else {
+            p.setColor(withAlpha(0xFF2A1408, 225));
+        }
+        cv.drawPath(body, p);
+        p.setShader(null);
+        if (detailed) {
+            // 青花纹：碗身两道蓝弧 + 口沿蓝线。
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(sizeW * 0.014f);
+            p.setColor(withAlpha(0xFF3E6EA5, 200));
+            cv.drawOval(new RectF(cx - rimRx,
+                    rimY - rimRy, cx + rimRx,
+                    rimY + rimRy), p);
+            p.setStrokeWidth(sizeW * 0.011f);
+            p.setColor(withAlpha(0xFF3E6EA5, 130));
+            Path wave = new Path();
+            wave.moveTo(cx - rimRx * 0.78f,
+                    rimY + bowlH * 0.52f);
+            for (int i = 1; i <= 6; i++) {
+                float f = i / 6f;
+                wave.lineTo(cx - rimRx * 0.78f
+                                + rimRx * 1.56f * f,
+                        rimY + bowlH * 0.52f
+                                + (i % 2 == 0
+                                        ? sizeW * 0.016f
+                                        : -sizeW * 0.016f));
+            }
+            cv.drawPath(wave, p);
+            p.setStyle(Paint.Style.FILL);
+            // 饺子：五只白月牙（半卵 + 顶褶点线）。
+            float[][] dm = {{-0.55f, 0.05f}, {-0.20f,
+                    -0.25f}, {0.18f, -0.28f}, {0.52f,
+                    0.02f}, {0.0f, 0.10f}};
+            for (float[] d : dm) {
+                float dx = cx + d[0] * rimRx * 0.82f;
+                float dy = rimY + d[1] * rimRy;
+                float dr = sizeW * 0.085f;
+                p.setColor(0xFFFFF8EA);
+                cv.drawOval(new RectF(dx - dr,
+                        dy - dr * 0.52f, dx + dr,
+                        dy + dr * 0.52f), p);
+                p.setColor(withAlpha(0xFFD9C8A8, 200));
+                for (int k = -2; k <= 2; k++) {
+                    cv.drawCircle(dx + k * dr * 0.30f,
+                            dy - dr * 0.40f,
+                            dr * 0.10f, p);
+                }
+            }
+        } else {
+            p.setColor(withAlpha(0xFFF2D8B8, 110));
+            cv.drawOval(new RectF(cx - rimRx * 0.94f,
+                    rimY - rimRy * 0.92f,
+                    cx + rimRx * 0.94f,
+                    rimY + rimRy * 0.92f), p);
+        }
+        // 热气。
+        int wisps = detailed ? 2 : 1;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        for (int i = 0; i < wisps; i++) {
+            float wx = cx + (i - (wisps - 1) / 2f)
+                    * rimRx * 0.42f;
+            float sway = (float) Math.sin(
+                    tMs / 1500.0 + i * 1.9)
+                    * sizeW * 0.03f;
+            double ph = tMs / 1900.0 + i * 1.37;
+            int a = detailed
+                    ? (int) (50 + 30 * (0.5 + 0.5
+                            * Math.sin(ph)))
+                    : 38;
+            p.setStrokeWidth(sizeW * 0.019f);
+            p.setColor(withAlpha(0xFFF6E3C2, a));
+            Path steam = new Path();
+            steam.moveTo(wx, rimY - rimRy * 0.4f);
+            steam.cubicTo(wx + sway,
+                    rimY - sizeW * 0.13f,
+                    wx - sway, rimY - sizeW * 0.24f,
+                    wx + sway * 0.6f,
+                    rimY - sizeW * 0.34f);
+            cv.drawPath(steam, p);
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 元旦：黎明天 + 大旭日（半出山脊、带光芒）
+     * + 飞鸟 + 枯枝挂小灯（右）。 */
+    static void drawNewyearScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        int top = skin.sceneTop;
+        int bot = skin.sceneBottom;
+        refSky(cv, b, p, top, mix(top, bot, 0.5f),
+                mix(bot, 0xFFF2B879, 0.45f));
+        float wu = Math.min(w, h);
+        // 旭日：光芒（先）+ 晕 + 盘（半出于 0.66 线）。
+        float sx = b.left + w * 0.60f;
+        float sy = b.top + h * 0.665f;
+        float sr = wu * 0.115f;
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(wu * 0.007f);
+        p.setColor(withAlpha(0xFFF2B879, 110));
+        for (int i = 0; i < 9; i++) {
+            double a = Math.PI * (1.08 + i * 0.105);
+            float x1 = sx + (float) Math.cos(a)
+                    * sr * 1.25f;
+            float y1 = sy + (float) Math.sin(a)
+                    * sr * 1.25f;
+            float x2 = sx + (float) Math.cos(a)
+                    * sr * (1.65f + (i % 2) * 0.22f);
+            float y2 = sy + (float) Math.sin(a)
+                    * sr * (1.65f + (i % 2) * 0.22f);
+            if (y2 < sy) {
+                cv.drawLine(x1, y1, x2, y2, p);
+            }
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(0xFFF2B879, 34));
+        cv.drawCircle(sx, sy, sr * 2.2f, p);
+        p.setShader(new LinearGradient(sx, sy - sr, sx,
+                sy + sr,
+                new int[]{0xFFFBD9A0, 0xFFF2A65C,
+                        0xFFE07840},
+                new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawCircle(sx, sy, sr, p);
+        p.setShader(null);
+        // 飞鸟三只（剪影小弧）。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(wu * 0.005f);
+        p.setColor(withAlpha(0xFF2A1408, 190));
+        float[][] birds = {{0.24f, 0.20f, 1f},
+                {0.34f, 0.26f, 0.7f}, {0.16f, 0.30f,
+                        0.55f}};
+        for (float[] bd : birds) {
+            float bx = b.left + bd[0] * w;
+            float by = b.top + bd[1] * h;
+            float bs = wu * 0.020f * bd[2];
+            Path bp = new Path();
+            bp.moveTo(bx - bs, by);
+            bp.quadTo(bx - bs * 0.4f, by - bs * 0.7f,
+                    bx, by);
+            bp.quadTo(bx + bs * 0.4f, by - bs * 0.7f,
+                    bx + bs, by);
+            cv.drawPath(bp, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        refRidges(cv, b, p, density, 1.6f,
+                mix(bot, Color.WHITE, 0.20f), 96,
+                mix(top, 0xFF140802, 0.35f), 185, false);
+        refGround(cv, b, p, 0.80f,
+                mix(bot, 0xFFF2B879, 0.18f),
+                mix(top, 0xFF140802, 0.4f), 0f);
+        // 枯枝（右）+ 枝头小红灯。
+        float gy = b.top + h * 0.875f;
+        drawBareTreeFine(cv, b.left + w * 0.885f, gy,
+                h * 0.30f, p,
+                mix(top, 0xFF140802, 0.45f));
+        drawLanternFine(cv, b.left + w * 0.795f,
+                b.top + h * 0.615f, w * 0.055f, p,
+                density, 0xFFC8362B, 0xFFF5C15C, tMs,
+                0.8f, 1.0f);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 劳动节：暖天 + 齿轮日（左上、缓转）+ 麦田
+     * 地面（成排麦穗）+ 右侧三穗精画麦。 */
+    static void drawLabourScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.55f),
+                mix(skin.sceneBottom, skin.accent2,
+                        0.30f));
+        float wu = Math.min(w, h);
+        float rot = (tMs % 240000L) / 240000f * 360f;
+        drawGearSunFine(cv, b.left + w * 0.185f,
+                b.top + h * 0.175f, wu * 0.062f, p,
+                0xFFF0CE7E, rot);
+        refRidges(cv, b, p, density, 7.7f,
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.22f), 96,
+                mix(skin.sceneTop, 0xFF180B02, 0.3f),
+                168, true);
+        // 麦田地面：金带 + 两排小麦穗（定籽）。
+        refGround(cv, b, p, 0.78f,
+                mix(skin.sceneBottom, 0xFFF0CE7E, 0.30f),
+                mix(skin.sceneTop, 0xFF201004, 0.30f),
+                0f);
+        for (int row = 0; row < 2; row++) {
+            float baseY = b.top + h * (0.885f
+                    + row * 0.065f);
+            int cnt = 12 - row * 2;
+            for (int i = 0; i < cnt; i++) {
+                float fx = ((i * 0.75488f + row * 0.29f)
+                        % 1f);
+                drawWheatFine(cv, b.left + fx * w,
+                        baseY, h * (0.075f - row * 0.014f),
+                        p, mix(0xFFF0CE7E,
+                                skin.accent, 0.25f),
+                        (fx - 0.5f) * 0.14f);
+            }
+        }
+        // 右侧精画三穗。
+        float gy = b.top + h * 0.90f;
+        drawWheatFine(cv, b.left + w * 0.845f, gy,
+                h * 0.21f, p, 0xFFF0CE7E, -0.05f);
+        drawWheatFine(cv, b.left + w * 0.895f, gy,
+                h * 0.24f, p, 0xFFF5DC7E, 0.03f);
+        drawWheatFine(cv, b.left + w * 0.945f, gy,
+                h * 0.19f, p, 0xFFE8C86A, 0.10f);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 儿童节：亮蓝天 + 软云 + 气球簇（左、三色）
+     * + 纸飞机绕环虚线（右）+ 绿丘地面。 */
+    static void drawChildrenScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.5f),
+                mix(skin.sceneBottom, Color.WHITE,
+                        0.30f));
+        float wu = Math.min(w, h);
+        // 软云三团（白、半透）。
+        float[][] clouds = {{0.30f, 0.15f, 1f},
+                {0.68f, 0.10f, 0.75f}, {0.86f, 0.24f,
+                        0.55f}};
+        p.setStyle(Paint.Style.FILL);
+        for (float[] cl : clouds) {
+            float ccx = b.left + cl[0] * w;
+            float ccy = b.top + cl[1] * h;
+            float cr = wu * 0.045f * cl[2];
+            p.setColor(withAlpha(0xFFF4F9FC, 105));
+            cv.drawCircle(ccx - cr * 0.9f, ccy + cr * 0.2f,
+                    cr * 0.72f, p);
+            cv.drawCircle(ccx, ccy, cr, p);
+            cv.drawCircle(ccx + cr * 0.95f,
+                    ccy + cr * 0.22f, cr * 0.66f, p);
+            cv.drawRect(ccx - cr * 0.9f, ccy,
+                    ccx + cr * 0.95f, ccy + cr * 0.42f,
+                    p);
+        }
+        // 纸飞机虚线轨迹（右上一圈点线）+ 飞机。
+        p.setColor(withAlpha(0xFFF4F9FC, 120));
+        for (int i = 0; i < 14; i++) {
+            double a = Math.PI * 2 * i / 14;
+            float px = b.left + w * 0.74f
+                    + (float) Math.cos(a) * w * 0.085f;
+            float py = b.top + h * 0.30f
+                    + (float) Math.sin(a) * h * 0.045f;
+            cv.drawCircle(px, py, wu * 0.0045f, p);
+        }
+        drawPaperPlaneFine(cv, b.left + w * 0.845f,
+                b.top + h * 0.255f, wu * 0.075f, p,
+                0xFFF4F9FC);
+        // 绿丘地面（双丘叠）。
+        float gy = b.top + h * 0.82f;
+        p.setShader(new LinearGradient(b.left, gy,
+                b.left, b.bottom,
+                mix(skin.accent, 0xFF7FB069, 0.35f),
+                mix(skin.accent, 0xFF1E4A2E, 0.45f),
+                Shader.TileMode.CLAMP));
+        Path hills = new Path();
+        hills.moveTo(b.left, b.bottom);
+        hills.lineTo(b.left, gy + h * 0.03f);
+        hills.quadTo(b.left + w * 0.25f, gy - h * 0.045f,
+                b.left + w * 0.52f, gy + h * 0.015f);
+        hills.quadTo(b.left + w * 0.78f, gy + h * 0.06f,
+                b.right, gy);
+        hills.lineTo(b.right, b.bottom);
+        hills.close();
+        cv.drawPath(hills, p);
+        p.setShader(null);
+        // 气球簇（左）：绳汇于地面一点。
+        float handX = b.left + w * 0.17f;
+        float handY = b.top + h * 0.845f;
+        drawBalloonFine(cv, b.left + w * 0.13f,
+                b.top + h * 0.335f, wu * 0.052f, p,
+                0xFFF28BB4, handY, tMs, 0f);
+        drawBalloonFine(cv, b.left + w * 0.225f,
+                b.top + h * 0.275f, wu * 0.062f, p,
+                0xFFF2C14E, handY, tMs, 1.4f);
+        drawBalloonFine(cv, b.left + w * 0.295f,
+                b.top + h * 0.375f, wu * 0.044f, p,
+                0xFF7AB2D4, handY, tMs, 2.6f);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 国庆：深红天 + 三朵礼花 + 城楼剪影（底中）
+     * + 红旗（左前景飘扬）。 */
+    static void drawNationalScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.55f),
+                mix(skin.sceneBottom, skin.accent2,
+                        0.28f));
+        float wu = Math.min(w, h);
+        drawFireworkFine(cv, b.left + w * 0.62f,
+                b.top + h * 0.15f, wu * 0.080f, p,
+                skin.accent2, 125, 12, 0.2f);
+        drawFireworkFine(cv, b.left + w * 0.85f,
+                b.top + h * 0.28f, wu * 0.052f, p,
+                0xFFF2E6C8, 100, 10, 1.1f);
+        drawFireworkFine(cv, b.left + w * 0.42f,
+                b.top + h * 0.26f, wu * 0.042f, p,
+                0xFFF28B6B, 92, 10, 0.6f);
+        refRidges(cv, b, p, density, 9.6f,
+                mix(skin.sceneBottom, skin.accent2,
+                        0.14f), 100,
+                mix(skin.sceneTop, 0xFF140202, 0.3f),
+                175, true);
+        refGround(cv, b, p, 0.80f,
+                mix(skin.sceneBottom, skin.accent,
+                        0.28f),
+                mix(skin.sceneTop, 0xFF140202, 0.35f),
+                0f);
+        // 城楼（底中）+ 红旗（左）。
+        drawGateFine(cv, b.left + w * 0.60f,
+                b.bottom - h * 0.012f, w * 0.52f, p,
+                mix(skin.sceneTop, 0xFF0D0101, 0.30f));
+        drawFlagFine(cv, b.left + w * 0.115f,
+                b.top + h * 0.895f, h * 0.34f, p, tMs);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 冬至：暖红棕天 + 灶火暖晕 + 远近暖岭 +
+     * 饺子碗（左大右小剪影，同腊八构图语法、换
+     * 青花瓷与饺子）。 */
+    static void drawDongzhiScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int save = refClip(cv, b, radiusPx);
+        int amber = skin.accent2 != 0 ? skin.accent2
+                : 0xFFD98A6B;
+        refSky(cv, b, p, skin.sceneTop,
+                mix(skin.sceneTop, skin.sceneBottom,
+                        0.55f),
+                mix(skin.sceneBottom, amber, 0.28f));
+        float wu = Math.min(w, h);
+        refGlowDisc(cv, b.left + w * 0.76f,
+                b.top + h * 0.19f,
+                Math.max(5f * density, wu * 0.070f),
+                amber, p, 205);
+        refRidges(cv, b, p, density, 2.9f,
+                mix(skin.sceneBottom, amber, 0.22f),
+                108,
+                mix(skin.sceneTop, 0xFF180B02, 0.35f),
+                175, true);
+        refGround(cv, b, p, 0.80f,
+                mix(skin.sceneBottom, amber, 0.36f),
+                mix(skin.sceneBottom, 0xFF20100A,
+                        0.30f), 0.27f);
+        float bowlW = Math.min(w * 0.46f, h * 0.60f);
+        drawDumplingBowl(cv, b.left + w * 0.27f,
+                b.top + h * 0.862f, bowlW, p, tMs,
+                true);
+        drawDumplingBowl(cv, b.left + w * 0.885f,
+                b.top + h * 0.845f, bowlW * 0.52f, p,
+                tMs, false);
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // ---------- 节气标志精画件 ----------
+
+    /** 嫩芽：(cx, baseY) 落点、s=高——秆弧 + 双叶
+     * （渐变叶面 + 叶脉）+ 可选根下冰碴（立春）。 */
+    private static void drawSproutFine(Canvas cv,
+            float cx, float baseY, float s, Paint p,
+            int greenC, boolean ice) {
+        if (s <= 0) {
+            return;
+        }
+        if (ice) {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(withAlpha(0xFFDCEBF2, 150));
+            float[][] sh = {{-0.30f, 0.10f}, {-0.08f,
+                    0.16f}, {0.16f, 0.09f}, {0.34f,
+                    0.13f}};
+            for (float[] sd : sh) {
+                float sx = cx + sd[0] * s;
+                float sw = s * sd[1];
+                Path tri = new Path();
+                tri.moveTo(sx - sw / 2f, baseY);
+                tri.lineTo(sx, baseY - sw * 0.7f);
+                tri.lineTo(sx + sw / 2f, baseY);
+                tri.close();
+                cv.drawPath(tri, p);
+            }
+        }
+        // 秆。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(s * 0.045f);
+        p.setColor(mix(greenC, 0xFF1E4A24, 0.3f));
+        Path stem = new Path();
+        stem.moveTo(cx, baseY);
+        stem.quadTo(cx + s * 0.03f, baseY - s * 0.4f,
+                cx, baseY - s * 0.62f);
+        cv.drawPath(stem, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        // 双叶：左右开展的叶面（渐变 + 叶脉）。
+        for (int side = -1; side <= 1; side += 2) {
+            float lx = cx + side * s * 0.26f;
+            float ly = baseY - s * 0.80f;
+            cv.save();
+            cv.translate(cx, baseY - s * 0.60f);
+            cv.rotate(side * 38f);
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(new LinearGradient(0, 0,
+                    side * s * 0.52f, 0,
+                    mix(greenC, 0xFF1E4A24, 0.25f),
+                    mix(greenC, Color.WHITE, 0.30f),
+                    Shader.TileMode.CLAMP));
+            cv.drawOval(new RectF(Math.min(0,
+                            side * s * 0.52f),
+                    -s * 0.13f, Math.max(0,
+                            side * s * 0.52f),
+                    s * 0.13f), p);
+            p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(s * 0.018f);
+            p.setColor(withAlpha(mix(greenC,
+                    0xFF1E4A24, 0.45f), 160));
+            cv.drawLine(0, 0, side * s * 0.48f, 0, p);
+            cv.restore();
+        }
+        p.setStyle(Paint.Style.FILL);
+        // 芽尖小叶。
+        p.setColor(mix(greenC, Color.WHITE, 0.22f));
+        cv.drawOval(new RectF(cx - s * 0.07f,
+                baseY - s * 0.98f, cx + s * 0.07f,
+                baseY - s * 0.60f), p);
+    }
+
+    /** 单朵五瓣花：(cx, cy) 心、r 半径。 */
+    private static void drawBlossomFlower(Canvas cv,
+            float cx, float cy, float r, Paint p,
+            int petalC, int centerC) {
+        if (r <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < 5; i++) {
+            double a = -Math.PI / 2 + Math.PI * 2 * i / 5;
+            float px = cx + (float) Math.cos(a)
+                    * r * 0.52f;
+            float py = cy + (float) Math.sin(a)
+                    * r * 0.52f;
+            p.setColor(petalC);
+            cv.drawCircle(px, py, r * 0.52f, p);
+        }
+        p.setColor(mix(petalC, Color.WHITE, 0.25f));
+        cv.drawCircle(cx, cy, r * 0.42f, p);
+        p.setColor(centerC);
+        cv.drawCircle(cx, cy, r * 0.20f, p);
+        p.setColor(withAlpha(0xFFFFFFFF, 170));
+        for (int i = 0; i < 5; i++) {
+            double a = Math.PI * 2 * i / 5 + 0.5;
+            cv.drawCircle(cx + (float) Math.cos(a)
+                            * r * 0.13f,
+                    cy + (float) Math.sin(a) * r * 0.13f,
+                    r * 0.045f, p);
+        }
+    }
+
+    /** 花枝：自 (x, y) 向右伸展的曲枝 + 沿枝花朵
+     * （桃花/梅花/牡丹枝共用，花色与朵径由调用方
+     * 给）。 */
+    private static void drawBlossomBranchFine(
+            Canvas cv, float x, float y, float len,
+            Paint p, int branchC, int petalC,
+            int centerC, float flowerR, int flowers) {
+        if (len <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(len * 0.026f);
+        p.setColor(withAlpha(branchC, 225));
+        Path br = new Path();
+        br.moveTo(x, y);
+        br.quadTo(x + len * 0.45f, y - len * 0.06f,
+                x + len * 0.78f, y + len * 0.10f);
+        cv.drawPath(br, p);
+        p.setStrokeWidth(len * 0.016f);
+        Path br2 = new Path();
+        br2.moveTo(x + len * 0.36f, y - len * 0.02f);
+        br2.quadTo(x + len * 0.55f, y - len * 0.16f,
+                x + len * 0.74f, y - len * 0.20f);
+        cv.drawPath(br2, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        float[][] pos = {{0.16f, -0.015f}, {0.34f,
+                0.03f}, {0.52f, -0.10f}, {0.66f,
+                -0.165f}, {0.80f, 0.085f}, {0.95f,
+                0.10f}};
+        int n = Math.min(flowers, pos.length);
+        for (int i = 0; i < n; i++) {
+            drawBlossomFlower(cv, x + pos[i][0] * len,
+                    y + pos[i][1] * len,
+                    flowerR * (0.8f + (i % 3) * 0.22f),
+                    p, petalC, centerC);
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 牡丹：(cx, cy) 心、r 半径——三层叠瓣（外
+     * 大瓣、中瓣、内卷瓣）+ 金芯。 */
+    private static void drawPeonyFine(Canvas cv,
+            float cx, float cy, float r, Paint p,
+            int petalC) {
+        if (r <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.FILL);
+        int[] cnt = {7, 6, 5};
+        for (int ring = 0; ring < 3; ring++) {
+            float rr = r * (1f - ring * 0.26f);
+            for (int i = 0; i < cnt[ring]; i++) {
+                double a = Math.PI * 2 * i / cnt[ring]
+                        + ring * 0.45;
+                float px = cx + (float) Math.cos(a)
+                        * rr * 0.42f;
+                float py = cy + (float) Math.sin(a)
+                        * rr * 0.42f;
+                cv.save();
+                cv.translate(px, py);
+                cv.rotate((float) Math.toDegrees(a), 0,
+                        0);
+                p.setColor(mix(petalC, Color.WHITE,
+                        ring * 0.16f));
+                cv.drawOval(new RectF(-rr * 0.44f,
+                        -rr * 0.26f, rr * 0.44f,
+                        rr * 0.26f), p);
+                cv.restore();
+            }
+        }
+        p.setColor(0xFFF2C14E);
+        cv.drawCircle(cx, cy, r * 0.13f, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 燕子：(cx, cy) 心、s=翼展——剪影：流线身 +
+     * 长翼 + 燕尾（深 V）。 */
+    private static void drawSwallowFine(Canvas cv,
+            float cx, float cy, float s, Paint p,
+            int color, int alpha) {
+        if (s <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(withAlpha(color, alpha));
+        Path body = new Path();
+        body.moveTo(cx + s * 0.30f, cy - s * 0.02f);
+        body.quadTo(cx + s * 0.05f, cy - s * 0.14f,
+                cx - s * 0.18f, cy - s * 0.04f);
+        // 左翼（长、后掠）。
+        body.quadTo(cx - s * 0.44f, cy - s * 0.30f,
+                cx - s * 0.52f, cy - s * 0.34f);
+        body.quadTo(cx - s * 0.38f, cy - s * 0.06f,
+                cx - s * 0.20f, cy + s * 0.03f);
+        // 燕尾双叉。
+        body.lineTo(cx - s * 0.34f, cy + s * 0.20f);
+        body.lineTo(cx - s * 0.16f, cy + s * 0.07f);
+        body.lineTo(cx - s * 0.10f, cy + s * 0.22f);
+        body.quadTo(cx + s * 0.10f, cy + s * 0.10f,
+                cx + s * 0.30f, cy - s * 0.02f);
+        body.close();
+        cv.drawPath(body, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 纸鸢：(cx, cy) 心、s=宽——菱面（双色对角）
+     * + 尾飘两缕 + 斜线下垂至 (gx, gy)。 */
+    private static void drawKiteFine(Canvas cv,
+            float cx, float cy, float s, Paint p,
+            int color, float gx, float gy, long tMs) {
+        if (s <= 0) {
+            return;
+        }
+        float sway = (float) Math.sin(tMs / 1700.0)
+                * s * 0.05f;
+        float kx = cx + sway;
+        // 线。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(0.7f, s * 0.014f));
+        p.setColor(withAlpha(0xFFF4F9FC, 130));
+        Path line = new Path();
+        line.moveTo(gx, gy);
+        line.quadTo(gx + (kx - gx) * 0.4f,
+                gy + (cy - gy) * 0.55f, kx,
+                cy + s * 0.34f);
+        cv.drawPath(line, p);
+        // 尾飘。
+        p.setColor(withAlpha(color, 170));
+        for (int i = 0; i < 3; i++) {
+            float ty = cy + s * (0.36f + i * 0.13f);
+            float tx = kx + (float) Math.sin(
+                    tMs / 900.0 + i * 1.4) * s * 0.05f;
+            cv.drawLine(kx, cy + s * 0.30f
+                            + i * s * 0.12f,
+                    tx + s * 0.10f, ty, p);
+            cv.drawLine(kx, cy + s * 0.30f
+                            + i * s * 0.12f,
+                    tx - s * 0.10f, ty, p);
+        }
+        // 菱面。
+        p.setStyle(Paint.Style.FILL);
+        Path left = new Path();
+        left.moveTo(kx, cy - s * 0.36f);
+        left.lineTo(kx - s * 0.34f, cy);
+        left.lineTo(kx, cy + s * 0.36f);
+        left.close();
+        p.setColor(mix(color, Color.WHITE, 0.18f));
+        cv.drawPath(left, p);
+        Path right = new Path();
+        right.moveTo(kx, cy - s * 0.36f);
+        right.lineTo(kx + s * 0.34f, cy);
+        right.lineTo(kx, cy + s * 0.36f);
+        right.close();
+        p.setColor(mix(color, 0xFF40260A, 0.15f));
+        cv.drawPath(right, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 荷花：(cx, waterY) 水线、s=花宽——荷叶
+     * （圆盘缺口 + 叶脉）+ 花（中瓣 + 侧瓣 + 外
+     * 瓣，粉渐变两调）+ 莲芯。bud=true 时只画花
+     * 苞 + 小叶。 */
+    private static void drawLotusFine(Canvas cv,
+            float cx, float waterY, float s, Paint p,
+            int petalC, int leafC, boolean bud) {
+        if (s <= 0) {
+            return;
+        }
+        // 荷叶（花后、水线处）。
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(mix(leafC, 0xFF0E2E16, 0.15f));
+        Path pad = new Path();
+        pad.moveTo(cx, waterY);
+        pad.arcTo(new RectF(cx - s * 0.62f,
+                waterY - s * 0.30f, cx + s * 0.62f,
+                waterY + s * 0.30f), -200f, 235f);
+        pad.close();
+        cv.drawPath(pad, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(s * 0.012f);
+        p.setColor(withAlpha(mix(leafC, Color.WHITE,
+                0.3f), 110));
+        for (int i = -2; i <= 2; i++) {
+            cv.drawLine(cx, waterY, cx + i * s * 0.24f,
+                    waterY - s * 0.20f, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        if (bud) {
+            // 花苞：闭合尖卵（两调）。
+            Path b1 = new Path();
+            b1.moveTo(cx, waterY - s * 0.62f);
+            b1.quadTo(cx + s * 0.20f, waterY - s * 0.30f,
+                    cx + s * 0.13f, waterY - s * 0.02f);
+            b1.quadTo(cx, waterY + s * 0.06f,
+                    cx - s * 0.13f, waterY - s * 0.02f);
+            b1.quadTo(cx - s * 0.20f, waterY - s * 0.30f,
+                    cx, waterY - s * 0.62f);
+            b1.close();
+            p.setColor(mix(petalC, Color.WHITE, 0.15f));
+            cv.drawPath(b1, p);
+            p.setColor(withAlpha(mix(petalC,
+                    0xFF7A2A4A, 0.3f), 160));
+            Path b2 = new Path();
+            b2.moveTo(cx, waterY - s * 0.62f);
+            b2.quadTo(cx + s * 0.07f, waterY - s * 0.30f,
+                    cx + s * 0.045f, waterY - s * 0.04f);
+            b2.quadTo(cx, waterY + s * 0.02f,
+                    cx - s * 0.045f, waterY - s * 0.04f);
+            b2.quadTo(cx - s * 0.07f, waterY - s * 0.30f,
+                    cx, waterY - s * 0.62f);
+            b2.close();
+            cv.drawPath(b2, p);
+            return;
+        }
+        // 花瓣：外两瓣、中两瓣、中瓣（尖卵路径）。
+        float[][] petals = {{-0.34f, 0.34f, -24f},
+                {0.34f, 0.34f, 24f}, {-0.18f, 0.46f,
+                        -12f}, {0.18f, 0.46f, 12f},
+                {0f, 0.56f, 0f}};
+        for (float[] pt : petals) {
+            float px = cx + pt[0] * s;
+            float pTop = waterY - pt[1] * s;
+            float pw = s * 0.17f;
+            cv.save();
+            cv.translate(px, waterY);
+            cv.rotate(pt[2]);
+            Path petal = new Path();
+            petal.moveTo(0, pTop - waterY);
+            petal.quadTo(pw, (pTop - waterY) * 0.45f,
+                    pw * 0.55f, 0);
+            petal.quadTo(0, -s * 0.05f, -pw * 0.55f, 0);
+            petal.quadTo(-pw, (pTop - waterY) * 0.45f,
+                    0, pTop - waterY);
+            petal.close();
+            p.setColor(pt[2] == 0f
+                    ? mix(petalC, Color.WHITE, 0.28f)
+                    : mix(petalC, Color.WHITE, 0.08f));
+            cv.drawPath(petal, p);
+            cv.restore();
+        }
+        // 莲芯。
+        p.setColor(0xFFF2C14E);
+        cv.drawOval(new RectF(cx - s * 0.075f,
+                waterY - s * 0.20f, cx + s * 0.075f,
+                waterY - s * 0.10f), p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 竹丛：(x, baseY) 立、三秆错落——秆（节
+     * 线）+ 节上斜叶。 */
+    private static void drawBambooFine(Canvas cv,
+            float x, float baseY, float h, Paint p,
+            int greenC) {
+        if (h <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.FILL);
+        float[] off = {0f, 0.16f, -0.13f};
+        float[] hh = {1f, 0.78f, 0.62f};
+        for (int i = 0; i < 3; i++) {
+            float sx = x + off[i] * h;
+            float sh = h * hh[i];
+            float sw = h * 0.020f;
+            p.setColor(withAlpha(mix(greenC,
+                    0xFF0E2E16, 0.12f), 225));
+            cv.drawRect(sx - sw / 2f, baseY - sh,
+                    sx + sw / 2f, baseY, p);
+            // 节线 + 叶。
+            p.setColor(withAlpha(mix(greenC,
+                    Color.WHITE, 0.25f), 160));
+            for (int k = 1; k <= 3; k++) {
+                float ny = baseY - sh * k / 3.4f;
+                cv.drawRect(sx - sw * 0.62f, ny,
+                        sx + sw * 0.62f, ny + h * 0.008f,
+                        p);
+                // 叶：节上斜出细卵。
+                cv.save();
+                cv.translate(sx, ny);
+                cv.rotate(i % 2 == 0 ? -38f : 38f);
+                p.setColor(withAlpha(mix(greenC,
+                        Color.WHITE, 0.12f), 205));
+                cv.drawOval(new RectF(0, -h * 0.011f,
+                        h * 0.085f, h * 0.011f), p);
+                cv.restore();
+            }
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 雁阵：(cx, cy) 阵心、s=单雁翼展——五只小
+     * 雁人字排（剪影弧线）。 */
+    private static void drawGeeseFine(Canvas cv,
+            float cx, float cy, float s, Paint p,
+            int color, int alpha) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(Math.max(1f, s * 0.07f));
+        p.setColor(withAlpha(color, alpha));
+        float[][] pos = {{0f, 0f}, {-0.9f, 0.42f},
+                {0.9f, 0.42f}, {-1.8f, 0.84f},
+                {1.8f, 0.84f}};
+        for (int i = 0; i < pos.length; i++) {
+            float gx = cx + pos[i][0] * s;
+            float gy = cy + pos[i][1] * s;
+            float gs = s * (1f - i * 0.09f);
+            Path g = new Path();
+            g.moveTo(gx - gs / 2f, gy + gs * 0.16f);
+            g.quadTo(gx - gs * 0.18f, gy - gs * 0.14f,
+                    gx, gy);
+            g.quadTo(gx + gs * 0.18f, gy - gs * 0.14f,
+                    gx + gs / 2f, gy + gs * 0.16f);
+            cv.drawPath(g, p);
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 芦苇：(x, baseY) 立、高 h——秆 + 穗（沿轴
+     * 细丝扇）+ 两叶。 */
+    private static void drawReedFine(Canvas cv,
+            float x, float baseY, float h, Paint p,
+            int stemC, int plumeC) {
+        if (h <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(h * 0.012f);
+        p.setColor(withAlpha(stemC, 215));
+        float topX = x + h * 0.05f;
+        Path stem = new Path();
+        stem.moveTo(x, baseY);
+        stem.quadTo(x - h * 0.02f, baseY - h * 0.5f,
+                topX, baseY - h);
+        cv.drawPath(stem, p);
+        // 穗：自顶段向下 0.42h 的细丝（两侧扇出）。
+        p.setStrokeWidth(h * 0.006f);
+        p.setColor(withAlpha(plumeC, 165));
+        for (int i = 0; i < 9; i++) {
+            float f = i / 8f;
+            float sy = baseY - h * (1f - f * 0.40f);
+            float sx = topX - h * 0.05f * f * 0.4f;
+            float len = h * (0.10f - f * 0.045f);
+            cv.drawLine(sx, sy, sx - len, sy - len
+                    * 0.35f, p);
+            cv.drawLine(sx, sy, sx + len, sy - len
+                    * 0.35f, p);
+        }
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 露珠：(cx, cy) 珠心、r 半径——叶脉弧托珠
+     * （水滴形、纵向渐变 + 高光 + 底反光）。 */
+    private static void drawDewFine(Canvas cv,
+            float cx, float cy, float r, Paint p) {
+        if (r <= 0) {
+            return;
+        }
+        // 托叶弧。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(r * 0.14f);
+        p.setColor(withAlpha(0xFF5E7A52, 220));
+        Path blade = new Path();
+        blade.moveTo(cx - r * 2.1f, cy + r * 1.15f);
+        blade.quadTo(cx, cy + r * 0.55f,
+                cx + r * 2.1f, cy + r * 1.05f);
+        cv.drawPath(blade, p);
+        // 珠体。
+        p.setStyle(Paint.Style.FILL);
+        Path drop = new Path();
+        drop.moveTo(cx, cy - r * 1.25f);
+        drop.quadTo(cx + r * 0.95f, cy + r * 0.1f,
+                cx + r * 0.72f, cy + r * 0.62f);
+        drop.quadTo(cx, cy + r * 1.05f,
+                cx - r * 0.72f, cy + r * 0.62f);
+        drop.quadTo(cx - r * 0.95f, cy + r * 0.1f,
+                cx, cy - r * 1.25f);
+        drop.close();
+        p.setShader(new LinearGradient(cx, cy - r,
+                cx, cy + r,
+                new int[]{0xFFF2F8FA, 0xFFBFD8E2,
+                        0xFF7FA0B4},
+                new float[]{0f, 0.5f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawPath(drop, p);
+        p.setShader(null);
+        p.setColor(withAlpha(0xFFFFFFFF, 200));
+        cv.drawCircle(cx - r * 0.30f, cy - r * 0.30f,
+                r * 0.20f, p);
+        p.setColor(withAlpha(0xFFFFFFFF, 90));
+        cv.drawCircle(cx + r * 0.26f, cy + r * 0.42f,
+                r * 0.13f, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 枫叶：(cx, cy) 心、s=宽——五裂叶面（多边
+     * 尖瓣轮廓）+ 叶脉 + 柄。 */
+    private static void drawMapleFine(Canvas cv,
+            float cx, float cy, float s, Paint p,
+            int color) {
+        if (s <= 0) {
+            return;
+        }
+        // 五裂轮廓：尖/谷交替的 15 点星形叶（手工
+        // 点列，相对坐标）。
+        float[][] pts = {
+                {0f, -0.52f}, {0.10f, -0.30f},
+                {0.26f, -0.42f}, {0.28f, -0.20f},
+                {0.50f, -0.22f}, {0.38f, -0.02f},
+                {0.52f, 0.10f}, {0.30f, 0.14f},
+                {0.34f, 0.34f}, {0.14f, 0.24f},
+                {0.05f, 0.40f}, {-0.05f, 0.40f},
+                {-0.14f, 0.24f}, {-0.34f, 0.34f},
+                {-0.30f, 0.14f}, {-0.52f, 0.10f},
+                {-0.38f, -0.02f}, {-0.50f, -0.22f},
+                {-0.28f, -0.20f}, {-0.26f, -0.42f},
+                {-0.10f, -0.30f}};
+        Path leaf = new Path();
+        for (int i = 0; i < pts.length; i++) {
+            float px = cx + pts[i][0] * s;
+            float py = cy + pts[i][1] * s;
+            if (i == 0) {
+                leaf.moveTo(px, py);
+            } else {
+                leaf.lineTo(px, py);
+            }
+        }
+        leaf.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(cx, cy - s / 2f,
+                cx, cy + s / 2f,
+                mix(color, Color.WHITE, 0.16f),
+                mix(color, 0xFF3A1408, 0.22f),
+                Shader.TileMode.CLAMP));
+        cv.drawPath(leaf, p);
+        p.setShader(null);
+        // 叶脉 + 柄。
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(0.8f, s * 0.016f));
+        p.setColor(withAlpha(mix(color, 0xFF3A1408,
+                0.4f), 150));
+        float[][] veins = {{0f, -0.48f}, {0.46f,
+                -0.18f}, {-0.46f, -0.18f}, {0.30f,
+                0.30f}, {-0.30f, 0.30f}};
+        for (float[] v : veins) {
+            cv.drawLine(cx, cy + s * 0.30f,
+                    cx + v[0] * s, cy + v[1] * s, p);
+        }
+        cv.drawLine(cx, cy + s * 0.36f, cx - s * 0.05f,
+                cy + s * 0.56f, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 柿枝：自 (x, y) 向右下垂枝 + 三枚柿子
+     * （橙圆 + 顶萼十字 + 高光）。 */
+    private static void drawPersimmonFine(Canvas cv,
+            float x, float y, float len, Paint p,
+            int branchC) {
+        if (len <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeWidth(len * 0.024f);
+        p.setColor(withAlpha(branchC, 225));
+        Path br = new Path();
+        br.moveTo(x, y);
+        br.quadTo(x + len * 0.5f, y + len * 0.05f,
+                x + len, y + len * 0.22f);
+        cv.drawPath(br, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+        float[][] fr = {{0.26f, 0.10f, 1f}, {0.55f,
+                0.16f, 0.82f}, {0.86f, 0.26f, 0.92f}};
+        for (float[] f : fr) {
+            float fx = x + f[0] * len;
+            float fy = y + f[1] * len + len * 0.09f
+                    * f[2];
+            float fr2 = len * 0.085f * f[2];
+            p.setShader(new LinearGradient(fx,
+                    fy - fr2, fx, fy + fr2,
+                    new int[]{0xFFF08A3E, 0xFFE06818,
+                            0xFFB84A0C},
+                    new float[]{0f, 0.55f, 1f},
+                    Shader.TileMode.CLAMP));
+            cv.drawCircle(fx, fy, fr2, p);
+            p.setShader(null);
+            // 萼：顶上四瓣小星（深绿）。
+            p.setColor(0xFF4A6428);
+            for (int k = 0; k < 4; k++) {
+                double a = Math.PI / 2 * k + 0.4;
+                cv.drawCircle(fx + (float) Math.cos(a)
+                                * fr2 * 0.30f,
+                        fy - fr2 * 0.88f
+                                + (float) Math.sin(a)
+                                        * fr2 * 0.16f,
+                        fr2 * 0.20f, p);
+            }
+            p.setColor(withAlpha(0xFFFFFFFF, 120));
+            cv.drawCircle(fx - fr2 * 0.34f,
+                    fy - fr2 * 0.36f, fr2 * 0.22f, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 水滴：(cx, topY) 尖、h=高——滴形（渐变蓝
+     * 白 + 高光）。 */
+    private static void drawDropFine(Canvas cv,
+            float cx, float topY, float h, Paint p) {
+        if (h <= 0) {
+            return;
+        }
+        Path drop = new Path();
+        drop.moveTo(cx, topY);
+        drop.quadTo(cx + h * 0.42f, topY + h * 0.62f,
+                cx + h * 0.30f, topY + h * 0.82f);
+        drop.quadTo(cx, topY + h * 1.02f,
+                cx - h * 0.30f, topY + h * 0.82f);
+        drop.quadTo(cx - h * 0.42f, topY + h * 0.62f,
+                cx, topY);
+        drop.close();
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(cx, topY, cx,
+                topY + h,
+                new int[]{0xFFDCEBF5, 0xFF8FB4CC,
+                        0xFF4E7FA0},
+                new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawPath(drop, p);
+        p.setShader(null);
+        p.setColor(withAlpha(0xFFFFFFFF, 170));
+        cv.drawCircle(cx - h * 0.13f, topY + h * 0.62f,
+                h * 0.075f, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 蝉：(cx, cy) 心、s=长——身（深褐卵）+ 头
+     * 眼点 + 翅（半透大卵斜覆）。栖枝由调用方画。 */
+    private static void drawCicadaFine(Canvas cv,
+            float cx, float cy, float s, Paint p) {
+        if (s <= 0) {
+            return;
+        }
+        p.setStyle(Paint.Style.FILL);
+        cv.save();
+        cv.rotate(24f, cx, cy);
+        // 翅（先、半透）。
+        p.setColor(withAlpha(0xFFEAF2E8, 105));
+        cv.drawOval(new RectF(cx - s * 0.10f,
+                cy - s * 0.62f, cx + s * 0.30f,
+                cy + s * 0.30f), p);
+        // 身。
+        p.setColor(0xFF4A3418);
+        cv.drawOval(new RectF(cx - s * 0.20f,
+                cy - s * 0.34f, cx + s * 0.20f,
+                cy + s * 0.36f), p);
+        // 头 + 眼。
+        p.setColor(0xFF33240E);
+        cv.drawOval(new RectF(cx - s * 0.21f,
+                cy - s * 0.46f, cx + s * 0.21f,
+                cy - s * 0.24f), p);
+        p.setColor(0xFF8A2A1A);
+        cv.drawCircle(cx - s * 0.13f, cy - s * 0.36f,
+                s * 0.045f, p);
+        cv.drawCircle(cx + s * 0.13f, cy - s * 0.36f,
+                s * 0.045f, p);
+        cv.restore();
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    // ---------- 节气季节模板 + 逐节前景 ----------
+
+    /** 节气季节号：0 春 / 1 夏 / 2 秋 / 3 冬。 */
+    private static int termSeason(String id) {
+        switch (id) {
+            case "lichun":
+            case "yushui":
+            case "jingzhe":
+            case "chunfen":
+            case "qingmingt":
+            case "guyu":
+                return 0;
+            case "lixia":
+            case "xiaoman":
+            case "mangzhong":
+            case "xiazhi":
+            case "xiaoshu":
+            case "dashu":
+                return 1;
+            case "liqiu":
+            case "chushu":
+            case "bailu":
+            case "qiufen":
+            case "hanlu":
+            case "shuangjiang":
+                return 2;
+            default:
+                return 3;
+        }
+    }
+
+    /** 节气整幅景（v1078 精修）：季节模板骨架
+     * （自家色天空 / 当季天象 / 远近岭 / 当季地面
+     * 或水面）+ 逐节标志前景精画——模板只管骨架，
+     * 前景逐节独立（芽/涟漪/桃枝/燕鸢/柳/牡丹/
+     * 荷/麦/蝉/竹/晚霞草/桐叶/雁/芦苇露/稻田/
+     * 枫菊/柿/梅/灯）。 */
+    static void drawTermScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        String id = skin.id;
+        int season = termSeason(id);
+        int top = skin.sceneTop;
+        int bot = skin.sceneBottom;
+        float wu = Math.min(w, h);
+        boolean water = "yushui".equals(id)
+                || "lixia".equals(id)
+                || "xiazhi".equals(id);
+        boolean snowGround = "xiaohan".equals(id)
+                || "dahan".equals(id);
+        int save = refClip(cv, b, radiusPx);
+        // 天空（大暑走晚霞：地平线橙重）。
+        refSky(cv, b, p, top, mix(top, bot, 0.55f),
+                "dashu".equals(id)
+                        ? mix(bot, 0xFFF2A65C, 0.55f)
+                        : mix(bot, skin.accent, 0.16f));
+        // 天象（按季）。
+        float gx = b.left + w * 0.78f;
+        float gyTop = b.top + h * 0.17f;
+        if (season == 0) {
+            refGlowDisc(cv, gx, gyTop, wu * 0.048f,
+                    mix(skin.accent2, Color.WHITE,
+                            0.2f), p, 150);
+        } else if (season == 1) {
+            if ("dashu".equals(id)) {
+                // 大暑低日：近地平线的大日 + 晕。
+                refGlowDisc(cv, b.left + w * 0.60f,
+                        b.top + h * 0.60f, wu * 0.085f,
+                        0xFFF2A65C, p, 225);
+            } else {
+                refGlowDisc(cv, gx, gyTop, wu * 0.055f,
+                        mix(skin.accent2, Color.WHITE,
+                                0.25f), p, 200);
+            }
+        } else if (season == 2) {
+            if ("qiufen".equals(id)) {
+                // 秋分月色平分：清月。
+                refGlowDisc(cv, gx, gyTop, wu * 0.058f,
+                        0xFFF7E8C4, p, 215);
+            } else {
+                refGlowDisc(cv, gx, gyTop, wu * 0.046f,
+                        mix(skin.accent2, Color.WHITE,
+                                0.2f), p, 160);
+            }
+        } else {
+            refStars(cv, b, p, density, 18, 105, tMs,
+                    5);
+            refGlowDisc(cv, gx, gyTop, wu * 0.042f,
+                    0xFFE8EEF8, p, 175);
+        }
+        // 远近岭（seed 按节错开）。
+        float seed = (Math.abs(id.hashCode()) % 40)
+                / 10f + 1.3f;
+        refRidges(cv, b, p, density, seed,
+                mix(bot, Color.WHITE, 0.26f), 100,
+                mix(top, 0xFF0A121E, 0.24f), 165,
+                season == 0 || season == 1);
+        // 地面 / 水面。
+        float gy = b.top + h * 0.855f;
+        if (water) {
+            float wy = b.top + h * 0.70f;
+            p.setStyle(Paint.Style.FILL);
+            p.setShader(new LinearGradient(b.left, wy,
+                    b.left, b.bottom,
+                    mix(bot, 0xFF3E7CB1, 0.22f),
+                    mix(top, 0xFF0A2432, 0.30f),
+                    Shader.TileMode.CLAMP));
+            Path wpath = new Path();
+            wpath.moveTo(b.left, b.bottom);
+            wpath.lineTo(b.left, wy + h * 0.012f);
+            wpath.quadTo(b.left + w * 0.3f,
+                    wy - h * 0.018f, b.left + w * 0.55f,
+                    wy + h * 0.006f);
+            wpath.quadTo(b.left + w * 0.8f,
+                    wy + h * 0.026f, b.right,
+                    wy - h * 0.005f);
+            wpath.lineTo(b.right, b.bottom);
+            wpath.close();
+            cv.drawPath(wpath, p);
+            p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1f * density);
+            for (int row = 0; row < 3; row++) {
+                float ly = wy + h * (0.07f
+                        + row * 0.07f);
+                for (int i = 0; i < 7; i++) {
+                    float fx = ((i * 0.75488f
+                            + row * 0.37f) % 1f);
+                    p.setColor(withAlpha(0xFFDCEBF2,
+                            54 - row * 10));
+                    float sx = b.left + fx * w;
+                    cv.drawLine(sx, ly, sx + w * 0.042f,
+                            ly, p);
+                }
+            }
+            p.setStyle(Paint.Style.FILL);
+        } else if (snowGround) {
+            refGround(cv, b, p, 0.79f,
+                    mix(bot, Color.WHITE, 0.52f),
+                    mix(bot, Color.WHITE, 0.28f), 0f);
+        } else {
+            refGround(cv, b, p, 0.80f,
+                    mix(bot, skin.accent, 0.22f),
+                    mix(top, 0xFF0A0E06, 0.32f), 0f);
+        }
+        // 逐节前景。
+        int trunk = mix(top, 0xFF241608, 0.35f);
+        switch (id) {
+            case "lichun":
+                drawSproutFine(cv, b.left + w * 0.18f,
+                        gy, h * 0.17f, p, skin.accent,
+                        true);
+                drawSproutFine(cv, b.left + w * 0.87f,
+                        gy, h * 0.11f, p, skin.accent,
+                        true);
+                break;
+            case "yushui": {
+                // 涟漪三组 + 一滴将落 + 芦芽。
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(1f * density);
+                float[][] rip = {{0.24f, 0.885f},
+                        {0.55f, 0.93f}, {0.80f,
+                                0.875f}};
+                for (float[] rp : rip) {
+                    for (int k = 0; k < 3; k++) {
+                        float rx = (0.018f + k * 0.015f)
+                                * w;
+                        p.setColor(withAlpha(
+                                0xFFDCEBF2, 70 - k * 17));
+                        cv.drawOval(new RectF(
+                                b.left + rp[0] * w - rx,
+                                b.top + rp[1] * h
+                                        - rx * 0.30f,
+                                b.left + rp[0] * w + rx,
+                                b.top + rp[1] * h
+                                        + rx * 0.30f), p);
+                    }
+                }
+                p.setStyle(Paint.Style.FILL);
+                drawDropFine(cv, b.left + w * 0.24f,
+                        b.top + h * 0.70f, h * 0.055f,
+                        p);
+                drawReedFine(cv, b.left + w * 0.90f,
+                        b.top + h * 0.90f, h * 0.20f, p,
+                        mix(skin.accent, 0xFF1E3A24,
+                                0.3f),
+                        mix(skin.accent2, Color.WHITE,
+                                0.2f));
+                break;
+            }
+            case "jingzhe":
+                drawBlossomBranchFine(cv,
+                        b.left + w * 0.02f,
+                        b.top + h * 0.115f, w * 0.36f,
+                        p, trunk, 0xFFF3B8A6, 0xFFD96C5F,
+                        wu * 0.020f, 6);
+                drawBlossomBranchFine(cv,
+                        b.left + w * 0.70f,
+                        b.top + h * 0.075f, w * 0.24f,
+                        p, trunk, 0xFFF3B8A6, 0xFFD96C5F,
+                        wu * 0.016f, 4);
+                break;
+            case "chunfen":
+                drawSwallowFine(cv, b.left + w * 0.34f,
+                        b.top + h * 0.30f, wu * 0.085f,
+                        p, mix(top, 0xFF0A1408, 0.3f),
+                        225);
+                drawSwallowFine(cv, b.left + w * 0.47f,
+                        b.top + h * 0.365f, wu * 0.058f,
+                        p, mix(top, 0xFF0A1408, 0.3f),
+                        205);
+                drawKiteFine(cv, b.left + w * 0.76f,
+                        b.top + h * 0.24f, wu * 0.085f,
+                        p, 0xFFE88A5C, b.left + w * 0.62f,
+                        gy, tMs);
+                drawSproutFine(cv, b.left + w * 0.15f,
+                        gy, h * 0.10f, p, skin.accent,
+                        false);
+                break;
+            case "qingmingt":
+                drawWillowFine(cv, b.left + w * 0.17f,
+                        gy, h * 0.50f, p, tMs, trunk,
+                        mix(skin.accent, Color.WHITE,
+                                0.16f));
+                drawWillowFine(cv, b.left + w * 0.90f,
+                        gy, h * 0.32f, p, tMs + 700,
+                        trunk,
+                        mix(skin.accent, Color.WHITE,
+                                0.10f));
+                break;
+            case "guyu":
+                drawPeonyFine(cv, b.left + w * 0.17f,
+                        gy - h * 0.045f, wu * 0.075f,
+                        p, 0xFFE3A9C6);
+                drawPeonyFine(cv, b.left + w * 0.27f,
+                        gy - h * 0.028f, wu * 0.050f,
+                        p, 0xFFC99BB2);
+                drawBlossomBranchFine(cv,
+                        b.left + w * 0.66f,
+                        b.top + h * 0.09f, w * 0.26f,
+                        p, trunk, 0xFFE3A9C6, 0xFFA05B7A,
+                        wu * 0.016f, 4);
+                break;
+            case "lixia":
+                drawLotusFine(cv, b.left + w * 0.30f,
+                        b.top + h * 0.845f, w * 0.20f,
+                        p, 0xFFF2A8C0, skin.accent,
+                        false);
+                drawLotusFine(cv, b.left + w * 0.78f,
+                        b.top + h * 0.885f, w * 0.13f,
+                        p, 0xFFF2A8C0, skin.accent,
+                        true);
+                break;
+            case "xiaoman":
+                for (int i = 0; i < 9; i++) {
+                    float fx = 0.06f + i * 0.075f;
+                    drawWheatFine(cv, b.left + fx * w,
+                            b.top + h * 0.905f,
+                            h * 0.085f, p,
+                            mix(0xFFE3C565, skin.accent,
+                                    0.3f),
+                            (fx - 0.4f) * 0.12f);
+                }
+                drawWheatFine(cv, b.left + w * 0.86f,
+                        b.top + h * 0.90f, h * 0.19f,
+                        p, 0xFFE3C565, 0.05f);
+                drawWheatFine(cv, b.left + w * 0.915f,
+                        b.top + h * 0.90f, h * 0.16f,
+                        p, 0xFFF5DC7E, 0.10f);
+                break;
+            case "mangzhong":
+                drawWheatFine(cv, b.left + w * 0.13f,
+                        b.top + h * 0.90f, h * 0.22f,
+                        p, 0xFFF0CE7E, -0.04f);
+                drawWheatFine(cv, b.left + w * 0.185f,
+                        b.top + h * 0.90f, h * 0.19f,
+                        p, 0xFFD9B45B, 0.06f);
+                drawWheatFine(cv, b.left + w * 0.885f,
+                        b.top + h * 0.90f, h * 0.20f,
+                        p, 0xFFF0CE7E, 0.08f);
+                break;
+            case "xiazhi": {
+                drawLotusFine(cv, b.left + w * 0.32f,
+                        b.top + h * 0.85f, w * 0.23f,
+                        p, 0xFFF2A8C0, skin.accent,
+                        false);
+                // 枝头蝉（右上）。
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setStrokeWidth(wu * 0.006f);
+                p.setColor(withAlpha(trunk, 220));
+                Path tw = new Path();
+                tw.moveTo(b.right, b.top + h * 0.10f);
+                tw.quadTo(b.left + w * 0.86f,
+                        b.top + h * 0.15f,
+                        b.left + w * 0.76f,
+                        b.top + h * 0.135f);
+                cv.drawPath(tw, p);
+                p.setStrokeCap(Paint.Cap.BUTT);
+                p.setStyle(Paint.Style.FILL);
+                drawCicadaFine(cv, b.left + w * 0.815f,
+                        b.top + h * 0.155f, wu * 0.045f,
+                        p);
+                break;
+            }
+            case "xiaoshu":
+                drawBambooFine(cv, b.left + w * 0.13f,
+                        gy, h * 0.42f, p, skin.accent);
+                drawBambooFine(cv, b.left + w * 0.90f,
+                        gy, h * 0.28f, p, skin.accent);
+                break;
+            case "dashu": {
+                // 草坡剪影（底缘草叶）+ 荷塘小荷。
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(withAlpha(mix(top,
+                        0xFF140A02, 0.4f), 235));
+                for (int i = 0; i < 26; i++) {
+                    float fx = (i * 0.75488f) % 1f;
+                    float bx = b.left + fx * w;
+                    float bh = h * (0.03f
+                            + ((i * 0.61803f) % 1f)
+                                    * 0.035f);
+                    Path blade = new Path();
+                    blade.moveTo(bx - w * 0.006f,
+                            b.bottom);
+                    blade.quadTo(bx + w * 0.004f,
+                            b.bottom - bh * 0.6f,
+                            bx + w * 0.012f
+                                    * (i % 2 == 0 ? 1 : -1),
+                            b.bottom - bh);
+                    blade.quadTo(bx + w * 0.002f,
+                            b.bottom - bh * 0.5f,
+                            bx + w * 0.006f, b.bottom);
+                    blade.close();
+                    cv.drawPath(blade, p);
+                }
+                drawLotusFine(cv, b.left + w * 0.80f,
+                        b.top + h * 0.905f, w * 0.12f,
+                        p, 0xFFF2A8C0,
+                        mix(skin.accent, 0xFF1E4A2E,
+                                0.3f), true);
+                break;
+            }
+            case "liqiu":
+                drawMapleFine(cv, b.left + w * 0.20f,
+                        gy - h * 0.075f, wu * 0.13f,
+                        p, 0xFFD9A75E);
+                drawMapleFine(cv, b.left + w * 0.63f,
+                        b.top + h * 0.30f, wu * 0.055f,
+                        p, 0xFFE8B45E);
+                drawMapleFine(cv, b.left + w * 0.86f,
+                        gy - h * 0.05f, wu * 0.09f, p,
+                        0xFFC98A3E);
+                break;
+            case "chushu":
+                drawGeeseFine(cv, b.left + w * 0.42f,
+                        b.top + h * 0.22f, wu * 0.045f,
+                        p, mix(top, 0xFF0A0E18, 0.35f),
+                        200);
+                drawReedFine(cv, b.left + w * 0.88f,
+                        gy, h * 0.24f, p,
+                        mix(skin.accent, 0xFF2A3444,
+                                0.3f),
+                        mix(skin.accent2, Color.WHITE,
+                                0.25f));
+                break;
+            case "bailu":
+                drawReedFine(cv, b.left + w * 0.16f,
+                        gy, h * 0.30f, p,
+                        mix(skin.accent, 0xFF1E3A2A,
+                                0.3f),
+                        mix(skin.accent2, Color.WHITE,
+                                0.3f));
+                drawReedFine(cv, b.left + w * 0.24f,
+                        gy, h * 0.23f, p,
+                        mix(skin.accent, 0xFF1E3A2A,
+                                0.3f),
+                        mix(skin.accent2, Color.WHITE,
+                                0.3f));
+                drawDewFine(cv, b.left + w * 0.72f,
+                        gy - h * 0.035f, wu * 0.038f,
+                        p);
+                break;
+            case "qiufen":
+                for (int i = 0; i < 10; i++) {
+                    float fx = 0.05f + i * 0.068f;
+                    drawWheatFine(cv, b.left + fx * w,
+                            b.top + h * 0.905f,
+                            h * 0.09f, p,
+                            mix(0xFFF5DC7E, skin.accent,
+                                    0.25f),
+                            (fx - 0.4f) * 0.12f);
+                }
+                drawWheatFine(cv, b.left + w * 0.88f,
+                        b.top + h * 0.90f, h * 0.20f,
+                        p, 0xFFF5DC7E, 0.04f);
+                break;
+            case "hanlu":
+                // 枫枝（左上垂入）+ 小菊（右下）。
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setStrokeWidth(wu * 0.007f);
+                p.setColor(withAlpha(trunk, 220));
+                Path mb = new Path();
+                mb.moveTo(b.left, b.top + h * 0.06f);
+                mb.quadTo(b.left + w * 0.16f,
+                        b.top + h * 0.10f,
+                        b.left + w * 0.30f,
+                        b.top + h * 0.16f);
+                cv.drawPath(mb, p);
+                p.setStrokeCap(Paint.Cap.BUTT);
+                p.setStyle(Paint.Style.FILL);
+                drawMapleFine(cv, b.left + w * 0.13f,
+                        b.top + h * 0.135f, wu * 0.075f,
+                        p, 0xFFD96A3E);
+                drawMapleFine(cv, b.left + w * 0.26f,
+                        b.top + h * 0.185f, wu * 0.058f,
+                        p, 0xFFC4502E);
+                drawChrysFine(cv, b.left + w * 0.85f,
+                        gy - h * 0.04f, wu * 0.048f,
+                        p, 0xFFF2D8C8, 0xFFD98A3E,
+                        0.7f);
+                break;
+            case "shuangjiang": {
+                drawPersimmonFine(cv,
+                        b.left + w * 0.58f,
+                        b.top + h * 0.045f, w * 0.34f,
+                        p, trunk);
+                // 霜花：地面细星点。
+                p.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 16; i++) {
+                    float fx = (i * 0.75488f) % 1f;
+                    float fy = 0.86f
+                            + ((i * 0.61803f) % 1f)
+                                    * 0.11f;
+                    float px = b.left + fx * w;
+                    float py = b.top + fy * h;
+                    float pr = wu * 0.006f;
+                    p.setColor(withAlpha(0xFFF7EFE2,
+                            130));
+                    cv.drawLine(px - pr, py, px + pr,
+                            py, p);
+                    cv.drawLine(px, py - pr, px,
+                            py + pr, p);
+                    cv.drawCircle(px, py, pr * 0.36f,
+                            p);
+                }
+                break;
+            }
+            case "xiaohan":
+                drawBlossomBranchFine(cv,
+                        b.left + w * 0.02f,
+                        b.top + h * 0.10f, w * 0.34f,
+                        p, trunk, 0xFFF4F0F6, 0xFFD98AA6,
+                        wu * 0.018f, 6);
+                drawBlossomBranchFine(cv,
+                        b.left + w * 0.72f,
+                        b.top + h * 0.065f, w * 0.22f,
+                        p, trunk, 0xFFF4F0F6, 0xFFD98AA6,
+                        wu * 0.014f, 4);
+                break;
+            case "dahan":
+                drawLanternFine(cv, b.left + w * 0.20f,
+                        b.top, w * 0.155f, p, density,
+                        0xFFC8362B, 0xFFF5C15C, tMs, 0.3f,
+                        1.02f);
+                drawLanternFine(cv, b.left + w * 0.85f,
+                        b.top, w * 0.105f, p, density,
+                        0xFFC8362B, 0xFFF5C15C, tMs, 1.9f,
+                        1.02f);
+                break;
+            default:
+                // 保险：当节元素剪影（左大右小）。
+                float eH = Math.min(w * 0.30f,
+                        h * 0.40f);
+                drawElement(cv, b.left + w * 0.16f,
+                        gy - eH / 2f, eH, skin.element,
+                        withAlpha(mix(skin.accent,
+                                Color.WHITE, 0.2f), 200),
+                        withAlpha(mix(skin.accent,
+                                Color.WHITE, 0.2f), 200),
+                        p);
+                break;
+        }
+        refDyn(cv, b, skin, density, p);
+        cv.restoreToCount(save);
         p.setStyle(Paint.Style.FILL);
     }
 
