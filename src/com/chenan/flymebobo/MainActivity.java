@@ -364,6 +364,9 @@ public class MainActivity extends Activity {
     private boolean onHomePage = true;
     private boolean pageAnimating;
     private TextView homeStatusPillView;
+    // v1073: 首页节日皮肤提示行（皮肤在场才建、撤下
+    // 即藏；见 buildHomeRoot 与 dismissFestSkinIfActive）。
+    private View festHintRow;
     private TextView homeSummaryTitle;
     private TextView homeSummaryTag;
     private TextView homeSummaryBody;
@@ -1972,6 +1975,35 @@ public class MainActivity extends Activity {
         });
         top.addView(gear);
         home.addView(top);
+
+        // ---- v1073: 节日皮肤在场提示（wei 点「首页
+        // 写上提示」）——只在皮肤在场时建这一行、平
+        // 时不占位；被切黑白撤下后 FestSkin.current()
+        // 返回 null、重建即不再出现，撤下当场由
+        // dismissFestSkinIfActive 直接藏行。文案口
+        // 径：告知退出法（切一次黑白即变回普通皮肤）。
+        festHintRow = null;
+        if (FestSkin.current() != null) {
+            TextView festHint = new TextView(this);
+            festHint.setText("节日皮肤已开启 · 想变回"
+                    + "普通皮肤，去切换一次黑白模式即可");
+            festHint.setTextSize(12.5f);
+            festHint.setTextColor(L_SUB);
+            festHint.setBackground(rounded(
+                    Color.rgb(237, 242, 248), dp(14)));
+            festHint.setPadding(dp(14), dp(10), dp(14),
+                    dp(10));
+            LinearLayout.LayoutParams festHintLp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .MATCH_PARENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            festHintLp.bottomMargin = dp(12);
+            festHint.setLayoutParams(festHintLp);
+            home.addView(festHint);
+            festHintRow = festHint;
+        }
 
         // ---- v1023: 体检摘要卡（主页顶部，预览定
         // 稿）——总状态点 + 标题 + 箭头，四小点一行
@@ -8083,6 +8115,11 @@ public class MainActivity extends Activity {
         themeSeg.listener = new SegListener() {
             @Override
             public void onSelect(int idx) {
+                // v1073 退出法（wei 定）：皮肤在场时手
+                // 动切一次黑/白 = 撤下当前这节皮肤（本
+                // 窗口不再自动盖回）——先落撤下标记，
+                // 再照常翻深浅模式。
+                dismissFestSkinIfActive();
                 setFeatureFlag("lightPanelWhite", idx == 1);
             }
         };
@@ -14630,6 +14667,41 @@ public class MainActivity extends Activity {
                 + FestSkin.nameOf(
                         FeatureFlags.festSkinOverride),
                 Toast.LENGTH_SHORT).show();
+    }
+
+    /** v1073: 切黑白撤下当前节日皮肤（wei 08:03 退
+     * 出法定版）：把当前日期驱动实例的锚键写进
+     * festSkinDismissed（prefs 落盘 + SettingsStore
+     * 镜像 + FEATURE_TOGGLE 的 pos 广播，口径同
+     * setFestSkinOverride）——本窗口内皮肤不再自动
+     * 盖回，下个节日照常上身。无皮肤在场（或只有调
+     * 试 override 强制的皮肤）时不写、零动作。首页
+     * 提示行同步隐藏（撤下即不再提示）。 */
+    private void dismissFestSkinIfActive() {
+        String key = FestSkin.currentInstanceKey();
+        if (key == null) {
+            return;
+        }
+        FeatureFlags.festSkinDismissed = key;
+        getSharedPreferences("flymebobo_features",
+                MODE_PRIVATE).edit()
+                .putString("festSkinDismissed",
+                        FeatureFlags.festSkinDismissed)
+                .apply();
+        SettingsStore.saveAll(this);
+        Intent it = new Intent(
+                NotificationService.ACTION_FEATURE_TOGGLE);
+        it.setPackage(getPackageName());
+        it.putExtra("key", "festSkinDismissed");
+        it.putExtra("pos", FeatureFlags.festSkinDismissed);
+        sendBroadcast(it);
+        // 桌面图标当场切回默认。
+        FestIconSync.apply(this);
+        if (festHintRow != null) {
+            festHintRow.setVisibility(View.GONE);
+        }
+        FileLog.i("FestSkin dismissed by theme toggle: "
+                + key);
     }
 
     // ================= v843 配置导入导出 =================

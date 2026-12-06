@@ -4856,6 +4856,19 @@ public class BubbleWindow {
             } else if (festSlimShed != null) {
                 festSlimShed.setVisibility(View.GONE);
             }
+            // v1073 全量：呼吸掉落形态/颜色跟当前皮
+            // 肤走（大雪 = 雪花 + 雪白色，与 v1071 定
+            // 版逐值一致；其余节走各自规格）。
+            if (skin != null) {
+                if (festSlimShed != null) {
+                    festSlimShed.setStyle(skin.shedKind,
+                            skin.shedColorEff());
+                }
+                if (festSignShed != null) {
+                    festSignShed.setStyle(skin.shedKind,
+                            skin.shedColorEff());
+                }
+            }
             // 药丸：底填充换限定底色 + 限定描边，文首
             // 挂徽（节日印章/节气元素）。原填充/描边
             // 首次接管时存下，过期原样还原。春节药丸
@@ -19167,6 +19180,13 @@ public class BubbleWindow {
         // v1068 大雪专属：本颗是雪花（自绘矢量、
         // 自上而下飘落），非音符字形（上飘）。
         boolean flake;
+        // v1073 全量：飘浮形态（FestSkin.FORM_*）——
+        // FORM_FLAKE 雪花 / FORM_ELEMENT 当节元素
+        // （两者都自上而下飘落、画法不同），FORM_
+        // NOTE 回音符字形（上飘）。festElem 是
+        // FORM_ELEMENT 时的元素 kind。
+        int festForm;
+        int festElem;
         float baseX;
         float y;
         float vy;
@@ -19351,8 +19371,13 @@ public class BubbleWindow {
             p.text = glyphs[floatRnd.nextInt(glyphs.length)];
             // v1068 大雪专属：大雪期间新粒子生为雪
             // 花（大小/速度/摆幅沿用音符同套参数）。
-            p.flake = FestSkin.isDaxue(
-                    FestSkin.current());
+            // v1073 全量：形态按当前皮肤走——雪系生
+            // 雪花、其余节生当节元素（同律飘落）。
+            FestSkin.Skin spawnSkin = FestSkin.current();
+            p.festForm = FestSkin.floatForm(spawnSkin);
+            p.festElem = spawnSkin != null
+                    ? spawnSkin.element : 0;
+            p.flake = p.festForm == FestSkin.FORM_FLAKE;
             p.sizePx = dp(13) + floatRnd.nextInt(dp(9));
             p.vy = dp(7) + floatRnd.nextFloat() * dp(7);
             p.swayAmp = dp(4) + floatRnd.nextFloat() * dp(6);
@@ -19365,7 +19390,7 @@ public class BubbleWindow {
             p.y = scatter
                     ? range.top + floatRnd.nextFloat()
                             * Math.max(1f, range.height())
-                    : p.flake
+                    : p.festForm != FestSkin.FORM_NOTE
                             ? range.top + dp(2)
                                     + floatRnd.nextFloat()
                                             * dp(14)
@@ -19392,7 +19417,8 @@ public class BubbleWindow {
             // 落，落到范围底沿上 0.4 颗处算出界（与
             // 音符的顶界 endY 镜像）；包络淡入淡出
             // 两头对称、原公式不分方向照旧。
-            if (p.flake) {
+            // v1073 全量：当节元素与雪花同律（向下）。
+            if (p.festForm != FestSkin.FORM_NOTE) {
                 p.y += p.vy * dt;
                 if (p.y >= p.rangeBottom
                         - p.sizePx * 0.4f) {
@@ -19428,7 +19454,7 @@ public class BubbleWindow {
                     maxAlpha * env * alphaMul);
             canvas.save();
             canvas.clipRect(range);
-            if (p.flake) {
+            if (p.festForm == FestSkin.FORM_FLAKE) {
                 // 雪花自绘矢量（不用字形）：深色模
                 // 式下音符的限定深色画雪看不见，雪
                 // 花改走雪白；白模式沿用 ink（已压
@@ -19439,6 +19465,19 @@ public class BubbleWindow {
                         x + p.sizePx / 2f,
                         p.y - p.sizePx / 2f, p.sizePx,
                         flakeInk, a, paint);
+            } else if (p.festForm
+                    == FestSkin.FORM_ELEMENT) {
+                // v1073 全量：当节元素自绘矢量（不用
+                // 字形），颜色走调用方算好的皮肤 ink、
+                // 浓度走本颗包络 alpha。
+                FestSkin.drawElement(canvas,
+                        x + p.sizePx / 2f,
+                        p.y - p.sizePx / 2f, p.sizePx,
+                        p.festElem,
+                        FestSkin.withAlpha(ink, a),
+                        FestSkin.withAlpha(ink,
+                                a * 2 / 3),
+                        paint);
             } else {
                 paint.setTextSize(p.sizePx);
                 paint.setColor(ink);
@@ -19697,9 +19736,13 @@ public class BubbleWindow {
             p.text = glyphs[pillRnd.nextInt(
                     glyphs.length)];
             // v1068 大雪专属：与面板飘层同口径——大
-            // 雪期间新粒子生为雪花。
-            p.flake = FestSkin.isDaxue(
-                    FestSkin.current());
+            // 雪期间新粒子生为雪花。v1073 全量：形态
+            // 按当前皮肤走（同面板飘层）。
+            FestSkin.Skin spawnSkin = FestSkin.current();
+            p.festForm = FestSkin.floatForm(spawnSkin);
+            p.festElem = spawnSkin != null
+                    ? spawnSkin.element : 0;
+            p.flake = p.festForm == FestSkin.FORM_FLAKE;
             p.sizePx = dp(10) + pillRnd.nextInt(dp(6));
             p.vy = dp(5) + pillRnd.nextFloat() * dp(6);
             p.swayAmp = dp(3)
@@ -19715,7 +19758,7 @@ public class BubbleWindow {
             p.y = scatter
                     ? range.top + pillRnd.nextFloat()
                             * Math.max(1f, range.height())
-                    : p.flake
+                    : p.festForm != FestSkin.FORM_NOTE
                             ? range.top + dp(2)
                                     + pillRnd.nextFloat()
                                             * dp(8)
@@ -19738,8 +19781,9 @@ public class BubbleWindow {
                 long animMs, float dt,
                 android.graphics.RectF range) {
             // v1068 大雪专属：雪花自上而下飘落（同
-            // 面板飘层 drawParticle 口径）。
-            if (p.flake) {
+            // 面板飘层 drawParticle 口径）。v1073 全
+            // 量：当节元素同律。
+            if (p.festForm != FestSkin.FORM_NOTE) {
                 p.y += p.vy * dt;
                 if (p.y >= p.rangeBottom
                         - p.sizePx * 0.4f) {
@@ -19774,7 +19818,7 @@ public class BubbleWindow {
             int a = Math.round(105 * env * fadeMul);
             canvas.save();
             canvas.clipRect(range);
-            if (p.flake) {
+            if (p.festForm == FestSkin.FORM_FLAKE) {
                 // 雪花自绘矢量（同面板飘层口径：深
                 // 色模式走雪白、白模式沿用 ink）。
                 int flakeInk = lpWhite() ? ink
@@ -19783,6 +19827,18 @@ public class BubbleWindow {
                         x + p.sizePx / 2f,
                         p.y - p.sizePx / 2f, p.sizePx,
                         flakeInk, a, notePaint);
+            } else if (p.festForm
+                    == FestSkin.FORM_ELEMENT) {
+                // v1073 全量：当节元素自绘矢量（同面
+                // 板飘层口径）。
+                FestSkin.drawElement(canvas,
+                        x + p.sizePx / 2f,
+                        p.y - p.sizePx / 2f, p.sizePx,
+                        p.festElem,
+                        FestSkin.withAlpha(ink, a),
+                        FestSkin.withAlpha(ink,
+                                a * 2 / 3),
+                        notePaint);
             } else {
                 notePaint.setTextSize(p.sizePx);
                 notePaint.setColor(ink);
@@ -34907,20 +34963,19 @@ public class BubbleWindow {
             root = new android.widget.FrameLayout(app);
             android.widget.LinearLayout note =
                     manualNoteColumn();
-            // v1067: 结果浮卡（含识别失败的黄色便
-            // 签，同属这一家）套当节外皮——纸面本
-            // 底与内容排布不动，皮只占边框带（雪
-            // 冠避开顶部中段的胶带，capFull=false）。
-            FestSkin.Skin festFloatSkin =
-                    FestSkin.current();
-            if (festFloatSkin != null
-                    && note.getBackground() != null) {
-                note.setBackground(
-                        new FestSkin.OuterSkinBg(
-                                note.getBackground(),
-                                festFloatSkin, festDensity(),
-                                10f, false, false));
-            }
+            // v1072: v1067 的结果浮卡外皮包装整段
+            // 摘除（wei 看真机截图点「便签有边框」
+            // 后令去掉）——审计定根：OuterSkinBg
+            // 的整圈规格描边（内缩 0.5dp、限定色
+            // alpha 215）与便签纸面自带的外线（内
+            // 缩 0.7dp）几乎重合叠成粗线、其雪壳
+            // （drawSnowRim）面板便签行也没有，浮
+            // 卡比设计多出一层。摘后浮卡背景就是
+            // manualNoteBg() 本体（CardBg 的
+            // MODE_NOTE 纸面双线边＝设计本体），
+            // 与面板内便签行逐值一致；忙碌药丸的
+            // festBusyBg 套皮（底非便签纸面）不
+            // 在本条范围、一字未动。
             // v853: 同 v795 教训——列重力显式钉
             // TOP，宿主环境不许把内容挪位。
             note.setGravity(android.view.Gravity.TOP);

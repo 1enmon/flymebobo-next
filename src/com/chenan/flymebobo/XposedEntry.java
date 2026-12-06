@@ -1174,6 +1174,25 @@ public class XposedEntry extends XposedModule {
                             }
                         }
                     }
+                    // v1073: 节日皮肤【撤下标记】——用户
+                    // 切黑白撤下当前这节皮肤时由设置页
+                    // 写入（字符串键、pos 通道同上）：
+                    // SystemUI 当场重挂（皮肤撤下、普通
+                    // 皮肤按新深浅模式回来）。
+                    if ("festSkinDismissed".equals(fkey)) {
+                        String pos = intent.getStringExtra("pos");
+                        if (pos != null) {
+                            FeatureFlags.festSkinDismissed =
+                                    pos;
+                            FileLog.i("FestSkin dismissed -> "
+                                    + pos);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.onFestSkinChanged();
+                            }
+                        }
+                    }
                     // v815: 横屏呼吸灯高度是字符串——设
                     // 置页横屏滑杆借这条广播带 yfrac
                     // extra，SystemUI 当场换位（镜像文

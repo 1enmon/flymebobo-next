@@ -816,6 +816,15 @@ public class FeatureFlags {
     // 通道同 lightDotPos 口径；正式发版前是否摘除等
     // wei 后话。
     public static volatile String festSkinOverride = "auto";
+    // v1073: 节日皮肤【撤下标记】（wei 08:03 退出法
+    // 定版）：值 = 被用户切黑白撤下的皮肤实例键
+    // （"皮肤id@锚日dayNum"，FestSkin 锚键口径）。
+    // 用户在皮肤在场时手动切一次黑/白，MainActivity
+    // 把当前实例键写进本键（prefs + 镜像 + FEATURE_
+    // TOGGLE 的 pos 广播），FestSkin.current() 命中
+    // 即不再返回该皮肤——本窗口内不自动盖回，下个
+    // 节日锚日不同、照常上身。空 = 无撤下记录。
+    public static volatile String festSkinDismissed = "";
     // v666: 拖动自由停放的高度（签顶占屏高比例的文
     // 本，空 = 用档位）——wei 选自由停放、不再吸附。
     // v845: 没存过值时默认 "0.122"（wei 导出值）。
@@ -1794,6 +1803,8 @@ public class FeatureFlags {
             festSkinOverride = parseFestSkinOverride(
                     fileOrPrefsString("festSkinOverride", prefs,
                             "auto"));
+            festSkinDismissed = fileOrPrefsString(
+                    "festSkinDismissed", prefs, "");
             lightDotY = fileOrPrefsString(
                     "lightDotY", prefs, "0.122");
             lightDotYLand = fileOrPrefsString(

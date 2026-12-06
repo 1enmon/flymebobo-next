@@ -58,6 +58,25 @@ import java.util.GregorianCalendar;
  * 页「数据与关于」卡的临时调试行写入（跟随日期=
  * auto），SystemUI 侧经 FEATURE_TOGGLE 的 pos 通道
  * 同步（同 lightDotPos 口径）。
+ *
+ * v1073（2.5.9 全量）：名单恢复全量——13 节日 +
+ * 24 节气全表 + 完整日期引擎（公历固定日 + 农历
+ * ICU 换算 + 节气寿星公式全 24 常数）；结构仍走
+ * v1067–v1072 定版（设计面=面板整幅景+皮边/便签
+ * 纸面/飘音符，其余面全复原 + 透明度定值），节气
+ * 共用整幅景骨架换色换元素、节日各自独立景。
+ * 覆盖机制（wei 08:02–08:03 定）：① 单一规格——
+ * 皮肤只有一套固定样子、强制覆盖黑/白两种普通皮
+ * 肤：本类全部 Drawable 的 white 入参自此忽略、
+ * 恒走皮肤自己的单一规格（深底定版画法），用户
+ * 深浅设置原值不动、窗口过后恢复；② 退出法——
+ * 用户手动切一次黑/白（lightPanelWhite 翻动）即
+ * 撤下当前这节皮肤：MainActivity 在主题切换点把
+ * 当前实例键（皮肤 id@锚日）写进 festSkinDismissed
+ * 标记（prefs + 镜像 + pos 广播），current() 命中
+ * 标记即返回 null，本窗口内不再自动盖回；下个节
+ * 日锚日不同、照常自动上身。调试 override 强制指
+ * 定的皮肤不带锚（实例键 null），不受标记影响。
  */
 public class FestSkin {
 
@@ -117,6 +136,22 @@ public class FestSkin {
     public static final int DYN_RAIN = 2;
     public static final int DYN_PETAL = 3;
     public static final int DYN_BURST = 4;
+    /** v1073: 萤光点（大暑萤火：慢漂 + 呼吸式明暗）。 */
+    public static final int DYN_GLOW = 5;
+
+    // ---------- 呼吸掉落形态（v1073 全量：ShedView
+    // 按当节形态画，不再只有雪花） ----------
+    public static final int SHED_FLAKE = 0;
+    public static final int SHED_PETAL = 1;
+    public static final int SHED_DOT = 2;
+    public static final int SHED_RAIN = 3;
+    public static final int SHED_LEAF = 4;
+    public static final int SHED_GLOW = 5;
+
+    // ---------- 飘音符形态（v1073 全量） ----------
+    public static final int FORM_NOTE = 0;
+    public static final int FORM_FLAKE = 1;
+    public static final int FORM_ELEMENT = 2;
 
     // ---------- 小签造型（v1067 已作废：小签不变
     // 形，signShape 不再驱动造型；常量与字段仅作
@@ -177,6 +212,23 @@ public class FestSkin {
          * 定值（青灰蓝雪夜）；节日本版不换景。 */
         public int sceneTop;
         public int sceneBottom;
+        // ---- v1073 全量追加（表项 helper 在构造后
+        // 覆写，缺省=规整边 + 光点掉落） ----
+        /** 皮边轮廓：true=不规则皮边、false=规整边
+         * （预览逐节定，两种都合法——反正是套皮）。 */
+        public boolean rimIrregular;
+        /** 呼吸掉落形态（SHED_*）与掉落色（0=缺省
+         * 取 accent2/accent，见 shedColorEff）。 */
+        public int shedKind = SHED_DOT;
+        public int shedColor;
+
+        /** 掉落生效色（规格色优先，缺省回落副/主色）。 */
+        public int shedColorEff() {
+            if (shedColor != 0) {
+                return shedColor;
+            }
+            return accent2 != 0 ? accent2 : accent;
+        }
 
         Skin(String id, String name, boolean festival,
                 int accent, int accent2, int border,
@@ -200,7 +252,9 @@ public class FestSkin {
             this.line = line;
             // v1065: 外观定值按类给缺省（节日浓一档、
             // 节气淡一档），单节要改直接覆写字段/表项。
-            this.panelAlpha = festival ? 238 : 232;
+            // v1073 定版：面板全不透明（255）全节通
+            // 用（wei 07:02 终值口径自大雪推广全表）。
+            this.panelAlpha = 255;
             this.panelRadiusDp = festival ? 26f : 24f;
             this.cardAlphaPct = 100;
             this.rowAlphaPct = 100;
@@ -208,15 +262,16 @@ public class FestSkin {
             this.notePaper = mix(0xFFFBF6EC, accent,
                     festival ? 0.10f : 0.08f);
             this.noteEdge = accent;
-            if (!festival) {
-                // 节气模板：面板整幅换当季景——按主
-                // 色压成的深色夜景渐变（白模式下
-                // PanelBg 另有提亮变体守对比）。
-                this.sceneTop = mix(accent,
-                        0xFF0D1420, 0.52f);
-                this.sceneBottom = mix(accent,
-                        0xFF16202F, 0.30f);
-            }
+            // v1073: 整幅景全节通用（定版「设计面=
+            // 面板整幅景」）——缺省按主色压成深色景
+            // 渐变，旗舰节（春节/中秋/圣诞等）在表后
+            // 覆写块里手工定值。v1073 单一规格：景
+            // 不再有白模式提亮变体（white 入参已废，
+            // 见类注覆盖机制①）。
+            this.sceneTop = mix(accent,
+                    0xFF0D1420, 0.52f);
+            this.sceneBottom = mix(accent,
+                    0xFF16202F, 0.30f);
         }
     }
 
@@ -224,19 +279,190 @@ public class FestSkin {
         return 0xFF000000 | rgb;
     }
 
-    // ---------- 节气表（节气模板：当季色+小元素） ----------
-    // v1066 大雪专版：整表只剩大雪一条，其余 23 个
-    // 节气已摘除（2.5.9 再做全）。
+    // ---------- 节日表（13 节，各自独立设计） ----------
+    // v1073 全量恢复（规格=完整版预览 solar-terms-
+    // skin-preview.html 逐节落：主/次/边框色、核心元
+    // 素、粒子、短语、呼吸掉落、皮边规则/不规则）。
+    private static final Skin[] FESTIVALS = {
+        fest("laba", "腊八", 0x9C6642, 0xD9A05B, 0xC89B72,
+                "腊", EL_BOWL, WM_DOTS, DYN_NONE, true,
+                SHED_DOT, 0xFFD23B2E, "过了腊八，就是年"),
+        fest("spring", "春节", 0xC8362B, 0xF5C15C, 0xE8A13C,
+                "福", EL_LANTERN, WM_FU, DYN_BURST, true,
+                SHED_DOT, 0xFFF5C15C, "灯笼高挂，爆竹迎春"),
+        fest("yuanxiao", "元宵", 0xD96C33, 0xF7CE8B, 0xF0B26B,
+                "元", EL_LANTERN, WM_DOTS, DYN_NONE, false,
+                SHED_DOT, 0xFFF7B955, "汤圆滚滚，花灯如昼"),
+        fest("qingming", "清明", 0x5F7D5A, 0x9DB894, 0x9DB894,
+                "清", EL_WILLOW, WM_RAIN, DYN_RAIN, true,
+                SHED_RAIN, 0xFF9DB894, "柳丝轻拂，青团寄思"),
+        fest("duanwu", "端午", 0x2E7D5B, 0x7FB069, 0x7FB069,
+                "午", EL_ZONGZI, WM_WAVE, DYN_NONE, false,
+                SHED_LEAF, 0xFF7FB069, "粽叶飘香，龙舟竞渡"),
+        fest("qixi", "七夕", 0x5B5EA6, 0x9A97D4, 0x9A97D4,
+                "夕", EL_STAR, WM_STARS, DYN_NONE, true,
+                SHED_DOT, 0xFFC9C6FF, "鹊桥相会，银河迢迢"),
+        fest("zhongqiu", "中秋", 0xC98A2D, 0xEAC26E, 0xEAC26E,
+                "秋", EL_MOON, WM_MOON, DYN_PETAL, false,
+                SHED_PETAL, 0xFFF0C96B, "满月桂香，玉兔捣药"),
+        fest("chongyang", "重阳", 0xA85B2A, 0xD99A55, 0xD99A55,
+                "重", EL_CHRYS, WM_PETAL, DYN_PETAL, true,
+                SHED_PETAL, 0xFFF0B95E, "菊黄登高，茱萸寄情"),
+        fest("christmas", "圣诞", 0x2F6B4F, 0xC8A24A, 0xC8A24A,
+                null, EL_TREE, WM_SNOW, DYN_SNOW, true,
+                SHED_FLAKE, 0xFFEAF3FA, "松枝雪铃，平安夜话"),
+        fest("newyear", "元旦", 0xE07840, 0xF2B879, 0xF2B879,
+                "元", EL_SUN, WM_BURST, DYN_NONE, false,
+                SHED_DOT, 0xFFFFC98A, "旭日初升，新元肇启"),
+        fest("labour", "劳动节", 0xB85C33, 0xDCA76B, 0xDCA76B,
+                "劳", EL_WHEAT, WM_GRID, DYN_NONE, true,
+                SHED_DOT, 0xFFF0CE7E, "麦穗齿轮，劳动光荣"),
+        fest("children", "儿童节", 0x4E9AC4, 0xF2C14E, 0xF2C14E,
+                "童", EL_BALLOON, WM_DOTS, DYN_NONE, false,
+                SHED_DOT, 0xFFF28BB4, "纸飞机，彩球飞"),
+        fest("national", "国庆节", 0xC0272D, 0xE8B84B, 0xE8B84B,
+                "庆", EL_FIREWORK, WM_BURST, DYN_BURST, false,
+                SHED_DOT, 0xFFF5C15C, "红旗漫卷，华诞同庆"),
+    };
+
+    private static Skin fest(String id, String name,
+            int accent, int accent2, int border, String seal,
+            int element, int watermark, int dyn, boolean irr,
+            int shedKind, int shedColor, String line) {
+        int a = c(accent);
+        Skin s = new Skin(id, name, true, a, c(accent2),
+                c(border), mix(a, 0xFF141826, 0.35f), a,
+                c(accent2), seal, element, watermark, dyn,
+                SIGN_PLAQUE, line);
+        s.rimIrregular = irr;
+        s.shedKind = shedKind;
+        s.shedColor = shedColor;
+        return s;
+    }
+
+    // ---------- 节气表（24 节气共用模板骨架：当季
+    // 色 + 小元素，逐节换色换元素） ----------
     private static final Skin[] TERMS = {
-        term("daxue", "大雪", 0x33506E, EL_PINE, "雪压松枝，围炉夜话"),
+        term("lichun", "立春", 0x6FA287, 0xA8C3A0, EL_SPROUT,
+                DYN_NONE, true, SHED_DOT, 0xFFBEE8D2,
+                "冰河初融，东风解冻"),
+        term("yushui", "雨水", 0x4E7FA0, 0x8FB4CC, EL_DROP,
+                DYN_RAIN, false, SHED_RAIN, 0xFF9DC0D8,
+                "春雨如酥，池塘生漪"),
+        term("jingzhe", "惊蛰", 0xD96C5F, 0xE8A798, EL_FLOWER,
+                DYN_PETAL, true, SHED_PETAL, 0xFFF3B8A6,
+                "桃红初绽，春雷惊蛰"),
+        term("chunfen", "春分", 0x5E8C61, 0xA9C08A, EL_BIRD,
+                DYN_NONE, false, SHED_DOT, 0xFFD8EAC8,
+                "燕子归来，纸鸢趁风"),
+        term("qingmingt", "清明", 0x6E8B67, 0xA7BFA0, EL_WILLOW,
+                DYN_RAIN, false, SHED_RAIN, 0xFFA9BFA2,
+                "雨丝如织，柳芽新青"),
+        term("guyu", "谷雨", 0xA05B7A, 0xC99BB2, EL_FLOWER,
+                DYN_PETAL, true, SHED_PETAL, 0xFFE3A9C6,
+                "牡丹盛放，布谷声声"),
+        term("lixia", "立夏", 0x4E9A51, 0x8FC48F, EL_LOTUS,
+                DYN_NONE, false, SHED_DOT, 0xFFB9E6C0,
+                "荷影初展，蛙鸣池塘"),
+        term("xiaoman", "小满", 0xC9A227, 0xE3C565, EL_WHEAT,
+                DYN_NONE, true, SHED_DOT, 0xFFF5DC7E,
+                "麦浪渐黄，小得盈满"),
+        term("mangzhong", "芒种", 0xA87B1F, 0xD9B45B, EL_WHEAT,
+                DYN_RAIN, false, SHED_DOT, 0xFFF0CE7E,
+                "麦熟梅雨，芒种忙种"),
+        term("xiazhi", "夏至", 0x2E8B6E, 0x6FBF9F, EL_CICADA,
+                DYN_NONE, true, SHED_DOT, 0xFFA8E6C8,
+                "荷盛蝉鸣，日长之至"),
+        term("xiaoshu", "小暑", 0x3E7CB1, 0x7FA8C9, EL_CLOUD,
+                DYN_NONE, false, SHED_DOT, 0xFFB9D9F2,
+                "竹席凉风，暑气初蒸"),
+        term("dashu", "大暑", 0xD97B3F, 0xE8A76F, EL_SUN,
+                DYN_GLOW, true, SHED_GLOW, 0xFFD8F76A,
+                "晚霞满天，萤火流光"),
+        term("liqiu", "立秋", 0xB5762C, 0xD9A75E, EL_LEAF,
+                DYN_PETAL, false, SHED_LEAF, 0xFFE8B45E,
+                "梧叶初黄，一叶知秋"),
+        term("chushu", "处暑", 0x7C8DA6, 0xA9B8CC, EL_CLOUD,
+                DYN_NONE, false, SHED_DOT, 0xFFD3DEEB,
+                "秋云渐高，暑气至此"),
+        term("bailu", "白露", 0x8AA899, 0xBCCFC2, EL_REED,
+                DYN_NONE, true, SHED_DOT, 0xFFE4F2E8,
+                "白露凝珠，芦苇摇秋"),
+        term("qiufen", "秋分", 0xC08A2D, 0xE0B45E, EL_WHEAT,
+                DYN_NONE, false, SHED_DOT, 0xFFF5DC7E,
+                "稻浪千重，月色平分"),
+        term("hanlu", "寒露", 0xB3543F, 0xD98A6B, EL_CHRYS,
+                DYN_NONE, true, SHED_DOT, 0xFFF2D8C8,
+                "枫红菊黄，寒露凝霜"),
+        term("shuangjiang", "霜降", 0xC4502E, 0xE08A5F,
+                EL_PERSIMMON, DYN_NONE, false, SHED_DOT,
+                0xFFF2D8C8, "红柿挂枝，霜林尽染"),
+        term("lidong", "立冬", 0x7A5C48, 0xB08D6B, EL_FLAKE,
+                DYN_SNOW, true, SHED_FLAKE, 0xFFEAF3FA,
+                "初雪围炉，冬日可爱"),
+        term("xiaoxue", "小雪", 0x5B7A99, 0x93ACC4, EL_FLAKE,
+                DYN_SNOW, false, SHED_FLAKE, 0xFFEAF3FA,
+                "雪压枝头，小雪至矣"),
+        term("daxue", "大雪", 0x33506E, 0x33506E, EL_PINE,
+                DYN_SNOW, true, SHED_FLAKE, 0xFFEAF3FA,
+                "雪压松枝，围炉夜话"),
+        term("dongzhi", "冬至", 0xB3543C, 0xD98A6B, EL_BOWL,
+                DYN_NONE, false, SHED_DOT, 0xFFFFC98A,
+                "饺子暖光，冬至阳生"),
+        term("xiaohan", "小寒", 0x6E7FA6, 0xA3B1CC, EL_PLUM,
+                DYN_NONE, true, SHED_DOT, 0xFFD8E2F5,
+                "蜡梅凌寒，小寒料峭"),
+        term("dahan", "大寒", 0x9C4A3C, 0xC97E63, EL_LANTERN,
+                DYN_NONE, true, SHED_DOT, 0xFFFFC98A,
+                "大寒迎年，岁末将至"),
     };
 
     private static Skin term(String id, String name, int rgb,
-            int element, String line) {
+            int borderRgb, int element, int dyn, boolean irr,
+            int shedKind, int shedColor, String line) {
         int col = c(rgb);
-        return new Skin(id, name, false, col, col, col, col,
-                col, 0, null, element, WM_TERM, DYN_NONE,
-                SIGN_PLAQUE, line);
+        Skin s = new Skin(id, name, false, col, col,
+                c(borderRgb), col, col, 0, null, element,
+                WM_TERM, dyn, SIGN_PLAQUE, line);
+        s.rimIrregular = irr;
+        s.shedKind = shedKind;
+        s.shedColor = shedColor;
+        return s;
+    }
+
+    static {
+        // v1073: 旗舰节日景手工定值（深底单一规格；
+        // 其余节日/节气走构造缺省的按主色压景）。
+        for (Skin s : FESTIVALS) {
+            switch (s.id) {
+                case "spring":
+                    s.sceneTop = c(0x3D0B08);
+                    s.sceneBottom = c(0x7A2415);
+                    break;
+                case "zhongqiu":
+                    s.sceneTop = c(0x131B33);
+                    s.sceneBottom = c(0x3E4A6B);
+                    break;
+                case "christmas":
+                    s.sceneTop = c(0x0C2115);
+                    s.sceneBottom = c(0x2F6B4F);
+                    break;
+                case "yuanxiao":
+                    s.sceneTop = c(0x2A1503);
+                    s.sceneBottom = c(0x8A4A20);
+                    break;
+                case "qixi":
+                    s.sceneTop = c(0x10122E);
+                    s.sceneBottom = c(0x35306E);
+                    break;
+                case "national":
+                    s.sceneTop = c(0x38090C);
+                    s.sceneBottom = c(0x8A1F24);
+                    break;
+                default:
+                    break;
+            }
+        }
     }
 
     static {
@@ -280,6 +506,29 @@ public class FestSkin {
         if (id == null) {
             return null;
         }
+        for (Skin s : FESTIVALS) {
+            if (s.id.equals(id)) {
+                return s;
+            }
+        }
+        for (Skin s : TERMS) {
+            if (s.id.equals(id)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    private static Skin festById(String id) {
+        for (Skin s : FESTIVALS) {
+            if (s.id.equals(id)) {
+                return s;
+            }
+        }
+        return null;
+    }
+
+    private static Skin termById(String id) {
         for (Skin s : TERMS) {
             if (s.id.equals(id)) {
                 return s;
@@ -294,9 +543,13 @@ public class FestSkin {
 
     /** 调试选择器条目：{id, 显示名}，首项恒为跟随日期。 */
     public static String[][] pickerItems() {
-        String[][] out = new String[1 + TERMS.length][2];
+        String[][] out = new String[1 + FESTIVALS.length
+                + TERMS.length][2];
         out[0] = new String[]{"auto", "跟随日期（自动）"};
         int i = 1;
+        for (Skin s : FESTIVALS) {
+            out[i++] = new String[]{s.id, s.name + "（节日）"};
+        }
         for (Skin s : TERMS) {
             out[i++] = new String[]{s.id, s.name + "（节气）"};
         }
@@ -315,12 +568,39 @@ public class FestSkin {
 
     private static Skin cached;
     private static String cacheKey;
+    /** 当前日期驱动实例的锚键（"皮肤id@锚日dayNum"）：
+     * 窗口身份——同一节的同一窗口恒同键、下个节锚日
+     * 不同键不同。override 强制指定时为 null（调试皮
+     * 不带锚、不受撤下标记影响）。 */
+    private static String cachedInstanceKey;
 
     /** 当前生效皮肤（无则 null）。按「override|日期」
      * 缓存，跨日/改 override 自动重算。无 Context 依
      * 赖：农历换算走 ICU、override 读 FeatureFlags
-     * 静态字段（双进程各自 load/广播维护）。 */
+     * 静态字段（双进程各自 load/广播维护）。
+     * v1073 撤下标记：日期驱动实例的锚键命中
+     * FeatureFlags.festSkinDismissed 时返回 null——
+     * 本窗口内不再自动盖回（wei 08:03 退出法定版）。 */
     public static synchronized Skin current() {
+        ensureComputed();
+        if (cached != null && cachedInstanceKey != null
+                && cachedInstanceKey.equals(
+                        FeatureFlags.festSkinDismissed)) {
+            return null;
+        }
+        return cached;
+    }
+
+    /** 当前窗口的实例键（切黑白时写撤下标记用）：日期
+     * 驱动实例在场返回其锚键（已被撤下也返回——重复
+     * 切换幂等），override/无皮肤返回 null。 */
+    public static synchronized String currentInstanceKey() {
+        ensureComputed();
+        return cached == null ? null
+                : cachedInstanceKey;
+    }
+
+    private static void ensureComputed() {
         String ov = FeatureFlags.festSkinOverride;
         Calendar now = Calendar.getInstance();
         String key = (ov == null ? "auto" : ov) + "|"
@@ -331,7 +611,6 @@ public class FestSkin {
             cacheKey = key;
             cached = compute(ov, now);
         }
-        return cached;
     }
 
     /** 强制清缓存（调试切换 override 后调用；其实
@@ -355,6 +634,7 @@ public class FestSkin {
     }
 
     private static Skin compute(String ov, Calendar now) {
+        cachedInstanceKey = null;
         if (ov != null && !"auto".equals(ov)) {
             Skin forced = byId(ov);
             if (forced != null) {
@@ -365,33 +645,198 @@ public class FestSkin {
         int m = now.get(Calendar.MONTH) + 1;
         int d = now.get(Calendar.DAY_OF_MONTH);
         long today = dayNum(y, m, d);
+        // 节日优先于节气（同日命中节日版，如清明）。
+        Skin f = festivalFor(y, today);
+        if (f != null) {
+            return f;
+        }
         return termFor(y, today);
     }
 
+    private static Skin anchor(Skin s, long anchorDay) {
+        if (s != null) {
+            cachedInstanceKey = s.id + "@" + anchorDay;
+        }
+        return s;
+    }
+
     private static long dayNum(int y, int m, int d) {
-        return new GregorianCalendar(y, m - 1, d)
-                .getTimeInMillis() / 86400000L;
+        // v1073: 改走 LocalDate 纪元日（与时区无关的
+        // 绝对日序，差值与旧实现逐日一致），农历换
+        // 算按它反推公历年月日、任何时区不差日。
+        return java.time.LocalDate.of(y, m, d)
+                .toEpochDay();
     }
 
-    // 大雪日期（寿星天文历简化式）：[Y×0.2422+C]−[Y/4]，
-    // 大雪 21 世纪 C=7.18、公历 12 月。实测对年：2023→
-    // 12/7、2024→12/6、2025→12/7、2026→12/7、2027→
-    // 12/7，与实际交节日一致。窗口 ±1 天吸收个别年份
-    // 的公式误差（2026 窗口 = 12/6–12/8）。
-    private static long daxueDayNum(int year) {
-        int yy = year % 100;
-        int day = (int) (yy * 0.2422 + 7.18) - (int) (yy / 4);
-        return dayNum(year, 12, day);
-    }
+    // ---------- 节日命中（窗口：单日节 ±1 天；春节
+    // 窗口单列——除夕至正月十四春节、正月十五/十六
+    // 元宵（正月十五本日与次日归元宵：春节窗口以元
+    // 宵收尾、元宵 ±1 的尾巴落在十六） ----------
 
-    /** 大雪模板：当日 ±1 天命中大雪。 */
-    private static Skin termFor(int y, long today) {
+    private static Skin festivalFor(int y, long today) {
+        // 1) 春节 / 元宵（农历锚：正月初一）。
         for (int yr = y - 1; yr <= y + 1; yr++) {
-            if (Math.abs(today - daxueDayNum(yr)) <= 1) {
-                return TERMS[0];
+            long cny = cnyDayNum(yr);
+            if (cny < 0) {
+                continue;
+            }
+            if (today == cny + 14 || today == cny + 15) {
+                return anchor(festById("yuanxiao"),
+                        cny + 14);
+            }
+            if (today >= cny - 1 && today <= cny + 13) {
+                return anchor(festById("spring"), cny);
+            }
+        }
+        // 2) 农历单日节日 ±1 天。
+        int[][] lunarFests = {{12, 8}, {5, 5}, {7, 7},
+                {8, 15}, {9, 9}};
+        String[] lunarIds = {"laba", "duanwu", "qixi",
+                "zhongqiu", "chongyang"};
+        for (int i = 0; i < lunarFests.length; i++) {
+            long hit = lunarHitDay(today,
+                    lunarFests[i][0], lunarFests[i][1]);
+            if (hit >= 0) {
+                return anchor(festById(lunarIds[i]), hit);
+            }
+        }
+        // 3) 清明（节日版，与节气清明同日、节日优先）。
+        for (int yr = y - 1; yr <= y + 1; yr++) {
+            long qd = termDayNum("qingmingt", yr);
+            if (qd >= 0 && Math.abs(today - qd) <= 1) {
+                return anchor(festById("qingming"), qd);
+            }
+        }
+        // 4) 公历固定日 ±1 天。
+        int[][] fixed = {{1, 1}, {5, 1}, {6, 1}, {10, 1},
+                {12, 25}};
+        String[] fixedIds = {"newyear", "labour",
+                "children", "national", "christmas"};
+        for (int i = 0; i < fixed.length; i++) {
+            for (int yr = y - 1; yr <= y + 1; yr++) {
+                long fd = dayNum(yr, fixed[i][0],
+                        fixed[i][1]);
+                if (Math.abs(today - fd) <= 1) {
+                    return anchor(festById(fixedIds[i]),
+                            fd);
+                }
             }
         }
         return null;
+    }
+
+    // ---------- 节气命中（寿星天文历简化式：
+    // [Y×0.2422+C]−[Y/4]，21 世纪常数表；2024–2026
+    // 三年逐节自查：72 项 66 项分毫不差、6 项差 1 天
+    // （小寒/大寒/立春/雨水 2024 −1、雨水/冬至 2026
+    // +1），全在 ±1 天窗口覆盖内） ----------
+
+    private static final Object[][] TERM_CAL = {
+        {"xiaohan", 1, 5.4055}, {"dahan", 1, 20.12},
+        {"lichun", 2, 3.87}, {"yushui", 2, 18.73},
+        {"jingzhe", 3, 5.63}, {"chunfen", 3, 20.646},
+        {"qingmingt", 4, 4.81}, {"guyu", 4, 20.1},
+        {"lixia", 5, 5.52}, {"xiaoman", 5, 21.04},
+        {"mangzhong", 6, 5.678}, {"xiazhi", 6, 21.37},
+        {"xiaoshu", 7, 7.108}, {"dashu", 7, 22.83},
+        {"liqiu", 8, 7.5}, {"chushu", 8, 23.13},
+        {"bailu", 9, 7.646}, {"qiufen", 9, 23.042},
+        {"hanlu", 10, 8.318}, {"shuangjiang", 10, 23.438},
+        {"lidong", 11, 7.438}, {"xiaoxue", 11, 22.36},
+        {"daxue", 12, 7.18}, {"dongzhi", 12, 21.94},
+    };
+
+    private static long termDayNum(String id, int year) {
+        for (Object[] def : TERM_CAL) {
+            if (def[0].equals(id)) {
+                int yy = year % 100;
+                int day = (int) (yy * 0.2422
+                        + (Double) def[2]) - (int) (yy / 4);
+                return dayNum(year, (Integer) def[1],
+                        day);
+            }
+        }
+        return -1;
+    }
+
+    private static Skin termFor(int y, long today) {
+        for (Object[] def : TERM_CAL) {
+            String id = (String) def[0];
+            for (int yr = y - 1; yr <= y + 1; yr++) {
+                long td = termDayNum(id, yr);
+                if (td >= 0
+                        && Math.abs(today - td) <= 1) {
+                    return anchor(termById(id), td);
+                }
+            }
+        }
+        return null;
+    }
+
+    // ---------- 农历换算（ICU ChineseCalendar） ----------
+
+    /** 某公历日的农历 {月(0-based、正月=0), 日,
+     * 闰(1/0)}；本地换算、不联网，失败返回 null。 */
+    private static int[] lunarOf(long dayNumVal) {
+        try {
+            java.time.LocalDate ld = java.time.LocalDate
+                    .ofEpochDay(dayNumVal);
+            GregorianCalendar gc = new GregorianCalendar(
+                    ld.getYear(), ld.getMonthValue() - 1,
+                    ld.getDayOfMonth(), 12, 0, 0);
+            android.icu.util.ChineseCalendar cc =
+                    new android.icu.util.ChineseCalendar();
+            cc.setTimeInMillis(gc.getTimeInMillis());
+            return new int[]{
+                    cc.get(android.icu.util.ChineseCalendar
+                            .MONTH),
+                    cc.get(android.icu.util.ChineseCalendar
+                            .DAY_OF_MONTH),
+                    cc.get(android.icu.util.ChineseCalendar
+                            .IS_LEAP_MONTH)};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 命中农历 (month1, day) 的锚日：today±1 三天里
+     * 农历正好等于目标（非闰月）的那天，返回其
+     * dayNum；不命中返回 -1。 */
+    private static long lunarHitDay(long today, int month1,
+            int day) {
+        for (long dn = today - 1; dn <= today + 1; dn++) {
+            int[] lu = lunarOf(dn);
+            if (lu != null && lu[2] == 0
+                    && lu[0] == month1 - 1 && lu[1] == day) {
+                return dn;
+            }
+        }
+        return -1;
+    }
+
+    private static final java.util.HashMap<Integer, Long>
+            CNY_CACHE = new java.util.HashMap<>();
+
+    /** 某公历年正月初一的 dayNum（扫 1/15–2/26 找农
+     * 历正月初一、非闰）；找不到返回 -1。结果缓存。 */
+    private static long cnyDayNum(int gregYear) {
+        Long hit = CNY_CACHE.get(gregYear);
+        if (hit != null) {
+            return hit;
+        }
+        long found = -1;
+        long from = dayNum(gregYear, 1, 15);
+        long to = dayNum(gregYear, 2, 26);
+        for (long dn = from; dn <= to; dn++) {
+            int[] lu = lunarOf(dn);
+            if (lu != null && lu[2] == 0 && lu[0] == 0
+                    && lu[1] == 1) {
+                found = dn;
+                break;
+            }
+        }
+        CNY_CACHE.put(gregYear, found);
+        return found;
     }
 
     // ================= 通用小工具 =================
@@ -1182,7 +1627,12 @@ public class FestSkin {
         public PanelBg(Skin skin, boolean white,
                 float density) {
             this.skin = skin;
-            this.white = white;
+            // v1073 单一规格（覆盖机制①）：white 入
+            // 参自此忽略——皮肤只有一套固定样子、强
+            // 制覆盖黑/白两版普通皮肤，恒走皮肤自己
+            // 的定版画法；用户深浅设置不读不写、窗
+            // 口过后原样恢复。
+            this.white = false;
             // v1065 总接管：alpha/圆角走规格定值
             // （skin.panelAlpha / panelRadiusDp），
             // 不再读用户的面板透明度/圆角滑杆。
@@ -1227,12 +1677,25 @@ public class FestSkin {
                 // 成，画法本身不透明口径作画）。
                 int saveA = cv.saveLayerAlpha(
                         new RectF(b), alpha);
-                drawSnowScene(cv, b, radiusPx, skin,
-                        white, density, fillP,
-                        System.currentTimeMillis(),
-                        1.0f);
-                drawSnowRim(cv, b, skin, white,
-                        density, wmP, true, true);
+                if (isDaxue(skin)) {
+                    // 大雪专属整幅雪夜景 + 整圈雪壳
+                    // （v1067/v1068 定版画法不动）。
+                    drawSnowScene(cv, b, radiusPx, skin,
+                            white, density, fillP,
+                            System.currentTimeMillis(),
+                            1.0f);
+                    drawSnowRim(cv, b, skin, white,
+                            density, wmP, true, true);
+                } else {
+                    // v1073 全量：其余 36 节走通用景
+                    // 骨架（同五层构图、换色换元素）
+                    // + 当节皮边。
+                    drawGenericScene(cv, b, radiusPx,
+                            skin, density, fillP,
+                            System.currentTimeMillis());
+                    drawSkinRim(cv, b, skin, radiusPx,
+                            density, wmP, true);
+                }
                 cv.restoreToCount(saveA);
                 if (skin.dynamic != DYN_NONE) {
                     startAnimIfNeeded();
@@ -1291,15 +1754,12 @@ public class FestSkin {
             // 原 boxBg（含白模式 2dp 黑边）逐值原
             // 样，不受影响。
             if (!scene) {
-                if (white) {
-                    strokeP.setColor(withAlpha(
-                            skin.border, 215));
-                    strokeP.setStrokeWidth(dp(1.5f));
-                } else {
-                    strokeP.setColor(withAlpha(
-                            skin.border, 210));
-                    strokeP.setStrokeWidth(dp(1));
-                }
+                // v1073 单一规格：无景皮肤（本版无此
+                // 表项）描边也只走一套定值，不再按
+                // 深浅分线宽/浓度两支。
+                strokeP.setColor(withAlpha(
+                        skin.border, 212));
+                strokeP.setStrokeWidth(dp(1.2f));
                 cv.drawPath(shapePath, strokeP);
             }
         }
@@ -1576,6 +2036,35 @@ public class FestSkin {
                     cv.drawCircle(b.left + fx * w,
                             b.top + fy * h,
                             (26 + i * 7) * density, p);
+                }
+                break;
+            }
+            case DYN_GLOW: {
+                // v1073 萤火（大暑）：慢漂光点，alpha
+                // 正弦呼吸——慢、淡、不闪烁（总纲②）。
+                int gc = skin.accent2 != 0 ? skin.accent2
+                        : 0xFFD8F76A;
+                for (int i = 0; i < 12; i++) {
+                    float seed = (i * 0.61803f) % 1f;
+                    float xx = ((i * 0.75488f) % 1f)
+                            + (float) Math.sin(
+                                    t / 3100f + i * 1.9f)
+                                    * 0.03f;
+                    float yy = (seed + 0.55f
+                            + (float) Math.sin(
+                                    t / 4700f + i * 2.7f)
+                                    * 0.05f) % 1f;
+                    double ph = t / 1900.0 + i * 1.37;
+                    int a = (int) (34 + 30 * (0.5 + 0.5
+                            * Math.sin(ph)));
+                    float r = (1.6f + (i % 3) * 0.7f)
+                            * density;
+                    p.setColor(withAlpha(gc, a / 3));
+                    cv.drawCircle(b.left + xx * w,
+                            b.top + yy * h, r * 2.6f, p);
+                    p.setColor(withAlpha(gc, a));
+                    cv.drawCircle(b.left + xx * w,
+                            b.top + yy * h, r, p);
                 }
                 break;
             }
@@ -1975,6 +2464,250 @@ public class FestSkin {
                 true, false);
     }
 
+    // ================= 通用整幅景（v1073 全量） =================
+
+    /** 通用整幅景（节气模板骨架 + 节日各自景共用）：
+     * 与大雪雪夜景同一副五层构图——天空三段渐变 /
+     * 天体（副色晕盘，右上） / 远景脊 / 近岭 / 地面
+     * 带 / 前景当节元素（左大右小、亮边垫 + 深色本
+     * 体） / 动态粒子；换的是 sceneTop/sceneBottom
+     * 景色、当节元素与粒子种类。文字区（中段）保
+     * 持平滑深底、细节只在上下两头，守总纲②。单
+     * 一规格：无深浅变体（覆盖机制①）。 */
+    static void drawGenericScene(Canvas cv, Rect b,
+            float radiusPx, Skin skin, float density,
+            Paint p, long tMs) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        int top = skin.sceneTop;
+        int bot = skin.sceneBottom;
+        int glow = skin.accent2 != 0 ? skin.accent2
+                : skin.accent;
+        int save = cv.save();
+        Path clip = new Path();
+        clip.addRoundRect(new RectF(b), radiusPx,
+                radiusPx, Path.Direction.CW);
+        cv.clipPath(clip);
+        // 1) 天空：三段渐变。
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(new LinearGradient(b.left, b.top,
+                b.left, b.bottom,
+                new int[]{top, mix(top, bot, 0.55f),
+                        mix(bot, Color.WHITE, 0.16f)},
+                new float[]{0f, 0.55f, 1f},
+                Shader.TileMode.CLAMP));
+        cv.drawRect(b, p);
+        p.setShader(null);
+        // 2) 天体（右上）：两层晕 + 盘。
+        float mx = b.left + w * 0.76f;
+        float my = b.top + h * 0.19f;
+        float mr = Math.max(5f * density,
+                Math.min(w, h) * 0.070f);
+        p.setColor(withAlpha(glow, 26));
+        cv.drawCircle(mx, my, mr * 2.3f, p);
+        p.setColor(withAlpha(glow, 48));
+        cv.drawCircle(mx, my, mr * 1.55f, p);
+        p.setColor(withAlpha(mix(glow, Color.WHITE,
+                0.35f), 225));
+        cv.drawCircle(mx, my, mr, p);
+        // 3) 远景脊（淡、带亮线）。
+        float seed = (Math.abs(skin.id.hashCode()) % 40)
+                / 10f + 1.1f;
+        Path far = ridgePath(b, 0.50f, 0.050f, seed);
+        p.setColor(withAlpha(mix(bot, Color.WHITE,
+                0.30f), 108));
+        cv.drawPath(far, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(1.1f * density);
+        p.setColor(withAlpha(Color.WHITE, 52));
+        cv.drawPath(far, p);
+        p.setStyle(Paint.Style.FILL);
+        // 4) 近岭（深一档）。
+        Path near = ridgePath(b, 0.65f, 0.065f,
+                seed + 2.6f);
+        p.setColor(withAlpha(mix(top, 0xFF0A121E,
+                0.22f), 168));
+        cv.drawPath(near, p);
+        // 5) 地面带：底带缓丘 + 向下渐亮 + 一处软影。
+        float gy = b.top + h * 0.80f;
+        Path ground = new Path();
+        ground.moveTo(b.left, b.bottom);
+        ground.lineTo(b.left, gy + h * 0.02f);
+        ground.quadTo(b.left + w * 0.28f,
+                gy - h * 0.035f, b.left + w * 0.52f,
+                gy + h * 0.012f);
+        ground.quadTo(b.left + w * 0.78f,
+                gy + h * 0.05f, b.right,
+                gy - h * 0.01f);
+        ground.lineTo(b.right, b.bottom);
+        ground.close();
+        p.setShader(new LinearGradient(b.left, gy,
+                b.left, b.bottom,
+                mix(bot, Color.WHITE, 0.52f),
+                mix(bot, Color.WHITE, 0.34f),
+                Shader.TileMode.CLAMP));
+        cv.drawPath(ground, p);
+        p.setShader(null);
+        p.setColor(withAlpha(mix(bot, Color.WHITE,
+                0.10f), 46));
+        cv.drawOval(new RectF(b.left + w * 0.56f,
+                gy + h * 0.055f, b.left + w * 0.94f,
+                gy + h * 0.115f), p);
+        // 6) 前景元素（左一株大、右一株小）：亮边垫
+        // 一层（上偏）+ 深色本体——大雪「雪压松」
+        // 的同款技法推广为当节元素的轮廓光。
+        int fgDeep = mix(bot, 0xFF060A10, 0.30f);
+        int fgLight = withAlpha(mix(glow, Color.WHITE,
+                0.25f), 130);
+        float eH = Math.min(w * 0.34f, h * 0.46f);
+        float e1x = b.left + w * 0.155f;
+        float e1Base = gy + h * 0.055f;
+        drawElement(cv, e1x, e1Base - eH / 2f
+                        - 1.6f * density, eH,
+                skin.element, fgLight, fgLight, p);
+        drawElement(cv, e1x, e1Base - eH / 2f, eH,
+                skin.element, withAlpha(fgDeep, 235),
+                withAlpha(fgDeep, 200), p);
+        float e2H = eH * 0.58f;
+        float e2x = b.left + w * 0.885f;
+        float e2Base = gy + h * 0.035f;
+        drawElement(cv, e2x, e2Base - e2H / 2f
+                        - 1.2f * density, e2H,
+                skin.element, fgLight, fgLight, p);
+        drawElement(cv, e2x, e2Base - e2H / 2f, e2H,
+                skin.element, withAlpha(fgDeep, 205),
+                withAlpha(fgDeep, 175), p);
+        // 7) 动态粒子（规格定值、慢淡；面板关即停
+        // 由 PanelBg 的 callback 节律守门）。
+        if (skin.dynamic != DYN_NONE) {
+            drawDynamic(cv, b, skin, density, p);
+        }
+        cv.restoreToCount(save);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 通用皮边（v1073）：跟景一起设计的皮肤自有
+     * 边框——不规则款走波形带（顶冠 + fullRim 时左
+     * 右底三边续带）+ 右上角当节元素骑线；规整款走
+     * 一圈干净的限定色描边。两种都合法（wei 定
+     * 「可以规则也可以不规则，反正是套皮」）。 */
+    static void drawSkinRim(Canvas cv, Rect b,
+            Skin skin, float radiusPx, float density,
+            Paint p, boolean fullRim) {
+        float w = b.width();
+        float h = b.height();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        if (!skin.rimIrregular) {
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(1.6f * density);
+            p.setColor(withAlpha(skin.border, 235));
+            RectF inset = new RectF(b);
+            inset.inset(0.8f * density, 0.8f * density);
+            float r = Math.max(0f,
+                    radiusPx - 0.8f * density);
+            cv.drawRoundRect(inset, r, r, p);
+            p.setStyle(Paint.Style.FILL);
+            return;
+        }
+        int bandC = withAlpha(mix(skin.border,
+                skin.sceneBottom, 0.25f), 215);
+        float rimT = 6.5f * density;
+        float x0 = b.left + density;
+        float x1 = b.right - density;
+        int seg = 24;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(bandC);
+        // 顶冠：波形带（鼓包厚薄不匀）。
+        Path cap = new Path();
+        cap.moveTo(x0, b.top);
+        for (int i = 0; i <= seg; i++) {
+            float fx = i / (float) seg;
+            float x = x0 + (x1 - x0) * fx;
+            float th = rimT * (0.55f
+                    + 0.30f * (float) Math.sin(
+                            fx * 9.4f + 0.8f)
+                    + 0.22f * (float) Math.sin(
+                            fx * 23.7f + 2.1f));
+            cap.lineTo(x, b.top + Math.max(
+                    1.6f * density, th));
+        }
+        cap.lineTo(x1, b.top);
+        cap.close();
+        cv.drawPath(cap, p);
+        if (fullRim) {
+            float sideT = rimT * 0.82f;
+            int segY = 24;
+            Path lsh = new Path();
+            lsh.moveTo(b.left, b.top);
+            for (int i = 0; i <= segY; i++) {
+                float fy = i / (float) segY;
+                float y = b.top + h * fy;
+                float th = sideT * (0.55f
+                        + 0.30f * (float) Math.sin(
+                                fy * 8.6f + 1.9f)
+                        + 0.22f * (float) Math.sin(
+                                fy * 21.3f + 0.4f));
+                lsh.lineTo(b.left + Math.max(
+                        1.4f * density, th), y);
+            }
+            lsh.lineTo(b.left, b.bottom);
+            lsh.close();
+            cv.drawPath(lsh, p);
+            Path rsh = new Path();
+            rsh.moveTo(b.right, b.top);
+            for (int i = 0; i <= segY; i++) {
+                float fy = i / (float) segY;
+                float y = b.top + h * fy;
+                float th = sideT * (0.55f
+                        + 0.30f * (float) Math.sin(
+                                fy * 7.9f + 4.2f)
+                        + 0.22f * (float) Math.sin(
+                                fy * 19.1f + 2.8f));
+                rsh.lineTo(b.right - Math.max(
+                        1.4f * density, th), y);
+            }
+            rsh.lineTo(b.right, b.bottom);
+            rsh.close();
+            cv.drawPath(rsh, p);
+            Path bsh = new Path();
+            bsh.moveTo(b.left, b.bottom);
+            for (int i = 0; i <= seg; i++) {
+                float fx = i / (float) seg;
+                float x = x0 + (x1 - x0) * fx;
+                float th = rimT * (0.50f
+                        + 0.30f * (float) Math.sin(
+                                fx * 10.6f + 3.3f)
+                        + 0.22f * (float) Math.sin(
+                                fx * 25.9f + 1.2f));
+                bsh.lineTo(x, b.bottom - Math.max(
+                        1.6f * density, th));
+            }
+            bsh.lineTo(b.right, b.bottom);
+            bsh.close();
+            cv.drawPath(bsh, p);
+        }
+        // 角元素：右上角当节元素骑在边框线上（亮垫
+        // + 本体两层），不进内部。
+        float brS = 15f * density;
+        float brX = b.right - brS * 0.42f;
+        float brY = b.top + brS * 0.30f;
+        int glow = skin.accent2 != 0 ? skin.accent2
+                : skin.accent;
+        drawElement(cv, brX, brY - 1.2f * density,
+                brS, skin.element,
+                withAlpha(0xFFF4F8FC, 130),
+                withAlpha(0xFFF4F8FC, 130), p);
+        drawElement(cv, brX, brY, brS, skin.element,
+                withAlpha(skin.accent, 235),
+                withAlpha(glow, 200), p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
     // ================= 药丸整幅景底（v1067） =================
 
     /** 药丸的外皮（wei 收官口径：皮套在药丸外面、
@@ -2018,7 +2751,9 @@ public class FestSkin {
                 boolean white) {
             this.skin = skin;
             this.density = density;
-            this.white = white;
+            // v1073 单一规格（覆盖机制①）：white 入
+            // 参忽略，恒走皮肤定版画法（见 PanelBg 注）。
+            this.white = false;
         }
 
         private float dp(float v) {
@@ -2086,22 +2821,29 @@ public class FestSkin {
                     Shader.TileMode.CLAMP));
             cv.drawRect(b, p);
             p.setShader(null);
-            p.setColor(withAlpha(0xFFF2F7FB, 200));
+            // 天体点（右上）：v1073 全量化——大雪仍是
+            // 月点雪白，其余节走当节副色光点。
+            int glow = skin.accent2 != 0 ? skin.accent2
+                    : skin.accent;
+            p.setColor(withAlpha(isDaxue(skin)
+                    ? 0xFFF2F7FB : glow, 200));
             cv.drawCircle(b.right - dp(13),
                     b.top + dp(6.5f), dp(2.6f), p);
             p.setColor(withAlpha(mix(bot, Color.WHITE,
                     white ? 0.20f : 0.50f), 235));
             cv.drawRect(b.left, b.bottom - dp(5),
                     b.right, b.bottom, p);
-            // 冠上微飘雪（只在皮的上带，幅度小）。
+            // 冠上微飘粒（只在皮的上带，幅度小；大雪
+            // 是雪点、其余节是副色微光点）。
             long t = System.currentTimeMillis();
             for (int i = 0; i < 6; i++) {
                 float seed = (i * 0.61803f) % 1f;
                 float yy = (seed + t * 0.006f / 1000f
                         * (1 + i % 3)) % 1f;
                 float xx = (i * 0.75488f) % 1f;
-                p.setColor(Color.argb(96, 255, 255,
-                        255));
+                p.setColor(isDaxue(skin)
+                        ? Color.argb(96, 255, 255, 255)
+                        : withAlpha(glow, 96));
                 cv.drawCircle(b.left + xx * w,
                         b.top + yy * dp(9),
                         dp(0.9f) + (i % 2) * dp(0.5f),
@@ -2118,21 +2860,23 @@ public class FestSkin {
             // 这里不再画任何原色底/原描边，景面之
             // 上只剩皮的外缘描边（上方已画）与边框
             // 小元素。
-            // 边框小元素：右侧一枝松骑在药丸右边
+            // 边框小元素：右侧当节元素骑在药丸右边
             // 线上（皮的外缘处，不进内部；锚点由
             // v1067 的内胶囊右缘改到外皮右缘）。
+            // v1073 全量化：大雪仍是松枝，其余节换
+            // 当节元素、本体色走当节主色压深。
             float brS = dp(13);
             float brX = b.right - dp(2);
             float brY = b.top + h / 2f;
-            int pineC = white ? mix(0xFF1E4634,
-                    skin.noteEdge, 0.45f)
-                    : mix(0xFF1E4634, skin.accent,
-                            0.30f);
+            int pineC = isDaxue(skin)
+                    ? mix(0xFF1E4634, skin.accent, 0.30f)
+                    : mix(skin.accent, 0xFF0A121E, 0.25f);
             drawElement(cv, brX, brY - dp(1), brS,
-                    EL_PINE, withAlpha(0xFFF4F8FC, 150),
+                    skin.element,
+                    withAlpha(0xFFF4F8FC, 150),
                     withAlpha(0xFFF4F8FC, 150), p);
-            drawElement(cv, brX, brY, brS, EL_PINE,
-                    withAlpha(pineC, 235),
+            drawElement(cv, brX, brY, brS,
+                    skin.element, withAlpha(pineC, 235),
                     withAlpha(pineC, 200), p);
             if (skin.dynamic != DYN_NONE) {
                 startAnimIfNeeded();
@@ -2167,8 +2911,8 @@ public class FestSkin {
 
     // ================= 外皮包装（识别两面，v1067） =================
 
-    /** 外皮包装：给既有表面（识别忙碌药丸 / 识别
-     * 结果浮卡）套一层当节外皮——base 原样画在下
+    /** 外皮包装：给既有表面（识别忙碌药丸）套
+     * 一层当节外皮——base 原样画在下
      * 层（内容与本底不动），皮只占边框带（雪冠 +
      * 冰挂 + 角枝，drawSnowRim），不进内部。浮卡
      * 顶部有胶带时 capFull=false、雪冠避中段。
@@ -2192,7 +2936,9 @@ public class FestSkin {
             this.skin = skin;
             this.density = density;
             this.radiusPx = radiusDp * density;
-            this.white = white;
+            // v1073 单一规格（覆盖机制①）：white 入
+            // 参忽略（见 PanelBg 注）。
+            this.white = false;
             this.capFull = capFull;
         }
 
@@ -2231,8 +2977,16 @@ public class FestSkin {
                     r - 0.5f * density);
             cv.drawRoundRect(insetF, rIn, rIn, p);
             p.setStyle(Paint.Style.FILL);
-            drawSnowRim(cv, b, skin, white, density,
-                    p, capFull, false);
+            if (isDaxue(skin)) {
+                drawSnowRim(cv, b, skin, white, density,
+                        p, capFull, false);
+            } else if (skin.rimIrregular) {
+                // v1073 全量：不规则节走通用皮边（顶
+                // 冠波形带 + 角元素）；规整节的皮边就
+                // 是上方那圈规格描边本身，不再叠画。
+                drawSkinRim(cv, b, skin, r, density, p,
+                        false);
+            }
             cv.restoreToCount(save);
         }
 
@@ -2595,6 +3349,16 @@ public class FestSkin {
         private final Paint p = new Paint(
                 Paint.ANTI_ALIAS_FLAG);
         private final float density;
+        // v1073 全量：掉落形态与颜色由调用方按当前
+        // 皮肤 setStyle 注入（缺省 = 大雪口径：雪花 +
+        // 雪白色，与 v1071 定版逐值一致）。
+        private int shedKind = SHED_FLAKE;
+        private int shedColor = 0xFFEAF3FA;
+
+        public void setStyle(int kind, int color) {
+            shedKind = kind;
+            shedColor = color;
+        }
 
         public ShedView(android.content.Context ctx) {
             super(ctx);
@@ -2670,12 +3434,67 @@ public class FestSkin {
                 int a = (int) (Math.sin(Math.PI * age)
                         * 140);
                 if (a > 0) {
-                    drawSnowflake(cv, x, y, f.size,
-                            0xFFEAF3FA, a, p);
+                    drawShedParticle(cv, x, y, f, a);
                 }
             }
             if (alive) {
                 postInvalidateDelayed(80);
+            }
+        }
+
+        /** 按当节形态画一粒（v1073 全量）：雪花走自
+         * 绘矢量、瓣/叶走小椭圆（随摆相位微转）、雨
+         * 丝走斜短线、萤火走晕 + 芯、其余走光点；
+         * 颜色 = 当前皮肤的规格掉落色。 */
+        private void drawShedParticle(Canvas cv, float x,
+                float y, Flake f, int a) {
+            switch (shedKind) {
+                case SHED_FLAKE:
+                    drawSnowflake(cv, x, y, f.size,
+                            shedColor, a, p);
+                    break;
+                case SHED_RAIN:
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(Math.max(1f,
+                            f.size * 0.22f));
+                    p.setStrokeCap(Paint.Cap.ROUND);
+                    p.setColor(withAlpha(shedColor, a));
+                    cv.drawLine(x + f.size * 0.18f,
+                            y - f.size * 0.55f,
+                            x - f.size * 0.18f,
+                            y + f.size * 0.55f, p);
+                    p.setStyle(Paint.Style.FILL);
+                    break;
+                case SHED_GLOW:
+                    p.setStyle(Paint.Style.FILL);
+                    p.setColor(withAlpha(shedColor,
+                            a / 3));
+                    cv.drawCircle(x, y, f.size * 0.95f,
+                            p);
+                    p.setColor(withAlpha(shedColor, a));
+                    cv.drawCircle(x, y, f.size * 0.32f,
+                            p);
+                    break;
+                case SHED_PETAL:
+                case SHED_LEAF:
+                    p.setStyle(Paint.Style.FILL);
+                    p.setColor(withAlpha(shedColor, a));
+                    cv.save();
+                    cv.rotate(f.sway * 40f, x, y);
+                    cv.drawOval(new android.graphics
+                            .RectF(x - f.size * 0.62f,
+                                    y - f.size * 0.36f,
+                                    x + f.size * 0.62f,
+                                    y + f.size * 0.36f), p);
+                    cv.restore();
+                    break;
+                case SHED_DOT:
+                default:
+                    p.setStyle(Paint.Style.FILL);
+                    p.setColor(withAlpha(shedColor, a));
+                    cv.drawCircle(x, y, f.size * 0.34f,
+                            p);
+                    break;
             }
         }
     }
@@ -2774,14 +3593,25 @@ public class FestSkin {
         return new PanelBg(skin, white, density);
     }
 
-    /** 光幕卡光色接管：皮肤在场时返回限定光色（白
-     * 模式压深一档保可读），否则返回原色。 */
+    /** 光幕卡光色接管：皮肤在场时返回限定光色，否
+     * 则返回原色。v1073 单一规格：不再按白模式压深
+     * 分支（覆盖机制①），恒走限定色本体。 */
     public static int screenGlow(int orig, boolean white) {
         Skin s = current();
         if (s == null) {
             return orig;
         }
-        return white ? mix(s.accent,
-                Color.rgb(10, 20, 16), 0.35f) : s.accent;
+        return s.accent;
+    }
+
+    /** v1073 全量：飘音符当节形态——雪系（掉落形态
+     * =雪花）生雪花、其余节生当节元素（与雪花同律
+     * 自上而下飘落），无皮肤回音符字形。 */
+    public static int floatForm(Skin s) {
+        if (s == null) {
+            return FORM_NOTE;
+        }
+        return s.shedKind == SHED_FLAKE
+                ? FORM_FLAKE : FORM_ELEMENT;
     }
 }
