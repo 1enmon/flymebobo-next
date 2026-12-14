@@ -186,8 +186,9 @@ public final class TagSwitches {
         }
         if (!disabled.contains("risk")) {
             b.append("带诈骗、异常登录、冻结警告等风险"
-                    + "信号的一律打 risk，优先于其他"
-                    + "分类。");
+                    + "信号的一律打 risk，可与其它类并列"
+                    + "多打（如 social+risk），不要因打了"
+                    + "risk 就丢掉其它类。");
         }
         if (!disabled.contains("ticket")) {
             b.append("出票、改签、退票确认打 ticket；");

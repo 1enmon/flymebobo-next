@@ -9,7 +9,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
@@ -29,10 +29,12 @@ import java.util.Set;
 
 /**
  * flymebobo v1029 — 指定耳机选择页（wei 定版：
- * 语音播报「只在戴耳机时播报」的指定对象）。按
- * App 自家设计语言做整页（与音色选择页同套视
- * 觉：浅蓝灰底 #EDF2F8、白卡大圆角、青绿
- * #0D9F8A 点缀、沉浸口径）。
+ * 语音播报「只在戴耳机时播报」的指定对象）。
+ * v1203 设置页全统一：套 SettingsUi 共用件（页
+ * 头、白卡 r20 无描边、发丝线、选中行浅底 +
+ * 「已选」badge + ✓、「任何耳机」加「推荐」
+ * badge、空态/权限提示入白卡），功能/键/默认
+ * 值/行为一字不改。
  *
  * 名单 = 「任何耳机」一项 + 已配对的蓝牙音频设
  * 备（BluetoothClass 大类为 AUDIO_VIDEO 的才
@@ -54,11 +56,11 @@ import java.util.Set;
  */
 public class VoiceHeadphoneActivity extends Activity {
 
-    private static final int TEAL = Color.rgb(13, 159, 138);
-    private static final int INK = Color.rgb(15, 23, 42);
-    private static final int SUB = Color.rgb(100, 116, 139);
-    private static final int HAIR = Color.rgb(226, 232, 240);
-    private static final int PAGE_BG = Color.rgb(237, 242, 248);
+    // v1203: 令牌全走 SettingsUi（预览定版）。
+    private static final int TEAL = SettingsUi.TEAL;
+    private static final int INK = SettingsUi.INK;
+    private static final int SUB = SettingsUi.SUB;
+    private static final int PAGE_BG = SettingsUi.BG;
     private static final int REQ_BT_CONNECT = 1029;
 
     private ScrollView root;
@@ -68,6 +70,13 @@ public class VoiceHeadphoneActivity extends Activity {
     private final List<TextView> checkViews =
             new ArrayList<>();
     private final List<String> checkAddrs =
+            new ArrayList<>();
+    // v1203: 选中行浅底 + 「已选」badge 的行视图
+    // 与 badge 视图（与 checkViews 同序）。
+    private final List<View> rowViews = new ArrayList<>();
+    private final List<TextView> nameViews =
+            new ArrayList<>();
+    private final List<TextView> selBadges =
             new ArrayList<>();
 
     private int dp(int v) {
@@ -85,12 +94,16 @@ public class VoiceHeadphoneActivity extends Activity {
         setTitle("指定耳机");
         currentAddr = readCurrentAddr();
         root = new ScrollView(this);
+        // v1201: 状态栏 inset 挂 ScrollView 本体
+        // （clipToPadding 默认真，内容滚不进状态
+        // 栏下；原 box 内边距滚上去即重叠）。
+        root.setPadding(0, statusBarHeight(), 0, 0);
         root.setBackgroundColor(PAGE_BG);
         root.setFillViewport(true);
         box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16),
-                statusBarHeight() + dp(14), dp(16),
+                dp(14), dp(16),
                 navigationBarHeight() + dp(20));
         root.addView(box);
         setContentView(root);
@@ -143,44 +156,10 @@ public class VoiceHeadphoneActivity extends Activity {
     // ————— 页头 —————
 
     private void buildHeader(LinearLayout box) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setTextSize(28);
-        back.setTextColor(INK);
-        back.setPadding(0, 0, dp(8), dp(3));
-        back.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
-        row.addView(back);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("指定耳机");
-        title.setTextSize(20);
-        title.setTextColor(INK);
-        title.setTypeface(Typeface.DEFAULT,
-                Typeface.BOLD);
-        texts.addView(title);
-        TextView sub = new TextView(this);
-        sub.setText("选一副蓝牙耳机，只有连上它才播报");
-        sub.setTextSize(12.5f);
-        sub.setTextColor(SUB);
-        LinearLayout.LayoutParams slp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(3);
-        sub.setLayoutParams(slp);
-        texts.addView(sub);
-        row.addView(texts, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        box.addView(row);
+        // v1203: SettingsUi 页头（36 白返回钮 +
+        // 20 标题 + 12.5 副题）。
+        box.addView(SettingsUi.header(this, "指定耳机",
+                "选一副蓝牙耳机，只有连上它才播报"));
     }
 
     // ————— 名单 —————
@@ -194,6 +173,9 @@ public class VoiceHeadphoneActivity extends Activity {
         }
         checkViews.clear();
         checkAddrs.clear();
+        rowViews.clear();
+        nameViews.clear();
+        selBadges.clear();
         LinearLayout card = whiteCard();
         card.addView(buildRow("", "任何耳机",
                 "有线 / 蓝牙 / USB 任一耳机连着都算"));
@@ -212,21 +194,16 @@ public class VoiceHeadphoneActivity extends Activity {
             card.addView(hairline());
             card.addView(buildRow(d[0], d[1], d[0]));
         }
-        box.addView(card);
         if (hint != null) {
-            TextView h = new TextView(this);
-            h.setText(hint);
-            h.setTextSize(12);
-            h.setTextColor(SUB);
-            LinearLayout.LayoutParams hlp =
-                    new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-            hlp.topMargin = dp(10);
-            hlp.leftMargin = dp(4);
-            h.setLayoutParams(hlp);
-            box.addView(h);
+            // v1203: 空态/权限提示入白卡（卡内发丝
+            // 线下的一行副文，不再裸挂页底）。
+            card.addView(hairline());
+            TextView h = SettingsUi.tv(this, hint, 12.5f,
+                    SUB, false);
+            h.setPadding(dp(14), dp(12), dp(14), dp(12));
+            card.addView(h);
         }
+        box.addView(card);
     }
 
     /** 已配对的蓝牙音频设备：返回 [地址, 名字]
@@ -300,41 +277,79 @@ public class VoiceHeadphoneActivity extends Activity {
         TextView nm = new TextView(this);
         nm.setText(name);
         nm.setTextSize(15);
-        nm.setTextColor(INK);
+        nm.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         texts.addView(nm);
         if (subText != null && !subText.equals(name)) {
             TextView sb = new TextView(this);
             sb.setText(subText);
-            sb.setTextSize(12);
+            sb.setTextSize(12.5f);
             sb.setTextColor(SUB);
             texts.addView(sb);
         }
         row.addView(texts);
+        // v1203: 「任何耳机」常挂「推荐」badge。
+        if (addr.isEmpty()) {
+            TextView rec = SettingsUi.badge(this, "推荐");
+            LinearLayout.LayoutParams rlp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.rightMargin = dp(8);
+            rec.setLayoutParams(rlp);
+            row.addView(rec);
+        }
+        // v1203: 选中行「已选」badge（paintChecks
+        // 随选中态显隐，与浅底 + ✓ 同步）。
+        TextView sel = SettingsUi.badge(this, "已选");
+        LinearLayout.LayoutParams selLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        selLp.rightMargin = dp(8);
+        sel.setLayoutParams(selLp);
+        row.addView(sel);
         TextView check = new TextView(this);
         check.setText("✓");
         check.setTextSize(16);
         check.setTextColor(TEAL);
         check.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        check.setVisibility(addr.equals(currentAddr)
-                ? View.VISIBLE : View.INVISIBLE);
         row.addView(check);
         checkViews.add(check);
         checkAddrs.add(addr);
+        rowViews.add(row);
+        nameViews.add(nm);
+        selBadges.add(sel);
         row.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 selectDevice(addr, name);
             }
         });
+        paintRow(rowViews.size() - 1);
         return row;
+    }
+
+    /** v1203: 单行选中态——浅底（ICON_BG 内缩圆
+     *  角，不顶卡边）+ 名深青绿 + 「已选」badge +
+     *  ✓；未选全退。 */
+    private void paintRow(int i) {
+        boolean sel = checkAddrs.get(i).equals(currentAddr);
+        rowViews.get(i).setBackground(sel
+                ? new InsetDrawable(SettingsUi.rounded(
+                        SettingsUi.ICON_BG, dp(14)),
+                        dp(8), dp(4), dp(8), dp(4))
+                : null);
+        nameViews.get(i).setTextColor(
+                sel ? SettingsUi.TEAL_D : INK);
+        selBadges.get(i).setVisibility(
+                sel ? View.VISIBLE : View.GONE);
+        checkViews.get(i).setVisibility(
+                sel ? View.VISIBLE : View.INVISIBLE);
     }
 
     private void paintChecks() {
         for (int i = 0; i < checkViews.size(); i++) {
-            checkViews.get(i).setVisibility(
-                    checkAddrs.get(i).equals(currentAddr)
-                            ? View.VISIBLE
-                            : View.INVISIBLE);
+            paintRow(i);
         }
     }
 
@@ -370,11 +385,8 @@ public class VoiceHeadphoneActivity extends Activity {
     private LinearLayout whiteCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setCornerRadius(dp(18));
-        bg.setStroke(dp(1), HAIR);
-        card.setBackground(bg);
+        // v1203: 白卡 r20 无描边（预览定版）。
+        card.setBackground(SettingsUi.cardBg(this));
         LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -385,8 +397,7 @@ public class VoiceHeadphoneActivity extends Activity {
     }
 
     private View hairline() {
-        View h = new View(this);
-        h.setBackgroundColor(HAIR);
+        View h = SettingsUi.hairline(this);
         LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,

@@ -240,6 +240,19 @@ public final class UpdateChecker {
         }
     }
 
+    /** 显示版本号四段形态（wei 2026-12-12 定）：
+     * tag 三段（2.6.3）补小号成 2.6.3.1228；tag
+     * 已是四段则原样，不重复拼。更新判断只比
+     * versionCode，与 versionName 形态无关。 */
+    private static String displayVersion(UpdateInfo info) {
+        String n = info.latestName == null ? "" : info.latestName;
+        int dots = 0;
+        for (int i = 0; i < n.length(); i++) {
+            if (n.charAt(i) == '.') dots++;
+        }
+        return dots >= 3 ? n : n + "." + info.latestCode;
+    }
+
     /** Post the "new version" system notification — once per
      * versionCode (a later check for the same release stays quiet).
      * Tapping it opens the release download page; nothing is
@@ -278,8 +291,8 @@ public final class UpdateChecker {
             PendingIntent pi = PendingIntent.getActivity(ctx, 0, view,
                     PendingIntent.FLAG_UPDATE_CURRENT
                             | PendingIntent.FLAG_IMMUTABLE);
-            String text = "v" + info.latestName + "（版本 "
-                    + info.latestCode + "）已发布，点此打开应用更新";
+            String text = "v" + displayVersion(info)
+                    + " 已发布，点此打开应用更新";
             Notification.Builder b;
             if (Build.VERSION.SDK_INT >= 26) {
                 b = new Notification.Builder(ctx, CHANNEL_ID);
@@ -307,8 +320,8 @@ public final class UpdateChecker {
             return;
         }
         try {
-            String msg = "轻气泡 v" + info.latestName + "（版本 "
-                    + info.latestCode + "）已发布";
+            String msg = "轻气泡 v" + displayVersion(info)
+                    + " 已发布";
             // v524: show the release notes first, so the user sees
             // what's new before choosing download or ignore.
             if (info.releaseNotes != null

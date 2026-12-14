@@ -18,7 +18,7 @@ import android.content.pm.PackageManager;
 * 桌面不留残。
 *
 * 对账点（App 进程）：MainActivity.onCreate、
-* 调试切换 setFestSkinOverride、
+* 收藏页手动启用 setManual、
 * NotificationService.onListenerConnected（监听
 * 常驻，跨日翻篇在下一次连上/打开 App 时补齐）。
 * 全程 try/catch 包死：图标对账失败绝不拖累
@@ -45,15 +45,16 @@ return s == null? DEFAULT_NAME
 : PREFIX + s.id;
 }
 
-/** 别名全集：默认 + FestSkin 选择器全名单
-* （与规格表单一来源，不另维护一份）。 */
+/** 别名全集：默认 + FestSkin 全名单
+* （与规格表单一来源，不另维护一份）。v1081:
+* 原走调试选择器的 pickerItems 枚举，选择器撤
+* 除后改走 FestSkin.allSkins（同一份名单）。 */
 private static java.util.List<String> allNames() {
 java.util.List<String> out =
 new java.util.ArrayList<>();
 out.add(DEFAULT_NAME);
-String[][] items = FestSkin.pickerItems();
-for (int i = 1; i < items.length; i++) {
-out.add(PREFIX + items[i][0]);
+for (FestSkin.Skin s : FestSkin.allSkins()) {
+out.add(PREFIX + s.id);
 }
 return out;
 }

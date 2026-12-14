@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>10 条新功能预览 · 按记忆本长出来</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; background:#EDF2F8; color:#1c2434; display:flex; flex-direction:column; align-items:center; padding:14px 10px 40px; }
+  .banner { background:#fff7e0; border:1px dashed #c9a227; border-radius:10px; color:#7a6414; font-size:13px; line-height:1.7; padding:10px 14px; margin-bottom:12px; width:100%; max-width:420px; }
+  .banner b { color:#5c4a08; }
+  .nav { width:100%; max-width:420px; display:flex; flex-wrap:wrap; gap:6px; margin-bottom:16px; }
+  .nav a { font-size:12.5px; color:#0D9F8A; background:#fff; border:1px solid #d7e5e2; padding:6px 10px; border-radius:999px; text-decoration:none; }
+  .phone { width:100%; max-width:420px; background:#f4f5f9; border-radius:26px; box-shadow:0 10px 30px rgba(30,40,60,.18); padding:18px 14px 20px; margin-bottom:22px; scroll-margin-top:12px; }
+  .phone.flash { animation:flash 1.2s ease; }
+  @keyframes flash { 0%,100% { box-shadow:0 10px 30px rgba(30,40,60,.18); } 30% { box-shadow:0 0 0 4px #0D9F8A, 0 10px 30px rgba(30,40,60,.18); } }
+  .ptitle { font-size:20px; font-weight:700; padding:2px 6px 0; }
+  .psub { font-size:12.5px; color:#7a8699; padding:2px 6px 12px; }
+  .card { background:#fff; border-radius:18px; padding:4px 14px; margin-bottom:12px; box-shadow:0 2px 8px rgba(30,40,60,.05); }
+  .gtitle { font-size:15px; font-weight:700; padding:12px 0 2px; }
+  .gtitle .old { font-size:11.5px; font-weight:400; color:#9aa3b2; }
+  .gsub { font-size:12.5px; color:#7a8699; padding:0 0 8px; line-height:1.5; }
+  .row { display:flex; align-items:center; gap:10px; padding:11px 0; border-top:1px solid #f0f1f5; }
+  .row:first-child { border-top:none; }
+  .disc { width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:15px; color:#fff; flex:none; }
+  .nm { flex:1; font-size:14.5px; min-width:0; }
+  .nm small { display:block; color:#98a2b3; font-size:12px; margin-top:1px; line-height:1.45; }
+  .switch { width:46px; height:27px; border-radius:999px; background:#0D9F8A; position:relative; flex:none; cursor:pointer; transition:background .2s; }
+  .switch::after { content:""; position:absolute; top:3px; right:3px; width:21px; height:21px; border-radius:50%; background:#fff; transition:all .2s; }
+  .switch.off { background:#d4d9e2; }
+  .switch.off::after { right:22px; }
+  .chev { color:#b6bec9; font-size:16px; flex:none; }
+  .tag { font-size:11px; color:#0D9F8A; background:#e3f2ef; border-radius:999px; padding:2px 8px; flex:none; }
+  .tag.grey { color:#7a8699; background:#eef0f4; }
+  .note { max-width:420px; font-size:13px; line-height:1.8; color:#4a5568; background:#fff; border-radius:12px; padding:12px 14px; margin-bottom:22px; box-shadow:0 2px 8px rgba(30,40,60,.06); }
+  .note b { color:#1c2434; }
+  .note .q { color:#b45309; }
+  .toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); background:#1c2434; color:#fff; font-size:13px; padding:9px 16px; border-radius:999px; opacity:0; pointer-events:none; transition:opacity .2s; z-index:99; max-width:92vw; text-align:center; }
+  .toast.show { opacity:1; }
+  .pillbtn { font-size:13px; color:#fff; background:#0D9F8A; padding:8px 14px; border-radius:999px; cursor:pointer; flex:none; border:none; }
+  .pillbtn.white { color:#0D9F8A; background:#fff; border:1px solid #d7e5e2; }
+  .feat { width:100%; max-width:420px; background:#fff; border-radius:18px; padding:14px; margin-bottom:16px; box-shadow:0 2px 8px rgba(30,40,60,.06); scroll-margin-top:12px; }
+  .feat h3 { font-size:16px; margin-bottom:2px; }
+  .feat .sub { font-size:12.5px; color:#7a8699; margin-bottom:10px; line-height:1.5; }
+  .kv { font-size:13px; line-height:1.7; padding:7px 0; border-top:1px solid #f0f1f5; }
+  .kv b { color:#1c2434; }
+  .kv .yes { color:#0D9F8A; }
+  .kv .no { color:#98a2b3; }
+  .say { background:#eef7f5; border-radius:12px; padding:10px 12px; font-size:14px; line-height:1.7; margin:10px 0; }
+  .say b { color:#0D9F8A; }
+  .feat .actions { display:flex; gap:8px; margin-top:10px; }
+  .paneldemo { background:linear-gradient(180deg,#dfe9f5,#f4f5f9); border-radius:18px; padding:16px 12px; margin-bottom:12px; }
+  .pill { background:#fff; border-radius:999px; padding:10px 16px; font-size:14.5px; line-height:1.6; box-shadow:0 4px 14px rgba(30,40,60,.15); margin-bottom:10px; min-height:44px; }
+  .pill .who { color:#0D9F8A; font-weight:700; }
+  .infocard { background:rgba(255,255,255,.85); border-radius:14px; padding:10px 12px; font-size:13px; line-height:1.6; color:#4a5568; }
+  .chk { max-width:420px; background:#fff; border-radius:12px; padding:12px 14px; margin-bottom:22px; box-shadow:0 2px 8px rgba(30,40,60,.06); }
+  .chk h3 { font-size:15px; margin-bottom:8px; }
+  .chk label { display:flex; gap:9px; align-items:flex-start; font-size:13.5px; line-height:1.6; padding:8px 0; border-top:1px solid #f0f1f5; cursor:pointer; }
+  .chk label:first-of-type { border-top:none; }
+  .chk input { width:17px; height:17px; margin-top:2px; flex:none; accent-color:#0D9F8A; }
+  .chk .done { color:#98a2b3; text-decoration:line-through; }
+  .chiprow { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 2px; }
+  .chip { font-size:12px; color:#0D9F8A; background:#e3f2ef; border-radius:999px; padding:4px 10px; cursor:pointer; border:none; }
+  .chip.on { background:#0D9F8A; color:#fff; }
+</style>
+</head>
+<body>
+  <div class="banner"><b>⚠ 10 条新功能预览 · 只看不动手</b><br>按新记忆本长出来的 10 条功能，全部都加——先做预览给你确认。你点头了我再写正式代码、打包；没点头的不动。开关点一点试试，「试一句」能听到它在面板上怎么开口。</div>
+  <div class="nav">
+    <a href="#s-xinyu">① 心语页·新功能区</a><a href="#s-voice">② 声音·出声开关</a><a href="#s-panel">③ 面板怎么开口</a><a href="#f1">④ 逐条详情</a><a href="#s-check">⑤ 验收清单</a>
+  </div>
+
+  <!-- ① 心语页 -->
+  <div class="phone" id="s-xinyu">
+    <div class="ptitle">心语</div>
+    <div class="psub">管家 › 心语 · 想到什么就说什么</div>
+    <div class="card">
+      <div class="gtitle">语音小类 · 每小类一个 AI 开关 <span class="old">早报已摘除，剩 7 个</span></div>
+      <div class="row"><div class="nm">场景开口<small>按当前场景主动开口</small></div><div class="switch"></div></div>
+      <div class="row"><div class="nm">今日闲话<small>想到什么说什么</small></div><div class="switch"></div></div>
+      <div class="row"><div class="nm">到家问候<small>心语现编一句 · 最低优先</small></div><div class="switch"></div></div>
+      <div class="row"><div class="nm">巡检提醒<small>傍晚回家路上提一句</small></div><div class="switch"></div></div>
+      <div class="row"><div class="nm">下班提醒<small>下班评估成立才开口</small></div><div class="switch"></div></div>
+      <div class="row"><div class="nm">恶劣天气<small>台风级才开口</small></div><div class="switch"></div></div>
+      <div class="row"><div class="nm">待办提醒 · AI 生成档<small>待办到时 AI 生成一句</small></div><div class="switch"></div></div>
+    </div>
+    <div class="card">
+      <div class="gtitle">按记忆长出来的新功能 <span class="tag">新增 · 10 条</span></div>
+      <div class="gsub">记忆本里记的东西，能长出什么就长什么。每条一个 AI 开关，关了这条就不生成、不念；出声开关在声音页（见 ②）。</div>
+      <div class="row"><div class="disc" style="background:#8b5cf6">听</div><div class="nm">常听推荐<small>空闲时推一首你常听的</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="disc" style="background:#f59e0b">补</div><div class="nm">补货提醒<small>常买的东西快用完了提前说</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="disc" style="background:#3b82f6">出</div><div class="nm">出门前通勤提醒<small>快到通勤点了，提醒你出门</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="disc" style="background:#ef4444">药</div><div class="nm">吃药喝水提醒<small>到了时间提醒你吃药、喝水</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="disc" style="background:#22c55e">闲</div><div class="nm">周末休闲推荐<small>周末空闲，推个你常去的地方</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="disc" style="background:#0D9F8A">薪</div><div class="nm">发薪日提醒<small>发薪了只说一声，不报数</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="disc" style="background:#ec4899">店</div><div class="nm">商家到达转告<small>到了店附近，转告上次跟商家的事</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="disc" style="background:#14b8a6">坐</div><div class="nm">久坐提醒<small>坐久了提醒你起来动动</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="disc" style="background:#f97316">到</div><div class="nm">常去的店到店提醒<small>到了常去的店，提醒你上次买过什么</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="disc" style="background:#6366f1">转</div><div class="nm">提醒别人复述<small>提醒你把某件事复述给那个人</small></div><div class="switch" onclick="tgl(this)"></div></div>
+    </div>
+  </div>
+  <div class="note"><b>① 心语页新功能区：</b>10 条新功能统一放在心语页最下面一个分组里，每条一行、一个 AI 开关。开关默认开；关了这条就不生成、不念，不影响其他 9 条。AI 总开关关了，这 10 条跟着全停；出声开关不在这页，在声音页（见 ②）——声音只留本地的、AI 全归管家，这个口径不变。</div>
+
+  <!-- ② 声音页 -->
+  <div class="phone" id="s-voice">
+    <div class="ptitle">念什么</div>
+    <div class="psub">声音 › 念什么 · 哪些事值得出声</div>
+    <div class="card">
+      <div class="gtitle">心语出声 <span class="old">v1253 已搬到声音</span></div>
+      <div class="gsub">心语 7 个小类各一个出声开关，关了只拦出声、不拦生成。</div>
+      <div class="row"><div class="nm">场景开口<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">今日闲话<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">到家问候<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">巡检提醒<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">下班提醒<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">恶劣天气<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">待办提醒 · AI 生成档<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+    </div>
+    <div class="card">
+      <div class="gtitle">新功能出声 <span class="tag">新增 · 跟 ① 一一对应</span></div>
+      <div class="gsub">10 条新功能各一个出声开关，关了这条只生成不念、不影响通知与面板。</div>
+      <div class="row"><div class="nm">常听推荐<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">补货提醒<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">出门前通勤提醒<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">吃药喝水提醒<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">周末休闲推荐<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">发薪日提醒<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">商家到达转告<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">久坐提醒<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">常去的店到店提醒<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="nm">提醒别人复述<small>出声</small></div><div class="switch" onclick="tgl(this)"></div></div>
+    </div>
+  </div>
+  <div class="note"><b>② 声音页出声开关：</b>新功能出声卡跟心语出声卡放一起，都在声音 › 念什么。AI 开关（生成不生成）在管家 › 心语页，出声开关（念不念）在声音页，两层分开，跟 v1253「出声开关全部移到声音去」一致。场景、免打扰、安静时段照旧拦时机；仅耳机播报和「我不要社死」的出口也不变。</div>
+
+  <!-- ③ 面板演示 -->
+  <div class="phone" id="s-panel">
+    <div class="ptitle">面板 · 它怎么开口</div>
+    <div class="psub">点下面 10 个小钮，看它在面板上怎么说</div>
+    <div class="paneldemo">
+      <div class="pill" id="pill"><span class="who">Kai：</span><span id="pillText">点下面任意一条，看它在面板上怎么开口。</span></div>
+      <div class="infocard" id="pillMeta">药丸闪一行、语音念同一句；气泡显示三档管闪不闪，不管念不念。</div>
+    </div>
+    <div class="chiprow" id="chipRow"></div>
+  </div>
+  <div class="note"><b>③ 面板开口演示：</b>10 条新功能开口方式跟心语一样——药丸闪一行、语音念同一句，播报总口一个不变。点小钮试一句，上面药丸会换成那句；真机上还会同时念出来。</div>
+
+  <!-- ④ 逐条详情 -->
+  <div class="feat" id="f1">
+    <h3>① 常听推荐</h3>
+    <div class="sub">空闲时推一首你常听的歌或播客，不用你翻列表。</div>
+    <div class="kv"><b>读哪些记忆：</b><span class="yes">习惯 · 常听</span>（最近常听的歌、播客、频道）<br><b>不读哪些：</b><span class="no">支出/收入、待办、按人、位置、日常其余档</span></div>
+    <div class="kv"><b>触发：</b>空闲时段（今日闲话同款节拍）＋常听条目存在＋当天还没推过；只推已转正条目。</div>
+    <div class="say"><b>播报文案：</b>「这首《夜曲》你最近常听，要不要再听一遍？」</div>
+    <div class="actions"><button class="pillbtn" onclick="say(0)">试一句</button><button class="pillbtn white" onclick="jumpTo('s-panel')">去面板看</button></div>
+  </div>
+
+  <div class="feat" id="f2">
+    <h3>② 补货提醒</h3>
+    <div class="sub">常买的东西按你买的周期，快用完了提前说一声。</div>
+    <div class="kv"><b>读哪些记忆：</b><span class="yes">习惯 · 常买</span>（买什么、多久买一次）＋<span class="yes">支出 · 渠道</span>（上次在哪买的）<br><b>不读哪些：</b><span class="no">支出金额（不进语音）、收入、按人、位置</span></div>
+    <div class="kv"><b>触发：</b>距上次购买达到常买周期的 80%，每天最多提一次；买过了就自动消掉。</div>
+    <div class="say"><b>播报文案：</b>「你常买的牛奶快用完了，要不要顺路补一瓶？」</div>
+    <div class="actions"><button class="pillbtn" onclick="say(1)">试一句</button><button class="pillbtn white" onclick="jumpTo('s-panel')">去面板看</button></div>
+  </div>
+
+  <div class="feat" id="f3">
+    <h3>③ 出门前通勤提醒</h3>
+    <div class="sub">快到你平时出门上班的点，提醒你出门，顺带报一句天气。</div>
+    <div class="kv"><b>读哪些记忆：</b><span class="yes">日常 · 出行</span>（平时几点出门、去哪）＋<span class="yes">位置 · 公司</span>（目的地）<br><b>不读哪些：</b><span class="no">支出/收入、待办、按人、习惯</span></div>
+    <div class="kv"><b>触发：</b>工作日，通勤时间前 15 分钟；节假日不提；当天只提一次。</div>
+    <div class="say"><b>播报文案：</b>「该出门了，去公司大概要 40 分钟，今天有雨，记得带伞。」</div>
+    <div class="actions"><button class="pillbtn" onclick="say(2)">试一句</button><button class="pillbtn white" onclick="jumpTo('s-panel')">去面板看</button></div>
+  </div>
+
+  <div class="feat" id="f4">
+    <h3>④ 吃药喝水提醒</h3>
+    <div class="sub">到了你平时吃药、喝水的时间，提醒你一句。</div>
+    <div class="kv"><b>读哪些记忆：</b><span class="yes">日常 · 健康</span>（吃什么药、几点吃、几点喝水）<br><b>不读哪些：</b><span class="no">支出/收入、按人、位置、习惯、待办</span></div>
+    <div class="kv"><b>触发：</b>按健康档里记的时间点触发；每天按记的次数提，不多提。</div>
+    <div class="say"><b>播报文案：</b>「到吃药的时间了，记得吃那颗白色的药，再喝口水。」</div>
+    <div class="actions"><button class="pillbtn" onclick="say(3)">试一句</button><button class="pillbtn white" onclick="jumpTo('s-panel')">去面板看</button></div>
+  </div>
+
+  <div class="feat" id="f5">
+    <h3>⑤ 周末休闲推荐</h3>
+    <div class="sub">周末空闲时，推一个你常去的地方或常玩的东西。</div>
+    <div class="kv"><b>读哪些记忆：</b><span class="yes">习惯 · 常玩 / 常去</span>＋<span class="yes">位置 · 常去的地方</span><br><b>不读哪些：</b><span class="no">支出/收入明细、待办、按人、日常其余档</span></div>
+    <div class="kv"><b>触发：</b>周六、周日上午空闲时段；每周最多推一次。</div>
+    <div class="say"><b>播报文案：</b>「今天周末，要不要去常去的那家咖啡馆坐坐？天气挺好的。」</div>
+    <div class="actions"><button class="pillbtn" onclick="say(4)">试一句</button><button class="pillbtn white" onclick="jumpTo('s-panel')">去面板看</button></div>
+  </div>
+
+  <div class="feat" id="f6">
+    <h3>⑥ 发薪日提醒</h3>
+    <div class="sub">发薪日到了只说一声「发薪了」，具体数一个字不报。</div>
+    <div class="kv"><b>读哪些记忆：</b><span class="yes">收入 · 渠道</span>（哪天发薪）<br><b>不读哪些：</b><span class="no">收入金额（金额永不进语音）、支出、按人、位置、习惯</span></div>
+    <div class="kv"><b>触发：</b>发薪日当天上午提一次；只认日期，不报数。</div>
+    <div class="say"><b>播报文案：</b>「今天发薪日，工资到账了。」</div>
+    <div class="actions"><button class="pillbtn" onclick="say(5)">试一句</button><button class="pillbtn white" onclick="jumpTo('s-panel')">去面板看</button></div>
+  </div>
+
+  <div class="feat" id="f7">
+    <h3>⑦ 商家到达转告</h3>
+    <div class="sub">到了某家店附近，转告你上次跟这个商家说过的事。</div>
+    <div class="kv"><b>读哪些记忆：</b><span class="yes">按人 · 商家服务</span>（跟这个商家约过什么）＋<span class="yes">位置 · 常去的地方</span>（店在哪）<br><b>不读哪些：</b><span class="no">支出金额、收入、日常、习惯、待办</span></div>
+    <div class="kv"><b>触发：</b>判定到达该商家附近（位置判定走现有引擎）；同一家店每天最多提一次。</div>
+    <div class="say"><b>播报文案：</b>「到了这家店，上次你跟老板说下次来换个口味，别忘了。」</div>
+    <div class="actions"><button class="pillbtn" onclick="say(6)">试一句</button><button class="pillbtn white" onclick="jumpTo('s-panel')">去面板看</button></div>
+  </div>
+
+  <div class="feat" id="f8">
+    <h3>⑧ 久坐提醒</h3>
+    <div class="sub">坐久了提醒你起来动动，顺带说一句你常玩的。</div>
+    <div class="kv"><b>读哪些记忆：</b><span class="yes">日常 · 作息</span>（坐了多久）＋<span class="yes">习惯 · 常玩</span>（起来之后玩什么）<br><b>不读哪些：</b><span class="no">支出/收入、按人、位置、待办</span></div>
+    <div class="kv"><b>触发：</b>连续久坐 60 分钟；每小时最多提一次；走路/运动后重置。</div>
+    <div class="say"><b>播报文案：</b>「坐了一个小时了，起来动动，顺便玩一局也行。」</div>
+    <div class="actions"><button class="pillbtn" onclick="say(7)">试一句</button><button class="pillbtn white" onclick="jumpTo('s-panel')">去面板看</button></div>
+  </div>
+
+  <div class="feat" id="f9">
+    <h3>⑨ 常去的店到店提醒</h3>
+    <div class="sub">到了常去的店，提醒你上次在这买过什么。</div>
+    <div class="kv"><b>读哪些记忆：</b><span class="yes">位置 · 常去的地方</span>（店在哪）＋<span class="yes">习惯 · 常买 / 常点</span>（上次买过什么）<br><b>不读哪些：</b><span class="no">支出金额、收入、按人、日常、待办</span></div>
+    <div class="kv"><b>触发：</b>判定到达该店附近；同一家店每天最多提一次；跟 ⑦ 商家到达转告同店时只提一条（商家那条优先）。</div>
+    <div class="say"><b>播报文案：</b>「到了这家店，上次你常买的那款面包还在，要不要带一个？」</div>
+    <div class="actions"><button class="pillbtn" onclick="say(8)">试一句</button><button class="pillbtn white" onclick="jumpTo('s-panel')">去面板看</button></div>
+  </div>
+
+  <div class="feat" id="f10">
+    <h3>⑩ 提醒别人复述</h3>
+    <div class="sub">提醒你把某件事复述给那个人，别忘了转告。</div>
+    <div class="kv"><b>读哪些记忆：</b><span class="yes">按人档</span>（转告给谁）＋<span class="yes">待办 · 按人</span>（转告什么事）<br><b>不读哪些：</b><span class="no">支出/收入、位置、习惯、日常其余档</span></div>
+    <div class="kv"><b>触发：</b>待办 · 按人那条到了提醒时间；转告完了（用户确认）就消掉。</div>
+    <div class="say"><b>播报文案：</b>「记得把这件事跟妈妈说一声，别忘了。」</div>
+    <div class="actions"><button class="pillbtn" onclick="say(9)">试一句</button><button class="pillbtn white" onclick="jumpTo('s-panel')">去面板看</button></div>
+  </div>
+
+  <!-- ⑤ 验收清单 -->
+  <div class="chk" id="s-check">
+    <h3>✅ 验收清单（你自己打钩）</h3>
+    <label><input type="checkbox" onclick="chk(this)"><span>心语页最下面有「按记忆长出来的新功能」分组，10 条都在，一个 AI 开关一条</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>声音 › 念什么有「新功能出声」卡，10 条出声开关都在，跟 ① 一一对应</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>① 常听推荐：空闲时推一首常听的，文案对得上</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>② 补货提醒：快用完了才提，买过了就消掉</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>③ 出门前通勤提醒：工作日通勤前 15 分钟提，节假日不提</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>④ 吃药喝水提醒：按健康档记的时间点提</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>⑤ 周末休闲推荐：周末上午提，每周最多一次</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>⑥ 发薪日提醒：只说发薪了，一个数都不报</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>⑦ 商家到达转告：到了店附近才提，转告上次跟商家的事</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>⑧ 久坐提醒：坐满 60 分钟提，起来动动就重置</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>⑨ 常去的店到店提醒：到了店才提；跟 ⑦ 同店时只提一条</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>⑩ 提醒别人复述：到了待办时间提，转告完了就消掉</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>每条 AI 开关关了就不生成、不念；出声开关关了只生成不念</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>面板上开口方式跟心语一样：药丸闪一行、语音念同一句</span></label>
+    <label><input type="checkbox" onclick="chk(this)"><span>金额一条都没进语音（补货、发薪都不报数）</span></label>
+  </div>
+  <div class="note"><b>没定死、等你挑的点：</b><br>① ⑦ 和 ⑨ 同店时只提一条，商家那条优先——要不要反过来，常去的店那条优先？<br>② 补货提醒按周期 80% 提——要不要改成 90% 或提前一天？<br>③ 久坐 60 分钟——要不要改成 45 分钟或 90 分钟？<br>④ 10 条都默认开——有没有哪条你想默认关？</div>
+
+  <div class="toast" id="toast"></div>
+<script>
+  var LINES = [
+    { n:'常听推荐', t:'这首《夜曲》你最近常听，要不要再听一遍？', m:'空闲时段 · 读习惯·常听' },
+    { n:'补货提醒', t:'你常买的牛奶快用完了，要不要顺路补一瓶？', m:'距上次购买达周期 80% · 读习惯·常买' },
+    { n:'出门前通勤提醒', t:'该出门了，去公司大概要 40 分钟，今天有雨，记得带伞。', m:'工作日通勤前 15 分钟 · 读日常·出行＋位置·公司' },
+    { n:'吃药喝水提醒', t:'到吃药的时间了，记得吃那颗白色的药，再喝口水。', m:'按健康档记的时间点 · 读日常·健康' },
+    { n:'周末休闲推荐', t:'今天周末，要不要去常去的那家咖啡馆坐坐？天气挺好的。', m:'周末上午空闲 · 读习惯·常玩＋位置·常去的地方' },
+    { n:'发薪日提醒', t:'今天发薪日，工资到账了。', m:'发薪日当天上午 · 读收入·渠道，不报数' },
+    { n:'商家到达转告', t:'到了这家店，上次你跟老板说下次来换个口味，别忘了。', m:'到达商家附近 · 读按人·商家服务＋位置·常去的地方' },
+    { n:'久坐提醒', t:'坐了一个小时了，起来动动，顺便玩一局也行。', m:'连续久坐 60 分钟 · 读日常·作息＋习惯·常玩' },
+    { n:'常去的店到店提醒', t:'到了这家店，上次你常买的那款面包还在，要不要带一个？', m:'到达店附近 · 读位置·常去的地方＋习惯·常买/常点' },
+    { n:'提醒别人复述', t:'记得把这件事跟妈妈说一声，别忘了。', m:'待办·按人到时 · 读按人档＋待办·按人' }
+  ];
+  function toast(msg) {
+    var t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(t._h); t._h = setTimeout(function(){ t.classList.remove('show'); }, 2200);
+  }
+  function tgl(el) { el.classList.toggle('off'); }
+  function chk(el) { el.parentElement.querySelector('span').classList.toggle('done', el.checked); }
+  function jumpTo(id) {
+    var el = document.getElementById(id);
+    el.scrollIntoView({ behavior:'smooth', block:'start' });
+    el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+  }
+  function say(i) {
+    var L = LINES[i];
+    document.getElementById('pillText').textContent = L.t;
+    document.getElementById('pillMeta').textContent = L.n + ' · ' + L.m + ' · 药丸闪一行、语音念同一句。';
+    document.querySelectorAll('#chipRow .chip').forEach(function(c){ c.classList.remove('on'); });
+    var chip = document.querySelector('#chipRow .chip[data-i="' + i + '"]');
+    if (chip) chip.classList.add('on');
+    jumpTo('s-panel');
+    toast('正在念：' + L.t);
+  }
+  (function buildChips() {
+    var row = document.getElementById('chipRow');
+    row.innerHTML = LINES.map(function(L, i){
+      return '<button class="chip" data-i="' + i + '" onclick="say(' + i + ')">' + L.n + '</button>';
+    }).join('');
+  })();
+</script>
+</body>
+</html>

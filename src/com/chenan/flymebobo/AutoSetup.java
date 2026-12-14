@@ -80,6 +80,10 @@ public final class AutoSetup {
                     + " version unknown");
             return;
         }
+        // v1146: 权限自批（首次启动与每次开机
+        // 后各跑一次，本进程守卫；与下方版本变
+        // 化/开机补推两条路径无关、都覆盖）。
+        autoGrantAsync(app);
         int marker = readMarkerVersion(app);
         if (marker == vc) {
             // 同版本：开机口径，本进程只补推一次。
@@ -118,6 +122,115 @@ public final class AutoSetup {
                 }
             }
         }, "flymebobo-autosetup").start();
+    }
+
+    private static volatile boolean permGrantDone;
+
+    /** v1146（wei 定）：运行时权限特权侧静默
+     *  自批——NS 每次连上（首次启动/每次开机
+     *  后）由 root 通道（runSu + pm grant）把
+     *  本 App 已声明的危险级运行时权限一次批
+     *  齐，不弹系统授权框。自批清单不写死：运
+     *  行时从 PackageInfo.requestedPermissions
+     *  派生、只取 protectionLevel 为 dangerous
+     *  的——manifest 声明什么批什么，没声明的
+     *  不批、非运行时类（签名/应用商店类）自
+     *  动跳过。每次自批后复核并打一行回执
+     *  （Perm autogrant granted=<n> missing=
+     *  <…>）。su 不可用/批不动时只记 missing
+     *  并回落原有向用户申请的老路（各页面的
+     *  requestPermissions 路径原样保留），功
+     *  能不许静默死掉。 */
+    private static void autoGrantAsync(
+            final Context app) {
+        if (permGrantDone) {
+            return;
+        }
+        permGrantDone = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                autoGrant(app);
+            }
+        }, "flymebobo-permgrant").start();
+    }
+
+    private static void autoGrant(Context app) {
+        final String pkg = "com.chenan.flymebobo";
+        try {
+            android.content.pm.PackageManager pm =
+                    app.getPackageManager();
+            android.content.pm.PackageInfo pi =
+                    pm.getPackageInfo(pkg,
+                            android.content.pm
+                                    .PackageManager
+                                    .GET_PERMISSIONS);
+            java.util.List<String> dangerous =
+                    new java.util.ArrayList<>();
+            if (pi.requestedPermissions != null) {
+                for (String perm
+                        : pi.requestedPermissions) {
+                    try {
+                        android.content.pm
+                                .PermissionInfo inf =
+                                pm.getPermissionInfo(
+                                        perm, 0);
+                        if ((inf.protectionLevel
+                                & android.content.pm
+                                        .PermissionInfo
+                                        .PROTECTION_MASK_BASE)
+                                == android.content.pm
+                                        .PermissionInfo
+                                        .PROTECTION_DANGEROUS) {
+                            dangerous.add(perm);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            StringBuilder cmd = new StringBuilder();
+            for (String perm : dangerous) {
+                if (pm.checkPermission(perm, pkg)
+                        != android.content.pm
+                                .PackageManager
+                                .PERMISSION_GRANTED) {
+                    cmd.append("pm grant --user 0 ")
+                            .append(pkg).append(' ')
+                            .append(perm).append("; ");
+                }
+            }
+            boolean suOk = true;
+            if (cmd.length() > 0) {
+                suOk = runSu(cmd.toString()) != null;
+            }
+            int granted = 0;
+            StringBuilder missing =
+                    new StringBuilder();
+            for (String perm : dangerous) {
+                if (pm.checkPermission(perm, pkg)
+                        == android.content.pm
+                                .PackageManager
+                                .PERMISSION_GRANTED) {
+                    granted++;
+                } else {
+                    if (missing.length() > 0) {
+                        missing.append(',');
+                    }
+                    missing.append(perm.replace(
+                            "android.permission.",
+                            ""));
+                }
+            }
+            FileLog.i("Perm autogrant granted="
+                    + granted + " missing="
+                    + (missing.length() == 0
+                            ? "-" : missing.toString())
+                    + (suOk ? "" : " (su-unavailable,"
+                            + " fallback=user-request)"));
+        } catch (Throwable t) {
+            FileLog.i("Perm autogrant fail " + t
+                    + " (fallback=user-request)");
+        }
     }
 
     private static void runSequence(Context app,

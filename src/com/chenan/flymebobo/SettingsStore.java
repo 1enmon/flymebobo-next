@@ -499,11 +499,12 @@ public class SettingsStore {
         }
     }
 
-    /** v1076: 节日皮肤两键（festSkinOverride /
-     * festSkinDismissed）的**同步**外科镜像——与
+    /** v1076: 节日皮肤键（festSkinDismissed /
+     * festSkinManual；v1081 起调试键 festSkin-
+     * Override 已撤除）的**同步**外科镜像——与
      * syncRobotToolMirror 同法只改镜像文件里对应
      * 一行，但**不排队、调用线程当场落盘**：这两
-     * 键的写方（调试选择器 / 切黑白撤下）写完紧接
+     * 键的写方（切黑白撤下 / 收藏页启用）写完紧接
      * 着就可能有 Activity 重建（onCreate 的
      * restoreToPrefs 读镜像文件）或广播触发的全
      * 量重载（FeatureFlags.load 文件优先）——
@@ -635,6 +636,11 @@ public class SettingsStore {
      * 在 flymebobo_morning prefs 里、拉取在 App 进
      * 程内完成，SystemUI 侧只需要知道当前选的是
      * 哪个源，好核对 weather_live.txt 的源标记。 */
+    /** v1265: 源切换须与立即重拉原子化——镜像异
+     * 步写会让面板先读到旧源、刚拉回来的新源又
+     * 被当成旧源作废；调用方只有两处选源保存，
+     * 镜像文件极小，改同步写。值直通 custom /
+     * selfuse / openmeteo 三档，不再坍缩。 */
     public static void syncWxSrcMirror(Context appCtx,
             String src, String tag) {
         if (appCtx == null) {
@@ -643,23 +649,18 @@ public class SettingsStore {
         try {
             Context app = appCtx.getApplicationContext();
             final Context use = app != null ? app : appCtx;
-            final String val =
-                    MorningReceiver.WX_SRC_CUSTOM
-                            .equals(src)
-                            ? MorningReceiver.WX_SRC_CUSTOM
-                            : MorningReceiver
-                                    .WX_SRC_OPENMETEO;
-            final String from = tag == null ? "?" : tag;
-            ExecutorService ex;
-            synchronized (SAVE_LOCK) {
-                ex = saveExecutorLocked();
+            final String val;
+            if (MorningReceiver.WX_SRC_CUSTOM
+                    .equals(src)) {
+                val = MorningReceiver.WX_SRC_CUSTOM;
+            } else if (MorningReceiver.WX_SRC_SELFUSE
+                    .equals(src)) {
+                val = MorningReceiver.WX_SRC_SELFUSE;
+            } else {
+                val = MorningReceiver.WX_SRC_OPENMETEO;
             }
-            ex.execute(new Runnable() {
-                @Override
-                public void run() {
-                    syncWxSrcMirrorSync(use, val, from);
-                }
-            });
+            final String from = tag == null ? "?" : tag;
+            syncWxSrcMirrorSync(use, val, from);
         } catch (Throwable ignored) {
             // 同步失败不影响主流程，下次拨动会再同步。
         }
@@ -746,6 +747,310 @@ public class SettingsStore {
             }
             if (!seen) {
                 out.append(want).append('\n');
+            }
+            String next = out.toString();
+            if (next.equals(content)) {
+                return true;
+            }
+            boolean ok = writeFile(file, next);
+            if (!ok && suFallback && appCtx != null) {
+                ok = writeFileViaSu(appCtx, file, next);
+            }
+            return ok;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** v1154: 自带 Key 语音四行的外科式镜像同步
+     * ——只改镜像文件里的 f.aiTtsBase / f.aiTtsModel
+     * / f.aiTtsVoice / f.aiTtsReady 四行，其余行原
+     * 样保留。病因与 wxSrc 同：SystemUI 的 Voice-
+     * Announcer 要判「自带 Key 语音可不可用」并知
+     * 道模型/音色，但 Key 本体只存 App 进程私有
+     * prefs、SystemUI 不碰 Key（v600 口径）——非
+     * 密四值（接口地址/语音模型/音色/就绪位）走镜
+     * 像递过去，合成动作本身回 App 进程做（OwnKey-
+     * TtsBridge）。就绪位由 App 进程按「Key 非空 +
+     * 地址非空」算好递来，SystemUI 不猜。调用方：
+     * App 保存 AI 设置/选通道音色/克隆增删时与 NS
+     * 连接时（src 分别 app/pick/ns）。 */
+    public static void syncAiTtsMirror(Context appCtx,
+            String base, String model, String voice,
+            boolean ready, String src) {
+        if (appCtx == null) {
+            return;
+        }
+        try {
+            Context app = appCtx.getApplicationContext();
+            final Context use = app != null ? app : appCtx;
+            final String b = base == null ? ""
+                    : base.trim();
+            final String m = OwnKeyTts.parseModel(model);
+            // v1155: 音色归一按模型口径（非 Cosy-
+            // Voice2 的手填 ID/克隆 uri 不许被
+            // Cosy 的 parseVoice 压成 claire）。
+            final String v = OwnKeyTts
+                    .parseVoiceForModel(m, voice);
+            final boolean r = ready;
+            final String from = src == null ? "?" : src;
+            ExecutorService ex;
+            synchronized (SAVE_LOCK) {
+                ex = saveExecutorLocked();
+            }
+            ex.execute(new Runnable() {
+                @Override
+                public void run() {
+                    syncAiTtsMirrorSync(use, b, m, v, r,
+                            from);
+                }
+            });
+        } catch (Throwable ignored) {
+            // 同步失败不影响主流程，下次拨动会再同步。
+        }
+    }
+
+    private static void syncAiTtsMirrorSync(
+            Context appCtx, String base, String model,
+            String voice, boolean ready, String tag) {
+        boolean any = false;
+        try {
+            File dir = new File(DIR_PUBLIC);
+            dir.mkdirs();
+            any |= patchAiTtsLines(
+                    new File(dir, FILE_NAME), appCtx,
+                    base, model, voice, ready, true);
+        } catch (Throwable ignored) {
+        }
+        try {
+            File extDir = appCtx.getExternalFilesDir(null);
+            if (extDir != null) {
+                extDir.mkdirs();
+                any |= patchAiTtsLines(
+                        new File(extDir, FILE_NAME),
+                        appCtx, base, model, voice,
+                        ready, false);
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            any |= patchAiTtsLines(new File(FILE_TMP),
+                    appCtx, base, model, voice, ready,
+                    false);
+        } catch (Throwable ignored) {
+        }
+        try {
+            FileLog.i("Mirror aiTts -> ready=" + ready
+                    + " model=" + model
+                    + " (src=" + tag + ", patched="
+                    + any + ")");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 把一个已存在的镜像文件里的 aiTts 四行改成
+     * 给定值（重复行只留第一行、缺失补到文件尾），
+     * 其余行逐行原样保留。与 patchRobotBrainLines
+     * 同口径：文件不存在/读不到返回 false（不凭空
+     * 建文件），写回走 temp+rename，主位置失败 su
+     * 兜底。值里不许带换行（调用方已 parse 夹过，
+     * 这里再兜一刀防串行）。 */
+    /** v1156: 「数据走主设备」启用态（ttsVia-
+     *  Primary 一键）的镜像同步——与 syncAiTts-
+     *  Mirror 同法：只改镜像文件里的这一行，其余
+     *  行原样。用途：VoiceAnnouncer 在 SystemUI
+     *  进程凭 FeatureFlags.ttsViaPrimary 决定播报
+     *  先走主设备委托腿；启用态由 App 进程的
+     *  CfgShare 算好（从设备＋安全关）递来，
+     *  SystemUI 不猜。调用方：CfgShare attach 与
+     *  watcher 变化沿（src=attach/watch）、
+     *  PrimaryTts 注册时（src=ns）。 */
+    public static void syncCfgShareMirror(
+            Context appCtx, boolean via, String src) {
+        if (appCtx == null) {
+            return;
+        }
+        try {
+            Context app = appCtx.getApplicationContext();
+            final Context use = app != null ? app
+                    : appCtx;
+            final boolean v = via;
+            final String from = src == null ? "?"
+                    : src;
+            ExecutorService ex;
+            synchronized (SAVE_LOCK) {
+                ex = saveExecutorLocked();
+            }
+            ex.execute(new Runnable() {
+                @Override
+                public void run() {
+                    boolean any = false;
+                    try {
+                        File dir = new File(DIR_PUBLIC);
+                        dir.mkdirs();
+                        any |= patchOneFeatureLine(
+                                new File(dir, FILE_NAME),
+                                use, "ttsViaPrimary",
+                                v ? "true" : "false",
+                                true);
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        File extDir = use
+                                .getExternalFilesDir(
+                                        null);
+                        if (extDir != null) {
+                            extDir.mkdirs();
+                            any |= patchOneFeatureLine(
+                                    new File(extDir,
+                                            FILE_NAME),
+                                    use, "ttsViaPrimary",
+                                    v ? "true" : "false",
+                                    false);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        any |= patchOneFeatureLine(
+                                new File(FILE_TMP), use,
+                                "ttsViaPrimary",
+                                v ? "true" : "false",
+                                false);
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        FileLog.i("Mirror cfgShare ->"
+                                + " ttsViaPrimary=" + v
+                                + " (src=" + from
+                                + ", patched=" + any
+                                + ")");
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+            // 同步失败不影响主流程，下次变化会再同步。
+        }
+    }
+
+    /** 单键外科补丁：把镜像文件里 PREFIX_FEATURE
+     *  +key 那一行改成给定值（重复行只留第一行、
+     *  缺失补到文件尾），其余行逐行原样保留。与
+     *  patchAiTtsLines 同口径：文件不存在返回
+     *  false（不凭空建文件），写回走 writeFile，
+     *  主位置失败 su 兜底（仅 suFallback 时）。 */
+    private static boolean patchOneFeatureLine(
+            File file, Context appCtx, String key,
+            String val, boolean suFallback) {
+        try {
+            if (file == null || !file.exists()) {
+                return false;
+            }
+            String content = readTextRobust(
+                    file.getAbsolutePath());
+            if (content == null) {
+                return false;
+            }
+            String prefix = PREFIX_FEATURE + key + "=";
+            StringBuilder out = new StringBuilder();
+            boolean seen = false;
+            BufferedReader r = new BufferedReader(
+                    new java.io.StringReader(content));
+            try {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    String t = line.trim();
+                    if (t.startsWith(prefix)) {
+                        if (!seen) {
+                            out.append(prefix)
+                                    .append(val)
+                                    .append('\n');
+                            seen = true;
+                        }
+                        continue;
+                    }
+                    out.append(line).append('\n');
+                }
+            } finally {
+                r.close();
+            }
+            if (!seen) {
+                out.append(prefix).append(val)
+                        .append('\n');
+            }
+            String next = out.toString();
+            if (next.equals(content)) {
+                return true;
+            }
+            boolean ok = writeFile(file, next);
+            if (!ok && suFallback && appCtx != null) {
+                ok = writeFileViaSu(appCtx, file, next);
+            }
+            return ok;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean patchAiTtsLines(File file,
+            Context appCtx, String base, String model,
+            String voice, boolean ready,
+            boolean suFallback) {
+        try {
+            if (file == null || !file.exists()) {
+                return false;
+            }
+            String content = readTextRobust(
+                    file.getAbsolutePath());
+            if (content == null) {
+                return false;
+            }
+            String[] keys = {"aiTtsBase", "aiTtsModel",
+                    "aiTtsVoice", "aiTtsReady"};
+            String[] vals = {
+                    base.replace('\n', ' ').trim(),
+                    model.replace('\n', ' ').trim(),
+                    voice.replace('\n', ' ').trim(),
+                    ready ? "true" : "false"};
+            boolean[] seen = new boolean[keys.length];
+            StringBuilder out = new StringBuilder();
+            BufferedReader r = new BufferedReader(
+                    new java.io.StringReader(content));
+            try {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    String t = line.trim();
+                    int hit = -1;
+                    for (int i = 0; i < keys.length;
+                            i++) {
+                        if (t.startsWith(PREFIX_FEATURE
+                                + keys[i] + "=")) {
+                            hit = i;
+                            break;
+                        }
+                    }
+                    if (hit >= 0) {
+                        if (!seen[hit]) {
+                            out.append(PREFIX_FEATURE)
+                                    .append(keys[hit])
+                                    .append('=')
+                                    .append(vals[hit])
+                                    .append('\n');
+                            seen[hit] = true;
+                        }
+                        continue;
+                    }
+                    out.append(line).append('\n');
+                }
+            } finally {
+                r.close();
+            }
+            for (int i = 0; i < keys.length; i++) {
+                if (!seen[i]) {
+                    out.append(PREFIX_FEATURE)
+                            .append(keys[i]).append('=')
+                            .append(vals[i]).append('\n');
+                }
             }
             String next = out.toString();
             if (next.equals(content)) {
@@ -1399,11 +1704,25 @@ public class SettingsStore {
      * 文件管理器都能读）。 */
     /** v715: 改回 boolean——命令是 && 串起来的，退出码 0 就是
      * mkdir+cp+chmod 全成了；saveAll 要拿这个结果打日志。 */
+    /** v1204: 公共目录稳健写（普通写 + su 兜底，
+     * 与镜像同口径）——词表/规则等小账文件统一走
+     * 这里，不再裸 FileOutputStream 写 /sdcard/
+     * flymebobo（分区存储拦、静默失败，本地打标
+     * 词表一直 0 条的病根）。 */
+    public static boolean writeTextRobust(Context ctx,
+            File dest, String content) {
+        if (writeFile(dest, content)) {
+            return true;
+        }
+        return ctx != null
+                && writeFileViaSu(ctx, dest, content);
+    }
+
     private static boolean writeFileViaSu(Context appCtx, File dest,
             String content) {
         try {
             File tmp = new File(appCtx.getCacheDir(),
-                    "flymebobo_settings.tmp");
+                    "flymebobo_" + dest.getName() + ".tmp");
             if (!writeFile(tmp, content)) {
                 return false;
             }
@@ -1656,6 +1975,9 @@ public class SettingsStore {
                 || "lightDotColor".equals(key)
                 || "voiceHeadphoneAddr".equals(key)
                 || "voiceHeadphoneName".equals(key)
+                // v1091: 播报出口手动选择（""=自动 /
+                // headphone / speaker 三态字符串）。
+                || "voiceOutletManual".equals(key)
                 // v1034: 标签类型开关被关集（逗号串）。
                 || "aiTagsDisabled".equals(key)
                 // v1035: 标签位置两档（body/tail）。

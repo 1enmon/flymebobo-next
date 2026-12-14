@@ -82,6 +82,29 @@ public class MemoryFacts {
 
     // ————— 音乐播放记录 —————
 
+    /** v1151: 安全区「使用情况·日历·音乐采样」
+     * 门（预览定稿）。v1153: 逐项撤掉、只读安全
+     * 开关——安全开（防护）时，记忆本这三路采样
+     * （写入与读出）整体停；信息卡沉淀（本 App
+     * 自有数据）不归此门、照常。 */
+    private static boolean secUsageBlocked(Context ctx) {
+        try {
+            if (ctx == null) {
+                return false;
+            }
+            android.content.SharedPreferences f =
+                    ctx.getSharedPreferences(
+                            "flymebobo_features",
+                            Context.MODE_PRIVATE);
+            // v1155: 收敛到全树唯一口径（承接推
+            // 导同源，见 FeatureFlags）。
+            return FeatureFlags
+                    .safetyMasterEffective(f);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     /** NS 音乐管线认出当前曲目时调（refreshLyric
      * FromActive 解出歌名/歌手处）。同一首连续轮询
      * 靠内存守卫挡掉，不重复落盘；按日去重，文件滚
@@ -89,6 +112,9 @@ public class MemoryFacts {
     public static void notePlayed(Context ctx,
             String song, String artist) {
         try {
+            if (secUsageBlocked(ctx)) {
+                return;
+            }
             if (ctx == null || song == null
                     || song.trim().isEmpty()) {
                 return;
@@ -121,6 +147,9 @@ public class MemoryFacts {
      * 听过 2 次才报，免得一首歌也算常听）。 */
     public static String musicFactsText(Context ctx) {
         try {
+            if (secUsageBlocked(ctx)) {
+                return "";
+            }
             long cutoff = System.currentTimeMillis()
                     - 7L * 86400000L;
             SimpleDateFormat df = new SimpleDateFormat(
@@ -237,8 +266,38 @@ public class MemoryFacts {
         }
     }
 
-    /** 最近 15 条沉淀，拼成一段。 */
-    public static String infoFactsText(Context ctx) {
+    /** v1246: 待办链路测试清理——按原文删沉淀行
+     * （与 depositInfoFact 同一归一口径）。 */
+    public static void removeInfoFact(Context ctx,
+            String fact) {
+        try {
+            if (ctx == null || fact == null
+                    || fact.trim().isEmpty()) {
+                return;
+            }
+            String nf = norm(fact.trim());
+            List<String> lines = readLines(ctx,
+                    INFO_FILE);
+            boolean changed = false;
+            for (int i = lines.size() - 1; i >= 0; i--) {
+                String ln = lines.get(i);
+                String[] p = ln.split("\\u0001", -1);
+                String old = p.length >= 2 ? p[1] : ln;
+                String no = norm(old);
+                if (!no.isEmpty() && (no.contains(nf)
+                        || nf.contains(no))) {
+                    lines.remove(i);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                writeLines(ctx, INFO_FILE, lines);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 最近 15 条沉淀，拼成一段。 */    public static String infoFactsText(Context ctx) {
         try {
             List<String> lines = readLines(ctx,
                     INFO_FILE);
@@ -270,8 +329,23 @@ public class MemoryFacts {
      * 周期事件标注每周/每天等）。没 READ_CALENDAR
      * 权限或读不到返回空串。 */
     public static String calendarFacts(Context ctx) {
+        return calendarFacts(ctx, true);
+    }
+
+    /** v1231: 早报往前看版日历——只取今天起未来
+     * 7 天，昨天不进早报素材。 */
+    public static String calendarFactsForward(
+            Context ctx) {
+        return calendarFacts(ctx, false);
+    }
+
+    private static String calendarFacts(Context ctx,
+            boolean includeYesterday) {
         Cursor cur = null;
         try {
+            if (secUsageBlocked(ctx)) {
+                return "";
+            }
             if (ctx == null || ctx.checkSelfPermission(
                     android.Manifest.permission
                             .READ_CALENDAR)
@@ -285,7 +359,8 @@ public class MemoryFacts {
             c.set(Calendar.SECOND, 0);
             c.set(Calendar.MILLISECOND, 0);
             long begin = c.getTimeInMillis()
-                    - 86400000L;
+                    - (includeYesterday
+                            ? 86400000L : 0L);
             long end = c.getTimeInMillis()
                     + 7L * 86400000L;
             Uri.Builder ub = CalendarContract
@@ -376,8 +451,11 @@ public class MemoryFacts {
             String yday) {
         try {
             StringBuilder sb = new StringBuilder();
-            String usage = UsageFacts.factsTextFor(
-                    yday);
+            // v1151: 使用情况一路同归 secUsage 门
+            // （日历/音乐已在各自读口内部门控）。
+            String usage = secUsageBlocked(ctx)
+                    ? ""
+                    : UsageFacts.factsTextFor(yday);
             if (!usage.isEmpty()) {
                 sb.append(usage);
             }
@@ -397,6 +475,31 @@ public class MemoryFacts {
                 return "";
             }
             return "\n补充事实（本机统计）：" + sb;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** v1231: 早报线补充事实（往前看）——未来日
+     * 历 + 信息卡沉淀（行程/取件等未了结），不带
+     * 昨日使用情况/音乐回顾。 */
+    public static String extraFactsForward(
+            Context ctx) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            String cal = calendarFactsForward(ctx);
+            if (!cal.isEmpty()) {
+                sb.append(cal);
+            }
+            String info = infoFactsText(ctx);
+            if (!info.isEmpty()) {
+                sb.append(info);
+            }
+            if (sb.length() == 0) {
+                return "";
+            }
+            return "\n补充事实（本机统计，往前看）："
+                    + sb;
         } catch (Throwable t) {
             return "";
         }

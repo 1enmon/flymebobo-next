@@ -138,7 +138,45 @@ public class FeatureFlags {
     // 模式（深色面板/药丸，现行长相）；true = 白色模式
     // （白底 + 黑色描边，文字转深色）。布尔键
     // "lightPanelWhite"，文件镜像同 lightMode 口径。
+    // v1125（wei 定版「去掉原来的黑白模式」）：黑/白
+    // 分段取消——曜石/月白已是通用皮肤里的深/浅两
+    // 款，底色选择统一由通用皮肤选中款承担。本字
+    // 段自此只是【派生缓存】：值恒由当前选中通用
+    // 皮肤的 lightSide 派生（曜石/深海/星夜=深、
+    // 月白/青岚/睡莲=浅，与 v1124 字色声明定侧一
+    // 致），在 load 与 applyCommonSkinSelection 两
+    // 处统一回填；消费点一律走 panelWhite() 派生，
+    // 不再有独立模式值。存量键 "lightPanelWhite"
+    // 只在 load 迁移时读一次（见 load 内 v1125 迁
+    // 移段），之后无人再写。
     public static volatile boolean lightPanelWhite = false;
+
+    /** v1125: 面板深浅的唯一判定——由当前选中通
+     * 用皮肤的 lightSide 派生。选中款为空（迁移前
+     * 的瞬时态）回落派生缓存字段。全部消费点（
+     * BubbleWindow.lpWhite 等）走本派生。 */
+    public static boolean panelWhite() {
+        FestSkin.Skin cs = FestSkin.commonById(
+                commonSkin);
+        if (cs != null) {
+            return cs.lightSide;
+        }
+        return lightPanelWhite;
+    }
+
+    /** v1125: 通用皮肤选中款的统一写入（字段层）：
+     * 落选中款 + 按其 lightSide 回填派生缓存。广播
+     * 接收（XposedEntry）与加载迁移共用，保证两进
+     * 程派生一致。 */
+    public static void applyCommonSkinSelection(
+            String id) {
+        commonSkin = parseCommonSkin(id);
+        FestSkin.Skin cs = FestSkin.commonById(
+                commonSkin);
+        if (cs != null) {
+            lightPanelWhite = cs.lightSide;
+        }
+    }
     // v578: 轻气泡「音乐卡片」总开关（wei 定名）——默认开：
     // 开了音乐显示在收纳面板的卡片里；关了不显示卡片，
     // 音乐按普通通知收纳。布尔键 "lightMusicCard"，文件
@@ -317,29 +355,76 @@ public class FeatureFlags {
 
     // v600: 轻气泡 AI 助手（wei 定：收纳摘要 + 语义打
     // 标进轻气泡，DeepSeek 预设、自带 Key）——总开关
-    // 默认关（v845 wei 再次确认：不按导出值改，恒默认
-    // 关）；摘要/打标子开关默认开（依附总开关）。
+    // 默认开（v1239 wei 定，supersede v845「恒默认关」
+    // 口径）；摘要/打标子开关默认开（依附总开关）。
     // Key 只存 App 进程私有 prefs（flymebobo_ai），
     // 不进本类（SystemUI 不碰 Key）。
-    public static volatile boolean aiEnabled = false;
+    public static volatile boolean aiEnabled = true;
     public static volatile boolean aiSummary = true;
+    // v1151: 安全区两级显形（wei 定，取代 v1096
+    // 的点版本号 7 次隐秘解锁——暗门整套取消）。
+    // v1153: wei 改定，九项逐项开关全部撤掉、叠
+    // 成一个安全开关（覆盖 v1151 逐项设计）：
+    // safetyMaster = 安全开关，默认开。开 = 防
+    // 护状态：九类敏感能力（原九项清单范围）整
+    // 体锁定——功能页对应开关不显形、消费点不
+    // 放行；关 = 先过强制 10 秒风险告知（总闸定
+    // 稿文案）、确认后九类能力整体开放（功能页
+    // 全显形可用，各功能自己的日常开关照常管自
+    // 己）；关→开恢复防护不弹、无摩擦。九项的
+    // 消费点门控自此只读这一个开关（原逐项键
+    // secAiOut / secVcodeAi / secVcodeSpeak /
+    // secCallerId / secDataVia / secContacts /
+    // secLocation / secUsage / secCfgKeys 全部
+    // 退役：字段、set/load 分支、UI 行一并摘除，
+    // load 里仅为存量承接判定只读一次）。
+    // v1184: wei 定版——只把「AI 素材外送」一
+    // 类拿出安全开关：借道与自带 Key 两条 AI
+    // 腿的 safety 拦点摘除，摘要/打标/心语等
+    // AI 生成不再读本开关（AI 总开关照旧管）。
+    // 其余八类（验证码兜底/播报、黄页、通讯录
+    // 与通话记录、位置采样、使用采样、配置共
+    // 享带钥匙、数据走主设备）门控一字未动；
+    // 落盘值与承接推导不变。
+    public static volatile boolean safetyMaster =
+            true;
+    // v1153: 存量承接标记——v1151 时代九项逐项
+    // 全开的用户，升级后 safetyMaster 初值承接
+    // 为关（已开放，不夺已有），本标记置 true 供
+    // 安全区灰字注明状态来源；用户亲手拨过安全
+    // 开关后由 UI 侧清 prefs 标记、本字段不再置。
+    public static volatile boolean
+            safetyOpenInherited = false;
+    private static boolean safetyInheritLogged =
+            false;
+    // v1096: 验证码 AI 兜底（默认关）——本地提码
+    // 没提出、且红线谓词判像验证码类时，才把文本
+    // 送当前所选 AI 通道提取一次；提出后与本地码
+    // 同一下游。其余红线不变（不播报归播报开关
+    // 管、不进记忆本、不打标沉淀）。
+    public static volatile boolean aiVcodeFallback =
+            false;
     // v991: 语音播报（wei 定版）——总开关默认关；锁屏
     // 播报默认开（关 = 锁屏时不念、解锁也不补）；借道
     // 优先默认开（先借 Aicy 云端音色、失败/超时自动
-    // 回退系统 TTS；关 = 只用系统 TTS）。范围七档 =
+    // 回退系统 TTS；关 = 只用系统 TTS）。范围四档 =
     // 现有出声节点逐个一颗：普通通知 / 消息提醒 /
-    // AI 摘要 / 今日心语 / 主动提醒 / 早报 / 下载完
-    // 成，默认全开（依附总开关）。判定全在
-    // VoiceAnnouncer（SystemUI 侧），NS 不读这些键。
+    // 主动提醒 / 下载完成，默认全开（依附总开关）。
+    // v1249: AI 摘要 / 今日心语 / 早报三档已合进
+    // voiceCls_*（同路两道门只留一套，见 load 迁
+    // 移）；v1254：voiceCls_* 8 键＋voiceScopeNudge
+    // 再合进 voiceXinyu／voiceSummary（见 load 迁
+    // 移）。判定全在 VoiceAnnouncer（SystemUI
+    // 侧），NS 不读这些键。
     public static volatile boolean voiceAnnounce = false;
     public static volatile boolean voiceLockScreen = true;
     public static volatile boolean voiceBorrow = true;
     public static volatile boolean voiceScopeArrival = true;
     public static volatile boolean voiceScopeMsg = true;
-    public static volatile boolean voiceScopeSummary = true;
-    public static volatile boolean voiceScopeToday = true;
-    public static volatile boolean voiceScopeNudge = true;
-    public static volatile boolean voiceScopeMorning = true;
+    // v1254: voiceScopeNudge 已合进 voiceXinyu
+    // （做法 A：NODE_NUDGE 漏斗总闸随心语发声走；
+    // 字段/apply/load 三份一并清掉，见 migrate-
+    // VoiceSwitches1254）。
     public static volatile boolean voiceScopeDownload = true;
     // v1000: 语速/音调（wei 点名加滑杆）——倍率以字
     // 符串存键 "voiceRate"/"voicePitch"（镜像/
@@ -396,14 +481,44 @@ public class FeatureFlags {
             "zh_male_shaonianzixin_uranus_bigtts"};
     public static volatile String voiceSpeaker =
             VOICE_SPEAKER_DEFAULT;
+    // v1154: 自带 Key 通道语音的非密镜像四值（真
+    // 配置住 App 进程 flymebobo_ai 的 aiTtsModel/
+    // aiTtsVoice/aiTtsClones + aiBase/aiKey）——
+    // SystemUI 不碰 Key（v600 口径），VoiceAnnouncer
+    // 只凭这四值判「自带 Key 语音可不可用」与打回
+    // 执：aiTtsReady = App 进程按「Key 非空 + 地址
+    // 非空」算好的就绪位，经 SettingsStore.sync-
+    // AiTtsMirror 外科同步进镜像文件、load 时读。
+    // 合成动作回 App 进程做（OwnKeyTtsBridge），
+    // 本类不存 Key、不存克隆名单（名单只在 App 进
+    // 程的设置页与合成侧用）。
+    public static volatile String aiTtsBase = "";
+    public static volatile String aiTtsModel =
+            OwnKeyTts.MODEL_DEFAULT;
+    public static volatile String aiTtsVoice =
+            OwnKeyTts.VOICE_DEFAULT;
+    public static volatile boolean aiTtsReady =
+            false;
+    // v1156: 语音播报委托主设备的启用态（数据走
+    // 主设备·语音腿）——与 aiTts 四值同路：App
+    // 进程的 CfgShare 按「本机是从设备 + 安全关」
+    // 算好、经 SettingsStore.syncCfgShareMirror
+    // 同步进镜像、load 时读。VoiceAnnouncer 只
+    // 凭它决定播报先走委托腿；链路在不在、主设
+    // 备应不应答由 App 进程接单时实时判，委托不
+    // 成回落本机腿序（借道→自带 Key→系统）。
+    public static volatile boolean ttsViaPrimary =
+            false;
     // v1011: 普通通知播报详细程度（wei 定三档，
     // 句式为来源打头的成句播报）——字符串键
     // "voiceNormalDetail"（镜像/FEATURE_TOGGLE
     // 同音色口径，广播带 detail extra）。app =
-    // 只报来源「{应用名}有一条新通知」（同应用
-    // 连来多条在播报队列里合并成「{应用名}有 N
-    // 条新通知」只念一次）；title = 「{应用名}
-    // 提醒你，{标题}」、不念正文；full = 标题
+    // 只报来源（v1189 起转告腔「{应用名}来消息
+    // 了」；同应用连来多条在播报队列里合并成
+    // 「{应用名}来了 N 条消息」只念一次）；
+    // title = 「{应用名}那边说，{标题}」（v1189
+    // 起，原「提醒你，{标题}」）、不念正文；
+    // full = 标题
     // 是人走「{应用名}里，{标题}说，{正文}」、
     // 是事由走「{应用名}提醒你，{标题}，{正
     // 文}」。默认 full。消费在 BubbleWindow.
@@ -422,6 +537,126 @@ public class FeatureFlags {
     // 查一次。
     public static volatile boolean voiceHeadphoneOnly =
             false;
+    // v1085: 到家破例开关（wei 令加，原 v1030 破例
+    // 无开关）——默认开 = v1030 现行行为（耳机门开
+    // 着时人在熟地方照常外放）；关 = 取消破例、在
+    // 家也按耳机门原判。判定在 VoiceAnnouncer
+    // .headphoneGatePass，与耳机门同漏斗现读本字段。
+    public static volatile boolean voiceHomeBypass =
+            true;
+    // v1143: 到家扬声器与耳机解绑（wei 定改，覆
+    // 盖 v1137/v1138 的耦合口径）——voiceHome-
+    // Speaker 是独立家规的闸：判定在家 → 播报强
+    // 制走扬声器，与耳机门开没开无关。存量取值
+    // 一次性从 voiceHomeBypass 迁移（load 时新键
+    // 缺席则读旧键值，见下方 load 处）。旧
+    // voiceHomeBypass 字段保留只为迁移读值，本
+    // 版起无人再以它判出口。
+    public static volatile boolean voiceHomeSpeaker =
+            true;
+    private static volatile boolean
+            voiceHomeSpeakerMigratedLogged;
+    // v1181: 面板手动开关常驻（wei 令）——默认
+    // 关 = v1179 现行口径（面板底条出口片只在
+    // 插着耳机时出现）；开 = 出口片常驻显示、
+    // 不论插没插耳机。只管显形，片的点按行为
+    // 与出口优先级一字不动。消费在
+    // BubbleWindow.buildLightCountsStrip 建片
+    // 判定（可见性 = 本键 || 插着耳机）。
+    public static volatile boolean
+            voiceChipAlways = false;
+    // v1193: 构建味标记（发版口径，wei 15:40–
+    // 15:43 连定）——仓库源码恒 false；build 脚
+    // 本只在 release 味的构建副本里翻成 true
+    // （与 COLLECTION_ALL_UNLOCKED 的自用翻转
+    // 同族、方向相反；运行时不许有任何写入
+    // 方）。消费点三处：① MainActivity「数据与
+    // 关于」三个测试行（到家提醒测试/主设备委
+    // 托回放测试/原通知音效测试）与到家判定测
+    // 试组七个开关行的显形守卫——release 不渲
+    // 染，常量假分支由 javac 整段消除、行标题
+    // 不进 release dex（构建脚本有 dex 标题断
+    // 言把关）；② TestFlagsFile.refresh 的
+    // release 短路（判定测试标记一律按启用解
+    // 析、判定恒全启用）。selfuse 味全 false，
+    // 行为与此前一字不差。
+    public static final boolean RELEASE_FLAVOR =
+            false;
+    // v1167: 到家播报冷却开关（wei 定，临时先
+    // 行）——默认开 = 现行 2 小时冷却；关 =
+    // VoiceAnnouncer.checkHomeArriveRemind 跳
+    // 过冷却闸、每次到家边沿都报（其余闸门照
+    // 旧）。行在「数据与关于 › 到家判定测试」。
+    public static volatile boolean
+            voiceHomeRemindCooldown = true;
+    // v1237: 到家问候总开关（wei 补：到家问候页首加总
+    // 开关，默认开）——开＝到家问候启用；关＝不到家问
+    // 候，到家问候管线全停（判定取证/预生成/冷却/播
+    // 报，见 VoiceAnnouncer.checkHomeArriveRemind
+    // 与 deliverHomeRemind、NotificationService.
+    // handleHomeGreetPrep）。共享判定引擎（基站会
+    // 话/证明态）不停——播报出口、判定状态、心语位
+    // 置场景还靠它。v1142 撤掉的独立开关是旧字段
+    // voiceHomeArriveRemind（已退役），本键是新键。
+    public static volatile boolean voiceHomeHello =
+            true;
+    // v1167: 判定测试开关组（wei 定，默认全开
+    // = 现行行为，存量无感）：verdictEnabled
+    // 关 = verdictEval 一律回 UNKNOWN；四组证
+    // 据开关 verdictEvGps/Wifi/Cell/Bt 关 =
+    // 该组不取数不投票、ev 记 off；verdict-
+    // Quorum2of4 关 = 1 取 1 仲裁（任一 Y 即
+    // 在家、气压破局不触发、确信出门严口径不
+    // 变）。判定在 VoiceAnnouncer.verdictEval
+    // 现读本组字段。行在「数据与关于 › 到家
+    // 判定测试」。
+    public static volatile boolean verdictEnabled =
+            true;
+    public static volatile boolean verdictEvGps =
+            true;
+    public static volatile boolean verdictEvWifi =
+            true;
+    public static volatile boolean verdictEvCell =
+            true;
+    public static volatile boolean verdictEvBt =
+            true;
+    public static volatile boolean
+            verdictQuorum2of4 = true;
+    // v1142: 到家提醒独立开关已撤（wei 定：这些
+    // 不加开关）——voiceHomeArriveRemind 字段整套
+    // 退役；到家提醒只随主动提醒总闸（aiNudge，
+    // 触发侧 VoiceAnnouncer 直读 features 偏好）
+    // + 到家破例 + 播报链既有门控走，见
+    // VoiceAnnouncer.checkHomeArriveRemind。
+    // v1096: 验证码播报（隐秘行，默认关）——开 =
+    // 验证码与普通通知完全同等待遇走正常播报全
+    // 管线（来源档位 / 耳机门 / 免打扰 / 场景等
+    // 既有闸照常过）；关 = 维持现行「验证码永不
+    // 播报」（speakArrival 结构化前置门 +
+    // VoiceAnnouncer 文本红线两道）。判定在
+    // BubbleWindow.speakArrival 与 Voice-
+    // Announcer 漏斗现读本字段。
+    public static volatile boolean voiceVcodeSpeak =
+            false;
+    // v1091: 播报出口手动选择（字符串键
+    // "voiceOutletManual"）——面板出口片点按落
+    // 下。wei 定「手动优先、自动靠后」：手动在
+    // 场时播报门按手动定出口，到家破例只在未设
+    // 时自动定；清零走面板恢复钮或设置页拨耳机
+    // 门/到家开关（回自动）。
+    // v1182: 取值三类（wei 定死单钮两态）——
+    // "" = 未设/自动、"speaker" = 手动钉扬声
+    // 器、"headphone" = 手动钉耳机（= 手动进
+    // 入仅耳机播报同一套门：指定耳机扫描、没
+    // 耳机不出声，由手动值触发，不另造耳机逻
+    // 辑；只经面板手动片状态钮到达）。旧存值
+    // 同名直迁。本键收编 v1089 的 voiceHome-
+    // Suppress 压制布尔——旧压制在场等价于
+    // 「在家手动选了耳机」，load 时一次性折
+    // 算迁移，此后旧键不再读。判定在
+    // VoiceAnnouncer 出口漏斗现读本字段。
+    public static volatile String voiceOutletManual =
+            "";
     // v1029: 指定耳机（字符串键 "voiceHeadphone-
     // Addr"/"voiceHeadphoneName"，镜像/FEATURE_
     // TOGGLE 同音色口径，广播带 addr/name extra）。
@@ -445,6 +680,23 @@ public class FeatureFlags {
             }
         }
         return "full";
+    }
+
+    /** v1091: 出口手动选择解析：只认
+     *  speaker/headphone，其余（含 null/空串）
+     *  一律回 ""（未设 = 自动）。v1182 中间稿
+     *  的 mute 值已作废（wei 改定不用静音），
+     *  万一有残留串经本函数折回未设。 */
+    public static String parseVoiceOutletManual(
+            String raw) {
+        if (raw != null) {
+            String v = raw.trim();
+            if ("speaker".equals(v)
+                    || "headphone".equals(v)) {
+                return v;
+            }
+        }
+        return "";
     }
 
     /** v1002: 音色解析：候选表之外的 ID 一律回
@@ -740,25 +992,24 @@ public class FeatureFlags {
     // normal 是兜底、永不入集（parse 强制剔除）。
     public static volatile String aiTagsDisabled = "";
 
-    // v1035: 标签位置两档（字符串键 "aiTagPos"，
-    // wei 点定设置里可换）： "body" = 正文前
-    // （v1034 C 案，默认——保持 v1034 现状、老用
-    // 户升级不跳变）/ "tail" = 右端（v1032 原尾
-    // 栈：chip 在上、时间在下、右对齐）。存储/同
-    // 步同 aiTagsDisabled 口径（镜像 + FEATURE_
-    // TOGGLE 的 show extra）；消费只在 SystemUI
-    // 的 BubbleWindow.buildLightRow 建行分流，
-    // NS 本端只记活值。
-    public static volatile String aiTagPos = "body";
+    // 标签位置两档（字符串键 "aiTagPos"，wei
+    // 定设置里可换）： "after" = 应用名后面（默
+    // 认，紧跟应用名、尾部只留时间）/ "bottom"
+    // = 底部单独一排（v1211 B 案形态）。存量旧
+    // 值（body/tail/before）一律落默认 after。存储/同步同
+    // aiTagsDisabled 口径（镜像 + FEATURE_TOGGLE
+    // 的 show extra）；消费只在 SystemUI 的
+    // BubbleWindow 建行分流，NS 本端只记活值。
+    public static volatile String aiTagPos = "after";
 
-    /** v1035: 标签位置解析（只有精确 tail 才走
-     * 尾栈，其余一律 body = 正文前）。 */
+    /** 标签位置解析（只有精确 bottom 才走底部
+     * 一排，其余一律 after = 应用名后）。 */
     public static String parseAiTagPos(String raw) {
-        if (raw != null && "tail".equals(raw.trim()
+        if (raw != null && "bottom".equals(raw.trim()
                 .toLowerCase(java.util.Locale.US))) {
-            return "tail";
+            return "bottom";
         }
-        return "body";
+        return "after";
     }
 
     // v1039: 标签样式三档（字符串键 "aiTagStyle"，
@@ -773,9 +1024,64 @@ public class FeatureFlags {
     // chip 本体的底/边/字画法），NS 本端只记活
     // 值。
     public static volatile String aiTagStyle = "sat";
+    // v1211: 通知重要度排序（wei 定：默认开、只管
+    // 面板不管药丸）+ 重要度小标按类被关集（逗号
+    // 拼类 id、空=全显，默认全显）。标签位置见上
+    // aiTagPos 两档（应用名前/后）。
+    public static volatile boolean impSort = true;
+    public static volatile String impBadgesDisabled = "";
 
-    /** v1039: 标签样式解析（只有精确 light /
-     * outline 才走那两档，其余一律 sat = 饱
+    // v1244: 通知播报区分（wei 点头、预览定版，
+    // 进 2.6.4）——分级与重要度排序同一套，只取预览
+    // 四类（突破名单/家人/@提及/打标重要）；普通
+    // 不念、只在面板显示。只念重要的总开关默认关
+    // （关 = 回到全部都念；开 = 只念四类里开关开
+    // 着的）；四类开关默认全开（关掉的那类按普通
+    // 对待）。v1245: 震动整套摘除（震动卡/试震/
+    // 滑竿/裁决全删，重要通知不再震动）；新增验
+    // 证码播报开关 readVcode，默认开。
+    public static volatile boolean readImpOnly = false;
+    public static volatile boolean readGradeExcept = true;
+    public static volatile boolean readGradeFamily = true;
+    public static volatile boolean readGradeMention = true;
+    public static volatile boolean readGradeTag = true;
+    public static volatile boolean readVcode = true;
+    // v1254: 发声开关只留两个（wei 2026-12-14 定
+    // 「直接就写个心语发声和摘要发声」）——心语
+    // 发声管心语大类下面所有小类（场景心语、今日
+    // 闲话、到家问候、巡检提醒、下班提醒、恶劣天
+    // 气、待办提醒·AI 生成档）＋10 条新功能＋播
+    // 报主动提醒（NODE_NUDGE 总闸，见 §三.5 后
+    // 果：关了心语发声，到时提醒也不念，通知照
+    // 弹）；摘要发声管摘要大类（收纳／锁屏／快速
+    // 摘要）。两键同级、各管各的大类，互不隶属、
+    // 不互相拦（心语和摘要同级，wei 2026-12-15
+    // 补充）。旧 8 个 voiceCls_*＋voiceScopeNudge
+    // 字段已删（一次性迁移见 migrateVoiceSwitches-
+    // 1254，老键值 AND 后落新键、老键删除；字段
+    // 与 flymebobo_features prefs 同名，load/
+    // apply 同口径）。
+    public static volatile boolean voiceXinyu = true;
+    public static volatile boolean voiceSummary = true;
+    // v1248: 到时提醒六小类出声开关
+    // （voiceTimed_<小类>，默认全开）——只管该
+    // 小类出不出声：待办固定句档/充电/存储/长屏/
+    // 票务/下载完成。票务闹钟线本身只发通知不直
+    // 接播报（回流再念时走通知线分级），开关管
+    // 的是经到时提醒口径直念的那一路。
+    // v1249: voiceTimed_download 已删——下载完成
+    // 与念什么的 voiceScopeDownload 同路两道门，
+    // 合进 voiceScopeDownload（到时提醒剩五小类）。
+    public static volatile boolean voiceTimed_todo = true;
+    public static volatile boolean voiceTimed_charge = true;
+    public static volatile boolean voiceTimed_storage = true;
+    public static volatile boolean voiceTimed_screen = true;
+    public static volatile boolean voiceTimed_ticket = true;
+    // v1257: 票务倒数播报开关（默认开）。
+    public static volatile boolean voiceTicketCountdown = true;
+
+    /** 标签样式解析（light 浅底 / outline 描边
+     * / simple 简洁一字，其余一律 sat = 饱
      * 和）。 */
     public static String parseAiTagStyle(String raw) {
         if (raw != null) {
@@ -787,6 +1093,9 @@ public class FeatureFlags {
             if ("outline".equals(v)) {
                 return "outline";
             }
+            if ("simple".equals(v)) {
+                return "simple";
+            }
         }
         return "sat";
     }
@@ -796,10 +1105,21 @@ public class FeatureFlags {
     // 开关与自动提醒默认都开。
     public static volatile boolean infoCards = true;
     public static volatile boolean infoRemind = true;
+    // v1257: 票务精确闹钟开关（默认关）／倒数开关（默认开）。
+    public static volatile boolean infoRemindExact = false;
+    public static volatile boolean infoRemindCountdown = true;
     // v1062: 信息卡自动入日历总开关（默认开；裁
     // 决在 NS 接收处读 prefs，此字段供同口径读
     // 取/日志）。
     public static volatile boolean infoCalAuto = true;
+    // v1081: 局域网面板同步总开关（默认**关**——wei
+    // 定版）。引擎在 App 进程（LanSync，宿主
+    // NotificationService），开关的写方是
+    // LanSyncActivity（prefs + 广播直达 NS）；本字
+    // 段供双进程 load 后备查/日志，SystemUI 侧不靠
+    // 它裁决（同步行只由 NS 的 LANSYNC_REMOTE 广播
+    // 驱动，关开关时 NS 停引擎并发 purge 清行）。
+    public static volatile boolean lanSync = false;
     // v564: 轻气泡小签位置——与已移除的两点同格式同刻度
     // （字符串 prefs + 文件镜像，fileOrPrefsString）：首字
     // L/R=贴左边/右边，尾数 0/1/2=靠上/中间/靠下。改位置
@@ -808,14 +1128,12 @@ public class FeatureFlags {
     // v845: 默认改 "L0"（左·靠上）+ 自由高度默认
     // "0.122"（wei 令：以他导出的配置为新装默认）。
     public static volatile String lightDotPos = "L0";
-    // v1064: 节日皮肤【临时调试】强制指定（wei 点名加
-    // 的调试口径，不是皮肤开关——皮肤本身全自动、无
-    // 开关）：值 = FestSkin 的皮肤 id（节日/节气），
-    // "auto" = 跟随日期（默认）。设置页「数据与关于」
-    // 卡尾的临时调试行写入，走 FEATURE_TOGGLE 的 pos
-    // 通道同 lightDotPos 口径；正式发版前是否摘除等
-    // wei 后话。
-    public static volatile String festSkinOverride = "auto";
+    // v1081: 节日皮肤【临时调试】override 已按 wei
+    // 令正式撤除（字段/解析/load/广播分支源码摘
+    // 净）——皮肤全自动 + 收藏页手动启用是仅有的
+    // 两条上身路径，festSkinOverride 键自此无人读
+    // 写（老 prefs/镜像里的存量值成惰性残留、无
+    // 害）。
     // v1073: 节日皮肤【撤下标记】（wei 08:03 退出法
     // 定版）：值 = 被用户切黑白撤下的皮肤实例键
     // （"皮肤id@锚日dayNum"，FestSkin 锚键口径）。
@@ -825,6 +1143,33 @@ public class FeatureFlags {
     // 即不再返回该皮肤——本窗口内不自动盖回，下个
     // 节日锚日不同、照常上身。空 = 无撤下记录。
     public static volatile String festSkinDismissed = "";
+    // v1080: 节日皮肤【手动启用】（定版⑮收藏落地）：
+    // 值 = 用户在「节日皮肤收藏」页点「使用」选中的
+    // 皮肤 id（空 = 没穿手动皮）。收藏页写入（prefs +
+    // 镜像 + FEATURE_TOGGLE 的 pos 广播，口径同
+    // override/撤下两键）。v1083 优先级翻转（wei 点
+    // 明）：FestSkin.current() 先看它（优先级：手动
+    // 皮 ＞ 窗口自动皮 ＞ 普通皮肤），节日窗口在手
+    // 动皮在场时不盖；退出只有切黑白清键与收藏里
+    // 换穿两条路，都在 FestSkin/MainActivity 侧处理。
+    public static volatile String festSkinManual = "";
+    // v1080: 手动皮的启用日（epoch day 的十进制文
+    // 本，空 = 没穿/无日戳）。v1083 起死亡判定不再
+    // 靠它推导（窗口盖死已作废），仅作记录/缓存键
+    // 用。与 festSkinManual 同写同步（字符串键、
+    // pos 广播另发一发）。
+    public static volatile String festSkinManualDay = "";
+    // v1124: 通用皮肤【选中款】（wei 令按现行口径
+    // 加回六款：曜石/月白/青岚/深海/睡莲/星夜）：
+    // 值 = 用户在「通用皮肤」页选中的通用皮 id
+    // （空 = 没穿通用皮、走普通黑/白基线）。常驻
+    // 可选、不按日期自动上身；优先级与 FestSkin
+    // .effective 收敛（手动皮 ＞ 窗口自动皮 ＞ 普
+    // 通皮肤）。写入走皮肤键同口径（prefs + 同步
+    // 镜像 + FEATURE_TOGGLE 的 pos 广播）。本键
+    // 名在 v1111 回退期被一次性迁移垫片占用过，
+    // v1124 起恢复功能含义（垫片已摘除）。
+    public static volatile String commonSkin = "";
     // v666: 拖动自由停放的高度（签顶占屏高比例的文
     // 本，空 = 用档位）——wei 选自由停放、不再吸附。
     // v845: 没存过值时默认 "0.122"（wei 导出值）。
@@ -930,6 +1275,10 @@ public class FeatureFlags {
         // 定色接管——本口是全模块唯一的颜色解析口，
         // 在此一处接管即全灯（签/光晕/回落色）同换；
         // 窗口一过自动回落用户自选色，存量值不改动。
+        // v1168: 接管分流在 FestSkin.dotColor-
+        // OrMinus1 内按档位判（1 级皮回 -1 不接
+        // 管、2/3/4 级才回 dot 色），本口以下回
+        // 落链（变色采样/用户自选）口径不变。
         int festDot = FestSkin.dotColorOrMinus1();
         if (festDot != -1) {
             return festDot;
@@ -942,6 +1291,21 @@ public class FeatureFlags {
             return lightShiftColorNow();
         }
         return resolveDotColorInt(lightDotColor);
+    }
+
+    /** v1168: lightDotColorInt 的来源标注（回执
+     * 对账用，与 lightDotColorInt 同序判定）：
+     * skin-takeover＝2/3/4 级皮 dot 接管；
+     * shift＝变色模式采样；user-custom＝用户自
+     * 选（含流转回落与 1 级皮下回落自选）。 */
+    public static String lightDotColorSource() {
+        if (FestSkin.dotColorOrMinus1() != -1) {
+            return "skin-takeover";
+        }
+        if (lightDotShift()) {
+            return "shift";
+        }
+        return "user-custom";
     }
 
     /** v970: 当前是否选了「变色」（wei 点名）——整条
@@ -1052,8 +1416,12 @@ public class FeatureFlags {
         // v898: wei 定版——[8]通知卡单项改默认 0、范围
         // 0–100（0 = 行无背景、回 v896 前的透明观感；
         // 已存值不动），其余三项仍默认 100、范围 30–100。
+        // v1129: wei 定——[5]信息卡单项量程放开：内部
+        // 不透明下限 30→0（显示透明度 0–100 全量程），
+        // [6][7]音乐/便签仍 30–100 不动；映射恒为显示
+        // =100−内部、逐值对应、无错位。
         int[] out = {292, 5, 18, 79, 80, 100, 100, 100, 0};
-        int[] min = {240, 3, 0, 30, 80, 30, 30, 30, 0};
+        int[] min = {240, 3, 0, 30, 80, 0, 30, 30, 0};
         int[] max = {360, 8, 36, 100, 120, 100, 100, 100, 100};
         if (raw != null) {
             String[] parts = raw.split(",");
@@ -1144,17 +1512,35 @@ public class FeatureFlags {
         return "L0";
     }
 
-    /** v1064: 节日皮肤调试 override 解析：合法皮肤
-     * id 直收，其余一律回 "auto"（跟随日期）。 */
-    public static String parseFestSkinOverride(String raw) {
+    /** v1080: 手动皮 id 解析：合法皮肤 id 直收，
+     * 其余一律回空（没穿手动皮）。 */
+    public static String parseFestSkinManual(String raw) {
         if (raw != null) {
             String s = raw.trim();
-            if (FestSkin.isKnownId(s)) {
+            if (FestSkin.byId(s) != null) {
                 return s;
             }
         }
-        return "auto";
+        return "";
     }
+
+    /** v1124: 通用皮肤 id 解析：合法通用皮 id 直
+     * 收，其余一律回空（没穿通用皮）。与 parse-
+     * FestSkinManual 同口径、查表走 COMMON。 */
+    public static String parseCommonSkin(String raw) {
+        if (raw != null) {
+            String s = raw.trim();
+            if (FestSkin.commonById(s) != null) {
+                return s;
+            }
+        }
+        return "";
+    }
+
+    // v1124: v1111 的 retiredSkinLightSide 存量迁
+    // 移垫片已随迁移块一并摘除（通用皮回归后六个
+    // id 恢复为活值、深浅归属改由 FestSkin 表内
+    // lightSide 字段承载）。
 
     /** v564: 小签贴右边？ */
     public static boolean lightDotRight() {
@@ -1352,9 +1738,16 @@ public class FeatureFlags {
             lightMode = true;
             FileLog.i("Light mode -> on (forced)");
         } else if ("lightPanelWhite".equals(key)) {
-            lightPanelWhite = enabled;
-            FileLog.i("Light panelWhite -> "
-                    + (enabled ? "on" : "off"));
+            // v1125: 黑/白模式已取消——本键不再是模
+            // 式开关（设置页分段已摘、广播不会再
+            // 来；旧备份/旧广播万一送达也不许复活
+            // 独立模式值），一律按当前通用皮肤选中
+            // 款的 lightSide 重新派生。
+            lightPanelWhite = panelWhite();
+            FileLog.i("Light panelWhite -> derived "
+                    + (lightPanelWhite ? "light" : "dark")
+                    + " (from commonSkin=" + commonSkin
+                    + ")");
         } else if ("lightMusicCard".equals(key)) {
             lightMusicCard = enabled;
             FileLog.i("Light musicCard -> "
@@ -1390,6 +1783,66 @@ public class FeatureFlags {
         } else if ("pillStack".equals(key)) {
             pillStack = enabled;
             FileLog.i("Light pillStack -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("impSort".equals(key)) {
+            impSort = enabled;
+            FileLog.i("Light impSort -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("readImpOnly".equals(key)) {
+            readImpOnly = enabled;
+            FileLog.i("Voice readImpOnly -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("readGradeExcept".equals(key)) {
+            readGradeExcept = enabled;
+            FileLog.i("Voice readGradeExcept -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("readGradeFamily".equals(key)) {
+            readGradeFamily = enabled;
+            FileLog.i("Voice readGradeFamily -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("readGradeMention".equals(key)) {
+            readGradeMention = enabled;
+            FileLog.i("Voice readGradeMention -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("readGradeTag".equals(key)) {
+            readGradeTag = enabled;
+            FileLog.i("Voice readGradeTag -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("readVcode".equals(key)) {
+            readVcode = enabled;
+            FileLog.i("Voice readVcode -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceXinyu".equals(key)) {
+            voiceXinyu = enabled;
+            FileLog.i("Voice voiceXinyu -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceSummary".equals(key)) {
+            voiceSummary = enabled;
+            FileLog.i("Voice voiceSummary -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceTimed_todo".equals(key)) {
+            voiceTimed_todo = enabled;
+            FileLog.i("Voice voiceTimed_todo -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceTimed_charge".equals(key)) {
+            voiceTimed_charge = enabled;
+            FileLog.i("Voice voiceTimed_charge -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceTimed_storage".equals(key)) {
+            voiceTimed_storage = enabled;
+            FileLog.i("Voice voiceTimed_storage -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceTimed_screen".equals(key)) {
+            voiceTimed_screen = enabled;
+            FileLog.i("Voice voiceTimed_screen -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceTimed_ticket".equals(key)) {
+            voiceTimed_ticket = enabled;
+            FileLog.i("Voice voiceTimed_ticket -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceTicketCountdown".equals(key)) {
+            voiceTicketCountdown = enabled;
+            FileLog.i("Voice voiceTicketCountdown -> "
                     + (enabled ? "on" : "off"));
         } else if ("burstMerge".equals(key)) {
             burstMerge = enabled;
@@ -1461,22 +1914,6 @@ public class FeatureFlags {
             voiceScopeMsg = enabled;
             FileLog.i("Light voiceScopeMsg -> "
                     + (enabled ? "on" : "off"));
-        } else if ("voiceScopeSummary".equals(key)) {
-            voiceScopeSummary = enabled;
-            FileLog.i("Light voiceScopeSummary -> "
-                    + (enabled ? "on" : "off"));
-        } else if ("voiceScopeToday".equals(key)) {
-            voiceScopeToday = enabled;
-            FileLog.i("Light voiceScopeToday -> "
-                    + (enabled ? "on" : "off"));
-        } else if ("voiceScopeNudge".equals(key)) {
-            voiceScopeNudge = enabled;
-            FileLog.i("Light voiceScopeNudge -> "
-                    + (enabled ? "on" : "off"));
-        } else if ("voiceScopeMorning".equals(key)) {
-            voiceScopeMorning = enabled;
-            FileLog.i("Light voiceScopeMorning -> "
-                    + (enabled ? "on" : "off"));
         } else if ("voiceScopeDownload".equals(key)) {
             voiceScopeDownload = enabled;
             FileLog.i("Light voiceScopeDownload -> "
@@ -1484,6 +1921,64 @@ public class FeatureFlags {
         } else if ("voiceHeadphoneOnly".equals(key)) {
             voiceHeadphoneOnly = enabled;
             FileLog.i("Light voiceHeadphoneOnly -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceHomeBypass".equals(key)) {
+            voiceHomeBypass = enabled;
+            FileLog.i("Light voiceHomeBypass -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceHomeSpeaker".equals(key)) {
+            voiceHomeSpeaker = enabled;
+            FileLog.i("Light voiceHomeSpeaker -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceChipAlways".equals(key)) {
+            voiceChipAlways = enabled;
+            FileLog.i("Light voiceChipAlways -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceHomeRemindCooldown"
+                .equals(key)) {
+            voiceHomeRemindCooldown = enabled;
+            FileLog.i("Light voiceHomeRemind"
+                    + "Cooldown -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceHomeHello".equals(key)) {
+            voiceHomeHello = enabled;
+            FileLog.i("Light voiceHomeHello -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("verdictEnabled".equals(key)) {
+            verdictEnabled = enabled;
+            FileLog.i("Light verdictEnabled -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("verdictEvGps".equals(key)) {
+            verdictEvGps = enabled;
+            FileLog.i("Light verdictEvGps -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("verdictEvWifi".equals(key)) {
+            verdictEvWifi = enabled;
+            FileLog.i("Light verdictEvWifi -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("verdictEvCell".equals(key)) {
+            verdictEvCell = enabled;
+            FileLog.i("Light verdictEvCell -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("verdictEvBt".equals(key)) {
+            verdictEvBt = enabled;
+            FileLog.i("Light verdictEvBt -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("verdictQuorum2of4".equals(key)) {
+            verdictQuorum2of4 = enabled;
+            FileLog.i("Light verdictQuorum2of4 -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("voiceVcodeSpeak".equals(key)) {
+            voiceVcodeSpeak = enabled;
+            FileLog.i("Light voiceVcodeSpeak -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("aiVcodeFallback".equals(key)) {
+            aiVcodeFallback = enabled;
+            FileLog.i("Light aiVcodeFallback -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("safetyMaster".equals(key)) {
+            safetyMaster = enabled;
+            FileLog.i("Light safetyMaster -> "
                     + (enabled ? "on" : "off"));
         } else if ("aiTodayLine".equals(key)) {
             aiTodayLine = enabled;
@@ -1525,6 +2020,14 @@ public class FeatureFlags {
             infoRemind = enabled;
             FileLog.i("Light infoRemind -> "
                     + (enabled ? "on" : "off"));
+        } else if ("infoRemindExact".equals(key)) {
+            infoRemindExact = enabled;
+            FileLog.i("Light infoRemindExact -> "
+                    + (enabled ? "on" : "off"));
+        } else if ("infoRemindCountdown".equals(key)) {
+            infoRemindCountdown = enabled;
+            FileLog.i("Light infoRemindCountdown -> "
+                    + (enabled ? "on" : "off"));
         } else if ("infoCalAuto".equals(key)) {
             infoCalAuto = enabled;
             FileLog.i("Light infoCalAuto -> "
@@ -1537,6 +2040,193 @@ public class FeatureFlags {
             lockShowNotif = enabled;
             FileLog.i("Light lockShowNotif -> "
                     + (enabled ? "on" : "off"));
+        }
+    }
+
+    // v1249: 重复开关合并一次性迁移（标记
+    // voiceSwitchMigrated1249 防重）。三组合并，
+    // 新值 = 老键值 AND 新键值（两道门都开着才
+    // 算开——合并前同一句话要过两道门，AND 才保
+    // 住用户已设的关）：
+    // voiceScopeSummary → voiceCls_summary、
+    // voiceScopeToday → voiceCls_chat、
+    // voiceTimed_download → voiceScopeDownload。
+    // v1253：早报线摘除，voiceScopeMorning →
+    // voiceCls_morning 与 morningAi → aiCls_morning
+    // 两组合并已随早报摘除删掉。
+    // 老键写完即删（此后无任何读方）；新值写进
+    // prefs。App 进程入口（MainActivity/Morning-
+    // Receiver）调一参版，迁移后推一把镜像
+    // （SettingsStore.saveAll）；SystemUI 进程的
+    // load() 调二参版、不直接推镜像（镜像改由
+    // App 侧下次 saveAll——打开 App 再退出即推，
+    // 与 v1143 迁移同口径）。返回刚算出的合并值
+    // [summary, chat, download]，
+    // 已迁移过返回 null。
+    private static volatile boolean voiceSwitchMigrated1249Done;
+
+    public static boolean[] migrateVoiceSwitches1249(
+            Context ctx) {
+        try {
+            SharedPreferences prefs = ctx.getSharedPreferences(
+                    "flymebobo_features",
+                    Context.MODE_PRIVATE);
+            boolean[] merged =
+                    migrateVoiceSwitches1249(prefs);
+            if (merged != null) {
+                try {
+                    SettingsStore.saveAll(ctx);
+                } catch (Throwable ignored) {
+                }
+            }
+            return merged;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static boolean[] migrateVoiceSwitches1249(
+            SharedPreferences prefs) {
+        if (voiceSwitchMigrated1249Done) {
+            return null;
+        }
+        try {
+            if (prefs.getBoolean(
+                    "voiceSwitchMigrated1249", false)) {
+                voiceSwitchMigrated1249Done = true;
+                return null;
+            }
+            boolean[] merged = new boolean[]{
+                    fileOrPrefsBool("voiceCls_summary",
+                            prefs, true)
+                            && fileOrPrefsBool(
+                                    "voiceScopeSummary",
+                                    prefs, true),
+                    fileOrPrefsBool("voiceCls_chat",
+                            prefs, true)
+                            && fileOrPrefsBool(
+                                    "voiceScopeToday",
+                                    prefs, true),
+                    fileOrPrefsBool("voiceScopeDownload",
+                            prefs, true)
+                            && fileOrPrefsBool(
+                                    "voiceTimed_download",
+                                    prefs, true)};
+            SharedPreferences.Editor e = prefs.edit();
+            e.putBoolean("voiceCls_summary", merged[0]);
+            e.putBoolean("voiceCls_chat", merged[1]);
+            e.putBoolean("voiceScopeDownload", merged[2]);
+            e.remove("voiceScopeSummary");
+            e.remove("voiceScopeToday");
+            e.remove("voiceTimed_download");
+            e.putBoolean("voiceSwitchMigrated1249", true);
+            e.commit();
+            voiceSwitchMigrated1249Done = true;
+            FileLog.i("Voice switches merged 1249: "
+                    + "summary=" + merged[0]
+                    + " chat=" + merged[1]
+                    + " download=" + merged[2]);
+            return merged;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    // v1254: 发声开关合并一次性迁移（标记
+    // voiceSwitchMigrated1254 防重）。8＋1 行
+    // 合成 2 个键，新值 = 老键值 AND（保住用户
+    // 已设的关）：
+    // voiceXinyu = voiceCls_scene AND voiceCls_
+    // chat AND voiceCls_home AND voiceCls_patrol
+    // AND voiceCls_offwork AND voiceCls_weather
+    // AND voiceCls_todoai AND voiceScopeNudge
+    // （8 个全开才开，任一关过＝关）；
+    // voiceSummary = voiceCls_summary（原值照搬）。
+    // 老键写完即删（此后无任何读方，只剩本迁移
+    // 方法里的字面量）；新值写进 prefs。App 进程
+    // 入口（MainActivity/MorningReceiver）调一
+    // 参版，迁移后推一把镜像（SettingsStore.
+    // saveAll）；SystemUI 进程的 load() 调二参版、
+    // 不直接推镜像（镜像改由 App 侧下次 saveAll，
+    // 与 v1143／v1249 同口径）。返回刚算出的合
+    // 并值 [xinyu, summary]，已迁移过返回 null。
+    // 顺序：必须在 migrateVoiceSwitches1249 之后
+    // 调（1249 先把 voiceScopeSummary/Today 的
+    // 值并进 voiceCls_summary/chat，1254 再读它
+    // 们算 AND）。
+    private static volatile boolean voiceSwitchMigrated1254Done;
+
+    public static boolean[] migrateVoiceSwitches1254(
+            Context ctx) {
+        try {
+            SharedPreferences prefs = ctx.getSharedPreferences(
+                    "flymebobo_features",
+                    Context.MODE_PRIVATE);
+            boolean[] merged =
+                    migrateVoiceSwitches1254(prefs);
+            if (merged != null) {
+                try {
+                    SettingsStore.saveAll(ctx);
+                } catch (Throwable ignored) {
+                }
+            }
+            return merged;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static boolean[] migrateVoiceSwitches1254(
+            SharedPreferences prefs) {
+        if (voiceSwitchMigrated1254Done) {
+            return null;
+        }
+        try {
+            if (prefs.getBoolean(
+                    "voiceSwitchMigrated1254", false)) {
+                voiceSwitchMigrated1254Done = true;
+                return null;
+            }
+            boolean[] merged = new boolean[]{
+                    fileOrPrefsBool("voiceCls_scene",
+                            prefs, true)
+                            && fileOrPrefsBool("voiceCls_chat",
+                                    prefs, true)
+                            && fileOrPrefsBool("voiceCls_home",
+                                    prefs, true)
+                            && fileOrPrefsBool("voiceCls_patrol",
+                                    prefs, true)
+                            && fileOrPrefsBool("voiceCls_offwork",
+                                    prefs, true)
+                            && fileOrPrefsBool("voiceCls_weather",
+                                    prefs, true)
+                            && fileOrPrefsBool("voiceCls_todoai",
+                                    prefs, true)
+                            && fileOrPrefsBool("voiceScopeNudge",
+                                    prefs, true),
+                    fileOrPrefsBool("voiceCls_summary",
+                            prefs, true)};
+            SharedPreferences.Editor e = prefs.edit();
+            e.putBoolean("voiceXinyu", merged[0]);
+            e.putBoolean("voiceSummary", merged[1]);
+            e.remove("voiceCls_scene");
+            e.remove("voiceCls_chat");
+            e.remove("voiceCls_home");
+            e.remove("voiceCls_patrol");
+            e.remove("voiceCls_offwork");
+            e.remove("voiceCls_weather");
+            e.remove("voiceCls_summary");
+            e.remove("voiceCls_todoai");
+            e.remove("voiceScopeNudge");
+            e.putBoolean("voiceSwitchMigrated1254", true);
+            e.commit();
+            voiceSwitchMigrated1254Done = true;
+            FileLog.i("Voice switches merged 1254: "
+                    + "xinyu=" + merged[0]
+                    + " summary=" + merged[1]);
+            return merged;
+        } catch (Throwable t) {
+            return null;
         }
     }
 
@@ -1553,6 +2243,23 @@ public class FeatureFlags {
                     Context.CONTEXT_IGNORE_SECURITY);
             SharedPreferences prefs = app.getSharedPreferences(
                     "flymebobo_features", Context.MODE_PRIVATE);
+            // v1249: 重复开关合并一次性迁移（见
+            // migrateVoiceSwitches1249）——老键值 AND
+            // 后落新键、老键删除；返回刚算出的合并值
+            // （已迁移过返回 null），下面 voiceCls_* /
+            // voiceScopeDownload 赋值用它，免得刚落盘
+            // 的新值又被镜像旧值盖回去。
+            boolean[] merged1249 =
+                    migrateVoiceSwitches1249(prefs);
+            // v1254: 发声开关 8＋1 行合成 2 个键（见
+            // migrateVoiceSwitches1254）——必须排在
+            // 1249 之后（1249 先把旧值并进 voiceCls_
+            // summary/chat）；返回刚算出的合并值
+            // （已迁移过返回 null），下面 voiceXinyu
+            // / voiceSummary 赋值用它，免得刚落盘
+            // 的新值又被镜像旧值盖回去。
+            boolean[] merged1254 =
+                    migrateVoiceSwitches1254(prefs);
             notif = fileOrPrefsBool("notif", prefs, true);
             music = fileOrPrefsBool("music", prefs, true);
             dl = fileOrPrefsBool("dl", prefs, true);
@@ -1664,6 +2371,50 @@ public class FeatureFlags {
             // v1026: 连发合并，默认开（wei 预览定版）。
             burstMerge = fileOrPrefsBool(
                     "burstMerge", prefs, true);
+            impSort = fileOrPrefsBool(
+                    "impSort", prefs, true);
+            impBadgesDisabled = fileOrPrefsString(
+                    "impBadgesDisabled", prefs, "");
+            // v1244: 播报区分（默认：只念重要的
+            // 关、四类全开）；v1245: 只念重要的
+            // 默认改关（关 = 全部都念），震动整套
+            // 摘除，新增验证码播报开关默认开。
+            readImpOnly = fileOrPrefsBool(
+                    "readImpOnly", prefs, false);
+            readGradeExcept = fileOrPrefsBool(
+                    "readGradeExcept", prefs, true);
+            readGradeFamily = fileOrPrefsBool(
+                    "readGradeFamily", prefs, true);
+            readGradeMention = fileOrPrefsBool(
+                    "readGradeMention", prefs, true);
+            readGradeTag = fileOrPrefsBool(
+                    "readGradeTag", prefs, true);
+            readVcode = fileOrPrefsBool(
+                    "readVcode", prefs, true);
+            // v1254: 发声开关只留两个键（心语发声／
+            // 摘要发声，默认全开；旧 8 个 voiceCls_*
+            // ＋voiceScopeNudge 已合进它们，见上
+            // migrate 调用与迁移方法）。
+            voiceXinyu = merged1254 != null ? merged1254[0]
+                    : fileOrPrefsBool(
+                            "voiceXinyu", prefs, true);
+            voiceSummary = merged1254 != null ? merged1254[1]
+                    : fileOrPrefsBool(
+                            "voiceSummary", prefs, true);
+            // v1248: 到时提醒六小类出声开关，默认全开。
+            voiceTimed_todo = fileOrPrefsBool(
+                    "voiceTimed_todo", prefs, true);
+            voiceTimed_charge = fileOrPrefsBool(
+                    "voiceTimed_charge", prefs, true);
+            voiceTimed_storage = fileOrPrefsBool(
+                    "voiceTimed_storage", prefs, true);
+            voiceTimed_screen = fileOrPrefsBool(
+                    "voiceTimed_screen", prefs, true);
+            voiceTimed_ticket = fileOrPrefsBool(
+                    "voiceTimed_ticket", prefs, true);
+            // v1257: 票务倒数播报开关，默认开。
+            voiceTicketCountdown = fileOrPrefsBool(
+                    "voiceTicketCountdown", prefs, true);
             // v900: 通知卡大卡模式，默认关（wei 定）。
             lightNotifBigCard = fileOrPrefsBool(
                     "lightNotifBigCard", prefs, false);
@@ -1692,8 +2443,9 @@ public class FeatureFlags {
             // 不再读存值，存量关值一律按开走，共享槽
             // 与今日心语生成从此无开关可关。
             lightTodayCard = true;
+            // v1239: 总开关默认开（同字段口径）。
             aiEnabled = fileOrPrefsBool(
-                    "aiEnabled", prefs, false);
+                    "aiEnabled", prefs, true);
             aiSummary = fileOrPrefsBool(
                     "aiSummary", prefs, true);
             // v991: 语音播报十键（总开关默认关，其余
@@ -1708,16 +2460,17 @@ public class FeatureFlags {
                     "voiceScopeArrival", prefs, true);
             voiceScopeMsg = fileOrPrefsBool(
                     "voiceScopeMsg", prefs, true);
-            voiceScopeSummary = fileOrPrefsBool(
-                    "voiceScopeSummary", prefs, true);
-            voiceScopeToday = fileOrPrefsBool(
-                    "voiceScopeToday", prefs, true);
-            voiceScopeNudge = fileOrPrefsBool(
-                    "voiceScopeNudge", prefs, true);
-            voiceScopeMorning = fileOrPrefsBool(
-                    "voiceScopeMorning", prefs, true);
-            voiceScopeDownload = fileOrPrefsBool(
-                    "voiceScopeDownload", prefs, true);
+            // v1249: voiceScopeSummary/Today
+            // 已合进 voiceCls_*（见上 migrate 调用
+            // 与迁移方法），这里不再读老键。
+            // v1254: voiceScopeNudge 已合进 voiceXinyu
+            // （见上 migrate 调用与迁移方法），这里
+            // 不再读老键。
+            voiceScopeDownload = merged1249 != null
+                    ? merged1249[2]
+                    : fileOrPrefsBool(
+                            "voiceScopeDownload",
+                            prefs, true);
             // v1000: 语速/音调倍率（字符串键，口径见
             // 字段处注）。
             voiceRate = parseVoiceRate(
@@ -1730,6 +2483,30 @@ public class FeatureFlags {
             voiceSpeaker = parseVoiceSpeaker(
                     fileOrPrefsString("voiceSpeaker",
                             prefs, VOICE_SPEAKER_DEFAULT));
+            // v1154: 自带 Key 语音非密四值——只认镜
+            // 像文件（真配置在 App 进程私有 prefs，
+            // 本进程 prefs 快照里没有、也不许有）。
+            String ttsBase = SettingsStore
+                    .fileFeatureString("aiTtsBase");
+            aiTtsBase = ttsBase == null ? ""
+                    : ttsBase.trim();
+            aiTtsModel = OwnKeyTts.parseModel(
+                    SettingsStore.fileFeatureString(
+                            "aiTtsModel"));
+            aiTtsVoice = OwnKeyTts.parseVoiceForModel(
+                    aiTtsModel,
+                    SettingsStore.fileFeatureString(
+                            "aiTtsVoice"));
+            Boolean ttsReady = SettingsStore
+                    .fileFeature("aiTtsReady");
+            aiTtsReady = ttsReady != null
+                    && ttsReady.booleanValue();
+            // v1156: 语音委托启用态（镜像单键，
+            // CfgShare 算好递来；缺省关）。
+            Boolean viaP = SettingsStore
+                    .fileFeature("ttsViaPrimary");
+            ttsViaPrimary = viaP != null
+                    && viaP.booleanValue();
             // v1011: 普通通知播报详细程度（字符串
             // 键，口径见字段处注）。
             voiceNormalDetail = parseVoiceNormalDetail(
@@ -1743,6 +2520,108 @@ public class FeatureFlags {
                     "voiceHeadphoneAddr", prefs, "");
             voiceHeadphoneName = fileOrPrefsString(
                     "voiceHeadphoneName", prefs, "");
+            // v1085: 到家破例开关（默认开 = v1030
+            // 现行行为，关了才取消破例）。
+            voiceHomeBypass = fileOrPrefsBool(
+                    "voiceHomeBypass", prefs, true);
+            // v1143: 独立家规 voiceHomeSpeaker——
+            // 新键没存过时以旧 voiceHomeBypass 的
+            // 存量值落初始态（一次性迁移，读穿式：
+            // 用户拨过新行后新键落盘、此后以新键
+            // 为准）；迁移只打一行日志（静态哨兵
+            // 防多进程重复打）。
+            voiceHomeSpeaker = fileOrPrefsBool(
+                    "voiceHomeSpeaker", prefs,
+                    voiceHomeBypass);
+            if (!voiceHomeSpeakerMigratedLogged) {
+                voiceHomeSpeakerMigratedLogged = true;
+                FileLog.i("Light voiceHomeSpeaker"
+                        + " init=" + voiceHomeSpeaker
+                        + " (migrated from"
+                        + " voiceHomeBypass)");
+            }
+            // v1181: 面板手动开关常驻（默认关 =
+            // v1179 现行显形口径：只在插着耳机时
+            // 出片）。
+            voiceChipAlways = fileOrPrefsBool(
+                    "voiceChipAlways", prefs, false);
+            // v1167: 到家播报冷却 + 判定测试开关
+            // 组（默认全开 = 现行行为）。
+            voiceHomeRemindCooldown = fileOrPrefsBool(
+                    "voiceHomeRemindCooldown", prefs,
+                    true);
+            // v1237: 到家问候总开关（默认开 = 现行行为）。
+            voiceHomeHello = fileOrPrefsBool(
+                    "voiceHomeHello", prefs, true);
+            verdictEnabled = fileOrPrefsBool(
+                    "verdictEnabled", prefs, true);
+            verdictEvGps = fileOrPrefsBool(
+                    "verdictEvGps", prefs, true);
+            verdictEvWifi = fileOrPrefsBool(
+                    "verdictEvWifi", prefs, true);
+            verdictEvCell = fileOrPrefsBool(
+                    "verdictEvCell", prefs, true);
+            verdictEvBt = fileOrPrefsBool(
+                    "verdictEvBt", prefs, true);
+            verdictQuorum2of4 = fileOrPrefsBool(
+                    "verdictQuorum2of4", prefs, true);
+            // v1153: 安全开关初值（覆盖 v1151 的逐
+            // 项 load）——存量承接按不夺已有：①
+            // safetyMaster 已落盘（用户亲手拨过或导
+            // 入恢复过）→ 以落盘值为准；② 未落盘且
+            // v1151 九项逐项的有效值全开（两验证码
+            // 项的有效值带 v1096 点版本号解锁承接、
+            // 与 v1151 load 同口径）→ 承接为关（已
+            // 开放），safetyOpenInherited 置 true
+            // 供安全区灰字注明来源；③ 其余 → 默认
+            // 开（防护）。九项旧键自此只读不写、键
+            // 本身退役。
+            // v1155: 初值计算收进 safetyMaster-
+            // Effective / safetyLegacyAllNineOpen
+            // 两个静态助手（全树唯一口径——各进
+            // 程 load 与 CfgShare / MorningReceiver
+            // / MemoryFacts / UsageFacts 的直读点
+            // 同走这一处，不再各读各的裸 prefs，
+            // 杜绝门控值分叉）。
+            boolean masterStored =
+                    safetyMasterStored(prefs);
+            if (masterStored) {
+                safetyMaster = fileOrPrefsBool(
+                        "safetyMaster", prefs, true);
+                safetyOpenInherited = false;
+            } else {
+                boolean allNineOpen =
+                        safetyLegacyAllNineOpen(prefs);
+                safetyMaster = !allNineOpen;
+                safetyOpenInherited = allNineOpen;
+                if (allNineOpen
+                        && !safetyInheritLogged) {
+                    safetyInheritLogged = true;
+                    FileLog.i("Light safetyMaster init"
+                            + "=off (inherited: v1151"
+                            + " all nine items open)");
+                }
+            }
+            aiVcodeFallback = fileOrPrefsBool(
+                    "aiVcodeFallback", prefs, false);
+            voiceVcodeSpeak = fileOrPrefsBool(
+                    "voiceVcodeSpeak", prefs, false);
+            // v1091: 出口手动选择（字符串键，默认
+            // "" = 自动）；v1089 压制布尔若还留着
+            // true 且本键未设，一次性折算成手动耳
+            // 机（旧压制语义 = 在家手动选了耳机），
+            // 此后旧键不再读。v1182: 取值仍三类
+            // （未设/扬声器/耳机），本块口径不变。
+            voiceOutletManual = parseVoiceOutletManual(
+                    fileOrPrefsString(
+                            "voiceOutletManual", prefs,
+                            ""));
+            if (voiceOutletManual.isEmpty()
+                    && fileOrPrefsBool(
+                            "voiceHomeSuppress", prefs,
+                            false)) {
+                voiceOutletManual = "headphone";
+            }
             aiTodayLine = fileOrPrefsBool(
                     "aiTodayLine", prefs, true);
             aiSrcTag = fileOrPrefsBool(
@@ -1779,11 +2658,11 @@ public class FeatureFlags {
             aiTagsDisabled = TagSwitches.normalize(
                     fileOrPrefsString("aiTagsDisabled",
                             prefs, ""));
-            // v1035: 标签位置（字符串键，口径见字段
-            // 处注；默认 body = 正文前）。
+            // 标签位置（字符串键，口径见字段处注；
+            // 默认 after = 应用名后面）。
             aiTagPos = parseAiTagPos(
                     fileOrPrefsString("aiTagPos",
-                            prefs, "body"));
+                            prefs, "after"));
             // v1039: 标签样式（字符串键，口径见字段
             // 处注；默认 sat = 饱和）。
             aiTagStyle = parseAiTagStyle(
@@ -1793,18 +2672,70 @@ public class FeatureFlags {
                     "infoCards", prefs, true);
             infoRemind = fileOrPrefsBool(
                     "infoRemind", prefs, true);
+            // v1257: 票务精确闹钟开关默认关、倒数开关默认开。
+            infoRemindExact = fileOrPrefsBool(
+                    "infoRemindExact", prefs, false);
+            infoRemindCountdown = fileOrPrefsBool(
+                    "infoRemindCountdown", prefs, true);
             infoCalAuto = fileOrPrefsBool(
                     "infoCalAuto", prefs, true);
+            lanSync = fileOrPrefsBool(
+                    "lanSync", prefs, false);
             // v980: 信息卡实时天气背景，默认开。
             infoWxBg = fileOrPrefsBool(
                     "infoWxBg", prefs, true);
             lightDotPos = parseLightDotPos(
                     fileOrPrefsString("lightDotPos", prefs, "L0"));
-            festSkinOverride = parseFestSkinOverride(
-                    fileOrPrefsString("festSkinOverride", prefs,
-                            "auto"));
             festSkinDismissed = fileOrPrefsString(
                     "festSkinDismissed", prefs, "");
+            festSkinManual = parseFestSkinManual(
+                    fileOrPrefsString("festSkinManual",
+                            prefs, ""));
+            festSkinManualDay = fileOrPrefsString(
+                    "festSkinManualDay", prefs, "");
+            // v1124: 通用皮肤选中款恢复为功能键
+            // （v1111 的一次性迁移垫片已摘除——它
+            // 若留着会把活键误当残值删掉；该垫片
+            // 在 v1111–v1123 期间早已对存量机器执
+            // 行完毕，摘除无回溯影响）。自此本键
+            // 与 festSkinManual 同口径加载。
+            commonSkin = parseCommonSkin(
+                    fileOrPrefsString("commonSkin",
+                            prefs, ""));
+            // v1125 存量迁移（黑/白模式取消）：没
+            // 选过通用皮肤的存量用户，按升级前存
+            // 的 lightPanelWhite 值映射——原黑模式
+            // →曜石、原白模式→月白，升级后第一眼
+            // 视觉与升级前一致；新装用户（两键都
+            // 缺省）落曜石（原黑模式缺省口径）。
+            // 本段只做内存态迁移（两进程同输入同
+            // 结果、确定性一致）；落盘由 App 进程
+            // MainActivity 的一次性迁移补齐（见
+            // migrateSkinBaselineIfNeeded）。
+            // v1128（wei 定）：默认皮改星夜——无已
+            // 存选择（新装/未选过/迁移无值）时兜底
+            // 不再按旧黑白映射，一律落 xingye；已
+            // 存选择（parseCommonSkin 已收的合法值，
+            // 含 v1125 迁移已落盘的曜石/月白）在本
+            // 段之前已定，不进本分支、绝不覆盖。
+            if (commonSkin == null
+                    || commonSkin.length() == 0) {
+                commonSkin = "xingye";
+                FileLog.i("CommonSkin migrate -> "
+                        + commonSkin + " (from legacy"
+                        + " lightPanelWhite="
+                        + lightPanelWhite + ")");
+                FileLog.i("CommonSkin default -> "
+                        + "xingye (no stored selection"
+                        + ", legacyWhite="
+                        + lightPanelWhite + ")");
+            }
+            // 派生回填：深浅恒认选中款 lightSide。
+            FestSkin.Skin migSkin = FestSkin
+                    .commonById(commonSkin);
+            if (migSkin != null) {
+                lightPanelWhite = migSkin.lightSide;
+            }
             lightDotY = fileOrPrefsString(
                     "lightDotY", prefs, "0.122");
             lightDotYLand = fileOrPrefsString(
@@ -1852,6 +2783,109 @@ public class FeatureFlags {
         }
     }
 
+    // v1243: 面板开关快照（wei 定：修 v1242 面板开关
+    // 不同步——新装后存档缺键，面板第一次按启动默认
+    // 开画，付费标与实时天气卡片凭空出现，重进 App
+    // 才恢复）。面板渲染只认本次打开时读到的存档快
+    // 照：reloadPanelSwitches 在每次开面板时重读存
+    // 档回填；App 广播（set）只改静态活值（药丸等
+    // 非面板消费点照常用），绝不直接改这两枚快照；
+    // 缺键时快照按关（不按默认开画），等存档落盘后
+    // 再画——App 侧启动补种见 MainActivity v335 段
+    // v1243 补丁。快照初值关：只在开面板重读后才被
+    // 读到，读前无面板可画。
+    public static volatile boolean panelAiSrcTag = false;
+    public static volatile boolean panelInfoWxBg = false;
+
+    /** v1243: 只认落盘值——镜像文件有就用镜像的；
+     * 没有再看 prefs 是否含键；两处都没有回 null
+     * （缺键），调用方按「不画」处理，绝不回默认开。 */
+    private static Boolean storedBool(String key,
+            SharedPreferences prefs) {
+        Boolean v = SettingsStore.fileFeature(key);
+        if (v != null) {
+            return v;
+        }
+        try {
+            if (prefs != null && prefs.contains(key)) {
+                return Boolean.valueOf(
+                        prefs.getBoolean(key, false));
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** v1243: 面板每次打开重读一遍开关存档（Bubble-
+     * Window.showLightPanelInternal 入口调用），不吃
+     * 启动时缓存的静态值。两枚点名开关（aiSrcTag /
+     * infoWxBg）只认落盘值、缺键按关，快照与静态同
+     * 值回填；其余面板内容开关同 load 口径重读（缺
+     * 键走既有默认）。读不到存档（异常）时静态与快
+     * 照原地不动，本次开面板按旧值画、不崩。 */
+    public static void reloadPanelSwitches(
+            Context systemUiContext) {
+        if (systemUiContext == null) {
+            return;
+        }
+        try {
+            Context app = systemUiContext
+                    .createPackageContext(
+                            "com.chenan.flymebobo",
+                            Context.CONTEXT_IGNORE_SECURITY);
+            SharedPreferences prefs = app
+                    .getSharedPreferences(
+                            "flymebobo_features",
+                            Context.MODE_PRIVATE);
+            Boolean srcTag = storedBool("aiSrcTag", prefs);
+            Boolean wxBg = storedBool("infoWxBg", prefs);
+            aiSrcTag = srcTag != null
+                    && srcTag.booleanValue();
+            infoWxBg = wxBg != null
+                    && wxBg.booleanValue();
+            panelAiSrcTag = aiSrcTag;
+            panelInfoWxBg = infoWxBg;
+            lightMusicCard = fileOrPrefsBool(
+                    "lightMusicCard", prefs, true);
+            lightMusicScreen = fileOrPrefsBool(
+                    "lightMusicScreen", prefs, true);
+            musicFloatCard = fileOrPrefsBool(
+                    "musicFloatCard", prefs, false);
+            musicFloatAll = fileOrPrefsBool(
+                    "musicFloatAll", prefs, true);
+            impSort = fileOrPrefsBool(
+                    "impSort", prefs, true);
+            burstMerge = fileOrPrefsBool(
+                    "burstMerge", prefs, true);
+            lightNotifBigCard = fileOrPrefsBool(
+                    "lightNotifBigCard", prefs, false);
+            aiTags = fileOrPrefsBool(
+                    "aiTags", prefs, true);
+            aiTagsDisabled = TagSwitches.normalize(
+                    fileOrPrefsString("aiTagsDisabled",
+                            prefs, ""));
+            aiTagPos = parseAiTagPos(
+                    fileOrPrefsString("aiTagPos",
+                            prefs, "after"));
+            aiTagStyle = parseAiTagStyle(
+                    fileOrPrefsString("aiTagStyle",
+                            prefs, "sat"));
+            impBadgesDisabled = fileOrPrefsString(
+                    "impBadgesDisabled", prefs, "");
+            lightPanelStyle = parseLightPanelStyle(
+                    fileOrPrefsString("lightPanelStyle",
+                            prefs, "292,5,18,79,80"));
+            FileLog.i("PanelSwitch reload -> aiSrcTag="
+                    + aiSrcTag
+                    + (srcTag == null ? "(absent)"
+                            : "(stored)")
+                    + " infoWxBg=" + infoWxBg
+                    + (wxBg == null ? "(absent)"
+                            : "(stored)"));
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** v464: 文件优先，文件里没有再读 prefs。 */
     private static boolean fileOrPrefsBool(String key,
             SharedPreferences prefs, boolean def) {
@@ -1860,6 +2894,70 @@ public class FeatureFlags {
             return v;
         }
         return prefs.getBoolean(key, def);
+    }
+
+    /** v1155: safetyMaster 是否已落盘（镜像文件
+     *  或 prefs 任一有键）——落盘值永远优先于承
+     *  接推导（用户亲手拨过/导入恢复过）。 */
+    public static boolean safetyMasterStored(
+            SharedPreferences prefs) {
+        return SettingsStore.fileFeature(
+                        "safetyMaster") != null
+                || (prefs != null && prefs.contains(
+                        "safetyMaster"));
+    }
+
+    /** v1155: v1151 九项逐项有效值是否全开（承接
+     *  推导的输入；两验证码项带 v1096 解锁兜底，
+     *  与 v1153 load 原口径一字不动）。 */
+    public static boolean safetyLegacyAllNineOpen(
+            SharedPreferences prefs) {
+        if (prefs == null) {
+            return false;
+        }
+        boolean legacyVcodeUnlock = fileOrPrefsBool(
+                "vcodeSecretUnlocked", prefs, false);
+        return fileOrPrefsBool("secAiOut", prefs,
+                        false)
+                && fileOrPrefsBool("secVcodeAi",
+                        prefs, legacyVcodeUnlock)
+                && fileOrPrefsBool("secVcodeSpeak",
+                        prefs, legacyVcodeUnlock)
+                && fileOrPrefsBool("secCallerId",
+                        prefs, false)
+                && fileOrPrefsBool("secDataVia",
+                        prefs, false)
+                && fileOrPrefsBool("secContacts",
+                        prefs, false)
+                && fileOrPrefsBool("secLocation",
+                        prefs, false)
+                && fileOrPrefsBool("secUsage",
+                        prefs, false)
+                && fileOrPrefsBool("secCfgKeys",
+                        prefs, false);
+    }
+
+    /** v1155: 安全开关有效值——全树唯一口径。安
+     *  全区（MainActivity 物化后读 prefs）、各进
+     *  程 FeatureFlags.safetyMaster（load 同此计
+     *  算）、CfgShare / MorningReceiver /
+     *  MemoryFacts / UsageFacts 的直读点都收敛
+     *  到这里：已落盘 → 落盘值；未落盘 → 九项全
+     *  开承接为关（开放）、其余默认开（防护）。
+     *  prefs 可为 null（只剩镜像/默认兜底）。 */
+    public static boolean safetyMasterEffective(
+            SharedPreferences prefs) {
+        if (safetyMasterStored(prefs)) {
+            Boolean v = SettingsStore.fileFeature(
+                    "safetyMaster");
+            if (v != null) {
+                return v.booleanValue();
+            }
+            return prefs != null
+                    && prefs.getBoolean(
+                            "safetyMaster", true);
+        }
+        return !safetyLegacyAllNineOpen(prefs);
     }
 
     /** v1059: 带播种的读法——文件与 prefs 两处都没有该键

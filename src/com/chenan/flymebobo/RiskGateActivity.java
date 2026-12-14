@@ -39,9 +39,9 @@ import java.util.List;
  * CANCELED（onCreate 预置）。 */
 public class RiskGateActivity extends Activity {
 
-    private static final int PAGE_BG = Color.rgb(245, 247, 250);
+    private static final int PAGE_BG = Color.rgb(251, 252, 253);
     private static final int TEAL = Color.rgb(13, 159, 138);
-    private static final int L_INK = Color.rgb(15, 23, 42);
+    private static final int L_INK = Color.rgb(20, 28, 36);
     private static final int L_BODY = Color.rgb(51, 65, 85);
     private static final int L_SUB = Color.rgb(100, 116, 139);
     // 与 MainActivity.PREFS 同一文件（主设置 prefs）。
@@ -69,13 +69,17 @@ public class RiskGateActivity extends Activity {
         setContentView(root);
 
         ScrollView scroll = new ScrollView(this);
+        // v1201: 状态栏 inset 挂 ScrollView 本体
+        // （clipToPadding 默认真，内容滚不进状态
+        // 栏下；原 box 内边距滚上去即重叠）。
+        scroll.setPadding(0, statusBarHeight(), 0, 0);
         scroll.setFillViewport(true);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(20), statusBarHeight() + dp(14),
+        box.setPadding(dp(20), dp(14),
                 dp(20), dp(20));
         scroll.addView(box);
 
@@ -178,7 +182,7 @@ public class RiskGateActivity extends Activity {
         disagree.setTextColor(L_BODY);
         disagree.setGravity(Gravity.CENTER);
         GradientDrawable dBg = new GradientDrawable();
-        dBg.setColor(Color.rgb(237, 242, 248));
+        dBg.setColor(Color.rgb(251, 252, 253));
         dBg.setCornerRadius(dp(12));
         disagree.setBackground(dBg);
         LinearLayout.LayoutParams dLp =
@@ -242,7 +246,7 @@ public class RiskGateActivity extends Activity {
         cardLp.bottomMargin = dp(12);
         card.setLayoutParams(cardLp);
         TextView body = new TextView(this);
-        body.setText("本页在你第一次打开这一版时弹出。点『同意』表示你已阅读并接受以下内容；点『不同意』将退出应用。同意后，应用会接着向你申请三项权限：发送通知（用于识别结果和更新提醒）、读取日历（用于记忆本学习你的安排）、大概位置（只学地名，不记录轨迹）。你可以逐项允许或拒绝，拒绝某一项只影响对应功能，不影响其他功能使用。");
+        body.setText("本页在你第一次打开这一版时弹出。点『同意』表示你已阅读并接受以下内容；点『不同意』将退出应用。同意后，应用会接着向你申请三项权限：发送通知（用于识别结果和更新提醒）、读取日历（用于记忆本学习你的安排）、精确位置（只学地名，不记录轨迹）。你可以逐项允许或拒绝，拒绝某一项只影响对应功能，不影响其他功能使用。");
         body.setTextSize(13.5f);
         body.setTextColor(L_BODY);
         body.setLineSpacing(dp(3), 1f);

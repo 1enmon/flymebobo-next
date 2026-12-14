@@ -21,6 +21,19 @@ import java.util.Map;
  * 通知。待触发清单存 flymebobo_inforemind prefs，
  * 开机后重排。清单格式：key=卡 id，value=事件时间
  * \u0001标题\u0001副行\u0001种类。
+ * v1257: 票务倒数提醒（wei 2026-12-14 定每 15 分
+ * 钟倒数＋播报开关默认开，并进 v1257）＋两开关
+ * （wei 2026-12-15 01:22–01:23 连定）：① 精确闹
+ * 钟开关 infoRemindExact（默认关）——开着才排闹
+ * 钟、到点发那条高优先通知；关着不排闹钟、不发通
+ * 知，关掉即撤已排的闹钟（条目留着、开关再开重
+ * 排）。② 倒数开关 infoRemindCountdown（默认
+ * 开）——开着每 15 分钟倒数一次，关着不倒数、到
+ * 点只发一条通知。倒数只念不闪（播报走 Morning-
+ * Receiver.ACTION_TICKET_COUNTDOWN 到 SystemUI
+ * 只念、不走药丸闪链、不走气泡显示三档），发车
+ * 点本身不发一轮；每轮通知＋播报的分钟数现算
+ * （ceil((eventTime-now)/60000)）。
  */
 public class InfoRemindReceiver extends BroadcastReceiver {
 
@@ -28,20 +41,55 @@ public class InfoRemindReceiver extends BroadcastReceiver {
             "com.chenan.flymebobo.INFO_REMIND_FIRE";
     private static final String STORE = "flymebobo_inforemind";
     private static final String CHANNEL = "info_remind";
+    private static final long ROUND_MS = 15L * 60_000L;
 
     private static SharedPreferences store(Context ctx) {
         return ctx.getSharedPreferences(STORE,
                 Context.MODE_PRIVATE);
     }
 
+    private static SharedPreferences feats(Context ctx) {
+        return ctx.getSharedPreferences("flymebobo_features",
+                Context.MODE_PRIVATE);
+    }
+
     private static int leadMinutes(Context ctx) {
         try {
-            SharedPreferences f = ctx.getSharedPreferences(
-                    "flymebobo_features", Context.MODE_PRIVATE);
-            int v = f.getInt("infoLeadMin", 60);
+            int v = feats(ctx).getInt("infoLeadMin", 60);
             return v > 0 ? v : 60;
         } catch (Throwable t) {
             return 60;
+        }
+    }
+
+    /** v1257: 票务总开关（默认开；关了不排闹钟）。 */
+    private static boolean masterOn(Context ctx) {
+        try {
+            return feats(ctx).getBoolean("infoRemind", true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** v1257: 精确闹钟开关（默认关；关着不排闹钟、
+     * 不发通知）。 */
+    public static boolean alarmOn(Context ctx) {
+        try {
+            return feats(ctx).getBoolean("infoRemindExact",
+                    false);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** v1257: 倒数开关（默认开；关着不倒数、到点只
+     * 发一条通知）。 */
+    public static boolean countdownOn(Context ctx) {
+        try {
+            return feats(ctx).getBoolean("infoRemindCountdown",
+                    true);
+        } catch (Throwable t) {
+            return true;
         }
     }
 
@@ -55,19 +103,58 @@ public class InfoRemindReceiver extends BroadcastReceiver {
                         | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    public static void schedule(Context ctx, String id,
-            String title, String sub, String kind,
-            long eventTime) {
-        if (eventTime <= 0) {
+    /** v1257: 只撤闹钟、不删条目（开关关掉即撤已排
+     * 的闹钟，条目留着、开关再开可重排）。 */
+    public static void cancelAlarmOnly(Context ctx,
+            String id) {
+        try {
+            AlarmManager am = (AlarmManager)
+                    ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                am.cancel(pending(ctx, id));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1257: 撤全部已排闹钟（条目全留着）。 */
+    public static void cancelAllAlarms(Context ctx) {
+        try {
+            for (String id : store(ctx).getAll().keySet()) {
+                cancelAlarmOnly(ctx, id);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1257: 精确闹钟开关再开时，把清单里未来事件
+     * 全重排（schedule 内部门：总开关/精确闹钟任
+     * 一关着都不排）。 */
+    public static void rescheduleAll(Context ctx) {
+        if (!masterOn(ctx) || !alarmOn(ctx)) {
             return;
         }
-        long trigger = eventTime - leadMinutes(ctx) * 60_000L;
-        store(ctx).edit().putString(id, eventTime + "\u0001"
-                + title + "\u0001" + (sub == null ? "" : sub)
-                + "\u0001" + kind).apply();
-        if (trigger <= System.currentTimeMillis()) {
-            return;
+        long now = System.currentTimeMillis();
+        Map<String, ?> all = store(ctx).getAll();
+        for (Map.Entry<String, ?> e : all.entrySet()) {
+            String[] parts = String.valueOf(e.getValue())
+                    .split("\u0001", -1);
+            if (parts.length < 4) {
+                continue;
+            }
+            try {
+                long event = Long.parseLong(parts[0]);
+                if (event > now) {
+                    schedule(ctx, e.getKey(), parts[1],
+                            parts[2], parts[3], event);
+                }
+            } catch (Throwable ignored) {
+            }
         }
+    }
+
+    private static void setAlarm(Context ctx, String id,
+            long trigger) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(
                 Context.ALARM_SERVICE);
         if (am == null) {
@@ -88,15 +175,58 @@ public class InfoRemindReceiver extends BroadcastReceiver {
         }
     }
 
-    public static void cancel(Context ctx, String id) {
-        try {
-            AlarmManager am = (AlarmManager)
-                    ctx.getSystemService(Context.ALARM_SERVICE);
-            if (am != null) {
-                am.cancel(pending(ctx, id));
-            }
-        } catch (Throwable ignored) {
+    public static void schedule(Context ctx, String id,
+            String title, String sub, String kind,
+            long eventTime) {
+        if (eventTime <= 0) {
+            return;
         }
+        long now = System.currentTimeMillis();
+        if (eventTime <= now) {
+            // 过时条目清掉（旧版存下不排、开机跳过
+            // 也不删，攒着无用；v1257 起落卡/重排时
+            // 顺手清）。
+            store(ctx).edit().remove(id).apply();
+            return;
+        }
+        store(ctx).edit().putString(id, eventTime + "\u0001"
+                + title + "\u0001" + (sub == null ? "" : sub)
+                + "\u0001" + kind).apply();
+        // v1257: 总开关或精确闹钟开关关着——条目留
+        // 着（开关再开可重排），不排闹钟。
+        if (!masterOn(ctx) || !alarmOn(ctx)) {
+            return;
+        }
+        long leadStart = eventTime
+                - leadMinutes(ctx) * 60_000L;
+        long trigger;
+        if (countdownOn(ctx)) {
+            // 倒数开：第一轮是 lead 内、now 之后的最
+            // 早一轮（每 15 分钟一轮，到 eventTime-15
+            // 为止；卡落在 lead 窗口内也从下一轮开始
+            // 倒，不再「已过 lead 起点就不排」）。
+            if (leadStart > now) {
+                trigger = leadStart;
+            } else {
+                long passed = (now - leadStart + ROUND_MS - 1)
+                        / ROUND_MS;
+                trigger = leadStart + passed * ROUND_MS;
+            }
+            if (trigger >= eventTime) {
+                return;
+            }
+        } else {
+            // 倒数关：只排 lead 起点那一轮（旧行为）。
+            trigger = leadStart;
+            if (trigger <= now) {
+                return;
+            }
+        }
+        setAlarm(ctx, id, trigger);
+    }
+
+    public static void cancel(Context ctx, String id) {
+        cancelAlarmOnly(ctx, id);
         store(ctx).edit().remove(id).apply();
     }
 
@@ -120,6 +250,10 @@ public class InfoRemindReceiver extends BroadcastReceiver {
                     if (event > now) {
                         schedule(ctx, e.getKey(), parts[1],
                                 parts[2], parts[3], event);
+                    } else {
+                        // 过时条目清掉（见 schedule）。
+                        store(ctx).edit().remove(e.getKey())
+                                .apply();
                     }
                 } catch (Throwable ignored) {
                 }
@@ -134,17 +268,130 @@ public class InfoRemindReceiver extends BroadcastReceiver {
             return;
         }
         String saved = store(ctx).getString(id, null);
-        store(ctx).edit().remove(id).apply();
         if (saved == null) {
             return;
         }
         String[] parts = saved.split("\u0001", -1);
         if (parts.length < 4) {
+            store(ctx).edit().remove(id).apply();
+            return;
+        }
+        long eventTime;
+        try {
+            eventTime = Long.parseLong(parts[0]);
+        } catch (Throwable t) {
+            store(ctx).edit().remove(id).apply();
             return;
         }
         String title = parts[1];
         String sub = parts[2];
         String kind = parts[3];
+        long now = System.currentTimeMillis();
+        if (eventTime <= now) {
+            // 发车点本身不发一轮（v1257 口径）：到点
+            // 不再有倒数轮次，条目清掉、链子到此为止。
+            store(ctx).edit().remove(id).apply();
+            return;
+        }
+        // v1257: 开关关着时漏网的陈旧闹钟（v1256 升
+        // 级前已排的、或开关关后没撤干净的）——不通
+        // 知、不播报、不续链，条目留着（开关再开可
+        // 重排）。
+        if (!masterOn(ctx) || !alarmOn(ctx)) {
+            return;
+        }
+        if (countdownOn(ctx)) {
+            fireCountdownRound(ctx, id, title, sub, kind,
+                    eventTime, now);
+        } else {
+            // 倒数关：到点只发一条通知（旧标题、不播
+            // 报），条目清掉、链子结束。
+            store(ctx).edit().remove(id).apply();
+            notifyOnce(ctx, id, title, sub, kind, null);
+        }
+    }
+
+    /** v1257: 倒数一轮——通知标题带「还有 X 分钟」、
+     * 播报一句「还有 X 分钟＋动词」（只念不闪，见
+     * sendCountdownSpeak），然后续链下一轮（下一
+     * 轮 < eventTime 才排，否则条目清掉、链子结束）。 */
+    private void fireCountdownRound(Context ctx, String id,
+            String title, String sub, String kind,
+            long eventTime, long now) {
+        int minutes = (int) ((eventTime - now + 59_999L)
+                / 60_000L);
+        if (minutes < 1) {
+            minutes = 1;
+        }
+        String head = headOf(kind);
+        notifyOnce(ctx, id, title, sub, kind,
+                head + " · 还有" + minutes + "分钟 · " + title);
+        sendCountdownSpeak(ctx, id, kind, minutes);
+        long next = now + ROUND_MS;
+        if (next < eventTime) {
+            setAlarm(ctx, id, next);
+        } else {
+            store(ctx).edit().remove(id).apply();
+        }
+        FileLog.i("Light info remind countdown id=" + id
+                + " minutes=" + minutes);
+    }
+
+    /** v1257: 倒数播报只念不闪——安静时段/系统免打
+     * 扰时本轮只弹通知、不念、不补念（下一轮照常）。
+     * 广播到 SystemUI 的 ACTION_TICKET_COUNTDOWN，
+     * BubbleWindow.speakTicketCountdown 只念、不闪。 */
+    private void sendCountdownSpeak(Context ctx, String id,
+            String kind, int minutes) {
+        try {
+            if (XinyuEnh.inQuietHours(ctx)
+                    || TempSilence.isSystemDndOn(ctx)) {
+                return;
+            }
+            Intent i = new Intent(
+                    MorningReceiver.ACTION_TICKET_COUNTDOWN);
+            i.setPackage("com.android.systemui");
+            i.putExtra("text",
+                    "还有" + minutes + "分钟" + verbOf(kind));
+            i.putExtra("kind", "ticket-countdown");
+            i.putExtra("xid", "ticket-" + id);
+            ctx.sendBroadcast(i);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1257: 倒数播报动词——航班起飞、会议开会、
+     * 火车/公交/门票/演出/电影发车，其余出发。 */
+    private static String verbOf(String kind) {
+        if ("flight".equals(kind)) {
+            return "起飞";
+        }
+        if ("meeting".equals(kind)) {
+            return "开会";
+        }
+        if ("train".equals(kind)
+                || "bus".equals(kind)
+                || "ticket".equals(kind)
+                || "show".equals(kind)
+                || "movie".equals(kind)) {
+            return "发车";
+        }
+        return "出发";
+    }
+
+    private static String headOf(String kind) {
+        return "train".equals(kind) ? "发车提醒"
+                : "flight".equals(kind) ? "起飞提醒"
+                : "meeting".equals(kind) ? "会议提醒"
+                : "行程提醒";
+    }
+
+    /** v1257: 发一条高优先通知（同一 id 覆盖上一条）。
+     * fullTitle 为 null 时用旧标题（head ＋ " · " ＋
+     * title）；倒数轮传带「还有 X 分钟」的标题。 */
+    private void notifyOnce(Context ctx, String id,
+            String title, String sub, String kind,
+            String fullTitle) {
         NotificationManager nm = (NotificationManager)
                 ctx.getSystemService(
                         Context.NOTIFICATION_SERVICE);
@@ -157,10 +404,7 @@ public class InfoRemindReceiver extends BroadcastReceiver {
                     NotificationManager.IMPORTANCE_HIGH);
             nm.createNotificationChannel(ch);
         }
-        String head = "train".equals(kind) ? "发车提醒"
-                : "flight".equals(kind) ? "起飞提醒"
-                : "meeting".equals(kind) ? "会议提醒"
-                : "行程提醒";
+        String head = headOf(kind);
         Intent open = new Intent();
         open.setClassName(ctx, "com.chenan.flymebobo.MainActivity");
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
@@ -171,7 +415,8 @@ public class InfoRemindReceiver extends BroadcastReceiver {
                         | PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
-                .setContentTitle(head + " · " + title)
+                .setContentTitle(fullTitle == null
+                        ? head + " · " + title : fullTitle)
                 .setContentText(sub)
                 .setStyle(new Notification.BigTextStyle()
                         .bigText(title + "\n" + sub))

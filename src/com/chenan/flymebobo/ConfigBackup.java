@@ -36,6 +36,15 @@ import java.util.Map;
  * 扫描本机存着的 aiKey 密文——命中任何一项直接
  * 中止，宁可不备份也不能把 Key 带出去。自检只做
  * 字符串比对，密文不解密、不落日志。
+ *
+ * v1151: 导出分段（wei 定）——导出永远先弹逐项
+ * 选择（普通设置 / 皮肤与外观 / 敏感段），敏感
+ * 段默认不勾；哪怕安全开关已关、全功能开放，
+ * 也不构成对导出的任何预授权。敏感段 = 安全区
+ * 与验证码两功能的开关状态 + 高德 Key 密文
+ * （amapKey，此前随 ai 组整组进文件，本版起归
+ * 敏感段）。aiKey 与自定义天气接口地址维持硬
+ * 排除，勾了敏感段也不进文件。
  */
 public final class ConfigBackup {
 
@@ -56,10 +65,16 @@ public final class ConfigBackup {
                 {AiPrompts.KEY_SUMMARY,
                         NotificationService.SUMMARY_PROMPT_DEFAULT},
                 {AiPrompts.KEY_TAGS, AiPrompts.TAGS_DEFAULT},
-                {AiPrompts.KEY_MORNING, AiPrompts.MORNING_DEFAULT},
                 {AiPrompts.KEY_DIGEST, AiPrompts.DIGEST_DEFAULT},
                 {AiPrompts.KEY_WEEKLY, AiPrompts.WEEKLY_DEFAULT},
                 {AiPrompts.KEY_NUDGE, AiPrompts.NUDGE_DEFAULT},
+                {AiPrompts.KEY_XINYU, AiPrompts.XINYU_DEFAULT},
+                {AiPrompts.KEY_WORKOFF, AiPrompts.WORKOFF_DEFAULT},
+                {AiPrompts.KEY_SEVERE_WX, AiPrompts.SEVERE_WX_DEFAULT},
+                {AiPrompts.KEY_HOME_GREET, AiPrompts.HOME_GREET_DEFAULT},
+                {AiPrompts.KEY_TODOAI, AiPrompts.TODOAI_DEFAULT},
+                {AiPrompts.KEY_WX_ADVICE,
+                        AiPrompts.WX_ADVICE_DEFAULT},
                 {AiPrompts.KEY_TODAY, AiPrompts.TODAY_DEFAULT},
                 {AiPrompts.KEY_TODO, AiPrompts.TODO_DEFAULT},
                 {AiPrompts.KEY_MEMORY, AiPrompts.MEMORY_DEFAULT},
@@ -78,10 +93,50 @@ public final class ConfigBackup {
         return false;
     }
 
+    // v1151: 导出分段（wei 定：永远逐项由用户自
+    // 己选，安全开关关、全功能开放也不预授权导
+    // 出）——普通设置 / 皮肤与外观 / 敏感段三段，
+    // 敏感段默认不勾、用户亲手勾了才进文件。
+    // 皮肤与外观段（features 组内）：选皮三件 +
+    // 面板样式打包串 + 旧白模式键，外加含 Skin
+    // 的键名兜底。
+    private static boolean isAppearanceKey(String k) {
+        return "commonSkin".equals(k)
+                || "festSkinManual".equals(k)
+                || "festSkinManualDay".equals(k)
+                || "festSkinDismissed".equals(k)
+                || "lightPanelWhite".equals(k)
+                || "lightPanelStyle".equals(k)
+                || k.contains("Skin");
+    }
+
+    // 敏感段·开关状态（features 组内）：安全开
+    // 关 + 两功能开关本身。v1153: 安全区九逐项
+    // 键退役（合并为安全开关一个），分类表同步
+    // 摘除——旧备份文件里若带九键，导入后无人
+    // 消费、自然失效。
+    private static boolean isSensitiveFeatureKey(String k) {
+        return "safetyMaster".equals(k)
+                || "aiVcodeFallback".equals(k)
+                || "voiceVcodeSpeak".equals(k);
+    }
+
+    // 敏感段·钥匙（ai 组内）：高德 Key 密文键——
+    // v1150 前一直随 ai 组整组进文件，v1151 起归
+    // 敏感段，未勾敏感段就不出文件。AI Key
+    //（aiKey）与自定义天气接口地址仍是硬排除，
+    // 勾了敏感段也不进（既定红线不随分段变）。
+    private static final String AMAP_KEY_PREF = "amapKey";
+
     /** 一份 prefs → JSONObject（标量逐字带类型；
-     * Set 等非标量跳过——这些 prefs 里没有）。 */
+     * Set 等非标量跳过——这些 prefs 里没有）。
+     * v1151: groupKind 0=features / 1=ai / 2=其他，
+     * 按三段勾选过滤（其他组整组归普通设置段，
+     * 由 buildPayload 决定放不放）。 */
     private static JSONObject prefsToJson(SharedPreferences p,
-            boolean aiGroup) {
+            boolean aiGroup, int groupKind,
+            boolean general, boolean appearance,
+            boolean sensitive) {
         JSONObject o = new JSONObject();
         try {
             for (Map.Entry<String, ?> e : p.getAll().entrySet()) {
@@ -94,6 +149,39 @@ public final class ConfigBackup {
                     // 硬红线：Key 与提示词不进 settings.ai
                     //（提示词走 prompts 组）。
                     if (AI_KEY_PREF.equals(k) || isPromptKey(k)) {
+                        continue;
+                    }
+                    // v1151: 高德 Key 密文归敏感段。
+                    if (AMAP_KEY_PREF.equals(k)) {
+                        if (!sensitive) {
+                            continue;
+                        }
+                    } else if ("aiTtsClones".equals(k)
+                            || "aiTtsVoice".equals(k)) {
+                        // v1154: 克隆名单与通道音色归
+                        // 敏感段——克隆 uri 是用户平台
+                        // 账号侧的音色标识（离开账号配
+                        // 同一把 Key 才可用，Key 本体
+                        // 永不进文件），不随普通设置默
+                        // 认勾选出文件；未勾敏感段时导
+                        // 入侧也无从恢复，名单回空。
+                        if (!sensitive) {
+                            continue;
+                        }
+                    } else if (!general) {
+                        continue;
+                    }
+                }
+                if (groupKind == 0) {
+                    if (isAppearanceKey(k)) {
+                        if (!appearance) {
+                            continue;
+                        }
+                    } else if (isSensitiveFeatureKey(k)) {
+                        if (!sensitive) {
+                            continue;
+                        }
+                    } else if (!general) {
                         continue;
                     }
                 }
@@ -110,60 +198,108 @@ public final class ConfigBackup {
     }
 
     /** 组装完整载荷（未过自检——外部一律走
-     * buildPayloadString）。 */
+     * buildPayloadString）。无参版 = 普通设置 +
+     * 皮肤与外观、不含敏感段（v1151 的安全缺省）。 */
     public static JSONObject buildPayload(Context ctx) {
+        return buildPayload(ctx, true, true, false);
+    }
+
+    /** v1151: 按段组装——general 段含 rules /
+     * scene / games / tempsilence / sound /
+     * morning / prompts 与 features、ai 两组的普
+     * 通键；appearance 只影响 features 组的外观
+     * 键；sensitive 只影响 features 组的敏感开关
+     * 状态与 ai 组的高德 Key 密文。文件里落一份
+     * sections 标记，写明本份文件含哪几段。 */
+    public static JSONObject buildPayload(Context ctx,
+            boolean general, boolean appearance,
+            boolean sensitive) {
         JSONObject root = new JSONObject();
         try {
             root.put("app", APP_TAG);
             root.put("version", FORMAT_VERSION);
             root.put("exportedAt", System.currentTimeMillis());
+            JSONObject sections = new JSONObject();
+            sections.put("general", general);
+            sections.put("appearance", appearance);
+            sections.put("sensitive", sensitive);
+            root.put("sections", sections);
             JSONObject settings = new JSONObject();
             settings.put("features", prefsToJson(
                     ctx.getSharedPreferences("flymebobo_features",
-                            Context.MODE_PRIVATE), false));
+                            Context.MODE_PRIVATE), false, 0,
+                    general, appearance, sensitive));
             settings.put("ai", prefsToJson(
                     ctx.getSharedPreferences(AiPrompts.PREFS,
-                            Context.MODE_PRIVATE), true));
-            settings.put("rules", prefsToJson(
-                    ctx.getSharedPreferences(AppRules.PREFS,
-                            Context.MODE_PRIVATE), false));
-            settings.put("scene", prefsToJson(
-                    ctx.getSharedPreferences(SceneExceptions.PREFS,
-                            Context.MODE_PRIVATE), false));
-            settings.put("games", prefsToJson(
-                    ctx.getSharedPreferences(GamePackages.PREFS,
-                            Context.MODE_PRIVATE), false));
-            settings.put("tempsilence", prefsToJson(
-                    ctx.getSharedPreferences(TempSilence.PREFS,
-                            Context.MODE_PRIVATE), false));
-            settings.put("sound", prefsToJson(
-                    ctx.getSharedPreferences(SoundRules.PREFS,
-                            Context.MODE_PRIVATE), false));
-            // v977: morning 组装后剥掉自定义天气接口
-            // 地址键——地址里含用户自己的天气 Token、
-            // 密文存 prefs，与 aiKey 同级红线：不进备
-            // 份导出（自检里另有键名+密文全文双保险）。
-            JSONObject morningJson = prefsToJson(
-                    ctx.getSharedPreferences(MorningReceiver.PREFS,
-                            Context.MODE_PRIVATE), false);
-            morningJson.remove(MorningReceiver.PREF_WX_URL);
-            settings.put("morning", morningJson);
-            root.put("settings", settings);
-            JSONObject prompts = new JSONObject();
-            for (String[] kv : promptKeysAndDefaults()) {
-                prompts.put(kv[0], AiPrompts.get(ctx, kv[0], kv[1]));
+                            Context.MODE_PRIVATE), true, 1,
+                    general, appearance, sensitive));
+            if (general) {
+                settings.put("rules", prefsToJson(
+                        ctx.getSharedPreferences(AppRules.PREFS,
+                                Context.MODE_PRIVATE), false, 2,
+                        true, true, true));
+                settings.put("scene", prefsToJson(
+                        ctx.getSharedPreferences(
+                                SceneExceptions.PREFS,
+                                Context.MODE_PRIVATE), false, 2,
+                        true, true, true));
+                settings.put("games", prefsToJson(
+                        ctx.getSharedPreferences(
+                                GamePackages.PREFS,
+                                Context.MODE_PRIVATE), false, 2,
+                        true, true, true));
+                settings.put("tempsilence", prefsToJson(
+                        ctx.getSharedPreferences(
+                                TempSilence.PREFS,
+                                Context.MODE_PRIVATE), false, 2,
+                        true, true, true));
+                settings.put("sound", prefsToJson(
+                        ctx.getSharedPreferences(
+                                SoundRules.PREFS,
+                                Context.MODE_PRIVATE), false, 2,
+                        true, true, true));
+                // v977: morning 组装后剥掉自定义天气
+                // 接口地址键——地址里含用户自己的天气
+                // Token、密文存 prefs，与 aiKey 同级红
+                // 线：不进备份导出（自检里另有键名+密
+                // 文全文双保险）。v1151 分段不改此条。
+                JSONObject morningJson = prefsToJson(
+                        ctx.getSharedPreferences(
+                                MorningReceiver.PREFS,
+                                Context.MODE_PRIVATE), false, 2,
+                        true, true, true);
+                morningJson.remove(MorningReceiver.PREF_WX_URL);
+                settings.put("morning", morningJson);
             }
-            root.put("prompts", prompts);
+            root.put("settings", settings);
+            if (general) {
+                JSONObject prompts = new JSONObject();
+                for (String[] kv : promptKeysAndDefaults()) {
+                    prompts.put(kv[0], AiPrompts.get(ctx,
+                            kv[0], kv[1]));
+                }
+                root.put("prompts", prompts);
+            }
         } catch (Throwable ignored) {
         }
         return root;
     }
 
     /** 导出统一出口：组装 → 序列化 → 自检。
-     * 自检不过返回 null（调用方报「已中止」）。 */
+     * 自检不过返回 null（调用方报「已中止」）。
+     * 无参版不含敏感段（见 buildPayload）。 */
     public static String buildPayloadString(Context ctx) {
+        return buildPayloadString(ctx, true, true, false);
+    }
+
+    /** v1151: 按段导出统一出口（段勾选由调用方
+     * 的逐项选择对话框给）。 */
+    public static String buildPayloadString(Context ctx,
+            boolean general, boolean appearance,
+            boolean sensitive) {
         try {
-            String json = buildPayload(ctx).toString();
+            String json = buildPayload(ctx, general,
+                    appearance, sensitive).toString();
             if (!selfCheck(ctx, json)) {
                 try {
                     FileLog.i("ConfigBackup self-check FAILED,"

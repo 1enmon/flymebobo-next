@@ -5,7 +5,6 @@ import android.app.NotificationManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -30,12 +29,18 @@ import java.util.Locale;
  * 时长三档、勿扰联动开关、来电突破开关同页同组（用户
  * 2026-11-26 追加：来电开关必须放在这个设置区里，不进其他
  * 功能卡）。点开关立刻保存并广播给 SystemUI 生效。
+ * v1203 设置页全统一：靛蓝全退场——页底 BG +
+ * SettingsUi 页头、状态卡白卡 r20 倒计时墨字、主按
+ * 钮 primaryBtn、时长芯片 paintChip 形态、开关行并
+ * 入白卡发丝线分隔、说明入白卡副文；勿扰授权浅红
+ * 警告保留语义、「去授权」改 softBtn 形态。功能/
+ * 键/默认值/行为一字不改。
  */
 public class TempSilenceActivity extends Activity {
 
-    private static final int INDIGO = Color.rgb(99, 102, 241);
-    private static final int DARK = Color.rgb(17, 24, 39);
-    private static final int GRAY = Color.rgb(107, 114, 128);
+    // v1203: 令牌全走 SettingsUi（靛蓝退场）。
+    private static final int INK = SettingsUi.INK;
+    private static final int SUB = SettingsUi.SUB;
 
     private final Handler ticker = new Handler(Looper.getMainLooper());
 
@@ -67,8 +72,7 @@ public class TempSilenceActivity extends Activity {
     /** A settings row with a capsule switch on the right. */
     private final class SwitchRow {
         final LinearLayout row;
-        final FrameLayout track;
-        final View dot;
+        final KaiSwitch track;
         boolean on;
         final Runnable onFlip;
 
@@ -79,9 +83,9 @@ public class TempSilenceActivity extends Activity {
             row = new LinearLayout(TempSilenceActivity.this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(rounded(Color.rgb(243, 244, 246),
-                    dp(14)));
-            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            // v1203: 开关行并入白卡（行本身无底，
+            // 卡内发丝线分隔），不再自带灰底。
+            row.setPadding(dp(14), dp(12), dp(14), dp(12));
             LinearLayout texts = new LinearLayout(
                     TempSilenceActivity.this);
             texts.setOrientation(LinearLayout.VERTICAL);
@@ -91,25 +95,23 @@ public class TempSilenceActivity extends Activity {
             texts.setLayoutParams(tlp);
             TextView t = new TextView(TempSilenceActivity.this);
             t.setText(title);
-            t.setTextSize(14);
-            t.setTextColor(DARK);
+            t.setTextSize(15);
+            t.setTextColor(INK);
             t.setTypeface(t.getTypeface(),
                     android.graphics.Typeface.BOLD);
             texts.addView(t);
             TextView s = new TextView(TempSilenceActivity.this);
             s.setText(sub);
-            s.setTextSize(12);
-            s.setTextColor(GRAY);
+            s.setTextSize(12.5f);
+            s.setTextColor(SUB);
             texts.addView(s);
             row.addView(texts);
 
-            track = new FrameLayout(TempSilenceActivity.this);
+            // v1097: 开关收编 KaiSwitch 单一组件（全
+            // App 青绿同款，48×28）。
+            track = new KaiSwitch(TempSilenceActivity.this);
             track.setLayoutParams(new LinearLayout.LayoutParams(
-                    dp(46), dp(27)));
-            dot = new View(TempSilenceActivity.this);
-            dot.setBackground(rounded(Color.WHITE, dp(999)));
-            track.addView(dot, new FrameLayout.LayoutParams(
-                    dp(21), dp(21)));
+                    dp(46), dp(27) /*v1206 A案46x27*/));
             row.addView(track);
             paint();
             row.setOnClickListener(new View.OnClickListener() {
@@ -130,15 +132,7 @@ public class TempSilenceActivity extends Activity {
         }
 
         private void paint() {
-            track.setBackground(rounded(on ? INDIGO
-                    : Color.rgb(209, 213, 219), dp(999)));
-            FrameLayout.LayoutParams p =
-                    (FrameLayout.LayoutParams) dot.getLayoutParams();
-            p.gravity = Gravity.CENTER_VERTICAL
-                    | (on ? Gravity.END : Gravity.START);
-            p.leftMargin = on ? 0 : dp(3);
-            p.rightMargin = on ? dp(3) : 0;
-            dot.setLayoutParams(p);
+            track.setOn(on);
         }
     }
 
@@ -151,66 +145,63 @@ public class TempSilenceActivity extends Activity {
         selectedMinutes = st.minutes;
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.WHITE);
+        // v1201: 状态栏 inset 挂 ScrollView 本体
+        // （clipToPadding 默认真，内容滚不进状态
+        // 栏下；原 box 内边距滚上去即重叠）。
+        scroll.setPadding(0, statusBarHeight(), 0, 0);
+        // v1203: 页底 BG。
+        scroll.setBackgroundColor(SettingsUi.BG);
         scroll.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
-        root.setPadding(dp(16), dp(16) + statusBarHeight(),
+        root.setBackgroundColor(SettingsUi.BG);
+        root.setPadding(dp(16), dp(14),
                 dp(16), dp(24));
         scroll.addView(root);
 
-        TextView title = new TextView(this);
-        // v1059: 改名「免打扰模式」（wei 定，仅 UI 文案）。
-        title.setText("免打扰模式");
-        title.setTextSize(20);
-        title.setTextColor(DARK);
-        title.setTypeface(title.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        root.addView(title);
+        // v1203: SettingsUi 页头（标题照 v1059 改
+        // 名「免打扰模式」，副文照原说明）。
+        root.addView(SettingsUi.header(this, "免打扰模式",
+                "开会、午睡时用 · 到点自动恢复"));
 
-        TextView sub = new TextView(this);
-        sub.setText("开会、午睡时用 · 到点自动恢复");
-        sub.setTextSize(12.5f);
-        sub.setTextColor(GRAY);
-        LinearLayout.LayoutParams subLp = lp();
-        subLp.topMargin = dp(3);
-        sub.setLayoutParams(subLp);
-        root.addView(sub);
-
-        TextView explain = new TextView(this);
-        explain.setText("开启后普通通知先排队、不弹气泡，恢复时按"
-                + "顺序补弹；音乐、下载、实况不受影响。与系统勿扰"
-                + "双向联动：开静默时同步打开勿扰，勿扰被打开时"
-                + "气泡也自动排队；静默期间手动关掉勿扰，算提前"
-                + "取消。");
-        explain.setTextSize(12);
-        explain.setLineSpacing(0, 1.5f);
-        explain.setTextColor(Color.rgb(75, 85, 99));
-        explain.setBackground(rounded(Color.rgb(243, 244, 246),
-                dp(12)));
-        explain.setPadding(dp(12), dp(10), dp(12), dp(10));
+        // v1203: 说明入白卡副文（白卡 r20 无描边）。
+        LinearLayout explainCard = new LinearLayout(this);
+        explainCard.setOrientation(LinearLayout.VERTICAL);
+        explainCard.setBackground(SettingsUi.cardBg(this));
+        explainCard.setPadding(dp(14), dp(12), dp(14),
+                dp(12));
         LinearLayout.LayoutParams exLp = lp();
         exLp.topMargin = dp(12);
-        explain.setLayoutParams(exLp);
-        root.addView(explain);
+        explainCard.setLayoutParams(exLp);
+        TextView explain = SettingsUi.tv(this,
+                "开启后普通通知先排队、不弹气泡，恢复时按"
+                        + "顺序补弹；音乐、下载、实况不受影响。与系统勿扰"
+                        + "双向联动：开静默时同步打开勿扰，勿扰被打开时"
+                        + "气泡也自动排队；静默期间手动关掉勿扰，算提前"
+                        + "取消。",
+                12.5f, SUB, false);
+        explain.setLineSpacing(0, 1.5f);
+        explainCard.addView(explain);
+        root.addView(explainCard);
 
         // ---- status / action card ----
+        // v1203: 状态卡白卡 r20（靛蓝卡退场）。
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(rounded(INDIGO, dp(22)));
+        card.setBackground(SettingsUi.cardBg(this));
         card.setPadding(dp(14), dp(14), dp(14), dp(14));
         LinearLayout.LayoutParams cardLp = lp();
         cardLp.topMargin = dp(12);
         card.setLayoutParams(cardLp);
         statusTitle = new TextView(this);
-        statusTitle.setTextColor(Color.WHITE);
+        statusTitle.setTextColor(INK);
         statusTitle.setTextSize(15);
         statusTitle.setTypeface(statusTitle.getTypeface(),
                 android.graphics.Typeface.BOLD);
         card.addView(statusTitle);
         countdown = new TextView(this);
-        countdown.setTextColor(Color.WHITE);
+        // v1203: 倒计时墨字。
+        countdown.setTextColor(INK);
         countdown.setTextSize(30);
         countdown.setTypeface(countdown.getTypeface(),
                 android.graphics.Typeface.BOLD);
@@ -219,18 +210,14 @@ public class TempSilenceActivity extends Activity {
         countdown.setLayoutParams(cdLp);
         card.addView(countdown);
         statusSub = new TextView(this);
-        statusSub.setTextColor(Color.argb(230, 255, 255, 255));
-        statusSub.setTextSize(12);
+        statusSub.setTextColor(SUB);
+        statusSub.setTextSize(12.5f);
         statusSub.setLineSpacing(0, 1.5f);
         card.addView(statusSub);
-        actionBtn = new TextView(this);
-        actionBtn.setGravity(Gravity.CENTER);
-        actionBtn.setTextSize(14);
-        actionBtn.setTextColor(INDIGO);
-        actionBtn.setTypeface(actionBtn.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        actionBtn.setBackground(rounded(Color.WHITE, dp(12)));
-        actionBtn.setPadding(0, dp(11), 0, dp(11));
+        // v1203: 主按钮 primaryBtn（青绿实心胶囊
+        // 白字，文案 refresh 里刷）。
+        actionBtn = SettingsUi.primaryBtn(this, "");
+        actionBtn.setPadding(0, dp(12), 0, dp(12));
         LinearLayout.LayoutParams abLp = lp();
         abLp.topMargin = dp(12);
         actionBtn.setLayoutParams(abLp);
@@ -266,7 +253,12 @@ public class TempSilenceActivity extends Activity {
         buildChips();
 
         // ---- switches (same page, same group) ----
+        // v1203: 两开关行并入一张白卡、发丝线分隔。
         root.addView(sectionLabel("联动与突破"));
+        LinearLayout switchCard = new LinearLayout(this);
+        switchCard.setOrientation(LinearLayout.VERTICAL);
+        switchCard.setBackground(SettingsUi.cardBg(this));
+        switchCard.setLayoutParams(lp());
         linkRow = new SwitchRow("与系统勿扰联动",
                 "开静默 → 勿扰同步开；勿扰被打开 → 气泡自动排队",
                 st.linkDnd, new Runnable() {
@@ -276,11 +268,15 @@ public class TempSilenceActivity extends Activity {
                         refresh();
                     }
                 });
-        LinearLayout.LayoutParams linkLp = lp();
-        linkLp.topMargin = dp(2);
-        linkRow.row.setLayoutParams(linkLp);
-        root.addView(linkRow.row);
-
+        switchCard.addView(linkRow.row);
+        View swHair = SettingsUi.hairline(this);
+        LinearLayout.LayoutParams hairLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        hairLp.leftMargin = dp(14);
+        hairLp.rightMargin = dp(14);
+        swHair.setLayoutParams(hairLp);
+        switchCard.addView(swHair);
         callRow = new SwitchRow("静默时来电突破",
                 "开着：来电照常弹；关了：来电也排队，真全静默",
                 st.callBreak, new Runnable() {
@@ -289,17 +285,16 @@ public class TempSilenceActivity extends Activity {
                         persistSettings();
                     }
                 });
-        LinearLayout.LayoutParams callLp = lp();
-        callLp.topMargin = dp(8);
-        callRow.row.setLayoutParams(callLp);
-        root.addView(callRow.row);
+        switchCard.addView(callRow.row);
+        root.addView(switchCard);
 
         // ---- DND grant hint ----
         dndHintBox = new LinearLayout(this);
         dndHintBox.setOrientation(LinearLayout.VERTICAL);
-        dndHintBox.setBackground(rounded(
-                Color.rgb(254, 242, 242), dp(14)));
-        dndHintBox.setPadding(dp(12), dp(10), dp(12), dp(12));
+        // v1203: 浅红警告保留语义（ROSE_BG 底 r20）。
+        dndHintBox.setBackground(SettingsUi.rounded(
+                SettingsUi.ROSE_BG, dp(20)));
+        dndHintBox.setPadding(dp(14), dp(12), dp(14), dp(14));
         LinearLayout.LayoutParams hintLp = lp();
         hintLp.topMargin = dp(12);
         dndHintBox.setLayoutParams(hintLp);
@@ -307,20 +302,13 @@ public class TempSilenceActivity extends Activity {
         hintText.setText("还没有「勿扰访问」权限：开静默时没法同步"
                 + "打开系统勿扰（气泡静默本身不受影响，勿扰那一半"
                 + "不生效）。授权一次即可。");
-        hintText.setTextSize(12);
+        hintText.setTextSize(12.5f);
         hintText.setLineSpacing(0, 1.5f);
         hintText.setTextColor(Color.rgb(153, 27, 27));
         dndHintBox.addView(hintText);
-        TextView grantBtn = new TextView(this);
-        grantBtn.setText("去授权");
-        grantBtn.setGravity(Gravity.CENTER);
-        grantBtn.setTextSize(13);
-        grantBtn.setTextColor(Color.WHITE);
-        grantBtn.setTypeface(grantBtn.getTypeface(),
-                android.graphics.Typeface.BOLD);
-        grantBtn.setBackground(rounded(
-                Color.rgb(220, 38, 38), dp(10)));
-        grantBtn.setPadding(0, dp(9), 0, dp(9));
+        // v1203: 「去授权」改 softBtn 形态。
+        TextView grantBtn = SettingsUi.softBtn(this, "去授权");
+        grantBtn.setPadding(0, dp(10), 0, dp(10));
         LinearLayout.LayoutParams gbLp = lp();
         gbLp.topMargin = dp(8);
         grantBtn.setLayoutParams(gbLp);
@@ -348,12 +336,9 @@ public class TempSilenceActivity extends Activity {
     }
 
     private TextView sectionLabel(String text) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(13);
-        t.setTextColor(GRAY);
-        t.setTypeface(t.getTypeface(),
-                android.graphics.Typeface.BOLD);
+        // v1203: 节头深青绿粗字（与弹窗分区同语义）。
+        TextView t = SettingsUi.tv(this, text, 13,
+                SettingsUi.TEAL_D, true);
         LinearLayout.LayoutParams p = lp();
         p.topMargin = dp(18);
         p.leftMargin = dp(4);
@@ -373,19 +358,13 @@ public class TempSilenceActivity extends Activity {
         chipsBox.removeAllViews();
         for (int i = 0; i < TempSilence.DURATIONS.length; i++) {
             final int min = TempSilence.DURATIONS[i];
-            TextView chip = new TextView(this);
-            chip.setText(min >= 60 ? (min / 60) + " 小时"
-                    : min + " 分钟");
-            chip.setGravity(Gravity.CENTER);
-            chip.setTextSize(14);
+            // v1203: 时长芯片 paintChip 形态（选中
+            // 青绿实心白字、未选白底细边灰字）。
+            TextView chip = SettingsUi.chip(this,
+                    min >= 60 ? (min / 60) + " 小时"
+                            : min + " 分钟");
             boolean sel = min == selectedMinutes;
-            chip.setTextColor(sel ? Color.WHITE : DARK);
-            if (sel) {
-                chip.setTypeface(chip.getTypeface(),
-                        android.graphics.Typeface.BOLD);
-            }
-            chip.setBackground(rounded(sel ? INDIGO
-                    : Color.rgb(243, 244, 246), dp(12)));
+            SettingsUi.paintChip(this, chip, sel);
             chip.setPadding(0, dp(10), 0, dp(10));
             LinearLayout.LayoutParams p =
                     new LinearLayout.LayoutParams(0,
@@ -524,10 +503,4 @@ public class TempSilenceActivity extends Activity {
                 .density);
     }
 
-    private GradientDrawable rounded(int color, int radius) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(color);
-        g.setCornerRadius(radius);
-        return g;
-    }
 }

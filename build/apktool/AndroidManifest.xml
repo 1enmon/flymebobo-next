@@ -5,12 +5,28 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
     <uses-permission android:name="android.permission.READ_CALENDAR"/>
+    <uses-permission android:name="android.permission.READ_CONTACTS"/>
+    <uses-permission android:name="android.permission.READ_CALL_LOG"/>
     <uses-permission android:name="android.permission.WRITE_CALENDAR"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <!-- v1261: 久坐改走真步数——ACTIVITY_RECOGNITION
+         是 Android 10 起的标准运行时权限（冷启动统
+         一申请口径，见 MainActivity.maybeRequest-
+         StartupPermissions）；计步传感器是可选硬件
+         （required=false，无传感器照装照用，回落亮
+         屏代理）。 -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION"/>
+    <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false"/>
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
+    <uses-permission android:name="android.permission.READ_PHONE_STATE"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
+    <uses-permission android:name="android.permission.READ_PHONE_STATE"/>
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN"/>
@@ -254,13 +270,19 @@
                 <activity android:exported="false" android:name=".QuietRulesActivity" android:label="静默规则"/>
         <activity android:exported="false" android:name=".SceneExceptionsActivity" android:label="场景例外"/>
         <activity android:exported="false" android:name=".MemoryActivity" android:label="记忆本"/>
+        <activity android:exported="false" android:name=".XinyuEnhActivity" android:label="心语增强"/>
+        <activity android:exported="false" android:name=".XinyuPeopleActivity" android:label="按人记事"/>
         <activity android:exported="false" android:name=".PromptSettingsActivity" android:label="提示词"/>
         <activity android:exported="false" android:name=".RiskGateActivity" android:label="风险告知"/>
         <activity android:exported="false" android:name=".TempSilenceActivity" android:label="临时静默"/>
         <activity android:exported="false" android:name=".VoiceSpeakerActivity" android:label="音色"/>
+        <activity android:exported="false" android:name=".AiTtsVoiceActivity" android:label="音色 · 自带 Key 通道"/>
         <activity android:exported="false" android:name=".VoiceHeadphoneActivity" android:label="指定耳机"/>
         <activity android:exported="false" android:name=".TagSwitchActivity" android:label="标签类型开关"/>
+        <activity android:exported="false" android:name=".TagLexiconActivity" android:label="本地打标词表"/>
         <activity android:exported="false" android:name=".PowerStatsActivity" android:label="功耗统计"/>
+        <activity android:exported="false" android:name=".CommonSkinActivity" android:label="皮肤"/>
+        <activity android:exported="false" android:name=".LanSyncActivity" android:label="面板同步"/>
         <receiver android:exported="false" android:name=".TempSilenceAlarmReceiver"/>
         <receiver android:exported="false" android:name=".InfoRemindReceiver">
             <intent-filter>
@@ -270,10 +292,14 @@
         <receiver android:exported="false" android:name=".MorningReceiver">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED"/>
+                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED"/>
             </intent-filter>
         </receiver>
         <provider android:authorities="com.chenan.flymebobo.apkprovider" android:exported="false" android:grantUriPermissions="true" android:name=".ApkFileProvider"/>
         <provider android:authorities="com.chenan.flymebobo.brain" android:exported="true" android:name=".BrainStoreProvider"/>
+        <provider android:authorities="com.chenan.flymebobo.verdict" android:exported="true" android:name=".VerdictProvider"/>
+        <provider android:authorities="com.chenan.flymebobo.pcm" android:exported="true" android:name=".PcmStoreProvider"/>
         <service android:exported="true" android:name=".NotificationService" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService"/>

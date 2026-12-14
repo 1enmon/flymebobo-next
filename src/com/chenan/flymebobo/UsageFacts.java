@@ -90,6 +90,20 @@ public class UsageFacts {
      * 敲系统服务。 */
     public static void collectIfDue(Context ctx) {
         try {
+            // v1151: 安全区「使用情况·日历·音乐采
+            // 样」门——防护开且逐项未开时不采（读
+            // 口在 MemoryFacts 另有同门兜底）。
+            try {
+                android.content.SharedPreferences sf =
+                        ctx.getSharedPreferences(
+                                "flymebobo_features",
+                                Context.MODE_PRIVATE);
+                if (FeatureFlags
+                        .safetyMasterEffective(sf)) {
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
             String target = ydayStr();
             String existing = SettingsStore
                     .readTextRobust(path());

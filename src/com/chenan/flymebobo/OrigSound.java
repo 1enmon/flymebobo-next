@@ -33,6 +33,20 @@ import android.service.notification.NotificationListenerService.RankingMap;
  *   勿扰压制不响、1 秒节流（一波连弹只响第一声）；
  * - 通道 USAGE_NOTIFICATION，走系统通知音量。
  * 播不成安静跳过（记一行日志），绝不拖累气泡本身。
+ *
+ * v1179 收编（审计 §2-2.2）：补播前多问一道统一口的门
+ * （VoiceAnnouncer.origSoundAllowed：播报总开关/免打
+ * 扰/社死扬声器开关，与播报漏斗同源、回执入统一账）；
+ * 本类自备门（补播门/铃声模式/勿扰/节流）保留叠加。
+ *
+ * v1193: 返回值改 boolean（true = 真播了）并加一声
+ * 制：data.sndPlayed 已置位的对象直接跳过。场景入
+ * 队口（BubbleWindow 场景门）照搬本补播保留提示音
+ * （wei 15:29/15:33 定：游戏/影视模式不取消提示
+ * 音），补播成功置 sndPlayed，flush 补发重走到达
+ * 点时不再重响——一条通知整个生命周期只响一声，
+ * 与普通到达同口径。既有调用点忽略返回值，行为
+ * 不变。
  */
 public class OrigSound {
 
@@ -71,33 +85,52 @@ public class OrigSound {
         return u;
     }
 
-    /** 在气泡真弹出 / 轻气泡收纳到达点补播原通知的声音。 */
-    public static synchronized void replay(Context ctx,
+    /** 在气泡真弹出 / 轻气泡收纳到达点补播原通知的声音。
+     * v1193: 返回 true = 这一声真播出去了。 */
+    public static synchronized boolean replay(Context ctx,
             NotifData data) {
         if (ctx == null || data == null) {
-            return;
+            return false;
+        }
+        if (data.sndPlayed) {
+            // v1193: 一声制——这条已在场景入队口补响
+            // 过，flush 补发重走到达点时不再重响。
+            return false;
         }
         if (!data.origCancelled) {
             // 原通知没被撤除（放行 / 保留原通知 / 音乐 /
             // 下载 / 未接管）：系统自己会响，不回放。
-            return;
+            return false;
         }
         String s = data.soundUri;
         if (s == null || s.isEmpty()) {
             // 原通知本身没声音，不无中生有。
-            return;
+            return false;
+        }
+        // v1179: 收编入统一口（审计 §2-2.2）——
+        // 补播前问 VoiceAnnouncer 的收编门：播
+        // 报总开关 / 免打扰 / 社死扬声器开关，
+        // 与播报漏斗同源；拦下时回执已在统一
+        // 账里打明，本处静默返回（不占下方 1
+        // 秒节流名额）。本类自备的铃声模式/勿
+        // 扰过滤保留（那是音效自身的礼貌门，
+        // 与统一口三道门叠加不冲突）。
+        if (!VoiceAnnouncer.origSoundAllowed(ctx,
+                null)) {
+            return false;
         }
         long now = System.currentTimeMillis();
         if (now - lastPlayAt < THROTTLE_MS) {
-            return;
+            return false;
         }
+        boolean played = false;
         try {
             AudioManager am = (AudioManager) ctx.getSystemService(
                     Context.AUDIO_SERVICE);
             if (am != null && am.getRingerMode()
                     != AudioManager.RINGER_MODE_NORMAL) {
                 // 静音 / 振动模式：不响。
-                return;
+                return false;
             }
             NotificationManager nm = (NotificationManager)
                     ctx.getSystemService(
@@ -109,7 +142,7 @@ public class OrigSound {
                         && filter != NotificationManager
                                 .INTERRUPTION_FILTER_UNKNOWN) {
                     // 勿扰压制中：不响。
-                    return;
+                    return false;
                 }
             }
             Uri uri = Uri.parse(s);
@@ -149,6 +182,9 @@ public class OrigSound {
                 mp.start();
                 player = mp;
                 ok = true;
+                played = true;
+                // v1193: 一声制落记（见方法头注）。
+                data.sndPlayed = true;
                 lastPlayAt = now;
                 FileLog.i("OrigSound replay pkg=" + data.pkg);
             } finally {
@@ -164,5 +200,6 @@ public class OrigSound {
             FileLog.i("OrigSound replay failed pkg=" + data.pkg
                     + ": " + t);
         }
+        return played;
     }
 }

@@ -1532,7 +1532,11 @@ public class InfoParse {
                         + "|ZTO\\d{10,14}|JT\\d{10,13}"
                         + "|JD[A-Z0-9]{9,15}|EMS\\d{9,13})");
         if (no == null) {
-            no = find(s, "(?<!\\d)(\\d{12,14})(?!\\d)");
+            // v1248: 纯数字单号放宽到 12–18 位（与
+            // aiCardPlausible / aiImagePlausible 的
+            // \d{12,18} 对齐）——韵达 15 位单号
+            // 321519977673818 要能认出。
+            no = find(s, "(?<!\\d)(\\d{12,18})(?!\\d)");
         }
         if (no == null) {
             return null;

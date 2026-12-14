@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>v1252 预览 · 六处改动</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif; background:#EDF2F8; color:#1c2434; display:flex; flex-direction:column; align-items:center; padding:14px 10px 40px; }
+  .banner { background:#fff7e0; border:1px dashed #c9a227; border-radius:10px; color:#7a6414; font-size:13px; line-height:1.7; padding:10px 14px; margin-bottom:12px; width:100%; max-width:420px; }
+  .banner b { color:#5c4a08; }
+  .nav { width:100%; max-width:420px; display:flex; flex-wrap:wrap; gap:6px; margin-bottom:16px; }
+  .nav a { font-size:12.5px; color:#0D9F8A; background:#fff; border:1px solid #d7e5e2; padding:6px 10px; border-radius:999px; text-decoration:none; }
+  .phone { width:100%; max-width:420px; background:#f4f5f9; border-radius:26px; box-shadow:0 10px 30px rgba(30,40,60,.18); padding:18px 14px 20px; margin-bottom:22px; scroll-margin-top:12px; }
+  .phone.flash { animation:flash 1.2s ease; }
+  @keyframes flash { 0%,100% { box-shadow:0 10px 30px rgba(30,40,60,.18); } 30% { box-shadow:0 0 0 4px #0D9F8A, 0 10px 30px rgba(30,40,60,.18); } }
+  .ptitle { font-size:20px; font-weight:700; padding:2px 6px 0; }
+  .psub { font-size:12.5px; color:#7a8699; padding:2px 6px 12px; }
+  .phead { display:flex; align-items:flex-start; }
+  .phead .titles { flex:1; }
+  .phead .icons { display:flex; gap:2px; padding-top:6px; }
+  .iconbtn { width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center; cursor:pointer; color:#6b7280; flex:none; }
+  .iconbtn:active { background:#e8ecf1; }
+  .iconbtn.on { color:#0D9F8A; background:#e3f2ef; }
+  .iconbtn svg { width:22px; height:22px; }
+  .iconbtn .restart { font-size:21px; line-height:1; }
+  .card { background:#fff; border-radius:18px; padding:4px 14px; margin-bottom:12px; box-shadow:0 2px 8px rgba(30,40,60,.05); }
+  .gtitle { font-size:15px; font-weight:700; padding:12px 0 2px; }
+  .gtitle .old { font-size:11.5px; font-weight:400; color:#9aa3b2; }
+  .gsub { font-size:12.5px; color:#7a8699; padding:0 0 8px; line-height:1.5; }
+  .row { display:flex; align-items:center; gap:10px; padding:11px 0; border-top:1px solid #f0f1f5; }
+  .row:first-child { border-top:none; }
+  .disc { width:34px; height:34px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:15px; color:#fff; flex:none; }
+  .nm { flex:1; font-size:14.5px; min-width:0; }
+  .nm small { display:block; color:#98a2b3; font-size:12px; margin-top:1px; line-height:1.45; }
+  .switch { width:46px; height:27px; border-radius:999px; background:#0D9F8A; position:relative; flex:none; cursor:pointer; transition:background .2s; }
+  .switch::after { content:""; position:absolute; top:3px; right:3px; width:21px; height:21px; border-radius:50%; background:#fff; transition:all .2s; }
+  .switch.off { background:#d4d9e2; }
+  .switch.off::after { right:22px; }
+  .chev { color:#b6bec9; font-size:16px; flex:none; }
+  .tag { font-size:11px; color:#0D9F8A; background:#e3f2ef; border-radius:999px; padding:2px 8px; flex:none; }
+  .tag.grey { color:#7a8699; background:#eef0f4; }
+  .tag.red { color:#d64545; background:#ffe9e9; }
+  .collapse { overflow:hidden; transition:max-height .25s ease, opacity .2s ease; max-height:600px; opacity:1; }
+  .collapse.hide { max-height:0; opacity:0; }
+  .fixed { color:#98a2b3; font-size:13px; flex:none; }
+  .searchbox { display:flex; align-items:center; gap:8px; background:#f1f4f6; border:1px solid #e2e5ea; border-radius:12px; padding:0 12px; margin:2px 0 8px; }
+  .searchbox svg { width:18px; height:18px; flex:none; }
+  .searchbox input { flex:1; border:none; outline:none; background:transparent; font-size:14px; padding:11px 0; color:#1c2434; min-width:0; }
+  .searchbox input::placeholder { color:#98a2b3; }
+  .secttl { font-size:12.5px; color:#7a8699; padding:6px 4px 2px; }
+  .sres { display:flex; align-items:center; gap:10px; padding:11px 4px; border-top:1px solid #f0f1f5; cursor:pointer; }
+  .sres .nm { font-size:14px; }
+  .sres .nm small { display:block; color:#98a2b3; font-size:11.5px; }
+  .note { max-width:420px; font-size:13px; line-height:1.8; color:#4a5568; background:#fff; border-radius:12px; padding:12px 14px; margin-bottom:22px; box-shadow:0 2px 8px rgba(30,40,60,.06); }
+  .note b { color:#1c2434; }
+  .note .q { color:#b45309; }
+  .toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); background:#1c2434; color:#fff; font-size:13px; padding:9px 16px; border-radius:999px; opacity:0; pointer-events:none; transition:opacity .2s; z-index:99; max-width:92vw; text-align:center; }
+  .toast.show { opacity:1; }
+  .catrow { display:flex; align-items:center; gap:10px; padding:12px 0; border-top:1px solid #f0f1f5; cursor:pointer; }
+  .catrow:first-child { border-top:none; }
+  .input { flex:1; border:none; outline:none; background:#f3f4f6; border-radius:10px; font-size:14px; padding:9px 12px; color:#1c2434; min-width:0; }
+  .pillbtn { font-size:13px; color:#fff; background:#0D9F8A; padding:8px 14px; border-radius:999px; cursor:pointer; flex:none; }
+  .pillbtn.white { color:#0D9F8A; background:#fff; border:1px solid #d7e5e2; }
+  .pillbtn.red { color:#d64545; background:#fff; border:1px solid #f3c2c2; }
+  .avatar { width:40px; height:40px; border-radius:50%; background:linear-gradient(135deg,#7dd3c8,#0D9F8A); color:#fff; display:flex; align-items:center; justify-content:center; font-size:16px; font-weight:700; flex:none; }
+  .gone { color:#98a2b3; text-decoration:line-through; }
+</style>
+</head>
+<body>
+  <div class="banner"><b>⚠ v1252 预览 · 只看不动手</b><br>六处改动都在下面，点一点试试（开关展开、搜索展开/过滤/跳转都是活的）。你点头了我再写正式代码、打包；没点头的不动。</div>
+  <div class="nav">
+    <a href="#s-home">① 总览·搜索</a><a href="#s-scene">② 场景设置</a><a href="#s-speak">③ 念什么</a><a href="#s-xinyu">④ 心语页</a><a href="#s-butler">⑤ 管家主页</a><a href="#s-persona">⑥ AI 形象页</a>
+  </div>
+
+  <!-- ① 总览页 -->
+  <div class="phone" id="s-home">
+    <div class="phead">
+      <div class="titles"><div class="ptitle">总览</div><div class="psub">它今天干了什么，一眼看完</div></div>
+      <div class="icons">
+        <div class="iconbtn" id="searchIcon" title="搜索设置" onclick="toggleSearch()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.5" y1="15.5" x2="21" y2="21"/></svg></div>
+        <div class="iconbtn" title="重启系统界面" onclick="toast('重启系统界面：点确认才执行（老样子）')"><span class="restart">↻</span></div>
+      </div>
+    </div>
+    <div class="collapse hide" id="searchWrap">
+      <div class="searchbox"><svg viewBox="0 0 24 24" fill="none" stroke="#98a2b3" stroke-width="2.2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="15.5" y1="15.5" x2="21" y2="21"/></svg><input id="searchInput" placeholder="搜索设置，如：呼吸灯、早报、备份" oninput="runSearch(this.value)"></div>
+      <div id="searchBody">
+        <div class="secttl">常用 · 不用输字就能点</div>
+        <div id="commonList"></div>
+      </div>
+      <div id="searchList" style="display:none"></div>
+    </div>
+    <div class="card">
+      <div class="row"><div class="disc" style="background:#22c55e">●</div><div class="nm">运行正常<small>通知监听 · 借道 · 面板都在</small></div></div>
+      <div class="row"><div class="disc" style="background:#3b82f6">◐</div><div class="nm">今日播报 12 次<small>心语 3 · 摘要 5 · 提醒 4</small></div></div>
+    </div>
+    <div class="card">
+      <div class="row"><div class="nm">通知气泡<small>总开关与通知怎么露面</small></div><span class="chev">›</span></div>
+      <div class="row"><div class="nm">收纳规则<small>每个应用弹出 / 收纳 / 永不弹</small></div><span class="chev">›</span></div>
+      <div class="row"><div class="nm">场景与免打扰<small>专注时谁能突破</small></div><span class="chev">›</span></div>
+    </div>
+  </div>
+  <div class="note"><b>① 总览页搜索：</b>右上角重启图标旁边多了个放大镜。点一下展开搜索框（再点收起）；展开后先看到<b>常用</b>（最近常用、常点的设置项，不用输字就能点），输字后常用收起、改搜全部设置项，点结果跳对应页。搜索框默认收起，总览页不再常驻一条搜索框。</div>
+
+  <!-- ② 场景设置页 -->
+  <div class="phone" id="s-scene">
+    <div class="ptitle">场景与免打扰</div>
+    <div class="psub">通知 › 场景与免打扰 · 专注时谁能突破</div>
+    <div class="card">
+      <div class="row"><div class="disc" style="background:#5b7fa6">场</div><div class="nm">场景模式<small>游戏、视频全屏时，通知先排队</small></div><div class="switch"></div></div>
+      <div class="row"><div class="disc" style="background:#5b7fa6">连</div><div class="nm">连发突破<small>连发三条就突破排队</small></div><div class="switch"></div></div>
+      <div class="row"><div class="disc" style="background:#5b7fa6">@</div><div class="nm">@我突破<small>群里被 @ 就突破排队</small></div><div class="switch"></div></div>
+      <div class="row"><div class="disc" style="background:#5b7fa6">灯</div><div class="nm">场景中隐藏呼吸灯<small>进游戏、视频全屏时，把呼吸灯也藏起来</small></div><div class="switch off" onclick="tgl(this)"></div></div>
+      <div class="row"><div class="disc" style="background:#0D9F8A">景</div><div class="nm">场景中心语不闪 <span class="tag">新位置 · 从心语页移来</span><small>进场景后心语药丸不闪，开着更安静</small></div><div class="switch"></div></div>
+      <div class="row"><div class="nm">免打扰模式<small>与系统勿扰联动，到点自动恢复</small></div><span class="chev">›</span></div>
+      <div class="row"><div class="nm">突破名单<small>场景里谁能突破，在应用名单里定</small></div><span class="chev">›</span></div>
+    </div>
+  </div>
+  <div class="note"><b>② 跟随场景模式搬家：</b>「场景中心语不闪」整行从管家 › 心语页移到<b>通知 › 场景与免打扰</b>，跟场景开关放一起。标题不动；副文案改成<b>「进场景后心语药丸不闪，开着更安静」</b>（原来副文案跟标题撞了，等于把标题又念了一遍）。功能不动：还是同管摘要闪与心语闪，不另拆；键 <b>aiFlashSceneFollow</b> 不变；AI 总开关关了它照样置灰；搜「场景中心语不闪」落到这一页。</div>
+
+  <!-- ③ 念什么页 -->
+  <div class="phone" id="s-speak">
+    <div class="ptitle">念什么</div>
+    <div class="psub">声音 › 念什么 · 哪些事值得出声</div>
+    <div class="card">
+      <div class="gtitle">重要度分级 <span class="old">原组标题「通知播报」</span></div>
+      <div class="gsub">分级跟重要度排序共用一套，不用再维护第二份名单。</div>
+      <div class="row"><div class="disc" style="background:#3b82f6">念</div><div class="nm">只念重要的<small>开着：普通通知只显示，不念。关掉就回到全部都念。</small></div><div class="switch off" id="masterSw" onclick="tglMaster(this)"></div></div>
+      <div class="collapse hide" id="gradeWrap">
+        <div class="row"><div class="disc" style="background:#3b82f6">突</div><div class="nm">突破名单<small>念出来</small></div><div class="switch"></div></div>
+        <div class="row"><div class="disc" style="background:#3b82f6">家</div><div class="nm">家人<small>念出来</small></div><div class="switch"></div></div>
+        <div class="row"><div class="disc" style="background:#3b82f6">@</div><div class="nm">@提及<small>念出来</small></div><div class="switch"></div></div>
+        <div class="row"><div class="disc" style="background:#3b82f6">标</div><div class="nm">打标重要<small>念出来</small></div><div class="switch"></div></div>
+        <div class="row"><div class="nm">普通通知<small>只显示，不念</small></div><span class="fixed">固定</span></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="gtitle">验证码 <span class="old">原组标题「验证码播报」</span></div>
+      <div class="gsub">验证码不走「只念重要的」分级，开关自己说了算。</div>
+      <div class="row"><div class="disc" style="background:#3b82f6">码</div><div class="nm">验证码播报<small>开着：安全关时念「你的验证码是」逐位拆开；关着不念。安全开着时整条不念。</small></div><div class="switch"></div></div>
+    </div>
+    <div class="card"><div class="row"><div class="nm">只管念不念<small>场景模式、免打扰、安静时段照旧拦时机；仅耳机播报和「我不要社死」的出口也不变</small></div></div></div>
+  </div>
+  <div class="note"><b>③ 念什么页风格统一：</b>组标题只做分组说明、不跟行重名——「通知播报」→<b>「重要度分级」</b>（行标题「只念重要的」不动），「验证码播报」→<b>「验证码」</b>（行标题「验证码播报」不动）。组下面那句小字说明不动。<br><b>只念重要的点开展开：</b>开关默认关、四行分级收起；点开自动展开（突破名单、家人、@提及、打标重要），关掉自动收起，不用再单独点展开。上面开关点一下试试。<br><span class="q"><b>请定一句：</b>「普通通知 · 只显示，不念（固定）」那行现在随分级一起收起——它说的是分级开着时普通通知的待遇，关着时全部都念、这行不适用。如要它一直留着，请说一声。</span></div>
+
+  <!-- ④ 心语页 -->
+  <div class="phone" id="s-xinyu">
+    <div class="ptitle">心语</div>
+    <div class="psub">管家 › 心语 · 想到什么就说什么</div>
+    <div class="card">
+      <div class="row"><div class="disc" style="background:#2563eb">语</div><div class="nm">心语<small>生活管家总闸：有事时按场景轻提、没事时闲时说一句，都归它</small></div><div class="switch"></div></div>
+      <div class="row"><div class="nm">记忆本开关<small>让它记住没了结的事、习惯、家和日常，写早报和回顾时带上</small></div><div class="switch"></div></div>
+      <div class="row"><div class="nm">记忆本<small>3 个人 · 42 条 · 2 件待办（按人 / 全部条目 / 待办）</small></div><span class="chev">›</span></div>
+      <div class="row"><div class="nm">开口时机<small>场景、免打扰、冷却与安静时段</small></div><span class="chev">›</span></div>
+      <div class="row"><div class="nm">素材与联网<small>心语用了什么素材、联网开不开</small></div><span class="chev">›</span></div>
+      <div class="row"><div class="nm">反馈与静默题材<small>有用 / 没用 / 别再提</small></div><span class="chev">›</span></div>
+    </div>
+    <div class="card">
+      <div class="gtitle" style="font-size:13px; color:#7a8699;">语音小类 · 每小类一个 AI 开关</div>
+      <div class="row"><div class="nm">场景心语<small>按当前场景主动开口</small></div><div class="switch"></div></div>
+      <div class="row"><div class="nm">今日闲话<small>想到什么说什么</small></div><div class="switch"></div></div>
+      <div class="row"><div class="nm">到家问候<small>心语现编一句 · 最低优先</small></div><div class="switch"></div></div>
+    </div>
+  </div>
+  <div class="note"><b>④ 心语页三处撤掉（只撤显示，功能不动）：</b>①「场景中心语不闪」已移到 ② 场景与免打扰；② <span class="gone">人设（知心邻家大姐姐，不变）</span>、③ <span class="gone">语气（按按人档走：家人亲昵、朋友随意、商家服务正式）</span>两行去掉——人设和语气本身不变，入口还在管家 › 提示词页，不在心语页重复显示。④ AI 形象整块也不在心语页了，见 ⑤⑥。</div>
+
+  <!-- ⑤ 管家主页 -->
+  <div class="phone" id="s-butler">
+    <div class="ptitle">管家</div>
+    <div class="psub">AI 管家 · 九个入口</div>
+    <div class="card">
+      <div class="row"><div class="disc" style="background:#0D9F8A">AI</div><div class="nm">AI 总开关<small>管所有涉及 AI 的功能，一关全停</small></div><div class="switch"></div></div>
+    </div>
+    <div class="card" id="butlerList">
+      <div class="catrow" onclick="jumpTo('s-xinyu')"><div class="nm">心语<small>想到什么就说什么</small></div><span class="chev">›</span></div>
+      <div class="catrow" onclick="toast('→ 跳到 管家 › 记忆本')"><div class="nm">记忆本<small>它记住的事</small></div><span class="chev">›</span></div>
+      <div class="catrow" onclick="toast('→ 跳到 管家 › 摘要')"><div class="nm">摘要<small>收纳里的通知怎么总结</small></div><span class="chev">›</span></div>
+      <div class="catrow" onclick="toast('→ 跳到 管家 › 打标')"><div class="nm">打标<small>给通知贴什么标签</small></div><span class="chev">›</span></div>
+      <div class="catrow" onclick="toast('→ 跳到 管家 › 手动识别')"><div class="nm">手动识别<small>选中文字 / 分享图片识别</small></div><span class="chev">›</span></div>
+      <div class="catrow" onclick="toast('→ 跳到 管家 › 信息核对')"><div class="nm">信息核对<small>票和日程自动安排</small></div><span class="chev">›</span></div>
+      <div class="catrow" onclick="toast('→ 跳到 管家 › 通道组')"><div class="nm">通道组<small>AI 从哪来、选什么走什么</small></div><span class="chev">›</span></div>
+      <div class="catrow" onclick="toast('→ 跳到 管家 › 提示词')"><div class="nm">提示词<small>它说话的说法</small></div><span class="chev">›</span></div>
+      <div class="catrow" onclick="jumpTo('s-persona')"><div class="nm">AI 形象 <span class="tag">新入口 · 从心语页独立出来</span><small>她开口时的头像、名字与称呼</small></div><span class="chev">›</span></div>
+    </div>
+  </div>
+  <div class="note"><b>⑤ 管家主页：</b>类目页上单独一个「AI 形象」入口（原来挂在心语页下面），点进才是 AI 形象页。管家入口从 8 个变 9 个，AI 总开关仍在页首只做开关一行。</div>
+
+  <!-- ⑥ AI 形象页 -->
+  <div class="phone" id="s-persona">
+    <div class="ptitle">AI 形象</div>
+    <div class="psub">管家 › AI 形象 · 她开口时的头像、名字与称呼</div>
+    <div class="card">
+      <div class="row"><div class="avatar">Kai</div><input class="input" value="Kai" placeholder="名字（可空），比如 Kai"></div>
+      <div class="row"><span class="pillbtn white" onclick="toast('打开图片选择（老样子）')">选择图片</span><span class="pillbtn" onclick="toast('已保存')">保存名字</span><span class="pillbtn red" onclick="toast('已清除')">清除</span></div>
+      <div class="row"><div class="nm">她对你的称呼<small>她怎么叫你，播报句首带上；留空 = 不带称呼</small></div></div>
+      <div class="row"><input class="input" value="哥哥" placeholder="比如：哥哥"><span class="pillbtn" onclick="toast('已保存')">保存称呼</span></div>
+    </div>
+  </div>
+  <div class="note"><b>⑥ AI 形象页：</b>头像、名字、她对你的称呼、保存名字、保存称呼都在，一字不动；音色 / 语速 / 音调本来就在声音页，不在这页。搜「AI 形象」「她对你的称呼」落到这一页。</div>
+
+  <div class="note"><b>组标题改法备选（没采用的，留着给你挑）：</b>「通知播报」还可叫「分级播报」「按重要度念」；「验证码播报」还可叫「验证码单独念」「验证码专档」。预览里用的是「重要度分级」和「验证码」——要换哪一个，说一声就行，施工时照换。</div>
+
+  <div class="toast" id="toast"></div>
+<script>
+  function toast(msg) {
+    var t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(t._h); t._h = setTimeout(function(){ t.classList.remove('show'); }, 2200);
+  }
+  function tgl(el) { el.classList.toggle('off'); }
+  function jumpTo(id) {
+    var el = document.getElementById(id);
+    el.scrollIntoView({ behavior:'smooth', block:'start' });
+    el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+  }
+  // ---- 只念重要的：点开自动展开 / 关掉收起 ----
+  function tglMaster(el) {
+    el.classList.toggle('off');
+    var on = !el.classList.contains('off');
+    document.getElementById('gradeWrap').classList.toggle('hide', !on);
+  }
+  // ---- 总览搜索：点图标展开 / 再点收起 ----
+  var searchOpen = false;
+  function toggleSearch() {
+    searchOpen = !searchOpen;
+    document.getElementById('searchIcon').classList.toggle('on', searchOpen);
+    document.getElementById('searchWrap').classList.toggle('hide', !searchOpen);
+    if (searchOpen) {
+      runSearch(document.getElementById('searchInput').value || '');
+      setTimeout(function(){ document.getElementById('searchInput').focus(); }, 250);
+    }
+  }
+  // ---- 搜索索引：标题 / 路径 / 关键词 ----
+  var INDEX = [
+    { t:'场景中心语不闪', p:'通知 › 场景与免打扰', k:'跟随 场景 场景模式 心语 不闪', to:'s-scene' },
+    { t:'场景模式', p:'通知 › 场景与免打扰', k:'游戏 视频 全屏 场景 模式 排队 总开关', to:'s-scene' },
+    { t:'只念重要的', p:'声音 › 念什么', k:'播报 只念重要的 念 重要 普通 突破名单 家人 提及 打标重要', to:'s-speak' },
+    { t:'验证码播报', p:'声音 › 念什么', k:'验证码 播报 念码 安全', to:'s-speak' },
+    { t:'AI 总开关', p:'管家 › AI 总开关', k:'ai 助手 总开关 智能', to:'s-butler' },
+    { t:'AI 形象', p:'管家 › AI 形象', k:'ai 形象 头像 名字 摘要形象 称呼 音色 她', to:'s-persona' },
+    { t:'她对你的称呼', p:'管家 › AI 形象 › 她对你的称呼', k:'称呼 叫你 哥哥', to:'s-persona' },
+    { t:'皮肤', p:'外观 › 皮肤', k:'皮肤 通用 节日 节气', to:null },
+    { t:'到家问候', p:'声音 › 到家问候', k:'到家 问候 欢迎回家 现编', to:null },
+    { t:'记忆本', p:'管家 › 记忆本', k:'记忆本 按人记事 全部条目 待办', to:null },
+    { t:'呼吸灯', p:'外观 › 呼吸灯', k:'呼吸灯 形态 颜色 光效 角标', to:null },
+    { t:'早报', p:'声音 › 早报与回顾', k:'早报 早上 天气 播报', to:null },
+    { t:'通道组', p:'管家 › 通道组', k:'通道 api key 模型 借道 硅基流动', to:null }
+  ];
+  var COMMON = ['场景模式', '只念重要的', 'AI 总开关', '皮肤', '验证码播报', '到家问候'];
+  function rowHtml(e) {
+    return '<div class="sres" data-to="' + (e.to || '') + '" data-t="' + e.t + '" data-p="' + e.p + '"><div class="nm">' + e.t + '<small>' + e.p + '</small></div><span class="chev">›</span></div>';
+  }
+  function bindClicks(root) {
+    root.querySelectorAll('.sres').forEach(function (r) {
+      r.addEventListener('click', function () {
+        if (r.dataset.to) { jumpTo(r.dataset.to); }
+        else { toast('→ 跳到 ' + r.dataset.p + ' › ' + r.dataset.t); }
+      });
+    });
+  }
+  function renderCommon() {
+    var box = document.getElementById('commonList');
+    box.innerHTML = COMMON.map(function (t) {
+      var e = INDEX.find(function (x) { return x.t === t; });
+      return rowHtml(e);
+    }).join('');
+    bindClicks(box);
+  }
+  function runSearch(q) {
+    var needle = (q || '').trim().toLowerCase();
+    var body = document.getElementById('searchBody');
+    var list = document.getElementById('searchList');
+    if (!needle) {
+      body.style.display = ''; list.style.display = 'none'; list.innerHTML = '';
+      return;
+    }
+    body.style.display = 'none'; list.style.display = '';
+    var hits = INDEX.filter(function (e) {
+      return (e.t + ' ' + e.p + ' ' + e.k).toLowerCase().indexOf(needle) !== -1;
+    }).slice(0, 8);
+    list.innerHTML = hits.length
+      ? hits.map(rowHtml).join('')
+      : '<div class="secttl">没有找到，试试：打码、静默、游戏</div>';
+    bindClicks(list);
+  }
+  renderCommon();
+</script>
+</body>
+</html>

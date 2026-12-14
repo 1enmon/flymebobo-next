@@ -24,12 +24,14 @@ import java.util.Set;
 /**
  * flymebobo v1034 — 标签类型开关页（wei 点定：
  * 打标加「类型开关」——每个标签类型一个开关）。
- * 按 App 自家设计语言做整页（音色页同款骨架：
- * 浅蓝灰底 #EDF2F8、白卡大圆角、青绿 #0D9F8A 点
- * 缀、去标题栏沉浸、页头返回箭头）。19 个标签按
- * 新体系顺序逐行列出（色点 + 名 + 行尾开关），默
- * 认全开；普通是兜底——不给开关，行尾置灰注明
- * 「兜底常开」。
+ * v1203 设置页全统一：套 SettingsUi 共用件（页头
+ * 36 白返回钮 + 右侧「已关 N 类」真实状态、白卡
+ * r20 无描边、发丝线、色点套浅底圆角砖、行名
+ * 15 粗、「兜底常开」改浅底 badge），功能/键/
+ * 默认值/行为一字不改。19 个标签按新体系顺序逐
+ * 行列出（色点砖 + 名 + 行尾开关），默认全开；
+ * 普通是兜底——不给开关，行尾 badge 注明「兜底
+ * 常开」。
  *
  * 拨动即落盘（与音色同路）：flymebobo_features
  * 的 aiTagsDisabled 串（逗号拼被关 key 集，空 =
@@ -42,20 +44,17 @@ import java.util.Set;
  */
 public class TagSwitchActivity extends Activity {
 
-    private static final int TEAL = Color.rgb(13, 159, 138);
-    private static final int INK = Color.rgb(15, 23, 42);
-    private static final int SUB = Color.rgb(100, 116, 139);
-    private static final int HAIR = Color.rgb(226, 232, 240);
-    private static final int PAGE_BG = Color.rgb(237, 242, 248);
-    private static final int TRACK_OFF =
-            Color.rgb(203, 213, 225);
+    // v1203: 令牌全走 SettingsUi（预览定版）。
+    private static final int INK = SettingsUi.INK;
+    private static final int SUB = SettingsUi.SUB;
+    private static final int PAGE_BG = SettingsUi.BG;
 
     private ScrollView root;
     private boolean enterPlayed;
+    // v1203: 页头右侧状态（已关 N 类，真实值随拨动刷）。
+    private TextView headerStatus;
     private Set<String> disabled;
-    private final List<FrameLayout> switchViews =
-            new ArrayList<>();
-    private final List<View> knobViews =
+    private final List<KaiSwitch> switchViews =
             new ArrayList<>();
     private final List<String> switchKeys =
             new ArrayList<>();
@@ -75,12 +74,16 @@ public class TagSwitchActivity extends Activity {
         setTitle("标签类型开关");
         disabled = TagSwitches.readDisabled(this);
         root = new ScrollView(this);
+        // v1201: 状态栏 inset 挂 ScrollView 本体
+        // （clipToPadding 默认真，内容滚不进状态
+        // 栏下；原 box 内边距滚上去即重叠）。
+        root.setPadding(0, statusBarHeight(), 0, 0);
         root.setBackgroundColor(PAGE_BG);
         root.setFillViewport(true);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16),
-                statusBarHeight() + dp(14), dp(16),
+                dp(14), dp(16),
                 navigationBarHeight() + dp(20));
         root.addView(box);
         setContentView(root);
@@ -104,45 +107,30 @@ public class TagSwitchActivity extends Activity {
     // ————— 页头 —————
 
     private void buildHeader(LinearLayout box) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setTextSize(28);
-        back.setTextColor(INK);
-        back.setPadding(0, 0, dp(8), dp(3));
-        back.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
-        row.addView(back);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("标签类型开关");
-        title.setTextSize(20);
-        title.setTextColor(INK);
-        title.setTypeface(Typeface.DEFAULT,
-                Typeface.BOLD);
-        texts.addView(title);
-        TextView sub = new TextView(this);
-        sub.setText("关掉的类型，AI 和本地词表都不再打；"
-                + "本该打的归普通");
-        sub.setTextSize(12.5f);
-        sub.setTextColor(SUB);
-        LinearLayout.LayoutParams slp =
+        // v1203: SettingsUi 页头 + 右侧状态（已关
+        // N 类真实值，拨动/回页时 paintSwitches 刷）。
+        LinearLayout row = SettingsUi.header(this,
+                "标签类型开关",
+                "关掉的类型，AI 和本地词表都不再打；"
+                        + "本该打的归普通");
+        headerStatus = SettingsUi.badge(this, "");
+        LinearLayout.LayoutParams hlp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(3);
-        sub.setLayoutParams(slp);
-        texts.addView(sub);
-        row.addView(texts, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        hlp.leftMargin = dp(10);
+        headerStatus.setLayoutParams(hlp);
+        row.addView(headerStatus);
         box.addView(row);
+        paintHeaderStatus();
+    }
+
+    private void paintHeaderStatus() {
+        if (headerStatus != null) {
+            headerStatus.setText(disabled.isEmpty()
+                    ? "全部开启"
+                    : "已关 " + disabled.size() + " 类");
+        }
     }
 
     // ————— 标签名单 —————
@@ -167,32 +155,40 @@ public class TagSwitchActivity extends Activity {
         row.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        // 色点：标签字色做实心圆（与面板 chip 同色系）。
+        // v1203: 色点套浅底圆角砖（38×38、r12、
+        // ICON_BG，与 iconTile 同规格）；色点保留
+        // 标签功能色（与面板 chip 同色系）。
+        FrameLayout tile = new FrameLayout(this);
+        tile.setBackground(SettingsUi.rounded(
+                SettingsUi.ICON_BG, dp(12)));
+        LinearLayout.LayoutParams tlp =
+                new LinearLayout.LayoutParams(dp(38), dp(38));
+        tlp.rightMargin = dp(12);
+        tile.setLayoutParams(tlp);
         View dot = new View(this);
         GradientDrawable dotBg = new GradientDrawable();
         dotBg.setShape(GradientDrawable.OVAL);
         dotBg.setColor(0xFF000000
                 | TagSwitches.INKS[index]);
         dot.setBackground(dotBg);
-        LinearLayout.LayoutParams dlp =
-                new LinearLayout.LayoutParams(dp(10), dp(10));
-        dlp.rightMargin = dp(10);
+        FrameLayout.LayoutParams dlp =
+                new FrameLayout.LayoutParams(dp(12), dp(12));
+        dlp.gravity = Gravity.CENTER;
         dot.setLayoutParams(dlp);
-        row.addView(dot);
+        tile.addView(dot);
+        row.addView(tile);
         TextView nm = new TextView(this);
         nm.setText(TagSwitches.LABELS[index]);
         nm.setTextSize(15);
+        nm.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         nm.setLayoutParams(new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         row.addView(nm);
         if ("normal".equals(key)) {
-            // 普通是兜底：不给开关，行尾置灰注明。
+            // 普通是兜底：不给开关，行尾浅底 badge
+            // 注明（v1203）。
             nm.setTextColor(SUB);
-            TextView keep = new TextView(this);
-            keep.setText("兜底常开");
-            keep.setTextSize(12.5f);
-            keep.setTextColor(SUB);
-            row.addView(keep);
+            row.addView(SettingsUi.badge(this, "兜底常开"));
             return row;
         }
         nm.setTextColor(INK);
@@ -201,21 +197,14 @@ public class TagSwitchActivity extends Activity {
         return row;
     }
 
-    /** 行尾开关——与设置页 buildSwitch 同款几何
-     * （48x28 药丸、开青绿/关灰轨、22 白钮贴边 3dp）。 */
-    private FrameLayout buildToggle(final String key) {
-        final FrameLayout sw = new FrameLayout(this);
+    /** 行尾开关——v1097 起收编 KaiSwitch 单一组件
+     * （48x28 药丸、开青绿/关灰轨、白钮贴边 3dp）。 */
+    private KaiSwitch buildToggle(final String key) {
+        final KaiSwitch sw = new KaiSwitch(this);
         LinearLayout.LayoutParams slp =
-                new LinearLayout.LayoutParams(dp(48), dp(28));
+                new LinearLayout.LayoutParams(dp(46), dp(27) /*v1206 A案46x27*/);
         sw.setLayoutParams(slp);
-        View knob = new View(this);
-        GradientDrawable knobBg = new GradientDrawable();
-        knobBg.setShape(GradientDrawable.OVAL);
-        knobBg.setColor(Color.WHITE);
-        knob.setBackground(knobBg);
-        sw.addView(knob);
         switchViews.add(sw);
-        knobViews.add(knob);
         switchKeys.add(key);
         sw.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -229,32 +218,16 @@ public class TagSwitchActivity extends Activity {
                 paintSwitches();
             }
         });
-        paintToggle(sw, knob, !disabled.contains(key));
+        sw.setOn(!disabled.contains(key));
         return sw;
-    }
-
-    private void paintToggle(FrameLayout sw, View knob,
-            boolean on) {
-        GradientDrawable track = new GradientDrawable();
-        track.setShape(GradientDrawable.RECTANGLE);
-        track.setCornerRadius(dp(999));
-        track.setColor(on ? TEAL : TRACK_OFF);
-        sw.setBackground(track);
-        FrameLayout.LayoutParams klp =
-                new FrameLayout.LayoutParams(dp(22), dp(22));
-        klp.gravity = Gravity.CENTER_VERTICAL
-                | (on ? Gravity.END : Gravity.START);
-        klp.leftMargin = on ? 0 : dp(3);
-        klp.rightMargin = on ? dp(3) : 0;
-        knob.setLayoutParams(klp);
     }
 
     private void paintSwitches() {
         for (int i = 0; i < switchViews.size(); i++) {
-            paintToggle(switchViews.get(i),
-                    knobViews.get(i),
+            switchViews.get(i).setOn(
                     !disabled.contains(switchKeys.get(i)));
         }
+        paintHeaderStatus();
     }
 
     /** 拨动落盘（音色同路）：prefs commit →
@@ -282,11 +255,8 @@ public class TagSwitchActivity extends Activity {
     private LinearLayout whiteCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setCornerRadius(dp(18));
-        bg.setStroke(dp(1), HAIR);
-        card.setBackground(bg);
+        // v1203: 白卡 r20 无描边（预览定版）。
+        card.setBackground(SettingsUi.cardBg(this));
         LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -297,8 +267,7 @@ public class TagSwitchActivity extends Activity {
     }
 
     private View hairline() {
-        View h = new View(this);
-        h.setBackgroundColor(HAIR);
+        View h = SettingsUi.hairline(this);
         LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,

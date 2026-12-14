@@ -195,9 +195,13 @@ public final class SilenceAnim {
     }
 
     /** v532: scene-exit subtitle when the exit flush actually
-     * re-delivered queued notifications — the real count. */
+     * re-delivered queued notifications — the real count.
+     * v1194: 场景扣留改走收纳栈后出场不再逐条补弹——
+     * 文案换代为「已收进面板」，n 是本场扣留计数，与
+     * 出场汇总药丸同数。免打扰侧的同名文案（subtitle-
+     * SilenceExitFlushed）仍是真补弹，不动。 */
     public static String subtitleSceneExitFlushed(int n) {
-        return n + " 条消息已补弹";
+        return n + " 条消息已收进面板";
     }
 
     /** v532: scene-exit subtitle when nothing was queued. */

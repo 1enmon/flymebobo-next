@@ -5,7 +5,9 @@ import java.io.File;
 import java.io.FileReader;
 import java.io.FileWriter;
 
-// v541: 场景模式动画 30 分钟内最多播一次（wei 定）。开启与
+// v541: 场景模式动画冷却内最多播一次（wei 定；v1193
+// 改定冷却时长 30 分钟 → 5 分钟，wei 15:38 亲定，其
+// 余语义不变）。开启与
 // 退出合并计次，共用一个「最近播放时间」；触发点有三处且跨
 // 两个进程——SystemUI 里的真实进/出场景（BubbleWindow）和
 // App 设置里拨场景模式开关（MainActivity）。共享办法跟
@@ -17,7 +19,7 @@ import java.io.FileWriter;
 // 只有动画确实开始播放才 markPlayed；因息屏/锁屏/开关关
 // 等既有规则跳过的不消耗机会。静默动画不走这里。
 public class SceneAnimCooldown {
-    public static final long COOLDOWN_MS = 30L * 60L * 1000L;
+    public static final long COOLDOWN_MS = 5L * 60L * 1000L;
 
     private static final String[] PATHS = {
             "/sdcard/flymebobo/scene_anim_last.txt",

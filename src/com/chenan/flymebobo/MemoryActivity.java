@@ -1,8 +1,6 @@
 package com.chenan.flymebobo;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -58,11 +56,11 @@ import java.util.Set;
 public class MemoryActivity extends Activity {
 
     private static final int TEAL = Color.rgb(13, 159, 138);
-    private static final int TINT = Color.rgb(230, 245, 242);
-    private static final int INK = Color.rgb(30, 41, 59);
-    private static final int SUB = Color.rgb(100, 116, 139);
-    private static final int HAIR = Color.rgb(226, 232, 240);
-    private static final int PAGE_BG = Color.rgb(245, 247, 250);
+    private static final int TINT = Color.rgb(230, 245, 241);
+    private static final int INK = SettingsUi.INK;
+    private static final int SUB = SettingsUi.SUB;
+    private static final int HAIR = SettingsUi.LINE;
+    private static final int PAGE_BG = SettingsUi.BG;
     private static final int RED = Color.rgb(220, 38, 38);
     private static final int CHIP_OFF = Color.rgb(238, 238, 238);
     private static final int TRACK_OFF =
@@ -76,21 +74,66 @@ public class MemoryActivity extends Activity {
 
     private static final int REQ_CALENDAR = 9091;
     private static final int REQ_LOCATION = 6351;
+    /** v1136: 定位权限一次性重申请专用码。 */
+    private static final int REQ_LOC_REASK = 6352;
 
     private ScrollView root;
     private boolean enterPlayed;
     private LinearLayout box;
     private LinearLayout body;
     private TextView statusTv;
-    private FrameLayout switchTrack;
-    private View switchDot;
+    private KaiSwitch switchTrack;
     private JSONObject mem;
     private boolean memOn;
     private final Set<String> openGroups = new HashSet<>();
+    /** v1203: 组折叠开合统一入口——内存集合 +
+     *  uistate 小账同步落，程序化展开（教一句/
+     *  设家等）也记住。v1205: 五组手风琴互斥——
+     *  展开一组自动收起其余组（落盘同步），点开
+     *  着的组照旧收起，全收起允许。 */
+    private void setGroupOpen(String key, boolean open) {
+        if (open) {
+            for (String k : AiMemory.KEYS) {
+                if (!k.equals(key)
+                        && openGroups.remove(k)) {
+                    SettingsUi.foldPut(this,
+                            "mem_" + k, false);
+                }
+            }
+            openGroups.add(key);
+        } else {
+            openGroups.remove(key);
+        }
+        SettingsUi.foldPut(this, "mem_" + key, open);
+    }
+
     private String teachKey = "pending";
     private String teachDraft = "";
     private EditText teachInput;
     private TextView[] chipViews;
+
+    // v1086: 手动设家的行内提示（点按钮后异步回
+    // 填，render 重建时由位置组家行区读取）与防
+    // 重复点标志。
+    private String homeHint;
+    private boolean settingHome;
+
+    // v1141: 手动设工作同款（行内提示 + 防重复
+    // 点标志），见 buildWorkSection。
+    private String workHint;
+    private boolean settingWork;
+
+    // v1165: 「登记当前环境」同款行内反馈（家/
+    // 工作各一份），见 onRegisterEnvClicked。
+    private String homeRegHint;
+    private boolean registeringHome;
+    private String workRegHint;
+    private boolean registeringWork;
+
+    // v1136: 家地名补名触发守卫（本页实例内只起
+    // 一次后台补名线程，真节流在 MorningReceiver
+    // 补名内部的进行中/冷却守卫）。
+    private boolean homeBackfillKicked;
 
     // v926 总览卡「新学」基线：baselineIds = 上次打
     // 开本页时的条目集合（render 首次计算时载入并
@@ -122,18 +165,107 @@ public class MemoryActivity extends Activity {
         getWindow().setBackgroundDrawable(
                 new ColorDrawable(PAGE_BG));
         setTitle("记忆本");
-        openGroups.add("pending");
+        // v1203: 五组折叠状态落 uistate 小账记住
+        // （存量优先；无存量默认 pending 开）。
+        // v1205: 手风琴——旧版多开存量只留 KEYS 序
+        // 第一个开着的，其余收起落盘。
+        for (String k : AiMemory.KEYS) {
+            if (SettingsUi.foldGet(this, "mem_" + k,
+                    "pending".equals(k))) {
+                if (openGroups.isEmpty()) {
+                    openGroups.add(k);
+                } else {
+                    SettingsUi.foldPut(this,
+                            "mem_" + k, false);
+                }
+            }
+        }
         root = new ScrollView(this);
+        // v1201: 状态栏 inset 挂 ScrollView 本体
+        // （clipToPadding 默认真，内容滚不进状态
+        // 栏下；原 box 内边距滚上去即重叠）。
+        root.setPadding(0, statusBarHeight(), 0, 0);
         root.setBackgroundColor(PAGE_BG);
         box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16),
-                statusBarHeight() + dp(14), dp(16),
+                dp(14), dp(16),
                 navigationBarHeight() + dp(20));
         root.addView(box);
         setContentView(root);
         render();
+        maybeReaskLocationPerm1136();
         playEnterAnimation();
+    }
+
+    /** v1136（wei 令）：定位权限一次性重申请——
+     * 升到本版后首次进记忆本页时，若还没拿到精
+     * 确定位授权，主动走一次 FINE+COARSE 申请。
+     * 一次性标记落 flymebobo_features 先写后弹：
+     * 只跑一次，进程被杀/被「不再询问」压住都不
+     * 重复弹；已持有精确的（如刚授过）只记一行
+     * 回执、不弹。被压住时不硬弹，位置源行与设
+     * 家行既有的可点申请入口仍在。 */
+    private void maybeReaskLocationPerm1136() {
+        try {
+            SharedPreferences f =
+                    getSharedPreferences(
+                            "flymebobo_features",
+                            MODE_PRIVATE);
+            if (f.getBoolean("locReask1136Done",
+                    false)) {
+                return;
+            }
+            f.edit().putBoolean("locReask1136Done",
+                    true).apply();
+            if (checkSelfPermission(
+                    android.Manifest.permission
+                            .ACCESS_FINE_LOCATION)
+                    == android.content.pm
+                            .PackageManager
+                            .PERMISSION_GRANTED) {
+                FileLog.i("LocPerm reask1136 skip: "
+                        + "fine already granted");
+                return;
+            }
+            FileLog.i("LocPerm reask1136: requesting"
+                    + " FINE+COARSE one-time");
+            requestPermissions(
+                    new String[]{android.Manifest
+                            .permission
+                            .ACCESS_FINE_LOCATION,
+                            android.Manifest.permission
+                                    .ACCESS_COARSE_LOCATION},
+                    REQ_LOC_REASK);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1136: 家条目在场时顺手起一次后台补名
+     * （无名/旧区级粗名 → 全址回填，逻辑与守卫
+     * 在 MorningReceiver.backfillHomeName）；
+     * 补上后回主线程重渲染，家行即时换新名。 */
+    private void maybeBackfillHomeName() {
+        if (homeBackfillKicked) {
+            return;
+        }
+        homeBackfillKicked = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final boolean filled = MorningReceiver
+                        .backfillHomeName(
+                                getApplicationContext());
+                if (filled) {
+                    runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            render();
+                        }
+                    });
+                }
+            }
+        }, "home-name-fill").start();
     }
 
     /** v913: 状态栏 + 导航栏透明、内容延伸到两栏下
@@ -309,56 +441,28 @@ public class MemoryActivity extends Activity {
     // ————— 页头 —————
 
     private void buildHeader() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        // v913: 标题栏去掉后页头左侧补轻量返回箭头。
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setTextSize(28);
-        back.setTextColor(INK);
-        back.setPadding(0, 0, dp(8), dp(3));
-        back.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
-        row.addView(back);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("记忆本");
-        title.setTextSize(20);
-        title.setTextColor(INK);
-        title.setTypeface(Typeface.DEFAULT,
-                Typeface.BOLD);
-        texts.addView(title);
+        // v1203: 页头换 SettingsUi.header 形态
+        // （36 白返回钮 + 20 标题 + 12.5 状态副文），
+        // 右侧总开关保留；状态副文是活的，单独
+        // 挂 statusTv 进标题列（header 的副题是
+        // 静态文本、装不下实时状态）。
+        LinearLayout row = SettingsUi.header(this,
+                "记忆本", null);
         statusTv = new TextView(this);
         statusTv.setTextSize(12.5f);
         statusTv.setTextColor(SUB);
-        LinearLayout.LayoutParams slp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(3);
-        statusTv.setLayoutParams(slp);
-        texts.addView(statusTv);
-        row.addView(texts, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // header 结构：[返回钮, 标题列(weight1)]，
+        // 状态副文补进标题列第二行。
+        ((LinearLayout) row.getChildAt(1))
+                .addView(statusTv);
         // 记忆本总开关本体：与设置页同一键、同一落盘
         // 与广播口径（flymebobo_features/aiMemory）。
-        switchTrack = new FrameLayout(this);
+        // v1097: 开关收编 KaiSwitch 单一组件。
+        // v1203: 尺寸对齐预览 48×28。
+        switchTrack = new KaiSwitch(this);
         switchTrack.setLayoutParams(
                 new LinearLayout.LayoutParams(
-                        dp(46), dp(26)));
-        switchDot = new View(this);
-        FrameLayout.LayoutParams dlp =
-                new FrameLayout.LayoutParams(
-                        dp(20), dp(20));
-        dlp.gravity = Gravity.CENTER_VERTICAL;
-        switchDot.setLayoutParams(dlp);
-        switchTrack.addView(switchDot);
+                        dp(46), dp(27) /*v1206 A案46x27*/));
         switchTrack.setOnClickListener(
                 new View.OnClickListener() {
                     @Override
@@ -373,22 +477,7 @@ public class MemoryActivity extends Activity {
     }
 
     private void paintSwitch() {
-        GradientDrawable tbg = new GradientDrawable();
-        tbg.setColor(memOn ? TEAL : TRACK_OFF);
-        tbg.setCornerRadius(dp(999));
-        switchTrack.setBackground(tbg);
-        GradientDrawable dbg = new GradientDrawable();
-        dbg.setColor(Color.WHITE);
-        dbg.setCornerRadius(dp(999));
-        switchDot.setBackground(dbg);
-        FrameLayout.LayoutParams p =
-                (FrameLayout.LayoutParams)
-                        switchDot.getLayoutParams();
-        p.gravity = Gravity.CENTER_VERTICAL
-                | (memOn ? Gravity.END : Gravity.START);
-        p.leftMargin = memOn ? 0 : dp(3);
-        p.rightMargin = memOn ? dp(3) : 0;
-        switchDot.setLayoutParams(p);
+        switchTrack.setOn(memOn);
     }
 
     private void updateStatus() {
@@ -463,11 +552,8 @@ public class MemoryActivity extends Activity {
     private LinearLayout whiteCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setCornerRadius(dp(18));
-        bg.setStroke(dp(1), HAIR);
-        card.setBackground(bg);
+        // v1203: 白卡 r20 无描边（预览定版）。
+        card.setBackground(SettingsUi.cardBg(this));
         LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -791,27 +877,27 @@ public class MemoryActivity extends Activity {
     }
 
     /** 人物：取 people 组条目，首字圆圈头像 + 短名
-     * （「：」前），最多 6 个，横滑兜底。 */
+     * （「：」前），最多 6 个，横滑兜底。
+     * v1246 按人记事深化：整区是入口——头像点开
+     * 直达那个人，下方「按人记事」行进列表页
+     * （XinyuPeopleActivity：搜人/教新人/详情页）；
+     * 没记住人时也留入口（0 个人），不然新人无
+     * 处教。 */
     private void buildPeopleSection(LinearLayout card) {
-        JSONArray a = mem.optJSONArray("people");
-        if (a == null || a.length() == 0) {
-            return;
-        }
+        final java.util.List<XinyuPeopleTodo.PersonRow>
+                rows = XinyuPeopleTodo.rows(this);
         card.addView(sectionLabel("记住的人"));
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setPadding(dp(16), dp(2), dp(16), dp(2));
-        int n = Math.min(a.length(), 6);
+        int n = Math.min(rows.size(), 6);
         for (int i = 0; i < n; i++) {
-            JSONObject e = a.optJSONObject(i);
-            if (e == null) {
-                continue;
+            final String name = rows.get(i).name;
+            String shortName = shortPlace(name);
+            if (shortName.length() > 6) {
+                shortName = shortName.substring(0, 6);
             }
-            String name = shortPlace(
-                    e.optString("text", ""));
-            if (name.length() > 6) {
-                name = name.substring(0, 6);
-            }
+            final String showName = shortName;
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
             col.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -825,8 +911,8 @@ public class MemoryActivity extends Activity {
             }
             col.setLayoutParams(clp);
             TextView av = new TextView(this);
-            av.setText(name.isEmpty() ? "?"
-                    : name.substring(0, 1));
+            av.setText(showName.isEmpty() ? "?"
+                    : showName.substring(0, 1));
             av.setTextSize(16);
             av.setTextColor(TEAL);
             av.setTypeface(Typeface.DEFAULT,
@@ -841,7 +927,7 @@ public class MemoryActivity extends Activity {
             av.setBackground(abg);
             col.addView(av);
             TextView nm = new TextView(this);
-            nm.setText(name);
+            nm.setText(showName);
             nm.setTextSize(11);
             nm.setTextColor(SUB);
             nm.setSingleLine(true);
@@ -854,14 +940,56 @@ public class MemoryActivity extends Activity {
             nlp.topMargin = dp(4);
             nm.setLayoutParams(nlp);
             col.addView(nm);
+            col.setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            android.content.Intent it =
+                                    new android.content.Intent(
+                                            MemoryActivity.this,
+                                            XinyuPeopleActivity.class);
+                            it.putExtra("person", name);
+                            startActivity(it);
+                        }
+                    });
             row.addView(col);
         }
-        android.widget.HorizontalScrollView hs =
-                new android.widget.HorizontalScrollView(
-                        this);
-        hs.setHorizontalScrollBarEnabled(false);
-        hs.addView(row);
-        card.addView(hs);
+        if (n > 0) {
+            android.widget.HorizontalScrollView hs =
+                    new android.widget.HorizontalScrollView(
+                            this);
+            hs.setHorizontalScrollBarEnabled(false);
+            hs.addView(row);
+            card.addView(hs);
+        }
+        LinearLayout open = new LinearLayout(this);
+        open.setOrientation(LinearLayout.HORIZONTAL);
+        open.setGravity(Gravity.CENTER_VERTICAL);
+        open.setPadding(dp(16), dp(10), dp(16), dp(2));
+        TextView lab = new TextView(this);
+        lab.setText(rows.isEmpty()
+                ? "按人记事 · 还没记住人，教它认识一个"
+                : "按人记事 · " + rows.size() + " 个人");
+        lab.setTextSize(13);
+        lab.setTextColor(TEAL);
+        lab.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        open.addView(lab, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f));
+        TextView chev = new TextView(this);
+        chev.setText("›");
+        chev.setTextSize(18);
+        chev.setTextColor(TEAL);
+        open.addView(chev);
+        open.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new android.content.Intent(
+                        MemoryActivity.this,
+                        XinyuPeopleActivity.class));
+            }
+        });
+        card.addView(open);
     }
 
     /** 简单换行流式布局（地点 chips 用）。 */
@@ -929,12 +1057,10 @@ public class MemoryActivity extends Activity {
     // ————— 教它记一句 —————
 
     private void buildTeachCard() {
+        // v1203: teach 卡改白卡 r20 无描边。
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(TINT);
-        bg.setCornerRadius(dp(18));
-        card.setBackground(bg);
+        card.setBackground(SettingsUi.cardBg(this));
         card.setPadding(dp(14), dp(12), dp(14), dp(12));
         LinearLayout.LayoutParams clp =
                 new LinearLayout.LayoutParams(
@@ -944,7 +1070,7 @@ public class MemoryActivity extends Activity {
         card.setLayoutParams(clp);
         TextView h = new TextView(this);
         h.setText("教它记一句");
-        h.setTextSize(13);
+        h.setTextSize(15);
         h.setTextColor(INK);
         h.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         card.addView(h);
@@ -957,22 +1083,21 @@ public class MemoryActivity extends Activity {
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.topMargin = dp(8);
         row.setLayoutParams(rlp);
-        teachInput = new EditText(this);
-        teachInput.setHint("比如：我家在渝中区");
+        // v1203: 输入框换 styledInput（白底圆角
+        // 12 + 细边，不用系统下划线）。
+        teachInput = SettingsUi.styledInput(this,
+                "比如：我家在渝中区");
         teachInput.setText(teachDraft);
         teachInput.setSingleLine(true);
-        teachInput.setTextSize(14);
-        teachInput.setTextColor(INK);
-        row.addView(teachInput,
+        LinearLayout.LayoutParams tilp =
                 new LinearLayout.LayoutParams(0,
                         ViewGroup.LayoutParams.WRAP_CONTENT,
-                        1f));
-        TextView add = new TextView(this);
-        add.setText("记住");
-        add.setTextSize(14);
-        add.setTextColor(TEAL);
-        add.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        add.setPadding(dp(10), dp(4), 0, dp(4));
+                        1f);
+        tilp.rightMargin = dp(8);
+        row.addView(teachInput, tilp);
+        // v1203: 「记住」换 primaryBtn 青绿实心胶囊。
+        TextView add = SettingsUi.primaryBtn(this,
+                "记住");
         add.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -994,12 +1119,16 @@ public class MemoryActivity extends Activity {
                             "yyyy-MM-dd", Locale.US)
                             .format(new Date()));
                     a.put(e);
+                    // v1202: 亲手教的立刻转正、来源标明。
+                    XinyuEnh.markTaught(
+                            MemoryActivity.this,
+                            teachKey, t);
                     sessionNewIds.add(
                             entryId(teachKey, t));
                     AiMemory.save(MemoryActivity.this,
                             mem);
                     teachDraft = "";
-                    openGroups.add(teachKey);
+                    setGroupOpen(teachKey, true);
                     render();
                     Toast.makeText(MemoryActivity.this,
                             "记下了", Toast.LENGTH_SHORT)
@@ -1021,10 +1150,12 @@ public class MemoryActivity extends Activity {
         chipViews = new TextView[AiMemory.KEYS.length];
         for (int g = 0; g < AiMemory.KEYS.length; g++) {
             final String key = AiMemory.KEYS[g];
-            TextView chip = new TextView(this);
-            chip.setText(SHORT_LABELS[g]);
+            // v1203: 芯片换 SettingsUi.chip 底座，
+            // 选中态 paintChip（未选白底细边）。
+            TextView chip = SettingsUi.chip(this,
+                    SHORT_LABELS[g]);
             chip.setTextSize(12.5f);
-            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+            chip.setPadding(dp(12), dp(6), dp(12), dp(6));
             LinearLayout.LayoutParams lp =
                     new LinearLayout.LayoutParams(
                             ViewGroup.LayoutParams
@@ -1055,12 +1186,10 @@ public class MemoryActivity extends Activity {
         for (int g = 0; g < chipViews.length; g++) {
             boolean sel = AiMemory.KEYS[g]
                     .equals(teachKey);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(sel ? TEAL : CHIP_OFF);
-            bg.setCornerRadius(dp(999));
-            chipViews[g].setBackground(bg);
-            chipViews[g].setTextColor(sel
-                    ? Color.WHITE : SUB);
+            // v1203: 选中青绿实心白字、未选白底
+            // 细边灰字（paintChip 预览定版）。
+            SettingsUi.paintChip(this, chipViews[g],
+                    sel);
         }
     }
 
@@ -1070,7 +1199,7 @@ public class MemoryActivity extends Activity {
         LinearLayout card = whiteCard();
         TextView h = new TextView(this);
         h.setText("它从哪学");
-        h.setTextSize(13);
+        h.setTextSize(15);
         h.setTextColor(INK);
         h.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         h.setPadding(dp(16), dp(12), dp(16), 0);
@@ -1110,11 +1239,19 @@ public class MemoryActivity extends Activity {
                 infoHas ? "已接入" : "暂无记录",
                 infoHas, null);
         card.addView(hairline());
+        // v1135: 精确或粗任一授权都算有定位权限
+        // （只给大概时采样走粗值兜底）。
         boolean locGranted = checkSelfPermission(
                 android.Manifest.permission
-                        .ACCESS_COARSE_LOCATION)
+                        .ACCESS_FINE_LOCATION)
                 == android.content.pm.PackageManager
-                        .PERMISSION_GRANTED;
+                        .PERMISSION_GRANTED
+                || checkSelfPermission(
+                        android.Manifest.permission
+                                .ACCESS_COARSE_LOCATION)
+                        == android.content.pm
+                                .PackageManager
+                                .PERMISSION_GRANTED;
         String placeStatus;
         boolean placeOk;
         View.OnClickListener placeClick = null;
@@ -1126,6 +1263,9 @@ public class MemoryActivity extends Activity {
                 public void onClick(View v) {
                     requestPermissions(
                             new String[]{
+                                    android.Manifest
+                                            .permission
+                                            .ACCESS_FINE_LOCATION,
                                     android.Manifest
                                             .permission
                                             .ACCESS_COARSE_LOCATION},
@@ -1155,23 +1295,32 @@ public class MemoryActivity extends Activity {
         texts.setOrientation(LinearLayout.VERTICAL);
         TextView n = new TextView(this);
         n.setText(name);
-        n.setTextSize(14);
+        n.setTextSize(15);
         n.setTextColor(INK);
+        n.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         texts.addView(n);
         TextView d = new TextView(this);
         d.setText(desc);
-        d.setTextSize(12);
+        d.setTextSize(12.5f);
         d.setTextColor(SUB);
         texts.addView(d);
         row.addView(texts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT,
                 1f));
-        TextView s = new TextView(this);
-        s.setText(status);
-        s.setTextSize(12.5f);
-        s.setTextColor(ok ? TEAL : SUB);
+        // v1203: 来源行状态改 badge（接入=青绿浅
+        // 底、未接入=页底灰字），可点行补 ›。
+        TextView s = ok
+                ? SettingsUi.badge(this, status)
+                : SettingsUi.badge(this, status,
+                        SettingsUi.BG, SUB);
         row.addView(s);
         if (click != null) {
+            TextView chev = new TextView(this);
+            chev.setText("›");
+            chev.setTextSize(18);
+            chev.setTextColor(SettingsUi.MUTED);
+            chev.setPadding(dp(6), 0, 0, 0);
+            row.addView(chev);
             row.setOnClickListener(click);
         }
         card.addView(row);
@@ -1220,14 +1369,12 @@ public class MemoryActivity extends Activity {
         name.setText(label);
         name.setTextSize(15);
         name.setTextColor(INK);
+        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         head.addView(name, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT,
                 1f));
-        TextView cnt = new TextView(this);
-        cnt.setText(n + " 条");
-        cnt.setTextSize(12.5f);
-        cnt.setTextColor(SUB);
-        head.addView(cnt);
+        // v1203: 组条数改 badge。
+        head.addView(SettingsUi.badge(this, n + " 条"));
         final TextView chev = new TextView(this);
         chev.setText("▾");
         chev.setTextSize(13);
@@ -1239,7 +1386,12 @@ public class MemoryActivity extends Activity {
                 this);
         entries.setOrientation(LinearLayout.VERTICAL);
         entries.setPadding(dp(16), 0, dp(16), dp(6));
-        if (n == 0) {
+        // v1086: 位置组在 AI 条目之外另挂台账
+        // 「家」行与手动设家按钮（见
+        // buildHomeSection），空组时不显通用空
+        // 文案（家行自带状态说明）。
+        boolean placesGroup = "places".equals(key);
+        if (n == 0 && !placesGroup) {
             TextView empty = new TextView(this);
             empty.setText("还没有这类记忆");
             empty.setTextSize(13.5f);
@@ -1260,6 +1412,60 @@ public class MemoryActivity extends Activity {
                                 e.optString("text",
                                         "")))));
             }
+            if (placesGroup) {
+                if (n > 0) {
+                    entries.addView(hairline());
+                }
+                buildHomeSection(entries);
+                entries.addView(hairline());
+                buildWorkSection(entries);
+                entries.addView(hairline());
+                buildXinyuSection(entries);
+            }
+        }
+        // v1143: 心语台账按五组归位——日常组挂作
+        // 息/账单/订阅/关注/追更，人物组挂常联系
+        // 人基线（位置组在上面的 places 分支）。
+        if ("daily".equals(key)) {
+            entries.addView(hairline());
+            buildLedgerSection(entries);
+        }
+        if ("people".equals(key)) {
+            entries.addView(hairline());
+            buildPeopleLedgerSection(entries);
+            // v1246: 人物组里也留按人记事入口——记忆
+            // 本全空时总览卡不建，入口不能只挂总览。
+            LinearLayout open = new LinearLayout(this);
+            open.setOrientation(LinearLayout.HORIZONTAL);
+            open.setGravity(Gravity.CENTER_VERTICAL);
+            open.setPadding(0, dp(10), 0, dp(4));
+            TextView lab = new TextView(this);
+            lab.setText("打开按人记事");
+            lab.setTextSize(13.5f);
+            lab.setTextColor(TEAL);
+            lab.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            open.addView(lab,
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT,
+                            1f));
+            TextView chev2 = new TextView(this);
+            chev2.setText("›");
+            chev2.setTextSize(18);
+            chev2.setTextColor(TEAL);
+            open.addView(chev2);
+            open.setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            startActivity(
+                                    new android.content.Intent(
+                                            MemoryActivity.this,
+                                            XinyuPeopleActivity.class));
+                        }
+                    });
+            entries.addView(open);
         }
         card.addView(entries);
         final boolean[] open = {
@@ -1277,15 +1483,1150 @@ public class MemoryActivity extends Activity {
             @Override
             public void onClick(View v) {
                 open[0] = !open[0];
-                if (open[0]) {
-                    openGroups.add(key);
-                } else {
-                    openGroups.remove(key);
-                }
+                // v1203: 折叠开合落 uistate 记住。
+                setGroupOpen(key, open[0]);
                 paint.run();
             }
         });
         body.addView(card);
+    }
+
+    /** v1086: 位置组里的「家」行 + 「将当前位置
+     * 设为家」按钮。家的真账在 flymebobo_places
+     * 台账（学习管线写、到家破例读），ai_memory
+     * 的 places 组只是 AI 写的文字条目——这里直
+     * 接读台账显示，与破例判定同源。手动设的家
+     * （homeManualKey 与 homeKey 对得上）带
+     * 「手动设定」标，并显示记下的 WiFi 名（到
+     * 家判定先看它）；v1140 起学家永不改判定身
+     * 份，学习成果落独立键 learnedHomeKey/
+     * learnedHomeText，只在它与判定家不是同一
+     * 点时在本行下方以「自动学习」辅助行展示，
+     * 不冒充、不覆盖手动条目。 */
+    private void buildHomeSection(LinearLayout box) {
+        SharedPreferences p = getSharedPreferences(
+                "flymebobo_places", MODE_PRIVATE);
+        String homeKey = p.getString("homeKey", "");
+        String homeText = p.getString("homeText", "");
+        String wifiBssid = p.getString(
+                "homeWifiBssid", "");
+        String wifiSsid = p.getString("homeWifiSsid",
+                "");
+        boolean hasHome = homeKey != null
+                && !homeKey.isEmpty();
+        boolean manual = hasHome && homeKey.equals(
+                p.getString("homeManualKey", ""));
+        boolean wifiRec = manual && wifiBssid != null
+                && !wifiBssid.isEmpty();
+        if (hasHome) {
+            // v1136: 家在但名空/粗时后台补全址名。
+            maybeBackfillHomeName();
+        }
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(9), 0, dp(9));
+        TextView t = new TextView(this);
+        StringBuilder sb = new StringBuilder();
+        if (hasHome) {
+            sb.append("家：");
+            if (homeText != null
+                    && !homeText.isEmpty()) {
+                sb.append(homeText);
+            } else {
+                sb.append(manual ? "家（手动）"
+                        : "家（地名未读到）");
+            }
+            if (wifiRec) {
+                sb.append("\nWiFi：");
+                sb.append(wifiSsid != null
+                        && !wifiSsid.isEmpty()
+                        ? wifiSsid
+                        : "已记下（名称未读到）");
+            }
+        } else {
+            sb.append("家：还没定——靠凌晨样本慢慢"
+                    + "学，也可以用下面的按钮马上定");
+        }
+        t.setText(sb.toString());
+        t.setTextSize(14);
+        t.setTextColor(INK);
+        row.addView(t, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f));
+        if (manual) {
+            // 「手动设定」小标，与条目行「新」标同
+            // 款式（青绿圆角白字）。
+            TextView nb = new TextView(this);
+            nb.setText("手动设定");
+            nb.setTextSize(10.5f);
+            nb.setTextColor(Color.WHITE);
+            nb.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            nb.setPadding(dp(6), dp(1), dp(6), dp(1));
+            GradientDrawable nbg =
+                    new GradientDrawable();
+            nbg.setColor(TEAL);
+            nbg.setCornerRadius(dp(999));
+            nb.setBackground(nbg);
+            LinearLayout.LayoutParams nlp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            nlp.leftMargin = dp(6);
+            nb.setLayoutParams(nlp);
+            row.addView(nb);
+        }
+        box.addView(row);
+        // v1140: 学习成果辅助行——学习家与判定家
+        // 不是同一点时才显示（无手动家时学习家就
+        // 是判定家本体、已在上面家行里，不重复）；
+        // 有手动家时它只是台账参考，判定不读它。
+        String learnKey = p.getString(
+                "learnedHomeKey", "");
+        if (learnKey != null && !learnKey.isEmpty()
+                && !learnKey.equals(homeKey)) {
+            String learnText = p.getString(
+                    "learnedHomeText", "");
+            TextView lt = new TextView(this);
+            lt.setText("自动学习："
+                    + (learnText != null
+                            && !learnText.isEmpty()
+                            ? learnText
+                            : "（地名未读到）")
+                    + (manual ? "（仅作参考，判定以"
+                            + "手动设定为准）" : ""));
+            lt.setTextSize(12);
+            lt.setTextColor(SUB);
+            lt.setPadding(0, dp(1), 0, dp(2));
+            box.addView(lt);
+        }
+        // v1146: 证据制判定的学习成果可见可删：
+        // 双频补记的 BSSID 集合（可清除，主
+        // BSSID 是手动设家时记的、不在此列）+
+        // 基站/蓝牙指纹转正数（只展示）。
+        {
+            String extraBssids = p.getString(
+                    "homeWifiBssidSet", "");
+            int extraN = 0;
+            if (extraBssids != null
+                    && !extraBssids.isEmpty()) {
+                for (String s : extraBssids
+                        .split(",")) {
+                    if (!s.trim().isEmpty()) {
+                        extraN++;
+                    }
+                }
+            }
+            int cellFpN = 0;
+            String cellDays = p.getString(
+                    "homeCellDays", "");
+            if (cellDays != null
+                    && !cellDays.isEmpty()) {
+                for (String e : cellDays
+                        .split(";")) {
+                    int eq = e.indexOf('=');
+                    if (eq > 0 && e.substring(eq + 1)
+                            .split(",")
+                            .length >= 3) {
+                        cellFpN++;
+                    }
+                }
+            }
+            int btFpN = 0;
+            String btFp = p.getString("homeBtFp",
+                    "");
+            if (btFp != null && !btFp.isEmpty()) {
+                for (String e : btFp.split(",")) {
+                    int eq = e.lastIndexOf('=');
+                    if (eq > 0) {
+                        try {
+                            if (Integer.parseInt(
+                                    e.substring(eq + 1)
+                                            .trim())
+                                    >= 3) {
+                                btFpN++;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+            if (extraN > 0 || cellFpN > 0
+                    || btFpN > 0) {
+                LinearLayout erow =
+                        new LinearLayout(this);
+                erow.setOrientation(
+                        LinearLayout.HORIZONTAL);
+                erow.setGravity(
+                        Gravity.CENTER_VERTICAL);
+                erow.setPadding(0, dp(1), 0, dp(2));
+                TextView et = new TextView(this);
+                StringBuilder esb = new StringBuilder(
+                        "到家判定学习：");
+                boolean wrote = false;
+                if (extraN > 0) {
+                    esb.append("多记了 ")
+                            .append(extraN)
+                            .append(" 个家里 WiFi"
+                                    + " 频段");
+                    wrote = true;
+                }
+                if (cellFpN > 0) {
+                    if (wrote) {
+                        esb.append("；");
+                    }
+                    esb.append("基站指纹 ")
+                            .append(cellFpN)
+                            .append(" 个");
+                    wrote = true;
+                }
+                if (btFpN > 0) {
+                    if (wrote) {
+                        esb.append("；");
+                    }
+                    esb.append("蓝牙指纹 ")
+                            .append(btFpN)
+                            .append(" 个");
+                }
+                et.setText(esb.toString());
+                et.setTextSize(12);
+                et.setTextColor(SUB);
+                erow.addView(et,
+                        new LinearLayout.LayoutParams(
+                                0, ViewGroup
+                                        .LayoutParams
+                                        .WRAP_CONTENT,
+                                1f));
+                if (extraN > 0) {
+                    TextView del =
+                            new TextView(this);
+                    del.setText("清除频段");
+                    del.setTextSize(12);
+                    del.setTextColor(TEAL);
+                    del.setPadding(dp(8), dp(2), 0,
+                            dp(2));
+                    del.setOnClickListener(
+                            new View.OnClickListener() {
+                                @Override
+                                public void onClick(
+                                        View v) {
+                                    getSharedPreferences(
+                                            "flymebobo_places",
+                                            MODE_PRIVATE)
+                                            .edit()
+                                            .remove(
+                                                    "homeWifiBssidSet")
+                                            .remove(
+                                                    "homeBssidCand")
+                                            .commit();
+                                    render();
+                                }
+                            });
+                    erow.addView(del);
+                }
+                box.addView(erow);
+            }
+        }
+        buildRegisterEnvRows(box, p, "home");
+        TextView btn = new TextView(this);
+        btn.setText(settingHome ? "正在取当前位置…"
+                : "将当前位置设为家");
+        btn.setTextSize(13.5f);
+        btn.setTextColor(TEAL);
+        btn.setPadding(0, dp(6), 0, dp(4));
+        if (!settingHome) {
+            btn.setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            onSetHomeClicked();
+                        }
+                    });
+        }
+        box.addView(btn);
+        if (homeHint != null && !homeHint.isEmpty()) {
+            TextView h = new TextView(this);
+            h.setText(homeHint);
+            h.setTextSize(12);
+            h.setTextColor(SUB);
+            h.setPadding(0, dp(2), 0, dp(8));
+            box.addView(h);
+        }
+    }
+
+    /** v1165: 「登记当前环境」区（家/工作共用，
+     * 紧挨判定学习行）：手动登记计数行（与学习
+     * 计数分开列，基线只会被重登刷新/重设地点
+     * 清除、学习侧删不掉）+ 登记按钮 + 行内反
+     * 馈。采集与落盘在 VoiceAnnouncer
+     * .registerPlaceEnv（与判定三组取数同源）。 */
+    private void buildRegisterEnvRows(
+            LinearLayout box, SharedPreferences p,
+            final String prefix) {
+        // v1169: Man* 键改走 ManRegFile 文件
+        // 直读——v1168 收口到 placesPrefs 后
+        // 真机实证读侧快照仍旧（见 ManRegFile
+        // 头注），绕开 SharedPreferences 内存
+        // 视图直接解析盘上 XML；直读失败才
+        // 回落 prefs。
+        // v1170: 登记账迁册 flymebobo_
+        // manreg——直读目标随迁（ManRegFile
+        // 内部，含旧册一次性迁移），回落链
+        // 改走新册 prefs；传入的 p 是旧册
+        // （places），不再作 Man* 回落。
+        long regAt;
+        String manCell;
+        String manWifi;
+        String manBt;
+        ManRegFile.Reg manFile =
+                ManRegFile.read(this, prefix);
+        if (manFile != null) {
+            regAt = manFile.regAt;
+            manCell = manFile.cellFp;
+            manWifi = manFile.wifiFp;
+            manBt = manFile.btFp;
+        } else {
+            SharedPreferences mp =
+                    ManRegFile.prefs(this);
+            if (mp == null) {
+                mp = getSharedPreferences(
+                        "flymebobo_manreg",
+                        MODE_PRIVATE);
+            }
+            regAt = mp.getLong(
+                    prefix + "ManRegAt", 0);
+            manCell = mp.getString(
+                    prefix + "ManCellFp", "");
+            manWifi = mp.getString(
+                    prefix + "ManWifiFp", "");
+            manBt = mp.getString(
+                    prefix + "ManBtFp", "");
+        }
+        if (regAt > 0) {
+            TextView mt = new TextView(this);
+            mt.setText("手动登记：基站 "
+                    + countCsv(manCell)
+                    + " 个、WiFi "
+                    + countCsv(manWifi)
+                    + " 个、蓝牙 "
+                    + countCsv(manBt)
+                    + " 个（"
+                    + new java.text.SimpleDateFormat(
+                            "MM-dd HH:mm",
+                            java.util.Locale.US)
+                            .format(new java.util.Date(
+                                    regAt))
+                    + " 登记，判定时直接算数）");
+            mt.setTextSize(12);
+            mt.setTextColor(SUB);
+            mt.setPadding(0, dp(1), 0, dp(2));
+            box.addView(mt);
+        }
+        final boolean busy = "home".equals(prefix)
+                ? registeringHome : registeringWork;
+        TextView btn = new TextView(this);
+        btn.setText(busy ? "正在登记当前环境…"
+                : "登记当前环境");
+        btn.setTextSize(13.5f);
+        btn.setTextColor(TEAL);
+        btn.setPadding(0, dp(6), 0, dp(4));
+        if (!busy) {
+            btn.setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            onRegisterEnvClicked(
+                                    prefix);
+                        }
+                    });
+        }
+        box.addView(btn);
+        String hint = "home".equals(prefix)
+                ? homeRegHint : workRegHint;
+        if (hint != null && !hint.isEmpty()) {
+            TextView h = new TextView(this);
+            h.setText(hint);
+            h.setTextSize(12);
+            h.setTextColor(SUB);
+            h.setPadding(0, dp(2), 0, dp(8));
+            box.addView(h);
+        }
+    }
+
+    private static int countCsv(String s) {
+        if (s == null || s.isEmpty()) {
+            return 0;
+        }
+        int n = 0;
+        for (String e : s.split(",")) {
+            if (!e.trim().isEmpty()) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** v1165: 点「登记当前环境」——后台线程采
+     * 集落盘，回来把逐组计数写进行内反馈：采
+     * 到几个写几个，某组 0 就如实说没采到并
+     * 给可能原因，不许含糊成一句「已登记」。 */
+    private void onRegisterEnvClicked(
+            final String prefix) {
+        final boolean home = "home".equals(prefix);
+        if (home) {
+            registeringHome = true;
+            homeRegHint = null;
+        } else {
+            registeringWork = true;
+            workRegHint = null;
+        }
+        setGroupOpen("places", true);
+        render();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final int[] r = VoiceAnnouncer
+                        .registerPlaceEnv(
+                                MemoryActivity.this,
+                                prefix);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        String text;
+                        if (r == null) {
+                            text = "登记没成功，等一会"
+                                    + "儿再点一次";
+                        } else {
+                            StringBuilder sb =
+                                    new StringBuilder(
+                                            "已登记当前"
+                                                    + "环境：基站 ");
+                            sb.append(r[0])
+                                    .append(" 个、WiFi ")
+                                    .append(r[1])
+                                    .append(" 个、蓝牙 ")
+                                    .append(r[2])
+                                    .append(" 个");
+                            if (r[0] == 0) {
+                                sb.append("；基站没采"
+                                        + "到（可能没信号"
+                                        + "或缺定位权限）");
+                            }
+                            if (r[1] == 0) {
+                                sb.append("；WiFi 没"
+                                        + "采到（可能没开 "
+                                        + "WiFi 或附近没"
+                                        + "信号）");
+                            }
+                            if (r[2] == 0) {
+                                sb.append("；蓝牙没采"
+                                        + "到（附近没有已"
+                                        + "连接或可见的设"
+                                        + "备）");
+                            }
+                            text = sb.toString();
+                        }
+                        if (home) {
+                            registeringHome = false;
+                            homeRegHint = text;
+                        } else {
+                            registeringWork = false;
+                            workRegHint = text;
+                        }
+                        setGroupOpen("places", true);
+                        render();
+                    }
+                });
+            }
+        }, "register-env").start();
+    }
+
+    /** v1086: 点「将当前位置设为家」——没定位权
+     * 限先申请（授权后需再点一次，行内提示说
+     * 清）；有权限则后台线程调 MorningReceiver
+     * .setHomeHere（取点 + 反查地名 + 记 WiFi +
+     * 落台账），回来刷行内提示并重渲染，家行即
+     * 时可见。
+     * v1171: 设家与登记二合一（wei 定）——
+     * setHomeHere 成功落账后在同一后台线程
+     * 里紧接着 registerPlaceEnv("home")，
+     * 先设身份（清旧基线照旧）再登记新基
+     * 线，中间不留空窗；反馈一行合并。设
+     * 家失败则不登记、沿原失败文案。
+     * v1251: 收进 PlaceRegister 共用 helper（与
+     * MainActivity 地址行、XinyuEnhActivity 锚点
+     * 「设定」同一份：精确定位校验 → 后台登记 →
+     * 回主线程回调）；行内提示/设定中态照旧。 */
+    private void onSetHomeClicked() {
+        PlaceRegister.register(this, "home",
+                new PlaceRegister.Callback() {
+                    @Override public void onSetting() {
+                        settingHome = true;
+                        homeHint = null;
+                        setGroupOpen("places", true);
+                        render();
+                    }
+
+                    @Override public void onNeedPermission(
+                            String hint) {
+                        homeHint = hint;
+                        render();
+                    }
+
+                    @Override public void onDone(int code,
+                            MorningReceiver.HomeHere out,
+                            int[] reg, String hint) {
+                        settingHome = false;
+                        homeHint = hint;
+                        setGroupOpen("places", true);
+                        render();
+                    }
+                });
+    }
+
+    /** v1141: 位置组里的「工作」行 + 「将当前
+     * 位置设为工作」按钮 + 学到的下班/通勤数
+     * ——与家行同构：工作真账在 flymebobo_
+     * places 台账（workKey 等，与下班学习/通
+     * 勤/下班提醒判定同源）。手动设的工作带
+     * 「手动设定」标并显示记下的 WiFi；学习成
+     * 果（learnedWorkKey）与判定工作不是同一
+     * 点时以「自动学习」辅助行展示，不冒充、
+     * 不覆盖手动条目（与家同一套手动优先规
+     * 矩）。通常下班与通勤数是活估计（近 14
+     * 天，样本 <3 天只报进度、不下结论）。 */
+    private void buildWorkSection(LinearLayout box) {
+        SharedPreferences p = getSharedPreferences(
+                "flymebobo_places", MODE_PRIVATE);
+        String workKey = p.getString("workKey", "");
+        String workText = p.getString("workText",
+                "");
+        String wifiBssid = p.getString(
+                "workWifiBssid", "");
+        String wifiSsid = p.getString(
+                "workWifiSsid", "");
+        boolean hasWork = workKey != null
+                && !workKey.isEmpty();
+        boolean manual = hasWork && workKey.equals(
+                p.getString("workManualKey", ""));
+        boolean wifiRec = manual && wifiBssid != null
+                && !wifiBssid.isEmpty();
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(9), 0, dp(9));
+        TextView t = new TextView(this);
+        StringBuilder sb = new StringBuilder();
+        if (hasWork) {
+            sb.append("工作：");
+            if (workText != null
+                    && !workText.isEmpty()) {
+                sb.append(workText);
+            } else {
+                sb.append(manual ? "工作（手动）"
+                        : "工作（地名未读到）");
+            }
+            if (wifiRec) {
+                sb.append("\nWiFi：");
+                sb.append(wifiSsid != null
+                        && !wifiSsid.isEmpty()
+                        ? wifiSsid
+                        : "已记下（名称未读到）");
+            }
+        } else {
+            sb.append("工作：还没定——白天常驻的"
+                    + "地点会慢慢学，也可以用下面的"
+                    + "按钮马上定");
+        }
+        t.setText(sb.toString());
+        t.setTextSize(14);
+        t.setTextColor(INK);
+        row.addView(t, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f));
+        if (manual) {
+            TextView nb = new TextView(this);
+            nb.setText("手动设定");
+            nb.setTextSize(10.5f);
+            nb.setTextColor(Color.WHITE);
+            nb.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            nb.setPadding(dp(6), dp(1), dp(6), dp(1));
+            GradientDrawable nbg =
+                    new GradientDrawable();
+            nbg.setColor(TEAL);
+            nbg.setCornerRadius(dp(999));
+            nb.setBackground(nbg);
+            LinearLayout.LayoutParams nlp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            nlp.leftMargin = dp(6);
+            nb.setLayoutParams(nlp);
+            row.addView(nb);
+        }
+        box.addView(row);
+        // 学习成果辅助行（与家同规矩）。
+        String learnKey = p.getString(
+                "learnedWorkKey", "");
+        if (learnKey != null && !learnKey.isEmpty()
+                && !learnKey.equals(workKey)) {
+            String learnText = p.getString(
+                    "learnedWorkText", "");
+            TextView lt = new TextView(this);
+            lt.setText("自动学习："
+                    + (learnText != null
+                            && !learnText.isEmpty()
+                            ? learnText
+                            : "（地名未读到）")
+                    + (manual ? "（仅作参考，判定以"
+                            + "手动设定为准）" : ""));
+            lt.setTextSize(12);
+            lt.setTextColor(SUB);
+            lt.setPadding(0, dp(1), 0, dp(2));
+            box.addView(lt);
+        }
+        // 学到的下班时间（活估计，样本门槛 3 天）。
+        int offSamples = p.getInt("workOffSamples",
+                0);
+        int offUsual = p.getInt("workOffUsualMin",
+                -1);
+        if (offSamples >= 3 && offUsual >= 0) {
+            TextView ot = new TextView(this);
+            ot.setText("通常下班："
+                    + minHhmm(offUsual)
+                    + " 左右（近 14 天 " + offSamples
+                    + " 天样本）");
+            ot.setTextSize(12);
+            ot.setTextColor(SUB);
+            ot.setPadding(0, dp(1), 0, dp(2));
+            box.addView(ot);
+        } else if (offSamples > 0) {
+            TextView ot = new TextView(this);
+            ot.setText("通常下班：还在学（已记 "
+                    + offSamples + " 天，满 3 天开始"
+                    + "估）");
+            ot.setTextSize(12);
+            ot.setTextColor(SUB);
+            ot.setPadding(0, dp(1), 0, dp(2));
+            box.addView(ot);
+        }
+        // 学到的通勤数（同门槛；本版只展示）。
+        int cSamples = p.getInt("commuteSamples",
+                0);
+        if (cSamples >= 3) {
+            StringBuilder cb = new StringBuilder(
+                    "通勤：");
+            int out = p.getInt("commuteOutUsualMin",
+                    -1);
+            int hwDur = p.getInt("commuteHwDurMin",
+                    -1);
+            int whDur = p.getInt("commuteWhDurMin",
+                    -1);
+            int homeArr = p.getInt(
+                    "commuteHomeArrUsualMin", -1);
+            boolean any = false;
+            if (out >= 0) {
+                cb.append("通常 ").append(
+                        minHhmm(out)).append(" 出发");
+                any = true;
+            }
+            if (hwDur > 0) {
+                cb.append(any ? " · " : "")
+                        .append("约 ").append(hwDur)
+                        .append(" 分钟到公司");
+                any = true;
+            }
+            if (homeArr >= 0) {
+                cb.append(any ? "；" : "")
+                        .append("通常 ")
+                        .append(minHhmm(homeArr))
+                        .append(" 到家");
+                any = true;
+            }
+            if (whDur > 0) {
+                cb.append(any ? " · " : "")
+                        .append("路上约 ").append(whDur)
+                        .append(" 分钟");
+                any = true;
+            }
+            if (any) {
+                cb.append("（近 14 天 ")
+                        .append(cSamples)
+                        .append(" 天样本）");
+                TextView ct = new TextView(this);
+                ct.setText(cb.toString());
+                ct.setTextSize(12);
+                ct.setTextColor(SUB);
+                ct.setPadding(0, dp(1), 0, dp(2));
+                box.addView(ct);
+            }
+        } else if (cSamples > 0) {
+            TextView ct = new TextView(this);
+            ct.setText("通勤：还在学（已记 "
+                    + cSamples + " 天）");
+            ct.setTextSize(12);
+            ct.setTextColor(SUB);
+            ct.setPadding(0, dp(1), 0, dp(2));
+            box.addView(ct);
+        }
+        buildRegisterEnvRows(box, p, "work");
+        TextView btn = new TextView(this);
+        btn.setText(settingWork ? "正在取当前位置…"
+                : "将当前位置设为工作");
+        btn.setTextSize(13.5f);
+        btn.setTextColor(TEAL);
+        btn.setPadding(0, dp(6), 0, dp(4));
+        if (!settingWork) {
+            btn.setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            onSetWorkClicked();
+                        }
+                    });
+        }
+        box.addView(btn);
+        if (workHint != null && !workHint.isEmpty()) {
+            TextView h = new TextView(this);
+            h.setText(workHint);
+            h.setTextSize(12);
+            h.setTextColor(SUB);
+            h.setPadding(0, dp(2), 0, dp(8));
+            box.addView(h);
+        }
+    }
+
+    private static String minHhmm(int min) {
+        if (min < 0) {
+            return "--:--";
+        }
+        return String.format(
+                java.util.Locale.US, "%02d:%02d",
+                min / 60, min % 60);
+    }
+
+    /** v1141: 点「将当前位置设为工作」——与设
+     * 家同一套流程（没精确授权先拦下明说；有
+     * 权限后台线程调 MorningReceiver.setWork-
+     * Here），回来刷行内提示并重渲染。结果码
+     * 与设家共用。 */
+    private void onSetWorkClicked() {
+        // v1251: 收进 PlaceRegister 共用 helper（与
+        // 设家同款：设工作成功后同一线程紧接着登记
+        // 当前环境，失败不登记；行内提示/设定中态照旧）。
+        PlaceRegister.register(this, "work",
+                new PlaceRegister.Callback() {
+                    @Override public void onSetting() {
+                        settingWork = true;
+                        workHint = null;
+                        setGroupOpen("places", true);
+                        render();
+                    }
+
+                    @Override public void onNeedPermission(
+                            String hint) {
+                        workHint = hint;
+                        render();
+                    }
+
+                    @Override public void onDone(int code,
+                            MorningReceiver.HomeHere out,
+                            int[] reg, String hint) {
+                        settingWork = false;
+                        workHint = hint;
+                        setGroupOpen("places", true);
+                        render();
+                    }
+                });
+    }
+
+
+
+    // ---------- v1143: 心语台账在记忆本的账面 ----------
+
+    private String ledgerDate(long ts) {
+        if (ts <= 0) {
+            return "";
+        }
+        return new SimpleDateFormat("M月d日",
+                java.util.Locale.CHINA)
+                        .format(new java.util.Date(ts));
+    }
+
+    private void ledgerHead(LinearLayout box, String text) {
+        TextView h = new TextView(this);
+        h.setText(text);
+        h.setTextSize(14);
+        h.setTextColor(INK);
+        h.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        h.setPadding(0, dp(10), 0, dp(2));
+        box.addView(h);
+    }
+
+    private View ledgerRow(String title, String sub,
+            final Runnable onDelete) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(9), 0, dp(9));
+        TextView t = new TextView(this);
+        t.setText(title + (sub == null || sub.isEmpty()
+                ? "" : "\n" + sub));
+        t.setTextSize(14);
+        t.setTextColor(INK);
+        row.addView(t, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f));
+        if (onDelete != null) {
+            TextView del = new TextView(this);
+            del.setText("删除");
+            del.setTextSize(13);
+            del.setTextColor(SUB);
+            del.setPadding(dp(10), dp(4), 0, dp(4));
+            del.setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            onDelete.run();
+                            render();
+                        }
+                    });
+            row.addView(del);
+        }
+        return row;
+    }
+
+    private org.json.JSONArray placesArr(
+            SharedPreferences p, String key) {
+        try {
+            return new org.json.JSONArray(
+                    p.getString(key, "[]"));
+        } catch (Throwable t) {
+            return new org.json.JSONArray();
+        }
+    }
+
+    private void placesSaveArr(SharedPreferences p,
+            String key, org.json.JSONArray arr) {
+        p.edit().putString(key, arr.toString()).apply();
+    }
+
+    /** 位置组尾：心语学到的总览 + 取件点 + 纠正账。 */
+    private void buildXinyuSection(LinearLayout box) {
+        SharedPreferences p = getSharedPreferences(
+                "flymebobo_places", MODE_PRIVATE);
+        ledgerHead(box, "心语学到的");
+        String facts = MorningReceiver.xinyuFactsText(
+                this);
+        TextView ov = new TextView(this);
+        ov.setText(facts.isEmpty()
+                ? "心语引擎还在学（样本攒够才会开口，学到的都记在这里）"
+                : facts);
+        ov.setTextSize(13.5f);
+        ov.setTextColor(SUB);
+        ov.setPadding(0, dp(2), 0, dp(6));
+        box.addView(ov);
+        final org.json.JSONArray points = placesArr(p,
+                "pickupPoints");
+        for (int i = 0; i < points.length(); i++) {
+            final org.json.JSONObject pt =
+                    points.optJSONObject(i);
+            if (pt == null) {
+                continue;
+            }
+            final int idx = i;
+            box.addView(ledgerRow(
+                    "取件点 · " + pt.optString("name"),
+                    "用过 " + pt.optInt("uses", 0)
+                            + " 次 · 最近 "
+                            + ledgerDate(pt.optLong(
+                                    "lastTs", 0)),
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            String nm = pt.optString(
+                                    "name");
+                            points.remove(idx);
+                            placesSaveArr(
+                                    getSharedPreferences(
+                                            "flymebobo_places",
+                                            MODE_PRIVATE),
+                                    "pickupPoints", points);
+                            MorningReceiver.xinyuBlock(
+                                    MemoryActivity.this,
+                                    "pickup", nm);
+                        }
+                    }));
+        }
+        org.json.JSONArray corr = placesArr(p,
+                "xinyuCorrections");
+        if (corr.length() > 0) {
+            ledgerHead(box, "已自动纠正");
+            for (int i = corr.length() - 1; i >= 0;
+                    i--) {
+                org.json.JSONObject co =
+                        corr.optJSONObject(i);
+                if (co == null) {
+                    continue;
+                }
+                box.addView(ledgerRow(
+                        co.optString("label") + "："
+                                + co.optString("from")
+                                + " → "
+                                + co.optString("to"),
+                        ledgerDate(co.optLong("ts", 0))
+                                + " · "
+                                + co.optString("why"),
+                        null));
+            }
+        }
+    }
+
+    /** 日常组尾：作息结论 + 账单/订阅/关注/追更台账。 */
+    private void buildLedgerSection(LinearLayout box) {
+        final SharedPreferences p = getSharedPreferences(
+                "flymebobo_places", MODE_PRIVATE);
+        ledgerHead(box, "心语台账（自动学习）");
+        int ml = p.getInt("mealLunchUsualMin", -1);
+        if (ml >= 0) {
+            box.addView(ledgerRow("午饭点 "
+                            + MorningReceiver.hhmm(ml),
+                    "样本 " + p.getInt("mealLunchSamples", 0)
+                            + " 次 · 在司外出段学得",
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            p.edit().remove(
+                                    "mealLunchUsualMin")
+                                    .remove("mealLunchSamples")
+                                    .apply();
+                            MorningReceiver.xinyuBlock(
+                                    MemoryActivity.this,
+                                    "routine", "mealLunch");
+                        }
+                    }));
+        }
+        int md = p.getInt("mealDinnerUsualMin", -1);
+        if (md >= 0) {
+            box.addView(ledgerRow("晚饭点 "
+                            + MorningReceiver.hhmm(md),
+                    "样本 " + p.getInt("mealDinnerSamples",
+                            0) + " 次 · 傍晚外出段学得",
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            p.edit().remove(
+                                    "mealDinnerUsualMin")
+                                    .remove(
+                                            "mealDinnerSamples")
+                                    .apply();
+                            MorningReceiver.xinyuBlock(
+                                    MemoryActivity.this,
+                                    "routine", "mealDinner");
+                        }
+                    }));
+        }
+        int bed = MorningReceiver.learnedBedtimeMin(p);
+        if (bed > 0) {
+            box.addView(ledgerRow("通常睡点 "
+                            + MorningReceiver.hhmm(
+                                    bed % 1440),
+                    "由活跃节奏学得（样本不足时不驱动提醒）",
+                    null));
+        }
+        final org.json.JSONArray bills = placesArr(p,
+                "billLedger");
+        for (int i = 0; i < bills.length(); i++) {
+            final org.json.JSONObject b =
+                    bills.optJSONObject(i);
+            if (b == null) {
+                continue;
+            }
+            final int idx = i;
+            box.addView(ledgerRow("账单 · "
+                            + b.optString("obj"),
+                    "每月约 " + b.optInt("dueDay", 0)
+                            + " 号 · " + b.optInt("months", 0)
+                            + " 期样本 · 最近 "
+                            + ledgerDate(b.optLong("lastTs",
+                                    0)),
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            String obj = b.optString(
+                                    "obj");
+                            bills.remove(idx);
+                            placesSaveArr(p, "billLedger",
+                                    bills);
+                            MorningReceiver.xinyuBlock(
+                                    MemoryActivity.this,
+                                    "bill", obj);
+                        }
+                    }));
+        }
+        final org.json.JSONArray subs = placesArr(p,
+                "subLedger");
+        for (int i = 0; i < subs.length(); i++) {
+            final org.json.JSONObject s =
+                    subs.optJSONObject(i);
+            if (s == null) {
+                continue;
+            }
+            final int idx = i;
+            box.addView(ledgerRow("订阅 · "
+                            + s.optString("obj"),
+                    "金额 " + s.optString("amount")
+                            + " · 约 " + s.optInt(
+                                    "intervalDays", 0)
+                            + " 天一期 · 下一期 "
+                            + ledgerDate(s.optLong(
+                                    "nextTs", 0)),
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            String obj = s.optString(
+                                    "obj");
+                            subs.remove(idx);
+                            placesSaveArr(p, "subLedger",
+                                    subs);
+                            MorningReceiver.xinyuBlock(
+                                    MemoryActivity.this,
+                                    "sub", obj);
+                        }
+                    }));
+        }
+        final org.json.JSONArray watch = placesArr(p,
+                "watchLedger");
+        for (int i = 0; i < watch.length(); i++) {
+            final org.json.JSONObject w =
+                    watch.optJSONObject(i);
+            if (w == null) {
+                continue;
+            }
+            final int idx = i;
+            box.addView(ledgerRow("关注商品 · "
+                            + w.optString("name"),
+                    w.optString("platform") + " · 关注自 "
+                            + ledgerDate(w.optLong(
+                                    "firstTs", 0))
+                            + " · 已降 " + w.optInt("drops",
+                                    0)
+                            + " 次 · 累计降幅约 "
+                            + Math.round(w.optDouble(
+                                    "cumDropPct", 0))
+                            + "%",
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            String key = w.optString(
+                                    "key");
+                            watch.remove(idx);
+                            placesSaveArr(p, "watchLedger",
+                                    watch);
+                            MorningReceiver.xinyuBlock(
+                                    MemoryActivity.this,
+                                    "watch", key);
+                        }
+                    }));
+        }
+        final org.json.JSONArray follows = placesArr(p,
+                "followLedger");
+        for (int i = 0; i < follows.length(); i++) {
+            final org.json.JSONObject f =
+                    follows.optJSONObject(i);
+            if (f == null) {
+                continue;
+            }
+            final int idx = i;
+            box.addView(ledgerRow(
+                    ("singer".equals(f.optString("kind"))
+                            ? "常听歌手 · " : "在追的剧 · ")
+                            + f.optString("name"),
+                    "信号 " + countEvents(f) + " 次 · 最近 "
+                            + ledgerDate(f.optLong("lastTs",
+                                    0)),
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            String nm = f.optString(
+                                    "name");
+                            follows.remove(idx);
+                            placesSaveArr(p, "followLedger",
+                                    follows);
+                            MorningReceiver.xinyuBlock(
+                                    MemoryActivity.this,
+                                    "follow", nm);
+                        }
+                    }));
+        }
+        org.json.JSONArray returns = placesArr(p,
+                "returnLedger");
+        for (int i = 0; i < returns.length(); i++) {
+            org.json.JSONObject r =
+                    returns.optJSONObject(i);
+            if (r == null || r.optBoolean("acted")) {
+                continue;
+            }
+            box.addView(ledgerRow("退货期 · "
+                            + r.optString("label"),
+                    "期限 " + ledgerDate(r.optLong(
+                            "deadline", 0))
+                            + "（照订单通知原文）",
+                    null));
+        }
+    }
+
+    private int countEvents(org.json.JSONObject e) {
+        org.json.JSONArray ev = e.optJSONArray("events");
+        return ev == null ? 0 : ev.length();
+    }
+
+    /** 人物组尾：常联系人基线（消息+通话频次）。 */
+    private void buildPeopleLedgerSection(
+            LinearLayout box) {
+        final SharedPreferences p = getSharedPreferences(
+                "flymebobo_places", MODE_PRIVATE);
+        final org.json.JSONArray people = placesArr(p,
+                "peopleLedger");
+        if (people.length() == 0) {
+            return;
+        }
+        ledgerHead(box, "常联系人基线（心语学到的）");
+        for (int i = 0; i < people.length(); i++) {
+            final org.json.JSONObject pe =
+                    people.optJSONObject(i);
+            if (pe == null) {
+                continue;
+            }
+            final int idx = i;
+            box.addView(ledgerRow(pe.optString("name"),
+                    "往来 " + pe.optInt("count", 0)
+                            + " 次 · 通常约 "
+                            + Math.round(pe.optDouble(
+                                    "medianGapH", 0))
+                            + " 小时一回 · 最近 "
+                            + ledgerDate(pe.optLong("lastTs",
+                                    0)),
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            String nm = pe.optString(
+                                    "name");
+                            people.remove(idx);
+                            placesSaveArr(p, "peopleLedger",
+                                    people);
+                            MorningReceiver.xinyuBlock(
+                                    MemoryActivity.this,
+                                    "people", nm);
+                        }
+                    }));
+        }
     }
 
     private View buildEntryRow(final String key,
@@ -1337,9 +2678,44 @@ public class MemoryActivity extends Activity {
             public void onClick(View v) {
                 JSONArray a = mem.optJSONArray(key);
                 if (a != null) {
+                    // v1143: 购物习惯条目删除联动——
+                    // 台账同步摘除 + 进纠正拦截账，
+                    // 学习侧不许把同一条学回来。
+                    JSONObject cur = a.optJSONObject(idx);
+                    String shopKey = cur == null ? ""
+                            : cur.optString("shopKey", "");
+                    // v1202: 删过不学回（拦截账）。
+                    if (cur != null) {
+                        XinyuEnh.deleteMemMark(
+                                MemoryActivity.this, key,
+                                cur.optString("text", ""));
+                    }
                     a.remove(idx);
                     AiMemory.save(MemoryActivity.this,
                             mem);
+                    if (!shopKey.isEmpty()) {
+                        SharedPreferences pl =
+                                getSharedPreferences(
+                                        "flymebobo_places",
+                                        MODE_PRIVATE);
+                        org.json.JSONArray sl =
+                                placesArr(pl, "shopLedger");
+                        for (int i = sl.length() - 1;
+                                i >= 0; i--) {
+                            org.json.JSONObject so =
+                                    sl.optJSONObject(i);
+                            if (so != null && shopKey
+                                    .equals(so.optString(
+                                            "key"))) {
+                                sl.remove(i);
+                            }
+                        }
+                        placesSaveArr(pl, "shopLedger",
+                                sl);
+                        MorningReceiver.xinyuBlock(
+                                MemoryActivity.this,
+                                "shop", shopKey);
+                    }
                     render();
                 }
             }
@@ -1366,34 +2742,28 @@ public class MemoryActivity extends Activity {
         clear.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                new AlertDialog.Builder(
-                        MemoryActivity.this)
-                        .setTitle("清空记忆本")
-                        .setMessage("记下的事会全部删掉，"
-                                + "删了找不回来。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("清空",
-                                new DialogInterface
-                                        .OnClickListener() {
-                                    @Override
-                                    public void onClick(
-                                            DialogInterface d,
-                                            int w) {
-                                        AiMemory.save(
-                                                MemoryActivity
-                                                        .this,
-                                                AiMemory
-                                                        .empty());
-                                        render();
-                                        Toast.makeText(
-                                                MemoryActivity
-                                                        .this,
-                                                "已清空",
-                                                Toast.LENGTH_SHORT)
-                                                .show();
-                                    }
-                                })
-                        .show();
+                // v1203: 清空确认换底部弹窗
+                // showConfirm(danger)。
+                SettingsUi.showConfirm(
+                        MemoryActivity.this,
+                        "清空记忆本",
+                        "记下的事会全部删掉，"
+                                + "删了找不回来。",
+                        "清空", true,
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                                AiMemory.save(
+                                        MemoryActivity.this,
+                                        AiMemory.empty());
+                                render();
+                                Toast.makeText(
+                                        MemoryActivity.this,
+                                        "已清空",
+                                        Toast.LENGTH_SHORT)
+                                        .show();
+                            }
+                        });
             }
         });
         body.addView(clear);
@@ -1404,6 +2774,28 @@ public class MemoryActivity extends Activity {
             String[] perms, int[] results) {
         super.onRequestPermissionsResult(req, perms,
                 results);
+        if (req == REQ_LOC_REASK) {
+            // v1136: 一次性重申请结果回执一行（授
+            // 予/拒绝/被压住都记，便于对账）。
+            boolean fine = checkSelfPermission(
+                    android.Manifest.permission
+                            .ACCESS_FINE_LOCATION)
+                    == android.content.pm
+                            .PackageManager
+                            .PERMISSION_GRANTED;
+            boolean coarse = checkSelfPermission(
+                    android.Manifest.permission
+                            .ACCESS_COARSE_LOCATION)
+                    == android.content.pm
+                            .PackageManager
+                            .PERMISSION_GRANTED;
+            FileLog.i("LocPerm reask1136 result fine="
+                    + (fine ? "granted" : "denied")
+                    + " coarse="
+                    + (coarse ? "granted" : "denied"));
+            render();
+            return;
+        }
         if (req == REQ_LOCATION || req == REQ_CALENDAR) {
             render();
         }

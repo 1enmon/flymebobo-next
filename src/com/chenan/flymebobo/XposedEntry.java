@@ -8,7 +8,13 @@ import android.content.IntentFilter;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
 /**
  * flymebobo 2.0 — LSPosed entry.
@@ -332,6 +338,16 @@ public class XposedEntry extends XposedModule {
     private static volatile boolean launcherInitialized = false;
     private static ClassLoader launcherClassLoader;
     private static Application launcherApp;
+    // v1101: 探针状态留底（供状态查询直读）——最近
+    // 一次探针回调报的显隐（边沿派生，null = 还没
+    // 报过）与最近碰过的 RecentsView 实例弱引用
+    // （实例方法钩子的 thisObject）。查询回话时先
+    // 读实例实时可见性（边丢了它也是对的），实例
+    // 不在才退回留底值，两样都没有就不回话。
+    private static volatile Boolean launcherOverviewState;
+    private static volatile
+            java.lang.ref.WeakReference<Object>
+                    launcherRecentsViewRef;
 
     private void hookAppOnCreateLauncher() {
         try {
@@ -392,6 +408,8 @@ public class XposedEntry extends XposedModule {
                             throws Throwable {
                         Object r = chain.proceed();
                         try {
+                            // v1101: 留实例弱引用供状态直读。
+                            stashRecentsView(chain.getThisObject());
                             Object a0 = chain.getArg(0);
                             if (a0 instanceof Boolean) {
                                 sendOverviewBroadcast(
@@ -457,6 +475,8 @@ public class XposedEntry extends XposedModule {
                             throws Throwable {
                         Object r = chain.proceed();
                         try {
+                            // v1101: 留实例弱引用供状态直读。
+                            stashRecentsView(chain.getThisObject());
                             Object a1 = chain.getArg(1);
                             if (a1 instanceof Integer) {
                                 sendOverviewBroadcast(
@@ -493,6 +513,8 @@ public class XposedEntry extends XposedModule {
                                         "com.android.quickstep"
                                                 + ".views"
                                                 + ".RecentsView")) {
+                            // v1101: 留实例弱引用供状态直读。
+                            stashRecentsView(thiz);
                             Object a0 = chain.getArg(0);
                             if (a0 instanceof Integer) {
                                 int v = (Integer) a0;
@@ -513,9 +535,124 @@ public class XposedEntry extends XposedModule {
         } catch (Throwable ignored) {
         }
         FileLog.i("OverviewLauncherHook: probes=" + probes);
+        // v1101: 状态查询接收器（场景引擎问、探针
+        // 答）——与探针同装，失败只丢这条腿。
+        registerOverviewQueryReceiver(app);
+        // v1102: 状态机切换面发现+钩挂（新主信号
+        // 源）——全程 fail-open，钩不到不影响上面
+        // 四探针与查询腿的既有行为。
+        tryHookOverviewStateMachine(cl);
+    }
+
+    /** v1101: 留 RecentsView 实例弱引用（类名核对
+     * 后才留，子类/同名异物不认）。 */
+    private static void stashRecentsView(Object thiz) {
+        try {
+            if (thiz != null && thiz.getClass().getName()
+                    .equals("com.android.quickstep.views"
+                            + ".RecentsView")) {
+                launcherRecentsViewRef =
+                        new java.lang.ref.WeakReference<>(
+                                thiz);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1101: 状态查询接收器——场景引擎在「顶层是
+     * 启动器、在场未判退」时广播来问（ACTION_OVER-
+     * VIEW_QUERY），本接收器读 RecentsView 当前状
+     * 态回话。注册口径与 SystemUI 侧的大接收器一
+     * 致（隐藏 3 参 + RECEIVER_EXPORTED，广播来自
+     * 另一进程）。 */
+    private static void registerOverviewQueryReceiver(
+            final Application app) {
+        try {
+            android.content.BroadcastReceiver qr =
+                    new android.content.BroadcastReceiver() {
+                        @Override
+                        public void onReceive(
+                                android.content.Context context,
+                                android.content.Intent intent) {
+                            answerOverviewStateQuery();
+                        }
+                    };
+            IntentFilter filter = new IntentFilter(
+                    NotificationService.ACTION_OVERVIEW_QUERY);
+            try {
+                Method m = Context.class.getMethod(
+                        "registerReceiver",
+                        android.content.BroadcastReceiver.class,
+                        IntentFilter.class, int.class);
+                m.invoke(app, qr, filter, 2);
+            } catch (Throwable t) {
+                app.registerReceiver(qr, filter);
+            }
+            FileLog.i("OverviewLauncherHook: query receiver on");
+        } catch (Throwable t) {
+            FileLog.i("OverviewLauncherHook: query receiver"
+                    + " failed: " + t);
+        }
+    }
+
+    /** v1101: 答查询——先读 RecentsView 实例的实时
+     * 可见性（visibility + isShown，边沿丢了它也
+     * 是现行状态）；实例不在（弱引用已回收/还没碰
+     * 过）才退回边沿留底值；两样都没有就不回话
+     * （场景引擎那边读不到就不下结论，fail-open）。
+     * 回话走 ACTION_OVERVIEW 带 state_reply=true，
+     * 与边沿广播分开，日志留一行供对账。 */
+    private static void answerOverviewStateQuery() {
+        try {
+            // v1102: 状态机发现中继一次性补发——发现
+            // 时那一发广播 NS 未必在听（监听服务连接
+            // 时序不定），查询能流过来说明守卫活着、
+            // 跨进程链路通，借这次往返把发现结果再送
+            // 一遍，提高 wei 导出日志里能看到
+            // 「OverviewSM relay」的命中率。
+            if (!overviewSmRelayResent
+                    && overviewSmArmedSummary != null) {
+                overviewSmRelayResent = true;
+                sendOverviewSmDiscoveryRelay();
+            }
+            Boolean state = null;
+            java.lang.ref.WeakReference<Object> ref =
+                    launcherRecentsViewRef;
+            Object v = ref == null ? null : ref.get();
+            if (v instanceof android.view.View) {
+                android.view.View rv = (android.view.View) v;
+                state = rv.getVisibility()
+                                == android.view.View.VISIBLE
+                        && rv.isShown();
+            }
+            if (state == null) {
+                state = launcherOverviewState;
+            }
+            if (state == null) {
+                FileLog.i("OverviewLauncherHook: state query"
+                        + " -> unknown (no reply)");
+                return;
+            }
+            Application app = launcherApp;
+            if (app == null) {
+                return;
+            }
+            android.content.Intent intent =
+                    new android.content.Intent(
+                            NotificationService.ACTION_OVERVIEW);
+            intent.putExtra("shown", state.booleanValue());
+            intent.putExtra("state_reply", true);
+            app.sendBroadcast(intent);
+            FileLog.i("OverviewLauncherHook: state query -> "
+                    + state);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void sendOverviewBroadcast(boolean shown) {
+        // v1101: 边沿同时留底，供状态查询在实例读不
+        // 到时退回这个最近已知值。
+        launcherOverviewState = shown;
         try {
             Application app = launcherApp;
             if (app == null) {
@@ -527,6 +664,351 @@ public class XposedEntry extends XposedModule {
             intent.putExtra("shown", shown);
             app.sendBroadcast(intent);
             FileLog.i("OverviewLauncherHook: shown=" + shown);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // v1102: 启动器状态机钩子（overview 恢复换方法——
+    // wei 2026-12-07 01:22 验 v1101 判「还是不行，
+    // 换方法吧」）。思路：Flyme 桌面是 Quickstep 系，
+    // 桌面/最近任务是同一个 Launcher 状态机里的两个
+    // 状态（NORMAL ↔ OVERVIEW），状态切换是启动器
+    // 自己的核心事件、即时且确切——钩住状态机切换
+    // 面，就不必再靠 RecentsView 可见性猜进出。
+    //
+    // 发现纪律（与全模块锚点纪律一致）：类名/方法名
+    // 只作候选提示，命中必须过形状验证；全程
+    // FAIL-OPEN——任一面钩不到就跳过，全落空时
+    // v1101 的腿（探针边+状态直读+应用对账+息屏）
+    // 原样兜底，不许比 v1101 更差。
+    //
+    // 候选面：
+    //  A. 状态类（常量持有类）：候选名 LauncherState
+    //     一族。形状验证 = 本类有 ≥3 个 public static
+    //     自引用常量字段（NORMAL/OVERVIEW/ALL_APPS
+    //     这类单例），且其中有名为 OVERVIEW 的（死
+    //     字符串锚）——拿到 OVERVIEW 单例实例作身份
+    //     比对基准，并留全部常量字段供反查原始名。
+    //  B. 状态管理器切换面：候选名 StateManager /
+    //     BaseStateManager / QuickstepStateManager。
+    //     形状验证 = 声明方法里名为 goToState（提示）
+    //     且首参类型是状态型（可接 A 的状态类、类名
+    //     带 State、非 Object）的方法——沿继承链收
+    //     齐重载逐个钩。钩子里读首参（目标状态），
+    //     与 OVERVIEW 单例身份比对定进出，原始名靠
+    //     A 的常量字段反查（身份命中哪个字段就是
+    //     哪个名，反查不到退回简单类名）。
+    //  C. RecentsView 概览回调面：沿 RecentsView 继
+    //     承链扫名字带 Overview 且带 Shown/Hidden、
+    //     返回 void 的方法（onOverviewShown /
+    //     onOverviewHidden 一类），命中即钩，原始
+    //     名记方法名。
+    // 任一面命中即用（可多面并存，边在场景引擎侧幂
+    // 等合流）；命中清单经 ACTION_OVERVIEW_RELAY
+    // 中继给 App 进程落「OverviewSM relay armed=…」
+    // （本进程 FileLog 在导出日志里缺席，见 NS 侧
+    // 常量注释）。
+    private static volatile boolean overviewSmHookTried;
+    /** OVERVIEW 常量单例（身份比对基准）。 */
+    private static volatile Object overviewSmOverviewInstance;
+    /** 状态类全部自引用常量字段（反查原始名）。 */
+    private static volatile Field[] overviewSmStateFields;
+    /** 发现结果摘要（statemanager xN / recentscb
+     * xN / none），供中继与补发。 */
+    private static volatile String overviewSmArmedSummary;
+    /** 发现中继补发标记（见 answerOverviewState-
+     * Query 里的补发说明）。 */
+    private static volatile boolean overviewSmRelayResent;
+
+    private void tryHookOverviewStateMachine(
+            ClassLoader cl) {
+        if (overviewSmHookTried) {
+            return;
+        }
+        overviewSmHookTried = true;
+        List<String> armed = new ArrayList<>();
+        try {
+            // ---- A. 状态类发现（形状锚） ----
+            Class<?> stateCls = null;
+            Object overviewInst = null;
+            List<Field> constFields = null;
+            String[] stateCandidates = {
+                    "com.android.launcher3.LauncherState",
+                    "com.android.launcher3.statemanager"
+                            + ".LauncherState",
+                    "com.android.quickstep.LauncherState",
+            };
+            for (String name : stateCandidates) {
+                try {
+                    Class<?> c = Class.forName(name,
+                            false, cl);
+                    List<Field> self = new ArrayList<>();
+                    Object ov = null;
+                    for (Field f : c.getFields()) {
+                        if (!Modifier.isStatic(
+                                f.getModifiers())) {
+                            continue;
+                        }
+                        Class<?> ft = f.getType();
+                        // 自引用常量：字段类型与状态类
+                        // 本身互为可赋值（实际即同类；
+                        // 宽松写法容忍 Flyme 把常量声
+                        // 明在基类/子类上的变形）。
+                        if (!c.isAssignableFrom(ft)
+                                && !ft.isAssignableFrom(c)) {
+                            continue;
+                        }
+                        self.add(f);
+                        if ("OVERVIEW".equals(f.getName())) {
+                            try {
+                                ov = f.get(null);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                    if (self.size() >= 3 && ov != null) {
+                        stateCls = c;
+                        overviewInst = ov;
+                        constFields = self;
+                        break;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (stateCls != null) {
+                overviewSmOverviewInstance = overviewInst;
+                overviewSmStateFields = constFields
+                        .toArray(new Field[0]);
+                // ---- B. 状态管理器 goToState 面 ----
+                String[] mgrCandidates = {
+                        "com.android.launcher3.statemanager"
+                                + ".StateManager",
+                        "com.android.launcher3.statemanager"
+                                + ".BaseStateManager",
+                        "com.android.launcher3.uioverrides"
+                                + ".QuickstepStateManager",
+                };
+                int hooked = 0;
+                Set<Method> seen = new HashSet<>();
+                for (String mn : mgrCandidates) {
+                    try {
+                        Class<?> mc = Class.forName(mn,
+                                false, cl);
+                        for (Class<?> k = mc;
+                                k != null
+                                        && k != Object.class;
+                                k = k.getSuperclass()) {
+                            for (Method m
+                                    : k.getDeclaredMethods()) {
+                                if (!"goToState".equals(
+                                        m.getName())) {
+                                    continue;
+                                }
+                                Class<?>[] ps =
+                                        m.getParameterTypes();
+                                if (ps.length < 1) {
+                                    continue;
+                                }
+                                Class<?> p0 = ps[0];
+                                // 形状验证：首参是状态型
+                                // （泛型擦除后多为状态基
+                                // 类）——能接状态类、类名
+                                // 带 State、且非 Object。
+                                if (p0 == Object.class
+                                        || !p0
+                                                .isAssignableFrom(
+                                                        stateCls)
+                                        || !p0.getName()
+                                                .contains(
+                                                        "State")) {
+                                    continue;
+                                }
+                                if (!seen.add(m)) {
+                                    continue;
+                                }
+                                hook(m).intercept(
+                                        new XposedInterface
+                                                .Hooker() {
+                                            @Override
+                                            public Object intercept(
+                                                    XposedInterface
+                                                            .Chain chain)
+                                                    throws Throwable {
+                                                Object r = chain
+                                                        .proceed();
+                                                try {
+                                                    onOverviewSmState(
+                                                            chain.getArg(
+                                                                    0));
+                                                } catch (
+                                                        Throwable ignored) {
+                                                }
+                                                return r;
+                                            }
+                                        });
+                                hooked++;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (hooked > 0) {
+                    armed.add("statemanager x" + hooked);
+                }
+            }
+            // ---- C. RecentsView 概览回调面 ----
+            try {
+                Class<?> rv = Class.forName(
+                        "com.android.quickstep.views"
+                                + ".RecentsView",
+                        false, cl);
+                int hooked = 0;
+                Set<Method> seen = new HashSet<>();
+                for (Class<?> k = rv;
+                        k != null && k != Object.class;
+                        k = k.getSuperclass()) {
+                    for (Method m : k.getDeclaredMethods()) {
+                        String n = m.getName();
+                        boolean shownCb = n.contains("Overview")
+                                && n.contains("Shown");
+                        boolean hiddenCb = n.contains("Overview")
+                                && n.contains("Hidden");
+                        if (!shownCb && !hiddenCb) {
+                            continue;
+                        }
+                        if (m.getReturnType() != void.class) {
+                            continue;
+                        }
+                        if (!seen.add(m)) {
+                            continue;
+                        }
+                        final boolean shown = shownCb;
+                        final String raw = n;
+                        hook(m).intercept(
+                                new XposedInterface.Hooker() {
+                                    @Override
+                                    public Object intercept(
+                                            XposedInterface.Chain chain)
+                                            throws Throwable {
+                                        Object r = chain.proceed();
+                                        try {
+                                            sendOverviewSmBroadcast(
+                                                    shown, raw);
+                                        } catch (Throwable ignored) {
+                                        }
+                                        return r;
+                                    }
+                                });
+                        hooked++;
+                    }
+                }
+                if (hooked > 0) {
+                    armed.add("recentscb x" + hooked);
+                }
+            } catch (Throwable ignored) {
+            }
+        } catch (Throwable ignored) {
+        }
+        overviewSmArmedSummary = armed.isEmpty()
+                ? "none"
+                : String.join(" ", armed);
+        FileLog.i("OverviewSM hook: armed="
+                + overviewSmArmedSummary);
+        sendOverviewSmDiscoveryRelay();
+    }
+
+    /** v1102: 状态机切换命中——目标状态与 OVERVIEW
+     * 单例身份比对定进出；原始状态名靠常量字段反
+     * 查（命中的字段名即原始名，如 NORMAL /
+     * OVERVIEW / ALL_APPS），反查不到退回目标的简
+     * 单类名。 */
+    private static void onOverviewSmState(Object target) {
+        try {
+            if (target == null) {
+                return;
+            }
+            boolean toOv = target
+                    == overviewSmOverviewInstance;
+            String raw = overviewSmStateName(target);
+            if (raw == null) {
+                raw = toOv ? "OVERVIEW"
+                        : target.getClass().getSimpleName();
+            }
+            sendOverviewSmBroadcast(toOv, raw);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1102: 在状态类常量字段里按身份反查原始名。 */
+    private static String overviewSmStateName(
+            Object target) {
+        Field[] fs = overviewSmStateFields;
+        if (fs != null) {
+            for (Field f : fs) {
+                try {
+                    if (f.get(null) == target) {
+                        return f.getName();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    /** v1102: 状态机边广播——沿用 ACTION_OVERVIEW
+     * 通道，带 sm=true 与原始状态名（state），与探
+     * 针边沿（无 sm）/状态回执（state_reply）三分。
+     * 边同时更新 v1101 的探针留底（它就是一条确切
+     * 的概览显隐信号，留底只会更准）。 */
+    private static void sendOverviewSmBroadcast(
+            boolean shown, String rawState) {
+        launcherOverviewState = shown;
+        try {
+            Application app = launcherApp;
+            if (app == null) {
+                return;
+            }
+            android.content.Intent intent =
+                    new android.content.Intent(
+                            NotificationService.ACTION_OVERVIEW);
+            intent.putExtra("shown", shown);
+            intent.putExtra("sm", true);
+            if (rawState != null) {
+                intent.putExtra("state", rawState);
+            }
+            app.sendBroadcast(intent);
+            FileLog.i("OverviewSM edge shown=" + shown
+                    + " state=" + rawState);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1102: 状态机发现结果中继——本进程的
+     * FileLog 在导出日志里缺席，改广播给 App 进程
+     * 落「OverviewSM relay armed=…」。发现时先发
+     * 一发；NS 那时未必在听（监听服务后连），故
+     * answerOverviewStateQuery 里还有一次补发
+     * （查询能流过来说明守卫活着、链路通，补发命
+     * 中率最高）。 */
+    private static void sendOverviewSmDiscoveryRelay() {
+        try {
+            Application app = launcherApp;
+            if (app == null) {
+                return;
+            }
+            android.content.Intent intent =
+                    new android.content.Intent(
+                            NotificationService
+                                    .ACTION_OVERVIEW_RELAY);
+            intent.setPackage("com.chenan.flymebobo");
+            intent.putExtra("kind", "sm");
+            intent.putExtra("armed",
+                    overviewSmArmedSummary != null
+                            ? overviewSmArmedSummary
+                            : "unknown");
+            app.sendBroadcast(intent);
         } catch (Throwable ignored) {
         }
     }
@@ -657,10 +1139,40 @@ public class XposedEntry extends XposedModule {
         filter.addAction(NotificationService.ACTION_DOWNLOAD);
         filter.addAction(NotificationService.ACTION_DOWNLOAD_REMOVE);
         filter.addAction(NotificationService.ACTION_MUSIC_GONE);
+        // v1081: 局域网同步远端事件（NS 引擎 → 面板）。
+        filter.addAction(NotificationService.ACTION_LANSYNC_REMOTE);
         filter.addAction(NotificationService.ACTION_MUSIC_PROGRESS);
         filter.addAction(NotificationService.ACTION_FEATURE_TOGGLE);
         filter.addAction(VoiceAnnouncer.ACTION_VOICE_TEST);
+        // v1154: 自带 Key 通道音色试听（音色名单页发
+        // 来，转 VoiceAnnouncer 直走自带 Key 腿）。
+        filter.addAction(
+                VoiceAnnouncer.ACTION_OWNKEY_TTS_TEST);
+        // v1156: 主设备借道抓取服务（App 进程
+        // PrimaryTts 替副设备合成时发来，转
+        // VoiceAnnouncer 只合成不播放、PCM 落盘
+        // 回执）。
+        filter.addAction(
+                VoiceAnnouncer.ACTION_PRIMARY_TTS_ASK);
+        // v1138: 到家提醒边沿检查（App 进程位置采样
+        // 节拍戳来，转 VoiceAnnouncer 查到家翻转）。
+        filter.addAction(
+                VoiceAnnouncer.ACTION_HOME_REMIND_CHECK);
+        // v1174: 测试到家提醒（MainActivity 按钮发
+        // 来）——与真实边沿同在本侧交付（播报一
+        // 个道：交付只在 SystemUI 进程发生）。
+        filter.addAction(
+                VoiceAnnouncer.ACTION_HOME_REMIND_TEST);
+        // v1178: 发声通道全盘测试（MainActivity
+        // 「发声测试」各钮发来）——转 BubbleWindow
+        // 按通道走各自生产入口，出声仍只在本进程。
+        filter.addAction(
+                VoiceAnnouncer
+                        .ACTION_VOICE_CHANNEL_TEST);
         filter.addAction(NotificationService.ACTION_AI_RESULT);
+        // v1096: 验证码 AI 兜底结果（NS 执行完回
+        // BW 落码，onVcodeAiResult）。
+        filter.addAction(NotificationService.ACTION_VCODE_AI_RESULT);
         filter.addAction(
                 NotificationService.ACTION_TAG_TABLE_CLEAR);
         // v1061: 借道异常主动提醒（BorrowAlert 评估
@@ -697,8 +1209,25 @@ public class XposedEntry extends XposedModule {
         filter.addAction(
                 "com.meizu.voiceassistant"
                         + ".ACTION_SEND_CAPTURE_CURRENT_SCREEN");
-        filter.addAction(MorningReceiver.ACTION_REPORT);
+        filter.addAction(
+                MorningReceiver.ACTION_DIGEST_REPORT);
+        // v1246: 待办变了就重刷面板（本地识别到即挂、
+        // AI 确认后即留/即撤的即时性就靠这一跳）。
+        filter.addAction(
+                MorningReceiver.ACTION_TODO_CHANGED);
         filter.addAction(MorningReceiver.ACTION_NUDGE);
+        // v1141: 下班提前提醒（只闪不语音）。
+        filter.addAction(MorningReceiver.ACTION_WORKOFF);
+        // v1143: 心语引擎场景闪送 + 陌生来电黄页。
+        filter.addAction(MorningReceiver.ACTION_SCENE);
+        // v1257: 票务倒数播报（只念不闪）。
+        filter.addAction(
+                MorningReceiver.ACTION_TICKET_COUNTDOWN);
+        // v1262: 天气预报播报（只念不闪，走
+        // NODE_MORNING）。
+        filter.addAction(
+                MorningReceiver.ACTION_WX_FORECAST);
+        filter.addAction(MorningReceiver.ACTION_CALLERID);
         // v735: 今日卡实时天气 + 今日一句（随机刷新
         // 到点 ASK / 生成结果回送）。
         filter.addAction(
@@ -1040,13 +1569,17 @@ public class XposedEntry extends XposedModule {
                             bw.onLightModeChanged(FeatureFlags.lightMode);
                         }
                     }
-                    // v980: 实时天气背景开关翻动——面板
-                    // 开着就整排重建，背景层随卡挂/摘。
+                    // v1243: 实时天气背景开关翻动——面板
+                    // 侧已与 App 解绑（wei 定）：广播只
+                    // 改静态活值（药丸等消费点），面板开
+                    // 着不再当场重建；面板下次打开时重读
+                    // 存档快照再画。onInfoWxBgChanged 保留
+                    // 备用，不再由广播触发。
                     if ("infoWxBg".equals(fkey)) {
-                        BubbleWindow bw = BubbleWindow.getInstance();
-                        if (bw != null) {
-                            bw.onInfoWxBgChanged();
-                        }
+                        FileLog.i("Light infoWxBg -> "
+                                + (fenabled ? "on" : "off")
+                                + " (panel re-reads on next"
+                                + " open, v1243)");
                     }
                     // v572: 轻气泡黑/白模式翻动——小签与面板
                     // 立即按新皮重画。
@@ -1093,6 +1626,36 @@ public class XposedEntry extends XposedModule {
                         BubbleWindow bw = BubbleWindow.getInstance();
                         if (bw != null) {
                             bw.onSceneHideDotChanged(fenabled);
+                        }
+                    }
+                    // v1087: 耳机门翻动——面板底条出口
+                    // 片随门出现/消失（面板开着当场重
+                    // 建底条；关着下次打开按新值建）。
+                    if ("voiceHeadphoneOnly".equals(fkey)) {
+                        BubbleWindow bw = BubbleWindow.getInstance();
+                        if (bw != null) {
+                            bw.onVoiceHeadphoneOnlyChanged();
+                        }
+                    }
+                    // v1091: 出口手动选择是字符串——
+                    // 面板出口片点按 / NS 落盘 / 设置页
+                    // 清零都借 FEATURE_TOGGLE 带 pos
+                    // extra（同 lightDotPos 通道）：
+                    // SystemUI 当场落值 + 重建底条，
+                    // 出口片图标随手动/自动态翻面。
+                    if ("voiceOutletManual".equals(fkey)) {
+                        String pos = intent.getStringExtra("pos");
+                        if (pos != null) {
+                            FeatureFlags.voiceOutletManual =
+                                    FeatureFlags
+                                            .parseVoiceOutletManual(pos);
+                            FileLog.i("Light voiceOutletManual -> "
+                                    + (FeatureFlags.voiceOutletManual.isEmpty()
+                                            ? "auto" : FeatureFlags.voiceOutletManual));
+                            BubbleWindow bw = BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.onVoiceHeadphoneOnlyChanged();
+                            }
                         }
                     }
                     // v883: 呼吸灯光效开关翻动——
@@ -1153,27 +1716,10 @@ public class XposedEntry extends XposedModule {
                             }
                         }
                     }
-                    // v1064: 节日皮肤【临时调试】强制指
-                    // 定——字符串键，借 pos extra 通道
-                    // （同 lightDotPos 口径）；SystemUI
-                    // 当场重挂皮肤（面板开着同步重建）。
-                    if ("festSkinOverride".equals(fkey)) {
-                        String pos = intent.getStringExtra("pos");
-                        if (pos != null) {
-                            FeatureFlags.festSkinOverride =
-                                    FeatureFlags
-                                            .parseFestSkinOverride(
-                                                    pos);
-                            FileLog.i("FestSkin override -> "
-                                    + FeatureFlags
-                                            .festSkinOverride);
-                            BubbleWindow bw =
-                                    BubbleWindow.getInstance();
-                            if (bw != null) {
-                                bw.onFestSkinChanged();
-                            }
-                        }
-                    }
+                    // v1081: 节日皮肤【临时调试】override
+                    // 分支已随选择器正式撤除（wei 令）——
+                    // festSkinOverride 键自此无写方无读
+                    // 方，收藏页是唯一选皮入口。
                     // v1073: 节日皮肤【撤下标记】——用户
                     // 切黑白撤下当前这节皮肤时由设置页
                     // 写入（字符串键、pos 通道同上）：
@@ -1189,6 +1735,80 @@ public class XposedEntry extends XposedModule {
                             BubbleWindow bw =
                                     BubbleWindow.getInstance();
                             if (bw != null) {
+                                bw.onFestSkinChanged();
+                            }
+                        }
+                    }
+                    // v1080: 节日皮肤【手动启用】——收藏
+                    // 页点「使用」/切黑白撤下时由 App 侧
+                    // 写入（字符串键、pos 通道同上）：
+                    // SystemUI 当场重挂（手动皮上身/撤
+                    // 下）。启用日键紧随其后同路一发，
+                    // 两键都到齐才重挂一次即可——id 键
+                    // 先到时按旧日戳算也无妨（同一毫秒
+                    // 内日键跟到、再重挂一次收敛）。
+                    if ("festSkinManual".equals(fkey)) {
+                        String pos = intent.getStringExtra("pos");
+                        if (pos != null) {
+                            FeatureFlags.festSkinManual =
+                                    FeatureFlags
+                                            .parseFestSkinManual(
+                                                    pos);
+                            FileLog.i("FestSkin manual -> "
+                                    + FeatureFlags
+                                            .festSkinManual);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.onFestSkinChanged();
+                            }
+                        }
+                    }
+                    if ("festSkinManualDay".equals(fkey)) {
+                        String pos = intent.getStringExtra("pos");
+                        if (pos != null) {
+                            FeatureFlags.festSkinManualDay =
+                                    pos;
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                bw.onFestSkinChanged();
+                            }
+                        }
+                    }
+                    // v1124: 通用皮肤【选中款】——通用
+                    // 页点选/退出时由 App 侧写入（字符
+                    // 串键、pos 通道同上）：SystemUI 当
+                    // 场重挂（通用皮上身/撤下，节日皮
+                    // 在场时仍由其优先，见 FestSkin
+                    // .effective）。
+                    if ("commonSkin".equals(fkey)) {
+                        String pos = intent.getStringExtra("pos");
+                        if (pos != null) {
+                            // v1125: 走统一写入——选中款
+                            // 落字段的同时按其 lightSide
+                            // 回填深浅派生缓存（黑/白模
+                            // 式取消后，深浅只认选中款）；
+                            // 深浅真翻面时再补一发主题重
+                            // 画（等价 v1124 选款页另发
+                            // lightPanelWhite 广播的效
+                            // 果，该广播已随分段取消）。
+                            boolean wasWhite =
+                                    FeatureFlags.panelWhite();
+                            FeatureFlags
+                                    .applyCommonSkinSelection(
+                                            pos);
+                            FileLog.i("CommonSkin -> "
+                                    + FeatureFlags
+                                            .commonSkin);
+                            BubbleWindow bw =
+                                    BubbleWindow.getInstance();
+                            if (bw != null) {
+                                if (wasWhite
+                                        != FeatureFlags
+                                                .panelWhite()) {
+                                    bw.onLightPanelThemeChanged();
+                                }
                                 bw.onFestSkinChanged();
                             }
                         }
@@ -1359,8 +1979,8 @@ public class XposedEntry extends XposedModule {
                                                     .aiTagsDisabled));
                         }
                     }
-                    // v1035: 标签位置两档——同通道
-                    // （show extra 带 body/tail），
+                    // 标签位置两档——同通道（show
+                    // extra 带 after/bottom），
                     // SystemUI 侧当场换值并喊
                     // BubbleWindow 按新档重建通知行
                     // （onTagPosChanged，与大卡模式
@@ -1424,6 +2044,29 @@ public class XposedEntry extends XposedModule {
                     // .set 已统一置位，这里只喊
                     // BubbleWindow：面板开着当场折/展
                     // 开，汇总药丸在脸时关掉当场还原。
+                    if ("impSort".equals(fkey)
+                            || "impBadgesDisabled"
+                                    .equals(fkey)
+                            || "impClear".equals(fkey)) {
+                        String show = intent
+                                .getStringExtra("show");
+                        if ("impBadgesDisabled"
+                                .equals(fkey)
+                                && show != null) {
+                            FeatureFlags
+                                    .impBadgesDisabled =
+                                    show;
+                        }
+                        BubbleWindow bw =
+                                BubbleWindow.getInstance();
+                        if (bw != null) {
+                            if ("impClear".equals(fkey)) {
+                                bw.clearImpCorrections();
+                            } else {
+                                bw.onImpSortChanged();
+                            }
+                        }
+                    }
                     if ("burstMerge".equals(fkey)) {
                         BubbleWindow bw =
                                 BubbleWindow.getInstance();
@@ -1621,6 +2264,16 @@ public class XposedEntry extends XposedModule {
                             FileLog.i("Light style -> "
                                     + FeatureFlags
                                             .lightPanelStyle);
+                            // v1105: 面板正开着时当场按新
+                            // 外观重挂（透明度/尺寸/圆角拖
+                            // 完即见效，不等下次开面板；
+                            // onFestSkinChanged 内部只在面
+                            // 板开着时才重挂、关着零动作）。
+                            BubbleWindow bwStyle =
+                                    BubbleWindow.getInstance();
+                            if (bwStyle != null) {
+                                bwStyle.onFestSkinChanged();
+                            }
                         }
                     }
                     // v595: 呼吸灯颜色是字符串——设置页色点
@@ -1879,9 +2532,10 @@ public class XposedEntry extends XposedModule {
                 if (NotificationService.ACTION_MUSIC_GONE.equals(
                         intent.getAction())) {
                     String mkey = intent.getStringExtra("key");
+                    String mpkg = intent.getStringExtra("pkg");
                     BubbleWindow bw = BubbleWindow.getInstance();
                     if (bw != null) {
-                        bw.onLightMusicGone(mkey);
+                        bw.onLightMusicGone(mkey, mpkg);
                     }
                     return;
                 }
@@ -1892,6 +2546,140 @@ public class XposedEntry extends XposedModule {
                 if (VoiceAnnouncer.ACTION_VOICE_TEST.equals(
                         intent.getAction())) {
                     VoiceAnnouncer.speakTest(context);
+                    return;
+                }
+                // v1154: 自带 Key 通道音色试听——转
+                // VoiceAnnouncer 直走自带 Key 腿念测
+                // 试句（选通道音色时听的就是这条腿）。
+                if (VoiceAnnouncer
+                        .ACTION_OWNKEY_TTS_TEST.equals(
+                        intent.getAction())) {
+                    // v1155: 逐行试听可带 voice（听指
+                    // 定音色）与 testId（页面等结果回
+                    // 执）；老路（选音色顺带试听）不
+                    // 带、行为不变。
+                    VoiceAnnouncer.speakOwnKeyTest(
+                            context,
+                            intent.getStringExtra(
+                                    "voice"),
+                            intent.getLongExtra(
+                                    "testId", 0L));
+                    return;
+                }
+                // v1156: 主设备借道抓取——转 Voice-
+                // Announcer 替副设备合成（不播放、
+                // PCM 落盘回执 App 进程）。
+                if (VoiceAnnouncer
+                        .ACTION_PRIMARY_TTS_ASK.equals(
+                        intent.getAction())) {
+                    VoiceAnnouncer.servePrimaryCapture(
+                            context, intent);
+                    return;
+                }
+                // v1138: 到家提醒边沿检查（位置采样节
+                // 拍从 App 进程戳过来）——转 Voice-
+                // Announcer 查到家翻转，判定/防抖/出
+                // 声都在那一侧收口。
+                if (VoiceAnnouncer
+                        .ACTION_HOME_REMIND_CHECK.equals(
+                        intent.getAction())) {
+                    VoiceAnnouncer
+                            .checkHomeArriveRemind(context);
+                    return;
+                }
+                // v1174: 测试到家提醒——转 Voice-
+                // Announcer 在本（SystemUI）进程交
+                // 付，与真实边沿同一条链（App 进程
+                // 直调版拿不到借道令牌，已废）。
+                if (VoiceAnnouncer
+                        .ACTION_HOME_REMIND_TEST.equals(
+                        intent.getAction())) {
+                    // v1178: 发声测试版可带 tag（结果
+                    // 回设置页反馈行）；老路不带、行
+                    // 为不变。
+                    // v1210: NS 现编回执带
+                    // greetPrepDone——转 afterPrep
+                    // 交付（念心语句/固定句明说）。
+                    if (intent.getBooleanExtra(
+                            "greetPrepDone",
+                            false)) {
+                        VoiceAnnouncer
+                                .testHomeRemindAfterPrep(
+                                        context,
+                                        intent
+                                        .getStringExtra(
+                                                "tag"),
+                                        intent
+                                        .getLongExtra(
+                                                "testToken",
+                                                0L),
+                                        intent
+                                        .getBooleanExtra(
+                                                "greetOk",
+                                                false),
+                                        intent
+                                        .getStringExtra(
+                                                "greetReason"),
+                                        intent
+                                        .getStringExtra(
+                                                "greetText"),
+                                        intent
+                                        .getStringExtra(
+                                                "greetForm"),
+                                        intent
+                                        .getLongExtra(
+                                                "greetAt",
+                                                0L));
+                    } else {
+                        // v1260: 诊断测试开关 extra 透传
+                        // （解除拦截/关闭去重）。
+                        VoiceAnnouncer
+                                .testHomeRemind(context,
+                                        intent
+                                        .getStringExtra(
+                                                "tag"),
+                                        intent.getBooleanExtra(
+                                                MorningReceiver
+                                                        .EXTRA_DIAG_BYPASS,
+                                                false),
+                                        intent.getBooleanExtra(
+                                                MorningReceiver
+                                                        .EXTRA_DIAG_NODEDUP,
+                                                false));
+                    }
+                    return;
+                }
+                // v1178: 发声通道全盘测试——转
+                // BubbleWindow 分发到各通道自己的
+                // 生产入口（挂测试 tag 回结果）。
+                // v1260: 诊断测试开关 extra 透传。
+                if (VoiceAnnouncer
+                        .ACTION_VOICE_CHANNEL_TEST
+                        .equals(intent.getAction())) {
+                    BubbleWindow.runChannelTest(
+                            context,
+                            intent.getStringExtra(
+                                    "ch"),
+                            intent.getBooleanExtra(
+                                    MorningReceiver
+                                            .EXTRA_DIAG_BYPASS,
+                                    false),
+                            intent.getBooleanExtra(
+                                    MorningReceiver
+                                            .EXTRA_DIAG_NODEDUP,
+                                    false));
+                    return;
+                }
+                // v1096: 验证码 AI 兜底结果 → BW 回
+                // 填落码（日志不落码明文，两侧同口径）。
+                if (NotificationService.ACTION_VCODE_AI_RESULT
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onVcodeAiResult(
+                                intent.getStringExtra("key"),
+                                intent.getStringExtra("code"));
+                    }
                     return;
                 }
                 // v600: AI 分析结果（App 进程联网算完广播
@@ -1943,45 +2731,76 @@ public class XposedEntry extends XposedModule {
                     return;
                 }
                 // v693: 概览显隐（启动器进程探针广播回
-                // 来）——呼吸灯在最近任务里让位/恢复。
+                // 来）。v1100: 边只转交 BubbleWindow →
+                // 场景引擎记账（旧让位状态机已退役），
+                // 藏/恢复由 overview 场景进出统一管。
+                // v1101: 带 state_reply 的是状态查询回执
+                // （探针直读 RecentsView 当前可见性），
+                // 走状态腿不走边沿腿，两者别混。
+                // v1102: 带 sm=true 的是启动器状态机边
+                // （状态机切换面钩子报来的确切事件 +
+                // 原始状态名），走最高优先级的状态机
+                // 入口（出场零防抖），与边沿/回执再分
+                // 开一路。
                 if (NotificationService.ACTION_OVERVIEW.equals(
                         intent.getAction())) {
                     BubbleWindow bw = BubbleWindow.getInstance();
                     if (bw != null) {
-                        if (intent.getBooleanExtra("shown",
+                        boolean shown = intent.getBooleanExtra(
+                                "shown", false);
+                        if (intent.getBooleanExtra("sm",
                                 false)) {
-                            bw.onOverviewShown();
+                            bw.onOverviewSmEdge(shown,
+                                    intent.getStringExtra(
+                                            "state"));
+                        } else if (intent.getBooleanExtra(
+                                "state_reply", false)) {
+                            bw.onOverviewStateReply(shown);
                         } else {
-                            bw.onOverviewHidden();
+                            bw.onOverviewEdge(shown);
                         }
                     }
                     return;
                 }
-                // v631: 每日早报（App 进程拉完天气广播
-                // 回来）——交给 BubbleWindow 成卡 + 闪。
-                if (MorningReceiver.ACTION_REPORT.equals(
-                        intent.getAction())) {
+                // v1246: 昨日线报告只剩周结——落
+                // weekly_speak.txt 供 App 内读，面板
+                // 不再落卡；昨日回顾整条已取消。
+                // v1262: 昨日回顾生成恢复——digestText
+                // 落 yesterday_speak.txt 供 App 内首
+                // 页周结卡读；只生成＋落账，面板不落
+                // 卡、不播报（见 onDigestReport）。
+                if (MorningReceiver.ACTION_DIGEST_REPORT
+                        .equals(intent.getAction())) {
                     BubbleWindow bw = BubbleWindow.getInstance();
                     if (bw != null) {
-                        bw.onMorningReport(
-                                intent.getStringExtra("line"),
-                                intent.getStringExtra("body"),
+                        bw.onDigestReport(
                                 intent.getStringExtra("dateStr"),
-                                intent.getStringExtra("city"),
-                                intent.getStringExtra(
-                                        "digestHead"),
-                                intent.getStringExtra(
-                                        "digestText"),
-                                intent.getStringExtra(
-                                        "digestChips"),
                                 intent.getStringExtra(
                                         "weeklyHead"),
                                 intent.getStringExtra(
                                         "weeklyText"),
                                 intent.getStringExtra(
-                                        "digestStats"),
+                                        "weeklyStats"),
+                                intent.getBooleanExtra(
+                                        "digestTest",
+                                        false),
+                                intent.getBooleanExtra(
+                                        "digestSilent",
+                                        false),
                                 intent.getStringExtra(
-                                        "weeklyStats"));
+                                        "digestText"),
+                                intent.getBooleanExtra(
+                                        "digestFail",
+                                        false));
+                    }
+                    return;
+                }
+                // v1246: 待办变了——重刷面板展示位。
+                if (MorningReceiver.ACTION_TODO_CHANGED
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onTodoChanged();
                     }
                     return;
                 }
@@ -1991,7 +2810,126 @@ public class XposedEntry extends XposedModule {
                         intent.getAction())) {
                     BubbleWindow bw = BubbleWindow.getInstance();
                     if (bw != null) {
-                        bw.onButlerNudge(
+                        // v1178: 心语测试的生成结果带
+                        // testTag 回来时走测试版入口
+                        // （出声挂 tag 回反馈行）；生
+                        // 产路不带、行为不变。
+                        // v1260: 诊断测试开关——带解除
+                        // 拦截 extra 时出声漏斗的临时
+                        // 静默门跟着放行。
+                        boolean bypass = intent
+                                .getBooleanExtra(
+                                        MorningReceiver
+                                                .EXTRA_DIAG_BYPASS,
+                                        false);
+                        if (bypass) {
+                            VoiceAnnouncer
+                                    .beginTestBypass();
+                        }
+                        try {
+                            bw.onButlerNudge(
+                                    intent.getStringExtra("text"),
+                                    intent.getStringExtra(
+                                            "testTag"));
+                        } finally {
+                            if (bypass) {
+                                VoiceAnnouncer
+                                        .endTestBypass();
+                            }
+                        }
+                    }
+                    return;
+                }
+                // v1141: 下班提前提醒——同主动提醒的
+                // 闪送通道，只闪不语音。
+                if (MorningReceiver.ACTION_WORKOFF.equals(
+                        intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onWorkOffNudge(
+                                intent.getStringExtra("text"));
+                    }
+                    return;
+                }
+                // v1143: 心语引擎场景开口——闪送通
+                // 道（kind 区分场景/本地句/urgent）。
+                // v1260: 诊断「立即检测」的手动测试带
+                // testTag（30 秒同文去重对测试跳过，
+                // 与其余测试同口径）与解除拦截 extra
+                // （出声漏斗的临时静默门跟着放行）；
+                // 生产路两 extra 都不带、行为不变。
+                if (MorningReceiver.ACTION_SCENE.equals(
+                        intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        String testTag = intent
+                                .getStringExtra("testTag");
+                        boolean bypass = intent
+                                .getBooleanExtra(
+                                        MorningReceiver
+                                                .EXTRA_DIAG_BYPASS,
+                                        false);
+                        if (testTag != null) {
+                            VoiceAnnouncer
+                                    .beginTestTag(testTag);
+                        }
+                        if (bypass) {
+                            VoiceAnnouncer
+                                    .beginTestBypass();
+                        }
+                        try {
+                            bw.onSceneNudge(
+                                    intent.getStringExtra("text"),
+                                    intent.getStringExtra("kind"),
+                                    intent.getStringExtra("xid"),
+                                    intent.getStringExtra("todoId"),
+                                    intent.getStringExtra("todoWhy"),
+                                    intent.getBooleanExtra(
+                                            "aiGen", false));
+                        } finally {
+                            if (testTag != null) {
+                                VoiceAnnouncer.endTestTag();
+                            }
+                            if (bypass) {
+                                VoiceAnnouncer
+                                        .endTestBypass();
+                            }
+                        }
+                    }
+                    return;
+                }
+                // v1257: 票务倒数播报——只念不闪（不
+                // 走 ACTION_SCENE 的闪送链，见 Bubble-
+                // Window.speakTicketCountdown）。
+                if (MorningReceiver.ACTION_TICKET_COUNTDOWN
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.speakTicketCountdown(
+                                intent.getStringExtra("text"));
+                    }
+                    return;
+                }
+                // v1262: 天气预报播报——只念不闪（不
+                // 走 ACTION_SCENE 的闪送链，见 Bubble-
+                // Window.speakMorningForecast）。
+                if (MorningReceiver.ACTION_WX_FORECAST
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.speakMorningForecast(
+                                intent.getStringExtra("text"),
+                                intent.getStringExtra(
+                                        "testTag"));
+                    }
+                    return;
+                }
+                // v1143: 陌生来电黄页提醒（闪+播报）。
+                if (MorningReceiver.ACTION_CALLERID.equals(
+                        intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onCallerId(
                                 intent.getStringExtra("text"));
                     }
                     return;
@@ -2010,7 +2948,11 @@ public class XposedEntry extends XposedModule {
                                 intent.getStringExtra("cur"),
                                 intent.getStringExtra("code"),
                                 intent.getIntExtra("sr", -1),
-                                intent.getIntExtra("ss", -1));
+                                intent.getIntExtra("ss", -1),
+                                intent.getStringExtra(
+                                        "skycon"),
+                                intent.getStringExtra(
+                                        "conflict"));
                     }
                     return;
                 }
@@ -2019,13 +2961,38 @@ public class XposedEntry extends XposedModule {
                         .equals(intent.getAction())) {
                     BubbleWindow bw = BubbleWindow.getInstance();
                     if (bw != null) {
-                        bw.onTodayLine(
-                                intent.getBooleanExtra("ok",
-                                        false),
-                                intent.getStringExtra("text"),
-                                intent.getBooleanExtra(
-                                        "fromSummary", false),
-                                intent.getStringExtra("src"));
+                        // v1178: 今日心语测试的生成结
+                        // 果带 testTag 时走测试版入口
+                        // （静默出口回反馈行）；生产
+                        // 路不带、行为不变。
+                        // v1260: 诊断测试开关——带解除
+                        // 拦截 extra 时出声漏斗的临时
+                        // 静默门跟着放行。
+                        boolean bypass = intent
+                                .getBooleanExtra(
+                                        MorningReceiver
+                                                .EXTRA_DIAG_BYPASS,
+                                        false);
+                        if (bypass) {
+                            VoiceAnnouncer
+                                    .beginTestBypass();
+                        }
+                        try {
+                            bw.onTodayLine(
+                                    intent.getBooleanExtra("ok",
+                                            false),
+                                    intent.getStringExtra("text"),
+                                    intent.getBooleanExtra(
+                                            "fromSummary", false),
+                                    intent.getStringExtra("src"),
+                                    intent.getStringExtra(
+                                            "testTag"));
+                        } finally {
+                            if (bypass) {
+                                VoiceAnnouncer
+                                        .endTestBypass();
+                            }
+                        }
                     }
                     return;
                 }
@@ -2118,6 +3085,24 @@ public class XposedEntry extends XposedModule {
                 // the first — only one capsule ever popped. The
                 // popCapsule dedup (v146 key+content) still catches
                 // true duplicates.
+                // v1081: 局域网同步远端事件 → 面板（镜
+                // 像行投递/状态变更/清行；落地全在
+                // BubbleWindow.onLanSyncRemote）。
+                if (NotificationService.ACTION_LANSYNC_REMOTE
+                        .equals(intent.getAction())) {
+                    BubbleWindow.getInstance().onLanSyncRemote(
+                            intent.getStringExtra("kind"),
+                            intent.getStringExtra("target"),
+                            intent.getStringExtra("dev"),
+                            intent.getStringExtra("name"),
+                            intent.getStringExtra("key"),
+                            intent.getStringExtra("pkg"),
+                            intent.getStringExtra("title"),
+                            intent.getStringExtra("text"),
+                            intent.getLongExtra("postTime", 0L),
+                            intent.getIntExtra("state", 0));
+                    return;
+                }
                 String pkg = intent.getStringExtra("pkg");
                 boolean isChatApp = "com.tencent.mm".equals(pkg)
                         || "com.tencent.mobileqq".equals(pkg);
@@ -2310,16 +3295,17 @@ public class XposedEntry extends XposedModule {
         BubbleWindow bw = BubbleWindow.getInstance();
         if (bw != null) {
             bw.onTempSilenceStateChanged();
-            // v718: 设置重载顺带清掉过期的概览让位——
-            // hidden 边丢失时，重载必须能把呼吸灯救回来。
-            bw.onOverviewDownStale("reload");
+            // v1100: 旧 v718「重载顺带清概览让位」已退
+            // 役——overview 归场景引擎持有，重载不清它；
+            // 紧随其后的 onLightModeChanged 自带 refresh
+            // 按现行标记重判。
             // v720: 激活收敛（见方法头注释）。
             if (FeatureFlags.lightMode) {
                 bw.onLightModeChanged(true);
             }
             // v1076: 全量重载顺带收敛节日皮肤——
-            // load 已把 festSkinOverride /
-            // festSkinDismissed 读成新值，但皮肤的
+            // load 已把 festSkinDismissed /
+            // festSkinManual 读成新值，但皮肤的
             // 撤/换此前只靠 onLightModeChanged 顺
             // 带，面板开着时不保证当场生效；这里
             // 显式补发一记（与 FEATURE_TOGGLE 的

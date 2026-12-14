@@ -39,7 +39,7 @@ public class LearnedTags {
     public static final int CONFIRM_MIN = 2;
     /** 词表封顶（与信息卡自学 30 条同量级）；超
     * 了按最近确认时间淘汰最老的。 */
-    public static final int CAP = 60;
+    public static final int CAP = 300;
     /** 每条通知最多抽多少个候选特征词。 */
     private static final int MAX_WORDS = 20;
 
@@ -224,41 +224,72 @@ public static String mapLegacyTag(String tag) {
     }
 }
 
+private static long cacheAt;
+
 private static JSONArray load() {
     File f = file();
-    long mt = f.exists()? f.lastModified(): 0;
-    if (cache!= null && mt == cacheMtime) {
+    long mt = 0;
+    try {
+        mt = f.exists() ? f.lastModified() : 0;
+    } catch (Throwable ignored) {
+    }
+    long now = System.currentTimeMillis();
+    if (cache != null && mt != 0 && mt == cacheMtime) {
+        return cache;
+    }
+    if (cache != null && mt == 0
+            && now - cacheAt < 30000) {
         return cache;
     }
     JSONArray arr = new JSONArray();
+    // v1204: 裸读被分区存储拦时走 readTextRobust
+    // （su cat 兜底）——设置页计数与 NS 沉淀读的
+    // 是同一本账，不再读空气。
+    String s = SettingsStore.readTextRobust(
+            f.getAbsolutePath());
     try {
-        if (f.exists()) {
-            FileInputStream in = new FileInputStream(f);
-            byte[] buf = new byte[(int) f.length()];
-            int n = in.read(buf);
-            in.close();
-            if (n > 0) {
-                arr = new JSONArray(
-                new String(buf, 0, n, "UTF-8"));
-            }
+        if (s != null && !s.trim().isEmpty()) {
+            arr = new JSONArray(s);
         }
     } catch (Throwable ignored) {
     }
     cache = arr;
     cacheMtime = mt;
+    cacheAt = now;
     return arr;
 }
 
-private static void save(JSONArray arr) {
-    try {
-        FileOutputStream out = new FileOutputStream(
-        file());
-        out.write(arr.toString().getBytes("UTF-8"));
-        out.close();
-        cache = arr;
-        cacheMtime = file().lastModified();
-    } catch (Throwable ignored) {
+private static boolean save(
+        android.content.Context ctx, JSONArray arr) {
+    // v1204: 稳健写（普通+su 兜底）+ 具名回执，
+    // 写失败不再静默——原裸写被分区存储拦下、
+    // catch 吞掉，词表从 v1031 起一直没落过盘。
+    boolean ok = SettingsStore.writeTextRobust(ctx,
+            file(), arr.toString());
+    int active = 0;
+    for (int i = 0; i < arr.length(); i++) {
+        JSONObject r = arr.optJSONObject(i);
+        if (r != null && localReady(r)) {
+            active++;
+        }
     }
+    FileLog.i("LearnedTags save ok=" + ok
+            + " total=" + arr.length()
+            + " active=" + active);
+    if (ok) {
+        cache = arr;
+        try {
+            cacheMtime = file().lastModified();
+        } catch (Throwable ignored) {
+            cacheMtime = 0;
+        }
+        cacheAt = System.currentTimeMillis();
+    } else {
+        cache = null;
+        cacheMtime = -1;
+        cacheAt = 0;
+    }
+    return ok;
 }
 
 /** 学一条 AI 结果（只由 NS 在打标成功后调）：
@@ -267,8 +298,9 @@ private static void save(JSONArray arr) {
 * 标签重数；老关联已转正 → 不被一次异标翻
 * 盘。验证码/带码内容调用方已拦，本类再拦一
 * 道。 */
-public static void learn(String pkg, String title,
-String text, String tag) {
+public static void learn(
+android.content.Context ctx, String pkg,
+String title, String text, String tag) {
     if (pkg == null || pkg.isEmpty() || tag == null
     || tag.isEmpty() || "none".equals(tag)) {
         return;
@@ -279,7 +311,7 @@ String text, String tag) {
     // 映射过，重复映射幂等）；普通永不沉淀——
     // 本地词表学的是「这类通知归哪类」，普通是
     // 「哪类都不沾」，学了会污染一切。
-    migrateIfNeeded();
+    migrateIfNeeded(ctx);
     tag = mapLegacyTag(tag);
     if ("normal".equals(tag)) {
         return;
@@ -356,7 +388,7 @@ String text, String tag) {
             }
             arr.remove(oldest);
         }
-        save(arr);
+        save(ctx, arr);
     } catch (Throwable ignored) {
     }
 }
@@ -423,6 +455,214 @@ String text) {
     return hit;
 }
 
+
+    /** v1220 打标重新设计：准确度门——条目准确度
+    * = 确认 n / (n + 纠正 bad)；≥95% 且 n≥2 才
+    * 完全交本地单独定标，低于门槛本地不出标、
+    * 交 AI 复核（调用方 tagsBlob 自然包含该条），
+    * 不误标。bad 来自用户纠正与 AI 复核改判。 */
+    public static final double ACC_GATE = 0.95;
+
+    public static double accuracyOf(JSONObject r) {
+        int n = r.optInt("n", 0);
+        int bad = r.optInt("bad", 0);
+        return (n + bad) <= 0 ? 0 : (double) n / (n + bad);
+    }
+
+    public static boolean localReady(JSONObject r) {
+        return r.optInt("n", 0) >= CONFIRM_MIN
+                && accuracyOf(r) >= ACC_GATE;
+    }
+
+    /** 多标签沉淀：一条通知可同时涉及多类（如
+    * 快递+账单），每类各记一笔；同词已有转正
+    * 条目不在本次标签集内 = AI 改判，记 bad
+    * 拉低其准确度，跌破 95% 自动降回学习中。 */
+    public static void learnMulti(
+            android.content.Context ctx, String pkg,
+            String title, String text,
+            java.util.List<String> tags) {
+        if (tags == null || tags.isEmpty()) return;
+        java.util.LinkedHashSet<String> set =
+                new java.util.LinkedHashSet<>();
+        for (String tg : tags) {
+            String m = mapLegacyTag(tg);
+            m = correctTag(pkg, title, text, m);
+            if (!"normal".equals(m)
+                    && !TagSwitches.isDisabled(
+                            FeatureFlags.aiTagsDisabled, m)) {
+                set.add(m);
+            }
+        }
+        if (set.isEmpty()) return;
+        // AI 改判记 bad（只记已转正条目，学习中
+        // 条目走 learn 的改记逻辑）。
+        try {
+            java.util.List<String> words =
+                    featureWords(title, text);
+            JSONArray arr = load();
+            boolean dirty = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject r = arr.optJSONObject(i);
+                if (r == null || !pkg.equals(
+                        r.optString("pkg", ""))) continue;
+                if (!words.contains(
+                        r.optString("word", ""))) continue;
+                if (r.optInt("n", 0) >= CONFIRM_MIN
+                        && !set.contains(
+                                r.optString("tag", ""))) {
+                    r.put("bad", r.optInt("bad", 0) + 1);
+                    dirty = true;
+                }
+            }
+            if (dirty) save(ctx, arr);
+        } catch (Throwable ignored) {}
+        for (String tg : set) {
+            learn(ctx, pkg, title, text, tg);
+        }
+    }
+
+    /** 多标签本地命中：候选（n≥2）里任一条准确
+    * 度 <95% → 整条交 AI 复核返回空；全过门才
+    * 本地定标，distinct 标签按确认数降序全量
+    * 返回、不设枚数上限（显示层折 +N）。 */
+    public static java.util.List<String> matchMulti(
+            String pkg, String title, String text) {
+        java.util.List<String> out =
+                new java.util.ArrayList<>();
+        if (pkg == null || pkg.isEmpty()) return out;
+        java.util.List<String> words =
+                featureWords(title, text);
+        if (words.isEmpty()) return out;
+        JSONArray arr = load();
+        java.util.Map<String, Integer> best =
+                new java.util.HashMap<>();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject r = arr.optJSONObject(i);
+            if (r == null || !pkg.equals(
+                    r.optString("pkg", ""))) continue;
+            if (!words.contains(
+                    r.optString("word", ""))) continue;
+            if (r.optInt("n", 0) < CONFIRM_MIN) continue;
+            if (!localReady(r)) {
+                // 低于 95%：不本地定标，交 AI 复核。
+                return new java.util.ArrayList<>();
+            }
+            String tag = mapLegacyTag(
+                    r.optString("tag", ""));
+            if ("normal".equals(tag)) continue;
+            tag = correctTag(pkg, title, text, tag);
+            if (TagSwitches.isDisabled(
+                    FeatureFlags.aiTagsDisabled, tag)) {
+                continue;
+            }
+            Integer cur = best.get(tag);
+            int n = r.optInt("n", 0);
+            if (cur == null || n > cur) best.put(tag, n);
+        }
+        java.util.List<java.util.Map.Entry<String, Integer>>
+                es = new java.util.ArrayList<>(
+                        best.entrySet());
+        java.util.Collections.sort(es,
+                new java.util.Comparator<
+                        java.util.Map.Entry<String, Integer>>() {
+                    @Override public int compare(
+                            java.util.Map.Entry<String, Integer> a,
+                            java.util.Map.Entry<String, Integer> b) {
+                        return b.getValue() - a.getValue();
+                    }
+                });
+        for (java.util.Map.Entry<String, Integer> e : es) {
+            out.add(e.getKey());
+        }
+        return out;
+    }
+
+    /** 用户纠正回流（长按改标）：旧标记 bad、新
+    * 标按用户确认沉淀（n 至少转正、bad 清零的
+    * 词条由 learnMulti 正常累计）。 */
+    public static void correctByUser(
+            android.content.Context ctx, String pkg,
+            String title, String text,
+            java.util.List<String> newTags) {
+        learnMulti(ctx, pkg, title, text, newTags);
+        FileLog.i("LearnedTags user correct pkg=" + pkg
+                + " tags=" + newTags);
+    }
+
+    /** 词表详情页数据：全部条目快照（副本）。 */
+    public static java.util.List<JSONObject> entries() {
+        java.util.List<JSONObject> out =
+                new java.util.ArrayList<>();
+        JSONArray arr = load();
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject r = arr.optJSONObject(i);
+            if (r != null) {
+                try {
+                    out.add(new JSONObject(r.toString()));
+                } catch (Throwable ignored) {}
+            }
+        }
+        return out;
+    }
+
+    /** 词表页删一条。 */
+    public static boolean removeEntry(
+            android.content.Context ctx, String pkg,
+            String word, String tag) {
+        try {
+            JSONArray arr = load();
+            JSONArray out = new JSONArray();
+            boolean hit = false;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject r = arr.optJSONObject(i);
+                if (r != null && pkg.equals(
+                        r.optString("pkg", ""))
+                        && word.equals(
+                                r.optString("word", ""))
+                        && tag.equals(
+                                r.optString("tag", ""))) {
+                    hit = true;
+                    continue;
+                }
+                out.put(r);
+            }
+            if (hit) save(ctx, out);
+            return hit;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 词表页纠正一条：改标签，用户确认即转正、
+    * bad 清零（准确度重新累计）。 */
+    public static boolean retagEntry(
+            android.content.Context ctx, String pkg,
+            String word, String oldTag, String newTag) {
+        try {
+            JSONArray arr = load();
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject r = arr.optJSONObject(i);
+                if (r != null && pkg.equals(
+                        r.optString("pkg", ""))
+                        && word.equals(
+                                r.optString("word", ""))
+                        && oldTag.equals(
+                                r.optString("tag", ""))) {
+                    r.put("tag", newTag);
+                    r.put("n", Math.max(CONFIRM_MIN,
+                            r.optInt("n", 0)));
+                    r.put("bad", 0);
+                    r.put("last",
+                            System.currentTimeMillis());
+                    save(ctx, arr);
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
 /** v1032 词表迁移版本标记（learned_tags_mig
 * .txt 的内容），达到即不再重复迁移。 */
 private static final int MIG_VERSION = 1032;
@@ -450,39 +690,31 @@ private static File migFile() {
 * 解析两端还有映射垫片兜底）。只由写方触发
 * （NS 的 onCreate 与 learn）；SystemUI 只读
 * 不迁。 */
-public static synchronized void migrateIfNeeded() {
+public static synchronized void migrateIfNeeded(
+        android.content.Context ctx) {
     if (migChecked) {
         return;
     }
     migChecked = true;
     try {
-        File mf = migFile();
-        if (mf.exists() && mf.length() > 0) {
-            FileInputStream in = new FileInputStream(mf);
-            byte[] buf = new byte[(int) Math.min(
-            mf.length(), 64)];
-            int n = in.read(buf);
-            in.close();
-            if (n > 0 && Integer.parseInt(new String(
-            buf, 0, n, "UTF-8").trim())
-            >= MIG_VERSION) {
-                return;
-            }
+        String migS = SettingsStore.readTextRobust(
+                migFile().getAbsolutePath());
+        if (migS != null && !migS.trim().isEmpty()
+                && Integer.parseInt(migS.trim())
+                >= MIG_VERSION) {
+            return;
         }
         File f = file();
         if (f.exists()) {
             File bak = new File(SettingsStore.DIR_PUBLIC
             + "/learned_tags.json.bak1032");
             if (!bak.exists()) {
-                FileInputStream in = new FileInputStream(f);
-                byte[] buf = new byte[(int) f.length()];
-                int n = in.read(buf);
-                in.close();
-                if (n > 0) {
-                    FileOutputStream bo =
-                    new FileOutputStream(bak);
-                    bo.write(buf, 0, n);
-                    bo.close();
+                String orig = SettingsStore
+                        .readTextRobust(
+                        f.getAbsolutePath());
+                if (orig != null && !orig.isEmpty()) {
+                    SettingsStore.writeTextRobust(ctx,
+                            bak, orig);
                 }
             }
             JSONArray arr = load();
@@ -524,18 +756,15 @@ public static synchronized void migrateIfNeeded() {
                 r.put("n", n);
                 out.put(r);
             }
-            save(out);
+            save(ctx, out);
             FileLog.i("LearnedTags migrate v1032:"
             + " kept=" + out.length()
             + " renamed=" + renamed
             + " halved=" + halved
             + " dropped=" + dropped);
         }
-        FileOutputStream mo = new FileOutputStream(
-        migFile());
-        mo.write(String.valueOf(MIG_VERSION)
-        .getBytes("UTF-8"));
-        mo.close();
+        SettingsStore.writeTextRobust(ctx, migFile(),
+                String.valueOf(MIG_VERSION));
     } catch (Throwable ignored) {
     }
 }
@@ -547,8 +776,7 @@ public static int activeCount() {
     int c = 0;
     for (int i = 0; i < arr.length(); i++) {
         JSONObject r = arr.optJSONObject(i);
-        if (r!= null
-        && r.optInt("n", 0) >= CONFIRM_MIN) {
+        if (r != null && localReady(r)) {
             c++;
         }
     }
@@ -564,15 +792,30 @@ public static int totalCount() {
 * 进程缓存同步作废；其他进程下次读时按文件
 * 不存在/改时间自动失效（与 LearnedRules 同
 * 法）。 */
-public static void clear() {
+public static void clear(
+        android.content.Context ctx) {
+    boolean ok = false;
     try {
         File f = file();
-        if (f.exists()) {
-            f.delete();
-        }
+        ok = !f.exists() || f.delete();
     } catch (Throwable ignored) {
     }
+    if (!ok && ctx != null) {
+        try {
+            Process p = Runtime.getRuntime().exec(
+                    new String[]{"su", "-c",
+                    "rm -f " + file()
+                    .getAbsolutePath()});
+            ok = p.waitFor(10,
+                    java.util.concurrent.TimeUnit
+                    .SECONDS)
+                    && p.exitValue() == 0;
+        } catch (Throwable ignored) {
+        }
+    }
+    FileLog.i("LearnedTags clear ok=" + ok);
     cache = null;
     cacheMtime = -1;
+    cacheAt = 0;
 }
 }

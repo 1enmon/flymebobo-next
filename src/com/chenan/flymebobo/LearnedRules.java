@@ -34,28 +34,38 @@ public class LearnedRules {
         return t.length() > 60 ? t.substring(0, 60) : t;
     }
 
+private static long cacheAt;
+
     private static JSONArray load() {
+        // v1204: 与 LearnedTags 同病同治——裸读/裸写
+        // 公共目录被分区存储拦，改稳健读（su 兜底）。
         File f = file();
-        long mt = f.exists() ? f.lastModified() : 0;
-        if (cache != null && mt == cacheMtime) {
+        long mt = 0;
+        try {
+            mt = f.exists() ? f.lastModified() : 0;
+        } catch (Throwable ignored) {
+        }
+        long now = System.currentTimeMillis();
+        if (cache != null && mt != 0
+                && mt == cacheMtime) {
+            return cache;
+        }
+        if (cache != null && mt == 0
+                && now - cacheAt < 30000) {
             return cache;
         }
         JSONArray arr = new JSONArray();
+        String s = SettingsStore.readTextRobust(
+                f.getAbsolutePath());
         try {
-            if (f.exists()) {
-                FileInputStream in = new FileInputStream(f);
-                byte[] buf = new byte[(int) f.length()];
-                int n = in.read(buf);
-                in.close();
-                if (n > 0) {
-                    arr = new JSONArray(
-                            new String(buf, 0, n, "UTF-8"));
-                }
+            if (s != null && !s.trim().isEmpty()) {
+                arr = new JSONArray(s);
             }
         } catch (Throwable ignored) {
         }
         cache = arr;
         cacheMtime = mt;
+        cacheAt = now;
         return arr;
     }
 
@@ -89,8 +99,9 @@ public class LearnedRules {
 
     /** 学一条：同应用同形状不重复记；上限 30 条，
      * 满了丢最老的。 */
-    public static void learn(String pkg, String title,
-            String kind) {
+    public static void learn(
+            android.content.Context ctx, String pkg,
+            String title, String kind) {
         if (pkg == null || pkg.isEmpty() || kind == null
                 || kind.isEmpty()
                 || "none".equals(kind)) {
@@ -119,12 +130,23 @@ public class LearnedRules {
             while (arr.length() > 30) {
                 arr.remove(0);
             }
-            FileOutputStream out = new FileOutputStream(
-                    file());
-            out.write(arr.toString().getBytes("UTF-8"));
-            out.close();
-            cache = arr;
-            cacheMtime = file().lastModified();
+            boolean ok = SettingsStore.writeTextRobust(
+                    ctx, file(), arr.toString());
+            FileLog.i("LearnedRules save ok=" + ok
+                    + " total=" + arr.length());
+            if (ok) {
+                cache = arr;
+                try {
+                    cacheMtime = file().lastModified();
+                } catch (Throwable ignored) {
+                    cacheMtime = 0;
+                }
+                cacheAt = System.currentTimeMillis();
+            } else {
+                cache = null;
+                cacheMtime = -1;
+                cacheAt = 0;
+            }
         } catch (Throwable ignored) {
         }
     }

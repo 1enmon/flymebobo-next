@@ -76,17 +76,17 @@ import java.util.Set;
  */
 public class QuietRulesActivity extends Activity {
 
-    private static final int BG = Color.rgb(237, 242, 248);
-    private static final int INK = Color.rgb(15, 23, 42);
+    private static final int BG = Color.rgb(251, 252, 253);
+    private static final int INK = SettingsUi.INK;
     private static final int BODY = Color.rgb(51, 65, 85);
-    private static final int SUB = Color.rgb(100, 116, 139);
-    private static final int FAINT = Color.rgb(148, 163, 184);
-    private static final int HAIR = Color.rgb(238, 242, 246);
+    private static final int SUB = SettingsUi.SUB;
+    private static final int FAINT = SettingsUi.MUTED;
+    private static final int HAIR = SettingsUi.LINE;
     private static final int TEAL = Color.rgb(13, 159, 138);
-    private static final int TEAL_BG = Color.rgb(230, 244, 241);
+    private static final int TEAL_BG = SettingsUi.ICON_BG;
     private static final int TEAL_BORDER = Color.rgb(191, 227, 220);
-    private static final int SEG_TRACK = Color.rgb(231, 238, 245);
-    private static final int HL_BG = Color.rgb(233, 246, 242);
+    private static final int SEG_TRACK = Color.rgb(241, 244, 246);
+    private static final int HL_BG = Color.rgb(230, 245, 241);
     private static final int CHIP_OFF = Color.rgb(238, 238, 238);
     private static final int SWITCH_OFF = Color.rgb(203, 213, 225);
 
@@ -108,7 +108,7 @@ public class QuietRulesActivity extends Activity {
         void onSelect(int idx);
     }
 
-    /** 分段控件（预览规格：#E7EEF5 底、白片选中、墨字加粗）。 */
+    /** 分段控件（v1203 预览芯片：选中青绿实心白字、未选白底细边）。 */
     private final class SegControl {
         final LinearLayout box;
         final TextView[] items;
@@ -120,8 +120,9 @@ public class QuietRulesActivity extends Activity {
             this.sel = selected;
             box = new LinearLayout(QuietRulesActivity.this);
             box.setOrientation(LinearLayout.HORIZONTAL);
-            box.setBackground(rounded(SEG_TRACK, dp(999)));
-            box.setPadding(dp(2), dp(2), dp(2), dp(2));
+            // v1203: 分段改芯片形态（选中青绿实心
+            // 白字、未选白底细边，SettingsUi.
+            // paintChip），不再灰轨白片。
             items = new TextView[labels.length];
             for (int i = 0; i < labels.length; i++) {
                 final int idx = i;
@@ -130,8 +131,14 @@ public class QuietRulesActivity extends Activity {
                 tv.setTextSize(textSize);
                 tv.setGravity(Gravity.CENTER);
                 tv.setPadding(0, dp(padV), 0, dp(padV));
-                tv.setLayoutParams(new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                LinearLayout.LayoutParams ilp =
+                        new LinearLayout.LayoutParams(0,
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT, 1f);
+                if (i > 0) {
+                    ilp.leftMargin = dp(6);
+                }
+                tv.setLayoutParams(ilp);
                 tv.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -152,18 +159,9 @@ public class QuietRulesActivity extends Activity {
 
         void paint() {
             for (int i = 0; i < items.length; i++) {
-                if (i == sel) {
-                    items[i].setBackground(rounded(Color.WHITE,
-                            dp(999)));
-                    items[i].setTextColor(INK);
-                    items[i].setTypeface(items[i].getTypeface(),
-                            Typeface.BOLD);
-                } else {
-                    items[i].setBackground(null);
-                    items[i].setTextColor(SUB);
-                    items[i].setTypeface(items[i].getTypeface(),
-                            Typeface.NORMAL);
-                }
+                SettingsUi.paintChip(
+                        QuietRulesActivity.this, items[i],
+                        i == sel);
             }
         }
 
@@ -179,8 +177,7 @@ public class QuietRulesActivity extends Activity {
     /** 开关行（预览规格：46x27 轨，开 = 青绿 + 白钮右置）。 */
     private final class SwitchRow {
         final LinearLayout row;
-        final FrameLayout track;
-        final View dot;
+        final KaiSwitch track;
         boolean on;
 
         SwitchRow(String title, String sub, boolean initial) {
@@ -196,27 +193,23 @@ public class QuietRulesActivity extends Activity {
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             TextView t = new TextView(QuietRulesActivity.this);
             t.setText(title);
-            t.setTextSize(14.5f);
+            t.setTextSize(15);
             t.setTextColor(INK);
             t.setTypeface(t.getTypeface(), Typeface.BOLD);
             texts.addView(t);
             if (sub != null && !sub.isEmpty()) {
                 TextView s = new TextView(QuietRulesActivity.this);
                 s.setText(sub);
-                s.setTextSize(11.5f);
-                s.setTextColor(FAINT);
+                s.setTextSize(12.5f);
+                s.setTextColor(SUB);
                 s.setPadding(0, dp(2), 0, 0);
                 texts.addView(s);
             }
             row.addView(texts);
-            track = new FrameLayout(QuietRulesActivity.this);
+            // v1097: 开关收编 KaiSwitch 单一组件。
+            track = new KaiSwitch(QuietRulesActivity.this);
             track.setLayoutParams(new LinearLayout.LayoutParams(
-                    dp(46), dp(27)));
-            dot = new View(QuietRulesActivity.this);
-            dot.setBackground(rounded(Color.WHITE, dp(999)));
-            FrameLayout.LayoutParams dlp = new FrameLayout
-                    .LayoutParams(dp(21), dp(21));
-            track.addView(dot, dlp);
+                    dp(46), dp(27) /*v1206 A案46x27*/));
             row.addView(track);
             paint();
         }
@@ -227,15 +220,7 @@ public class QuietRulesActivity extends Activity {
         }
 
         void paint() {
-            track.setBackground(rounded(on ? TEAL : SWITCH_OFF,
-                    dp(999)));
-            FrameLayout.LayoutParams p = (FrameLayout.LayoutParams)
-                    dot.getLayoutParams();
-            p.gravity = Gravity.CENTER_VERTICAL
-                    | (on ? Gravity.END : Gravity.START);
-            p.leftMargin = on ? 0 : dp(3);
-            p.rightMargin = on ? dp(3) : 0;
-            dot.setLayoutParams(p);
+            track.setOn(on);
         }
     }
 
@@ -258,6 +243,7 @@ public class QuietRulesActivity extends Activity {
     private SwitchRow sceneVideoRow;
     private LinearLayout sceneBlock;
     private TextView sceneChev;
+    private TextView sceneStateVal;
     private boolean sceneOpen;
     private SwitchRow sceneHideRow;
     private SwitchRow linkRow;
@@ -340,6 +326,9 @@ public class QuietRulesActivity extends Activity {
     private EditText searchBox;
     private boolean appsLoaded;
     private String anchorTarget;
+    // v1235: 六类拆分——section=rules 只显收纳（全部应用+名单），
+    // section=scene 只显场景与免打扰；无 section 原整页。
+    private String section1235;
     private String pkgTarget;
     private View anchorSilence;
     private View anchorScene;
@@ -361,6 +350,8 @@ public class QuietRulesActivity extends Activity {
                     : getIntent().getStringExtra("highlight");
             pkgTarget = getIntent() == null ? null
                     : getIntent().getStringExtra("pkg");
+            section1235 = getIntent() == null ? null
+                    : getIntent().getStringExtra("section");
         } catch (Throwable ignored) {
         }
         // v533 同款：静默补弹回执来自 SystemUI（跨进程），
@@ -382,18 +373,43 @@ public class QuietRulesActivity extends Activity {
         }
 
         scrollView = new ScrollView(this);
+        // v1201: 状态栏 inset 挂 ScrollView 本体
+        // （clipToPadding 默认真，内容滚不进状态
+        // 栏下；原 box 内边距滚上去即重叠）。
+        scrollView.setPadding(0, statusBarHeight(), 0, 0);
         scrollView.setBackgroundColor(BG);
         scrollView.setFillViewport(true);
         rootBox = new LinearLayout(this);
         rootBox.setOrientation(LinearLayout.VERTICAL);
-        rootBox.setPadding(dp(16), statusBarHeight() + dp(14),
+        rootBox.setPadding(dp(16), dp(14),
                 dp(16), dp(28));
         scrollView.addView(rootBox);
         buildHeader();
+        int defStart = rootBox.getChildCount();
         buildDefaultCard();
+        int sceneStart = rootBox.getChildCount();
         buildSceneCard();
+        int listStart = rootBox.getChildCount();
         buildListSection();
         buildFoot();
+        // v1235: 按 section 藏另一半（构建与接线原样，
+        // 只显隐；开关同键，设置页场景行与本页一致）
+        if ("rules".equals(section1235)) {
+            for (int i = sceneStart; i < listStart; i++) {
+                rootBox.getChildAt(i)
+                        .setVisibility(View.GONE);
+            }
+        } else if ("scene".equals(section1235)) {
+            for (int i = defStart; i < sceneStart; i++) {
+                rootBox.getChildAt(i)
+                        .setVisibility(View.GONE);
+            }
+            for (int i = listStart;
+                    i < rootBox.getChildCount(); i++) {
+                rootBox.getChildAt(i)
+                        .setVisibility(View.GONE);
+            }
+        }
         setContentView(scrollView);
         refreshSilence();
         refreshSceneLinkage();
@@ -441,34 +457,25 @@ public class QuietRulesActivity extends Activity {
     // ================= 页头 =================
 
     private void buildHeader() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setTextSize(28);
-        back.setTextColor(INK);
-        back.setPadding(0, 0, dp(8), dp(3));
-        back.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
-        row.addView(back);
-        TextView title = new TextView(this);
-        title.setText("静默规则");
-        title.setTextSize(19);
-        title.setTextColor(INK);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        row.addView(title);
-        rootBox.addView(row);
-        TextView sub = new TextView(this);
-        sub.setText("场景（含免打扰） · 应用名单，都在这一页管完");
-        sub.setTextSize(12.5f);
-        sub.setTextColor(SUB);
-        sub.setPadding(dp(4), dp(2), dp(4), dp(14));
-        rootBox.addView(sub);
+        // v1203: 页头换 SettingsUi.header 形态
+        // （36 白返回钮 + 20 标题 + 12.5 副题），
+        // 原标题/副文文案保留。
+        LinearLayout header = SettingsUi.header(this,
+                "rules".equals(section1235) ? "收纳规则"
+                        : "scene".equals(section1235)
+                        ? "场景与免打扰" : "静默规则",
+                "rules".equals(section1235)
+                        ? "每个应用弹出 / 收纳 / 永不弹"
+                        : "scene".equals(section1235)
+                        ? "专注时谁能突破"
+                        : "场景（含免打扰） · 应用名单，都在这一页管完");
+        LinearLayout.LayoutParams hlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.bottomMargin = dp(14);
+        header.setLayoutParams(hlp);
+        rootBox.addView(header);
     }
 
     // ================= 全部应用默认卡 =================
@@ -478,14 +485,14 @@ public class QuietRulesActivity extends Activity {
         LinearLayout card = whiteCard(16);
         TextView name = new TextView(this);
         name.setText("全部应用");
-        name.setTextSize(14.5f);
+        name.setTextSize(15);
         name.setTextColor(INK);
         name.setTypeface(name.getTypeface(), Typeface.BOLD);
         card.addView(name);
         TextView sub = new TextView(this);
         sub.setText("全局默认 · 单独设过的应用不跟这一行");
-        sub.setTextSize(11.5f);
-        sub.setTextColor(FAINT);
+        sub.setTextSize(12.5f);
+        sub.setTextColor(SUB);
         sub.setPadding(0, dp(2), 0, dp(10));
         card.addView(sub);
         int defMode = defaultRuleMode();
@@ -555,17 +562,23 @@ public class QuietRulesActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView t = new TextView(this);
         t.setText("场景模式");
-        t.setTextSize(14.5f);
+        t.setTextSize(15);
         t.setTextColor(INK);
         t.setTypeface(t.getTypeface(), Typeface.BOLD);
         texts.addView(t);
         TextView s = new TextView(this);
         s.setText("游戏、影视、免打扰，三个模式都在这张卡里");
-        s.setTextSize(11.5f);
-        s.setTextColor(FAINT);
+        s.setTextSize(12.5f);
+        s.setTextColor(SUB);
         s.setPadding(0, dp(2), 0, 0);
         texts.addView(s);
         bar.addView(texts);
+        // v1203: 卡头右侧状态摘要（真实开关态，
+        // refreshSceneState 维护）。
+        sceneStateVal = new TextView(this);
+        sceneStateVal.setTextSize(12.5f);
+        sceneStateVal.setTextColor(SUB);
+        bar.addView(sceneStateVal);
         sceneChev = new TextView(this);
         sceneChev.setText("›");
         sceneChev.setTextSize(20);
@@ -660,10 +673,40 @@ public class QuietRulesActivity extends Activity {
         sceneBlock.addView(sceneHideRow.row);
         card.addView(sceneBlock);
         rootBox.addView(card);
+        // v1203: 折叠状态落 uistate 小账记住
+        // （默认收起，同旧版）；锚点强制展开
+        // 走不落盘的重载，优先于记忆。
+        setSilenceExpanded(SettingsUi.foldGet(this,
+                "quiet_silence", false), false);
+        setSceneExpanded(SettingsUi.foldGet(this,
+                "quiet_scene", false), false);
+        refreshSceneState();
+    }
+
+    /** v1203: 场景卡头右侧状态摘要——游戏/影视
+     *  子开关现值 + 免打扰是否在跑，均为真实值。 */
+    private void refreshSceneState() {
+        if (sceneStateVal == null || prefs == null) {
+            return;
+        }
+        boolean dnd = TempSilence.readState(this).active();
+        sceneStateVal.setText("游戏"
+                + (sceneSubOn("sceneGame") ? "开" : "关")
+                + "·影视"
+                + (sceneSubOn("sceneVideo") ? "开" : "关")
+                + "·免打扰" + (dnd ? "中" : "关"));
     }
 
     private void setSceneExpanded(boolean open) {
+        setSceneExpanded(open, true);
+    }
+
+    private void setSceneExpanded(boolean open,
+            boolean persist) {
         sceneOpen = open;
+        if (persist) {
+            SettingsUi.foldPut(this, "quiet_scene", open);
+        }
         if (sceneBlock != null) {
             sceneBlock.setVisibility(open
                     ? View.VISIBLE : View.GONE);
@@ -703,7 +746,7 @@ public class QuietRulesActivity extends Activity {
     private LinearLayout subPanel() {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
-        p.setBackground(rounded(Color.rgb(246, 248, 251),
+        p.setBackground(rounded(Color.rgb(241, 244, 246),
                 dp(16)));
         p.setPadding(dp(14), dp(2), dp(14), dp(2));
         LinearLayout.LayoutParams lp = new LinearLayout
@@ -734,14 +777,14 @@ public class QuietRulesActivity extends Activity {
         TextView t = new TextView(this);
         // v1059: 改名「免打扰模式」（wei 定，仅 UI 文案）。
         t.setText("免打扰模式");
-        t.setTextSize(14.5f);
+        t.setTextSize(15);
         t.setTextColor(INK);
         t.setTypeface(t.getTypeface(), Typeface.BOLD);
         texts.addView(t);
         TextView s = new TextView(this);
         s.setText("开会、午睡时用 · 到点自动恢复，结束时按顺序补弹");
-        s.setTextSize(11.5f);
-        s.setTextColor(FAINT);
+        s.setTextSize(12.5f);
+        s.setTextColor(SUB);
         s.setPadding(0, dp(2), 0, 0);
         texts.addView(s);
         bar.addView(texts);
@@ -840,7 +883,16 @@ public class QuietRulesActivity extends Activity {
     }
 
     private void setSilenceExpanded(boolean open) {
+        setSilenceExpanded(open, true);
+    }
+
+    private void setSilenceExpanded(boolean open,
+            boolean persist) {
         silenceOpen = open;
+        if (persist) {
+            SettingsUi.foldPut(this, "quiet_silence",
+                    open);
+        }
         if (silenceBlock != null) {
             silenceBlock.setVisibility(open
                     ? View.VISIBLE : View.GONE);
@@ -906,17 +958,9 @@ public class QuietRulesActivity extends Activity {
         chip.setText(label);
         chip.setGravity(Gravity.CENTER);
         chip.setTextSize(13);
-        chip.setTextColor(sel ? TEAL : SUB);
-        if (sel) {
-            chip.setTypeface(chip.getTypeface(), Typeface.BOLD);
-        }
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(sel ? TEAL_BG : CHIP_OFF);
-        bg.setCornerRadius(dp(12));
-        if (sel) {
-            bg.setStroke(dp(1), TEAL_BORDER);
-        }
-        chip.setBackground(bg);
+        // v1203: 时长芯片同预览芯片形态（选中
+        // 青绿实心白字、未选白底细边）。
+        SettingsUi.paintChip(this, chip, sel);
         chip.setPadding(0, dp(9), 0, dp(9));
         chip.setLayoutParams(new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -1009,6 +1053,7 @@ public class QuietRulesActivity extends Activity {
         if (selectedMinutes != s.minutes) {
             selectedMinutes = s.minutes;
         }
+        refreshSceneState();
         if (silenceOpen) {
             buildSilenceButtons();
         } else {
@@ -1030,18 +1075,11 @@ public class QuietRulesActivity extends Activity {
 
     private void buildListSection() {
         rootBox.addView(sectionTitle("应用名单"));
-        searchBox = new EditText(this);
-        searchBox.setHint("搜索应用（没设过的默认跟随、场景里排队）");
+        // v1203: 搜索框换 styledInput（白底圆角
+        // 12 + LINE 描边）。
+        searchBox = SettingsUi.styledInput(this,
+                "搜索应用（没设过的默认跟随、场景里排队）");
         searchBox.setSingleLine(true);
-        searchBox.setTextSize(14);
-        searchBox.setTextColor(INK);
-        searchBox.setHintTextColor(FAINT);
-        GradientDrawable sb = new GradientDrawable();
-        sb.setColor(Color.WHITE);
-        sb.setStroke(dp(1), Color.rgb(216, 221, 227));
-        sb.setCornerRadius(dp(13));
-        searchBox.setBackground(sb);
-        searchBox.setPadding(dp(16), dp(11), dp(16), dp(11));
         LinearLayout.LayoutParams seLp = new LinearLayout
                 .LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1361,7 +1399,7 @@ public class QuietRulesActivity extends Activity {
         nameLine.setGravity(Gravity.CENTER_VERTICAL);
         TextView name = new TextView(this);
         name.setText(e.label);
-        name.setTextSize(14.5f);
+        name.setTextSize(15);
         name.setTextColor(INK);
         name.setTypeface(name.getTypeface(), Typeface.BOLD);
         name.setSingleLine(true);
@@ -1391,8 +1429,8 @@ public class QuietRulesActivity extends Activity {
         texts.addView(nameLine);
         TextView sub = new TextView(this);
         sub.setText(subTextFor(e));
-        sub.setTextSize(11.5f);
-        sub.setTextColor(FAINT);
+        sub.setTextSize(12.5f);
+        sub.setTextColor(SUB);
         sub.setPadding(0, dp(2), 0, 0);
         sub.setSingleLine(true);
         sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1820,6 +1858,7 @@ public class QuietRulesActivity extends Activity {
      *  个子开关任一开（各自按播种口径取现值）——两个
      *  都关才置灰。 */
     private void refreshSceneLinkage() {
+        refreshSceneState();
         boolean on = sceneSubOn("sceneGame")
                 || sceneSubOn("sceneVideo");
         for (Map.Entry<String, SegControl> en
@@ -1856,12 +1895,14 @@ public class QuietRulesActivity extends Activity {
         View target = anchorViewFor(anchorTarget);
         // v1059: 免打扰已搬进场景主卡作子卡——落点展开
         // 两层（主卡 + 免打扰子卡）；场景落点展开主卡。
+        // v1203: 锚点强制展开优先于折叠记忆，
+        // 且不改写记忆（persist=false）。
         if ("silence".equals(anchorTarget)) {
-            setSceneExpanded(true);
-            setSilenceExpanded(true);
+            setSceneExpanded(true, false);
+            setSilenceExpanded(true, false);
         }
         if ("scene".equals(anchorTarget)) {
-            setSceneExpanded(true);
+            setSceneExpanded(true, false);
         }
         if (target != null) {
             scrollToView(target);
@@ -2078,10 +2119,8 @@ public class QuietRulesActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(20), dp(padV), dp(20), dp(padV));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setCornerRadius(dp(22));
-        card.setBackground(bg);
+        // v1203: 白卡 r20 无描边（SettingsUi.cardBg）。
+        card.setBackground(SettingsUi.cardBg(this));
         LinearLayout.LayoutParams lp = new LinearLayout
                 .LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT);

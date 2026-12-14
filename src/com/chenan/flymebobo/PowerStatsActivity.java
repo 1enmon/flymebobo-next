@@ -1,8 +1,6 @@
 package com.chenan.flymebobo;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -50,17 +48,20 @@ import java.util.Map;
 public class PowerStatsActivity extends Activity {
 
     private static final int TEAL = Color.rgb(13, 159, 138);
-    private static final int INK = Color.rgb(15, 23, 42);
+    private static final int INK = SettingsUi.INK;
     private static final int BODY = Color.rgb(51, 65, 85);
-    private static final int SUB = Color.rgb(100, 116, 139);
-    private static final int FAINT = Color.rgb(148, 163, 184);
-    private static final int HAIR = Color.rgb(238, 242, 246);
-    private static final int PAGE_BG = Color.rgb(237, 242, 248);
+    private static final int SUB = SettingsUi.SUB;
+    private static final int FAINT = SettingsUi.MUTED;
+    private static final int HAIR = SettingsUi.LINE;
+    private static final int PAGE_BG = SettingsUi.BG;
     private static final int BAR_SOFT = Color.rgb(191, 227, 220);
-    private static final int TAB_BG = Color.rgb(231, 238, 245);
+    private static final int TAB_BG = Color.rgb(241, 244, 246);
     private static final int DANGER = Color.rgb(220, 38, 38);
 
     private LinearLayout box;
+    // v1205: 两分区（排行榜/近 7 天）手风琴互斥。
+    private final SettingsUi.Accordion foldAccordion =
+            new SettingsUi.Accordion();
     private boolean showTotal;
     private PowerStats.Snapshot todaySnap;
     private PowerStats.Snapshot totalSnap;
@@ -85,6 +86,10 @@ public class PowerStatsActivity extends Activity {
         } catch (Throwable ignored) {
         }
         setTitle("功耗统计");
+        // v1203: 今日/累计选择落 uistate 记住
+        // （默认今日）。
+        showTotal = SettingsUi.foldGet(this,
+                "power_total", false);
         // v1020: 先预建当日 journal/base 空文件
         // （能建的目录里其他进程从此只追加）。
         PowerStats.ensureTodayFiles();
@@ -100,11 +105,15 @@ public class PowerStatsActivity extends Activity {
             }
         }, "power-stats-fold").start();
         ScrollView root = new ScrollView(this);
+        // v1201: 状态栏 inset 挂 ScrollView 本体
+        // （clipToPadding 默认真，内容滚不进状态
+        // 栏下；原 box 内边距滚上去即重叠）。
+        root.setPadding(0, statusBarHeight(), 0, 0);
         root.setBackgroundColor(PAGE_BG);
         root.setFillViewport(true);
         box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), statusBarHeight() + dp(14),
+        box.setPadding(dp(16), dp(14),
                 dp(16), navigationBarHeight() + dp(20));
         root.addView(box);
         setContentView(root);
@@ -159,8 +168,9 @@ public class PowerStatsActivity extends Activity {
         box.addView(sec);
         buildRows();
         buildRank();
-        box.addView(sectionTitle("近 7 天（估算 mAh）"));
         buildBars();
+        // v1205: 旧版两区多开存量只留第一个开着的。
+        foldAccordion.normalize();
         buildClear();
         TextView foot = new TextView(this);
         foot.setText("口径：活动量在模块干活的路口逐件"
@@ -176,27 +186,11 @@ public class PowerStatsActivity extends Activity {
     }
 
     private void buildHeader() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setTextSize(28);
-        back.setTextColor(INK);
-        back.setPadding(0, 0, dp(8), dp(3));
-        back.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
-        row.addView(back);
-        TextView title = new TextView(this);
-        title.setText("功耗统计");
-        title.setTextSize(19);
-        title.setTextColor(INK);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        row.addView(title);
+        // v1203: 页头换 SettingsUi.header，补副文
+        // 案一句耗电口径。
+        LinearLayout row = SettingsUi.header(this,
+                "功耗统计",
+                "活动量是模块自记真数，电量是估算");
         row.setPadding(0, 0, 0, dp(16));
         box.addView(row);
     }
@@ -270,6 +264,9 @@ public class PowerStatsActivity extends Activity {
                     public void onClick(View v) {
                         if (showTotal) {
                             showTotal = false;
+                            SettingsUi.foldPut(
+                                    PowerStatsActivity.this,
+                                    "power_total", false);
                             build();
                         }
                     }
@@ -280,6 +277,9 @@ public class PowerStatsActivity extends Activity {
                     public void onClick(View v) {
                         if (!showTotal) {
                             showTotal = true;
+                            SettingsUi.foldPut(
+                                    PowerStatsActivity.this,
+                                    "power_total", true);
                             build();
                         }
                     }
@@ -301,11 +301,10 @@ public class PowerStatsActivity extends Activity {
         t.setPadding(0, dp(7), 0, dp(7));
         t.setTypeface(Typeface.DEFAULT_BOLD);
         if (on) {
-            t.setTextColor(INK);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.WHITE);
-            bg.setCornerRadius(dp(99));
-            t.setBackground(bg);
+            // v1203: 分段选中青绿实心白字。
+            t.setTextColor(Color.WHITE);
+            t.setBackground(SettingsUi.rounded(
+                    TEAL, dp(99)));
         } else {
             t.setTextColor(SUB);
         }
@@ -352,6 +351,13 @@ public class PowerStatsActivity extends Activity {
                 "进度跟踪中的下载",
                 s.download + " 条",
                 "估算 " + fmtMah(s.estDownloadMah()) + " mAh",
+                true);
+        addRow(card, "📡", "判定取证",
+                "判定实时取证（WiFi·基站·定位·蓝牙）",
+                s.vfCnt + " 次 · "
+                        + Math.round(s.vfMs / 1000.0) + " 秒",
+                "估算 " + fmtMah(s.estVerdictFetchMah())
+                        + " mAh",
                 false);
         box.addView(card);
     }
@@ -395,8 +401,9 @@ public class PowerStatsActivity extends Activity {
         TextView title = new TextView(this);
         title.setText("应用通知量（"
                 + (showTotal ? "累计" : "今日") + "）");
-        title.setTextSize(13);
-        title.setTextColor(SUB);
+        // v1203: 节头 14.5 粗墨色 + 折叠箭头。
+        title.setTextSize(14.5f);
+        title.setTextColor(INK);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         title.setPadding(dp(4), dp(2), 0, dp(10));
         head.addView(title,
@@ -410,6 +417,12 @@ public class PowerStatsActivity extends Activity {
         follow.setTextColor(FAINT);
         follow.setPadding(0, dp(2), dp(4), dp(10));
         head.addView(follow);
+        final TextView rankChev = new TextView(this);
+        rankChev.setText("▾");
+        rankChev.setTextSize(13);
+        rankChev.setTextColor(SUB);
+        rankChev.setPadding(dp(4), dp(2), dp(4), dp(10));
+        head.addView(rankChev);
         box.addView(head);
         long max = list.get(0).getValue();
         if (max <= 0) {
@@ -431,6 +444,59 @@ public class PowerStatsActivity extends Activity {
         note.setTextColor(FAINT);
         note.setPadding(dp(6), 0, dp(6), 0);
         box.addView(note);
+        // v1203: 排行榜折叠（默认展开、状态记住）。
+        wireFold(head, rankChev, "power_rank",
+                card, note);
+    }
+
+    /** v1203: 节头折叠接线——点节头开合目标
+     *  视图、箭头旋转、状态落 uistate 记住
+     *  （默认展开）。v1205: 两分区手风琴互斥，
+     *  展开本区自动收起另一区。 */
+    private void wireFold(View head, final TextView chev,
+            final String key, final View... targets) {
+        final boolean[] open = {SettingsUi.foldGet(
+                this, key, true)};
+        final Runnable paint = new Runnable() {
+            @Override
+            public void run() {
+                for (View t : targets) {
+                    t.setVisibility(open[0]
+                            ? View.VISIBLE : View.GONE);
+                }
+                chev.setRotation(open[0] ? 0f : -90f);
+            }
+        };
+        paint.run();
+        foldAccordion.register(key,
+                new SettingsUi.FoldSection() {
+                    @Override
+                    public boolean isOpen() {
+                        return open[0];
+                    }
+
+                    @Override
+                    public void setOpen(boolean o) {
+                        open[0] = o;
+                        SettingsUi.foldPut(
+                                PowerStatsActivity.this,
+                                key, o);
+                        paint.run();
+                    }
+                });
+        head.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                open[0] = !open[0];
+                SettingsUi.foldPut(
+                        PowerStatsActivity.this, key,
+                        open[0]);
+                paint.run();
+                if (open[0]) {
+                    foldAccordion.opened(key);
+                }
+            }
+        });
     }
 
     private void addRankRow(LinearLayout card,
@@ -467,13 +533,12 @@ public class PowerStatsActivity extends Activity {
             ic.setText(label.isEmpty() ? "?"
                     : label.substring(0, 1));
             ic.setTextSize(14);
-            ic.setTextColor(Color.WHITE);
+            // v1203: 无图标回落砖改浅底青字。
+            ic.setTextColor(SettingsUi.TEAL_D);
             ic.setTypeface(Typeface.DEFAULT_BOLD);
             ic.setGravity(Gravity.CENTER);
-            GradientDrawable ibg = new GradientDrawable();
-            ibg.setColor(TEAL);
-            ibg.setCornerRadius(dp(9));
-            ic.setBackground(ibg);
+            ic.setBackground(SettingsUi.rounded(
+                    SettingsUi.ICON_BG, dp(12)));
             LinearLayout.LayoutParams ilp =
                     new LinearLayout.LayoutParams(
                             dp(34), dp(34));
@@ -582,10 +647,8 @@ public class PowerStatsActivity extends Activity {
         ic.setText(icon);
         ic.setTextSize(16);
         ic.setGravity(Gravity.CENTER);
-        GradientDrawable ibg = new GradientDrawable();
-        ibg.setColor(Color.rgb(230, 244, 241));
-        ibg.setCornerRadius(dp(10));
-        ic.setBackground(ibg);
+        ic.setBackground(SettingsUi.rounded(
+                SettingsUi.ICON_BG, dp(12)));
         LinearLayout.LayoutParams ilp =
                 new LinearLayout.LayoutParams(dp(34), dp(34));
         ilp.rightMargin = dp(12);
@@ -634,6 +697,22 @@ public class PowerStatsActivity extends Activity {
     }
 
     private void buildBars() {
+        // v1203: 近 7 天节头（14.5 粗 + 折叠箭头，
+        // 默认展开、状态记住）。
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView ht = sectionTitle("近 7 天（估算 mAh）");
+        head.addView(ht, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1.0f));
+        final TextView barsChev = new TextView(this);
+        barsChev.setText("▾");
+        barsChev.setTextSize(13);
+        barsChev.setTextColor(SUB);
+        barsChev.setPadding(dp(4), dp(2), dp(4), dp(10));
+        head.addView(barsChev);
+        box.addView(head);
         String[] days = new String[7];
         PowerStats.Snapshot[] snaps =
                 PowerStats.readLast7Days(days);
@@ -693,6 +772,7 @@ public class PowerStatsActivity extends Activity {
         }
         card.addView(bars);
         box.addView(card);
+        wireFold(head, barsChev, "power_bars7", card);
     }
 
     /** yyyy-MM-dd -> Calendar.DAY_OF_WEEK（1=周日）。 */
@@ -722,27 +802,24 @@ public class PowerStatsActivity extends Activity {
         btn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                new AlertDialog.Builder(
-                        PowerStatsActivity.this)
-                        .setTitle("清零统计")
-                        .setMessage("今日、近 7 天和累计的"
+                // v1203: 清零确认换底部弹窗
+                // showConfirm(danger)。
+                SettingsUi.showConfirm(
+                        PowerStatsActivity.this,
+                        "清零统计",
+                        "今日、近 7 天和累计的"
                                 + "活动量、估算电量与应用通知"
                                 + "量排行榜都会清零，"
-                                + "不可恢复。确定清零？")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("清零",
-                                new DialogInterface
-                                        .OnClickListener() {
-                                    @Override
-                                    public void onClick(
-                                            DialogInterface d,
-                                            int w) {
-                                        PowerStats.clearAll();
-                                        reload();
-                                        build();
-                                    }
-                                })
-                        .show();
+                                + "不可恢复。确定清零？",
+                        "清零", true,
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                                PowerStats.clearAll();
+                                reload();
+                                build();
+                            }
+                        });
             }
         });
         card.addView(btn);
@@ -755,10 +832,8 @@ public class PowerStatsActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(20), dp(20), dp(20), dp(20));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setCornerRadius(dp(22));
-        card.setBackground(bg);
+        // v1203: 白卡 r20 无描边（预览定版）。
+        card.setBackground(SettingsUi.cardBg(this));
         LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
@@ -771,8 +846,8 @@ public class PowerStatsActivity extends Activity {
     private TextView sectionTitle(String text) {
         TextView t = new TextView(this);
         t.setText(text);
-        t.setTextSize(13);
-        t.setTextColor(SUB);
+        t.setTextSize(14.5f);
+        t.setTextColor(INK);
         t.setTypeface(Typeface.DEFAULT_BOLD);
         t.setPadding(dp(4), dp(2), dp(4), dp(10));
         return t;

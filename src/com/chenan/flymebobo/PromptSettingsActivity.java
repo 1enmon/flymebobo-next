@@ -1,8 +1,6 @@
 package com.chenan.flymebobo;
 
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -40,17 +38,18 @@ import java.util.List;
  * NS 每次请求现读现用。
  * v913：全沉浸（去系统标题栏大黑边、状态栏透明沉
  * 浸 + 顶部补状态栏高、页头补标题与返回箭头）+ 进
- * 入动画（整页上滑 12dp/淡入 280ms，页头先、两张
+ * 入动画（整页上滑 12dp/淡入 280ms，页头先、三张
  * 分组卡依次、页底钮最后，每张延迟约 45ms 上浮
- * 8dp 淡入，只播首次创建）。 */
+ * 8dp 淡入，只播首次创建）。v1250：分组三张卡
+ * （摘要自成一组，见 ITEMS 注）。 */
 public class PromptSettingsActivity extends Activity {
 
     private static final int TEAL = Color.rgb(13, 159, 138);
-    private static final int TINT = Color.rgb(230, 245, 242);
-    private static final int INK = Color.rgb(30, 41, 59);
-    private static final int SUB = Color.rgb(100, 116, 139);
-    private static final int HAIR = Color.rgb(226, 232, 240);
-    private static final int PAGE_BG = Color.rgb(245, 247, 250);
+    private static final int TINT = Color.rgb(230, 245, 241);
+    private static final int INK = SettingsUi.INK;
+    private static final int SUB = SettingsUi.SUB;
+    private static final int HAIR = SettingsUi.LINE;
+    private static final int PAGE_BG = SettingsUi.BG;
     private static final int RED = Color.rgb(220, 38, 38);
     private static final int BADGE_OFF =
             Color.rgb(238, 238, 238);
@@ -72,26 +71,51 @@ public class PromptSettingsActivity extends Activity {
 
     /** 分组按用途定版（wei 预览）：播报类归「对你说
      * 话的」，纯干活类归「埋头干活的」。今日心语是
-     * 直接对用户说话的心语播报（第二人称），归前者。 */
+     * 直接对用户说话的心语播报（第二人称），归前者。
+     * v1250: 摘要独立成大类（wei 2026-12-14 定「摘
+     * 要是摘要、不归心语」）——摘要提示词自成一
+     * 组「摘要」，不再挂「对你说话的」组里；键、
+     * 默认词、人设与称呼口径一字未改。 */
     private static final Item[] ITEMS = {
-            new Item("对你说话的", "摘要",
+            new Item("摘要", "摘要",
                     AiPrompts.KEY_SUMMARY,
                     NotificationService.SUMMARY_PROMPT_DEFAULT),
-            new Item("对你说话的", "早报",
-                    AiPrompts.KEY_MORNING,
-                    AiPrompts.MORNING_DEFAULT),
             new Item("对你说话的", "昨日回顾",
                     AiPrompts.KEY_DIGEST,
                     AiPrompts.DIGEST_DEFAULT),
             new Item("对你说话的", "每周回顾",
                     AiPrompts.KEY_WEEKLY,
                     AiPrompts.WEEKLY_DEFAULT),
-            new Item("对你说话的", "主动提醒",
-                    AiPrompts.KEY_NUDGE,
-                    AiPrompts.NUDGE_DEFAULT),
-            new Item("对你说话的", "今日心语",
+            new Item("对你说话的", "心语 · 主词",
+                    AiPrompts.KEY_XINYU,
+                    AiPrompts.XINYU_DEFAULT),
+            new Item("对你说话的", "心语简报 · 闲话",
                     AiPrompts.KEY_TODAY,
                     AiPrompts.TODAY_DEFAULT),
+            new Item("对你说话的", "心语简报 · 傍晚巡检",
+                    AiPrompts.KEY_NUDGE,
+                    AiPrompts.NUDGE_DEFAULT),
+            new Item("对你说话的", "心语简报 · 下班",
+                    AiPrompts.KEY_WORKOFF,
+                    AiPrompts.WORKOFF_DEFAULT),
+            new Item("对你说话的", "心语简报 · 出门",
+                    AiPrompts.KEY_DEPART,
+                    AiPrompts.DEPART_DEFAULT),
+            new Item("对你说话的", "心语简报 · 在司关心",
+                    AiPrompts.KEY_CARE,
+                    AiPrompts.CARE_DEFAULT),
+            new Item("对你说话的", "心语简报 · 吃饭",
+                    AiPrompts.KEY_MEAL,
+                    AiPrompts.MEAL_DEFAULT),
+            new Item("对你说话的", "心语简报 · 回家路上",
+                    AiPrompts.KEY_COMMUTE,
+                    AiPrompts.COMMUTE_DEFAULT),
+            new Item("对你说话的", "心语简报 · 睡前",
+                    AiPrompts.KEY_BEDTIME,
+                    AiPrompts.BEDTIME_DEFAULT),
+            new Item("对你说话的", "心语简报 · 附近推荐",
+                    AiPrompts.KEY_LEISURE,
+                    AiPrompts.LEISURE_DEFAULT),
             new Item("埋头干活的", "待办提取",
                     AiPrompts.KEY_TODO,
                     AiPrompts.TODO_DEFAULT),
@@ -101,15 +125,68 @@ public class PromptSettingsActivity extends Activity {
             new Item("埋头干活的", "记忆本更新",
                     AiPrompts.KEY_MEMORY,
                     AiPrompts.MEMORY_DEFAULT),
-            new Item("埋头干活的", "信息核对",
-                    AiPrompts.KEY_INFO,
-                    AiPrompts.INFO_DEFAULT),
             new Item("埋头干活的", "手动识别",
                     AiPrompts.KEY_MANUAL,
                     AiPrompts.MANUAL_DEFAULT),
             new Item("埋头干活的", "歌词",
                     AiPrompts.KEY_LYRIC,
                     AiPrompts.LYRIC_DEFAULT),
+            new Item("对你说话的", "心语简报 · 恶劣天气",
+                    AiPrompts.KEY_SEVERE_WX,
+                    AiPrompts.SEVERE_WX_DEFAULT),
+            new Item("对你说话的", "心语简报 · 到家问候",
+                    AiPrompts.KEY_HOME_GREET,
+                    AiPrompts.HOME_GREET_DEFAULT),
+            new Item("对你说话的", "心语简报 · 待办提醒",
+                    AiPrompts.KEY_TODOAI,
+                    AiPrompts.TODOAI_DEFAULT),
+            // v1262: 天气预报 AI 推荐提示词（单独一键，
+            // 提示词页可改）。
+            new Item("对你说话的", "心语简报 · 天气预报推荐",
+                    AiPrompts.KEY_WX_ADVICE,
+                    AiPrompts.WX_ADVICE_DEFAULT),
+            // v1254: 10 条新功能场景简报（wei 2026-12-14
+            // 定「全部都加」）——点开是方案 §四.2 的
+            // 默认词，可改可存；场景 id 见 XinyuCls.
+            // NEW_IDS，出声走心语发声一扇门。v1257:
+            // 12 条并入场景心语，每条 aiCls_<场景 id>
+            // 开关已撤、由场景心语统一管理，简报键留着。
+            new Item("对你说话的", "心语简报 · 常听推荐",
+                    AiPrompts.KEY_LISTEN,
+                    AiPrompts.LISTEN_DEFAULT),
+            new Item("对你说话的", "心语简报 · 补货提醒",
+                    AiPrompts.KEY_RESTOCK,
+                    AiPrompts.RESTOCK_DEFAULT),
+            new Item("对你说话的", "心语简报 · 出门前通勤提醒",
+                    AiPrompts.KEY_GOWORK,
+                    AiPrompts.GOWORK_DEFAULT),
+            new Item("对你说话的", "心语简报 · 吃药喝水提醒",
+                    AiPrompts.KEY_MEDS,
+                    AiPrompts.MEDS_DEFAULT),
+            new Item("对你说话的", "心语简报 · 周末休闲推荐",
+                    AiPrompts.KEY_WEEKEND,
+                    AiPrompts.WEEKEND_DEFAULT),
+            new Item("对你说话的", "心语简报 · 发薪日提醒",
+                    AiPrompts.KEY_PAYDAY,
+                    AiPrompts.PAYDAY_DEFAULT),
+            new Item("对你说话的", "心语简报 · 商家到达转告",
+                    AiPrompts.KEY_SHOP_ARRIVE,
+                    AiPrompts.SHOP_ARRIVE_DEFAULT),
+            new Item("对你说话的", "心语简报 · 久坐提醒",
+                    AiPrompts.KEY_SIT_LONG,
+                    AiPrompts.SIT_LONG_DEFAULT),
+            new Item("对你说话的", "心语简报 · 常去的店到店提醒",
+                    AiPrompts.KEY_SHOP_VISIT,
+                    AiPrompts.SHOP_VISIT_DEFAULT),
+            new Item("对你说话的", "心语简报 · 提醒别人复述",
+                    AiPrompts.KEY_RELAY,
+                    AiPrompts.RELAY_DEFAULT),
+            // v1257: 信息核对归通知（wei 2026-12-15 定）——
+            // 提示词跟着走，归到通知类目下；入口见
+            // MainActivity 六类表（通知 › 信息核对）。
+            new Item("通知", "信息核对",
+                    AiPrompts.KEY_INFO,
+                    AiPrompts.INFO_DEFAULT),
     };
 
     private static final class Holder {
@@ -119,6 +196,7 @@ public class PromptSettingsActivity extends Activity {
         TextView chev;
         EditText input;
         LinearLayout editor;
+        View row;
         boolean open;
     }
 
@@ -152,14 +230,28 @@ public class PromptSettingsActivity extends Activity {
         // 版本标记）——标签体系换代后，本页打标词
         // 展示/编辑读到的是新默认或用户自定义。
         AiPrompts.migrateTagsDefault(this);
+        // v1157: 记忆更新词同理（排在打标词之后，
+        // 共用版本标记）——本页展示/编辑读到的是
+        // 「不自动删除」新默认或用户自定义。
+        AiPrompts.migrateMemoryDefault(this);
+        AiPrompts.migrateXinyu1248Defaults(this);
+        // v1254: 10 条新功能提示词同理（排在 1248
+        // 之后，共用版本标记）——四份提示词存量旧
+        // 默认清键后，本页读到的是新默认或用户自
+        // 定义。
+        AiPrompts.migrateXinyu1254Defaults(this);
         prefs = getSharedPreferences(AiPrompts.PREFS,
                 MODE_PRIVATE);
         root = new ScrollView(this);
+        // v1201: 状态栏 inset 挂 ScrollView 本体
+        // （clipToPadding 默认真，内容滚不进状态
+        // 栏下；原 box 内边距滚上去即重叠）。
+        root.setPadding(0, statusBarHeight(), 0, 0);
         root.setBackgroundColor(PAGE_BG);
         box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16),
-                statusBarHeight() + dp(14), dp(16),
+                dp(14), dp(16),
                 navigationBarHeight() + dp(20));
         root.addView(box);
         setContentView(root);
@@ -236,45 +328,10 @@ public class PromptSettingsActivity extends Activity {
         openHolder = null;
         // v913: 标题栏去掉后页头自带标题 + 返回箭头
         // （预览页头口径：标题「提示词」+ 小字说明）。
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setTextSize(28);
-        back.setTextColor(INK);
-        back.setPadding(0, 0, dp(8), dp(3));
-        back.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
-        header.addView(back);
-        LinearLayout texts = new LinearLayout(this);
-        texts.setOrientation(LinearLayout.VERTICAL);
-        TextView title = new TextView(this);
-        title.setText("提示词");
-        title.setTextSize(20);
-        title.setTextColor(INK);
-        title.setTypeface(Typeface.DEFAULT,
-                Typeface.BOLD);
-        texts.addView(title);
-        TextView head = new TextView(this);
-        head.setText("点开一条编辑；留空则用默认词");
-        head.setTextSize(12.5f);
-        head.setTextColor(SUB);
-        LinearLayout.LayoutParams hlp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = dp(3);
-        head.setLayoutParams(hlp);
-        texts.addView(head);
-        header.addView(texts,
-                new LinearLayout.LayoutParams(0,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        1f));
+        // v1203: 页头换 SettingsUi.header（36 白
+        // 返回钮 + 20 标题 + 12.5 副题）。
+        LinearLayout header = SettingsUi.header(this,
+                "提示词", "点开一条编辑；留空则用默认词");
         box.addView(header);
         String lastGroup = null;
         LinearLayout card = null;
@@ -284,8 +341,11 @@ public class PromptSettingsActivity extends Activity {
                 lastGroup = it.group;
                 TextView g = new TextView(this);
                 g.setText(it.group);
-                g.setTextSize(12.5f);
-                g.setTextColor(SUB);
+                // v1203: 分组头加粗 14.5 墨色。
+                g.setTextSize(14.5f);
+                g.setTextColor(INK);
+                g.setTypeface(Typeface.DEFAULT,
+                        Typeface.BOLD);
                 LinearLayout.LayoutParams glp =
                         new LinearLayout.LayoutParams(
                                 ViewGroup.LayoutParams
@@ -305,17 +365,48 @@ public class PromptSettingsActivity extends Activity {
             firstInCard = false;
             buildRow(card, it);
         }
+        // v1203: 展开条目记住——上次展开的那条
+        // 进页自动展开（同时只开一条口径保留，
+        // 存的是条目 key、落 uistate 小账）。
+        String openKey = getSharedPreferences(
+                "flymebobo_uistate", MODE_PRIVATE)
+                .getString("fold_prompt_open_key", "");
+        String focus = getIntent() == null ? null
+                : getIntent().getStringExtra("mode");
+        if ("summary".equals(focus)) {
+            openKey = AiPrompts.KEY_SUMMARY;
+        } else if ("xinyu".equals(focus)) {
+            openKey = AiPrompts.KEY_XINYU;
+        } else if ("work".equals(focus)) {
+            openKey = AiPrompts.KEY_TAGS;
+        }
+        if (openKey != null && !openKey.isEmpty()) {
+            for (Holder hd : holders) {
+                if (openKey.equals(hd.item.key)) {
+                    toggle(hd);
+                    if (focus != null && hd.row != null) {
+                        final View target = hd.row;
+                        root.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                root.smoothScrollTo(0,
+                                        Math.max(0, target.getTop()
+                                                - dp(80)));
+                            }
+                        });
+                    }
+                    break;
+                }
+            }
+        }
         buildClearAll();
     }
 
     private LinearLayout whiteCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setCornerRadius(dp(18));
-        bg.setStroke(dp(1), HAIR);
-        card.setBackground(bg);
+        // v1203: 白卡 r20 无描边（预览定版）。
+        card.setBackground(SettingsUi.cardBg(this));
         LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -352,9 +443,11 @@ public class PromptSettingsActivity extends Activity {
         name.setText(it.label);
         name.setTextSize(15);
         name.setTextColor(INK);
+        // v1203: 行名加粗（标题 15 粗）。
+        name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         texts.addView(name);
         hd.preview = new TextView(this);
-        hd.preview.setTextSize(12);
+        hd.preview.setTextSize(12.5f);
         hd.preview.setTextColor(SUB);
         hd.preview.setSingleLine(true);
         hd.preview.setEllipsize(
@@ -369,9 +462,9 @@ public class PromptSettingsActivity extends Activity {
         row.addView(texts, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT,
                 1f));
-        hd.badge = new TextView(this);
-        hd.badge.setTextSize(11);
-        hd.badge.setPadding(dp(7), dp(2), dp(7), dp(2));
+        // v1203: 状态标 badge 化（refreshRow 换文案
+        // 与配色，形态走 SettingsUi.badge）。
+        hd.badge = SettingsUi.badge(this, "默认");
         row.addView(hd.badge);
         hd.chev = new TextView(this);
         hd.chev.setText("▾");
@@ -381,6 +474,7 @@ public class PromptSettingsActivity extends Activity {
         hd.chev.setRotation(-90f);
         row.addView(hd.chev);
         card.addView(row);
+        hd.row = row;
         hd.editor = buildEditor(it, hd);
         hd.editor.setVisibility(View.GONE);
         card.addView(hd.editor);
@@ -399,12 +493,12 @@ public class PromptSettingsActivity extends Activity {
         LinearLayout ed = new LinearLayout(this);
         ed.setOrientation(LinearLayout.VERTICAL);
         ed.setPadding(dp(16), 0, dp(16), dp(12));
-        final EditText in = new EditText(this);
-        in.setHint("默认：" + it.def);
+        // v1203: 编辑输入框换 styledInput（白底
+        // 圆角 12 + 细边）。
+        final EditText in = SettingsUi.styledInput(
+                this, "默认：" + it.def);
         in.setText(prefs.getString(it.key, ""));
         in.setTextSize(13);
-        in.setTextColor(INK);
-        in.setHintTextColor(SUB);
         in.setSingleLine(false);
         in.setMinLines(3);
         in.setMaxLines(8);
@@ -413,12 +507,6 @@ public class PromptSettingsActivity extends Activity {
                 .TYPE_CLASS_TEXT
                 | android.text.InputType
                         .TYPE_TEXT_FLAG_MULTI_LINE);
-        GradientDrawable ibg = new GradientDrawable();
-        ibg.setColor(Color.rgb(248, 250, 252));
-        ibg.setCornerRadius(dp(10));
-        ibg.setStroke(dp(1), Color.rgb(203, 213, 225));
-        in.setBackground(ibg);
-        in.setPadding(dp(10), dp(8), dp(10), dp(8));
         ed.addView(in);
         hd.input = in;
         LinearLayout sub = new LinearLayout(this);
@@ -437,11 +525,12 @@ public class PromptSettingsActivity extends Activity {
         sub.addView(count, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT,
                 1f));
-        TextView restore = new TextView(this);
-        restore.setText("恢复默认");
+        // v1203: 「恢复默认」softBtn、「保存」
+        // primaryBtn。
+        TextView restore = SettingsUi.softBtn(this,
+                "恢复默认");
         restore.setTextSize(12.5f);
-        restore.setTextColor(SUB);
-        restore.setPadding(dp(8), dp(4), dp(4), dp(4));
+        restore.setPadding(dp(14), dp(6), dp(14), dp(6));
         restore.setOnClickListener(
                 new View.OnClickListener() {
                     @Override
@@ -452,13 +541,16 @@ public class PromptSettingsActivity extends Activity {
                     }
                 });
         sub.addView(restore);
-        TextView save = new TextView(this);
-        save.setText("保存");
+        TextView save = SettingsUi.primaryBtn(this,
+                "保存");
         save.setTextSize(13);
-        save.setTextColor(TEAL);
-        save.setTypeface(Typeface.DEFAULT,
-                Typeface.BOLD);
-        save.setPadding(dp(10), dp(4), 0, dp(4));
+        save.setPadding(dp(16), dp(6), dp(16), dp(6));
+        LinearLayout.LayoutParams svlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        svlp.leftMargin = dp(8);
+        save.setLayoutParams(svlp);
         save.setOnClickListener(
                 new View.OnClickListener() {
                     @Override
@@ -505,6 +597,7 @@ public class PromptSettingsActivity extends Activity {
             if (openHolder == hd) {
                 openHolder = null;
             }
+            rememberOpen();
             return;
         }
         if (openHolder != null && openHolder != hd) {
@@ -516,6 +609,18 @@ public class PromptSettingsActivity extends Activity {
         hd.editor.setVisibility(View.VISIBLE);
         hd.chev.setRotation(0f);
         openHolder = hd;
+        rememberOpen();
+    }
+
+    /** v1203: 当前展开条目 key 落 uistate 小账
+     *  （无展开存空串）；同时只开一条不变。 */
+    private void rememberOpen() {
+        getSharedPreferences("flymebobo_uistate",
+                MODE_PRIVATE).edit()
+                .putString("fold_prompt_open_key",
+                        openHolder == null ? ""
+                                : openHolder.item.key)
+                .apply();
     }
 
     /** 目录行状态只认已存值：存了非空 = 已改（显其
@@ -525,11 +630,13 @@ public class PromptSettingsActivity extends Activity {
         boolean custom = stored != null
                 && !stored.trim().isEmpty();
         hd.badge.setText(custom ? "已改" : "默认");
-        GradientDrawable bbg = new GradientDrawable();
-        bbg.setColor(custom ? TINT : BADGE_OFF);
-        bbg.setCornerRadius(dp(999));
-        hd.badge.setBackground(bbg);
-        hd.badge.setTextColor(custom ? TEAL : SUB);
+        // v1203: 已改=青绿浅底深青字、默认=页底
+        // 灰字（badge 形态）。
+        hd.badge.setBackground(SettingsUi.rounded(
+                custom ? SettingsUi.ICON_BG
+                        : SettingsUi.BG, dp(999)));
+        hd.badge.setTextColor(custom
+                ? SettingsUi.TEAL_D : SUB);
         hd.preview.setText(firstSentence(custom
                 ? stored : hd.item.def));
     }
@@ -569,24 +676,21 @@ public class PromptSettingsActivity extends Activity {
                 new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        new AlertDialog.Builder(
-                                PromptSettingsActivity.this)
-                                .setTitle("全部恢复默认")
-                                .setMessage("所有项目的自定义"
+                        // v1203: 清空确认换底部弹窗
+                        // showConfirm(danger)。
+                        SettingsUi.showConfirm(
+                                PromptSettingsActivity.this,
+                                "全部恢复默认",
+                                "所有项目的自定义"
                                         + "提示词都会清掉，回到"
-                                        + "内置默认。")
-                                .setNegativeButton("取消", null)
-                                .setPositiveButton("恢复",
-                                        new DialogInterface
-                                                .OnClickListener() {
-                                            @Override
-                                            public void onClick(
-                                                    DialogInterface d,
-                                                    int w) {
-                                                clearAllNow();
-                                            }
-                                        })
-                                .show();
+                                        + "内置默认。",
+                                "恢复", true,
+                                new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        clearAllNow();
+                                    }
+                                });
                     }
                 });
     }

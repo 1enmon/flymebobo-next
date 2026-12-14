@@ -158,12 +158,42 @@ public class NotifData {
      * 补播。（v827 曾让保留时也补播，v830 真机双响后回
      * 退，见 NotifCollectionHook 侧注。） */
     public boolean origCancelled;
+    /** v1193: 这条通知的提示音（arrival-beep——原
+     * 通知的那一声系统音）是否已经响过。场景入队
+     * 口补播成功时由 OrigSound 置位；flush 补发重
+     * 走 popCapsule 时 OrigSound 据此跳过补播，
+     * 保证一条通知整个生命周期只响一声（与普通
+     * 到达同口径）。 */
+    public boolean sndPlayed;
+    /** v1194: 场景扣留标记——场景（游戏/影视）中到达
+     * 的普通通知被场景门放行进轻气泡收纳栈：入栈照
+     * 常、面板打开正常列出可看，但到达闪与播报被压
+     * 住（lightCollect 的闪分支据此跳过；播报另有
+     * VoiceAnnouncer 场景总闸双保），并计入本场出场
+     * 汇总计数。由 BubbleWindow.onNotification 的场
+     * 景门置位（免打扰同场时不置位——去向归免打扰）。
+     * 默认 false。 */
+    public boolean sceneHeld;
     /** v800: 通知渠道 ID（Notification.getChannelId）——
      * 两条投递路径都填（NotifCollectionHook 直读、NS 广播
      * 带 channelId extra）。BubbleWindow 靠它认模块自家
      * AI 类通知（心语/落卡/行程提醒），防自产自销进轻气
      * 泡收纳栈。null = 没读到，按外部通知待。 */
     public String channelId;
+    /** v1081: 局域网同步来源设备 id——非 null 表示这
+     * 条是别的设备同步来的镜像行（key 是合成键
+     * "lansync:<dev>:<原key>"，原 key 可剥前缀取
+     * 回）。镜像行只进面板：不闪药丸、不播报、不走
+     * AI/信息卡，点它只标已读、不能跨设备打开。本
+     * 机通知恒 null。 */
+    public String syncDev;
+    /** v1081: 来源设备机型名（镜像行行上徽标文案，
+     * 如 "MEIZU 20 Pro"；本机行不标、恒 null）。 */
+    public String syncName;
+    /** v1081: 同步账上的已读标记——任一台设备点开/
+     * 标读后双向置位，面板行压暗呈现。本机行也可被
+     * 对端标读（syncDev 仍为 null、只置本旗）。 */
+    public boolean syncRead;
 
     public NotifData(String key, String pkg, String title, String text,
                      long postTime, Bitmap icon, Bitmap largeIcon) {

@@ -181,6 +181,13 @@ public final class PowerStats {
     public static final double MAH_PER_WAKE = 0.050;
     /** 每受理一条下载的经验耗电（全程进度跟踪摊销）。 */
     public static final double MAH_PER_DOWNLOAD = 0.080;
+    /** v1180: 判定实时取证每活跃一秒的经验耗电
+     *  （WiFi 扫描 + 基站刷新 + 定位取点 + 蓝牙读
+     *  取并行，按整场活跃时长计、与语音每秒同
+     *  量级）。取证只在实际发生时记账（见
+     *  noteVerdictFetch），不许成为隐形耗电。 */
+    public static final double MAH_PER_VFETCH_SEC =
+            0.020;
 
     // ================= 计数快照 =================
 
@@ -193,6 +200,14 @@ public final class PowerStats {
         public long voiceMs;
         public long wake;
         public long download;
+        /** v1180: 判定实时取证账（verdict-fetch）：
+         *  次数 + 总耗时 + 四组分耗时（毫秒）。 */
+        public long vfCnt;
+        public long vfMs;
+        public long vfWifiMs;
+        public long vfCellMs;
+        public long vfGpsMs;
+        public long vfBtMs;
         /** 仅 base 文件有意义：已折进 base 的
          *  journal 日期集（防重复计）。 */
         public final Set<String> foldedDays =
@@ -235,11 +250,19 @@ public final class PowerStats {
             return download * MAH_PER_DOWNLOAD;
         }
 
-        /** 六项全算的总估算（含唤醒敲门本身）。 */
+        /** v1180: 取证估算 = 活跃总时长（秒）×
+         *  每秒系数。 */
+        public double estVerdictFetchMah() {
+            return vfMs / 1000.0 * MAH_PER_VFETCH_SEC;
+        }
+
+        /** 全算的总估算（含唤醒敲门本身与判定
+         *  取证）。 */
         public double estTotalMah() {
             return estNotifMah() + estPanelMah() + estAiMah()
                     + estVoiceMah() + estWakeMah()
-                    + estDownloadMah();
+                    + estDownloadMah()
+                    + estVerdictFetchMah();
         }
 
         void add(Snapshot o) {
@@ -251,6 +274,12 @@ public final class PowerStats {
             voiceMs += o.voiceMs;
             wake += o.wake;
             download += o.download;
+            vfCnt += o.vfCnt;
+            vfMs += o.vfMs;
+            vfWifiMs += o.vfWifiMs;
+            vfCellMs += o.vfCellMs;
+            vfGpsMs += o.vfGpsMs;
+            vfBtMs += o.vfBtMs;
             for (java.util.Map.Entry<String, Long> e
                     : o.apps.entrySet()) {
                 Long old = apps.get(e.getKey());
@@ -279,7 +308,10 @@ public final class PowerStats {
             return "notif=" + notif + ";panel=" + panel
                     + ";aiB=" + aiBorrow + ";aiK=" + aiKey
                     + ";vCnt=" + voiceCount + ";vMs=" + voiceMs
-                    + ";wake=" + wake + ";dl=" + download;
+                    + ";wake=" + wake + ";dl=" + download
+                    + ";vfCnt=" + vfCnt + ";vfMs=" + vfMs
+                    + ";vfW=" + vfWifiMs + ";vfC=" + vfCellMs
+                    + ";vfG=" + vfGpsMs + ";vfB=" + vfBtMs;
         }
     }
 
@@ -293,6 +325,13 @@ public final class PowerStats {
     private static final AtomicLong D_VOICE_MS = new AtomicLong();
     private static final AtomicLong D_WAKE = new AtomicLong();
     private static final AtomicLong D_DOWNLOAD = new AtomicLong();
+    /** v1180: 判定取证增量（次数/总耗时/四组分耗时）。 */
+    private static final AtomicLong D_VF_CNT = new AtomicLong();
+    private static final AtomicLong D_VF_MS = new AtomicLong();
+    private static final AtomicLong D_VF_W = new AtomicLong();
+    private static final AtomicLong D_VF_C = new AtomicLong();
+    private static final AtomicLong D_VF_G = new AtomicLong();
+    private static final AtomicLong D_VF_B = new AtomicLong();
     private static final AtomicLong PENDING = new AtomicLong();
 
     /** v1024: 按应用待落盘增量（排行榜）。只在
@@ -739,6 +778,41 @@ public final class PowerStats {
         }
     }
 
+    /** v1180: 一次判定实时取证落账（verdict-
+     *  fetch）：次数 +1、四组各自耗时累加（总耗
+     *  时 = 四组之和的墙钟口径由调用方给 msTotal
+     *  单记 vfMs——四组并行跑，vfMs 记整场活跃时
+     *  长、不按组相加冒充）。只在取证实际发生时
+     *  由 VoiceAnnouncer 取证段调用；合并/跳过不
+     *  记。落点：journal 行 vfCnt/vfMs/vfW/vfC/
+     *  vfG/vfB 六键，功耗页「判定取证」行可见。 */
+    public static void noteVerdictFetch(long msTotal,
+            long msWifi, long msCell, long msGps,
+            long msBt) {
+        armOnce();
+        try {
+            D_VF_CNT.incrementAndGet();
+            if (msTotal > 0) {
+                D_VF_MS.addAndGet(msTotal);
+            }
+            if (msWifi > 0) {
+                D_VF_W.addAndGet(msWifi);
+            }
+            if (msCell > 0) {
+                D_VF_C.addAndGet(msCell);
+            }
+            if (msGps > 0) {
+                D_VF_G.addAndGet(msGps);
+            }
+            if (msBt > 0) {
+                D_VF_B.addAndGet(msBt);
+            }
+            bumped();
+        } catch (Throwable t) {
+            noteErr("vfetch", t);
+        }
+    }
+
     /** 每次记账后的节流判定：跨日先冲旧日增量；
      *  攒够批量或满间隔才排一次落盘（异步，调用
      *  线程不等）。这次不落的，武装一发一次性延迟
@@ -888,6 +962,8 @@ public final class PowerStats {
             long nNotif = 0, nPanel = 0, nAiB = 0,
                     nAiK = 0, nVCnt = 0, nVMs = 0,
                     nWake = 0, nDl = 0;
+            long nVfCnt = 0, nVfMs = 0, nVfW = 0,
+                    nVfC = 0, nVfG = 0, nVfB = 0;
             String pid = "?", proc = "?";
             // v1025: 中继行里的按应用段（appN/appO/
             // appD=<包名>:<数>）——值里带 ':'，赶在
@@ -955,11 +1031,18 @@ public final class PowerStats {
                     case "vMs": nVMs = v; break;
                     case "wake": nWake = v; break;
                     case "dl": nDl = v; break;
+                    case "vfCnt": nVfCnt = v; break;
+                    case "vfMs": nVfMs = v; break;
+                    case "vfW": nVfW = v; break;
+                    case "vfC": nVfC = v; break;
+                    case "vfG": nVfG = v; break;
+                    case "vfB": nVfB = v; break;
                     default: break;
                 }
             }
             if (nNotif + nPanel + nAiB + nAiK + nVCnt
-                    + nWake + nDl <= 0 && nVMs <= 0
+                    + nWake + nDl + nVfCnt <= 0
+                    && nVMs <= 0 && nVfMs <= 0
                     && !hasAppSeg) {
                 return;
             }
@@ -971,6 +1054,12 @@ public final class PowerStats {
             D_VOICE_MS.addAndGet(nVMs);
             D_WAKE.addAndGet(nWake);
             D_DOWNLOAD.addAndGet(nDl);
+            D_VF_CNT.addAndGet(nVfCnt);
+            D_VF_MS.addAndGet(nVfMs);
+            D_VF_W.addAndGet(nVfW);
+            D_VF_C.addAndGet(nVfC);
+            D_VF_G.addAndGet(nVfG);
+            D_VF_B.addAndGet(nVfB);
             logI("PowerStats relay merged from pid="
                     + pid + " proc=" + proc
                     + " [notif=" + nNotif
@@ -980,7 +1069,9 @@ public final class PowerStats {
                     + ";vCnt=" + nVCnt
                     + ";vMs=" + nVMs
                     + ";wake=" + nWake
-                    + ";dl=" + nDl + "]");
+                    + ";dl=" + nDl
+                    + ";vfCnt=" + nVfCnt
+                    + ";vfMs=" + nVfMs + "]");
             bumped();
         } catch (Throwable t) {
             logErr("relayMerge", t);
@@ -999,6 +1090,19 @@ public final class PowerStats {
         D_VOICE_MS.addAndGet(nVMs);
         D_WAKE.addAndGet(nWake);
         D_DOWNLOAD.addAndGet(nDl);
+    }
+
+    /** v1180: 取证增量全败加回（与 reAdd 分开，
+     *  免动老签名两处调用点）。 */
+    private static void reAddVf(long nVfCnt,
+            long nVfMs, long nVfW, long nVfC,
+            long nVfG, long nVfB) {
+        D_VF_CNT.addAndGet(nVfCnt);
+        D_VF_MS.addAndGet(nVfMs);
+        D_VF_W.addAndGet(nVfW);
+        D_VF_C.addAndGet(nVfC);
+        D_VF_G.addAndGet(nVfG);
+        D_VF_B.addAndGet(nVfB);
     }
 
     /** 真落盘（v1016）：把本进程增量按其归属日
@@ -1026,8 +1130,14 @@ public final class PowerStats {
         long nVMs = D_VOICE_MS.getAndSet(0);
         long nWake = D_WAKE.getAndSet(0);
         long nDl = D_DOWNLOAD.getAndSet(0);
+        long nVfCnt = D_VF_CNT.getAndSet(0);
+        long nVfMs = D_VF_MS.getAndSet(0);
+        long nVfW = D_VF_W.getAndSet(0);
+        long nVfC = D_VF_C.getAndSet(0);
+        long nVfG = D_VF_G.getAndSet(0);
+        long nVfB = D_VF_B.getAndSet(0);
         long total = nNotif + nPanel + nAiB + nAiK + nVCnt
-                + nWake + nDl;
+                + nWake + nDl + nVfCnt;
         // v1024: 按应用增量可能比同帖的 notif 增量
         // 晚一拍落袋（noteNotif 先行触发的落盘已把
         // 标量抽干）——只要应用账非空就不许空冲
@@ -1035,7 +1145,8 @@ public final class PowerStats {
         boolean hasAppDelta = appMapHasAny(APP_DELTAS)
                 || appMapHasAny(APP_OPEN_DELTAS)
                 || appMapHasAny(APP_DISMISS_DELTAS);
-        if (total <= 0 && nVMs <= 0 && !hasAppDelta) {
+        if (total <= 0 && nVMs <= 0 && nVfMs <= 0
+                && !hasAppDelta) {
             PENDING.set(0);
             lastFlushMs = System.currentTimeMillis();
             // 跨日空冲也要把归属日推进到今天。
@@ -1052,7 +1163,13 @@ public final class PowerStats {
                 + ";vCnt=" + nVCnt
                 + ";vMs=" + nVMs
                 + ";wake=" + nWake
-                + ";dl=" + nDl + "\n";
+                + ";dl=" + nDl
+                + ";vfCnt=" + nVfCnt
+                + ";vfMs=" + nVfMs
+                + ";vfW=" + nVfW
+                + ";vfC=" + nVfC
+                + ";vfG=" + nVfG
+                + ";vfB=" + nVfB + "\n";
         // v1022: 非 App 进程（SystemUI 等）对三候选
         // 目录全被 SELinux 挡（v1020 的多路文件法在
         // 它身上无路可走）——不写文件，整行增量改走
@@ -1106,6 +1223,7 @@ public final class PowerStats {
                 logI("PowerStats flush day=" + day
                         + " items=" + total
                         + " vMs=" + nVMs
+                        + " vfMs=" + nVfMs
                         + " pid="
                         + android.os.Process.myPid()
                         + " proc=" + procName()
@@ -1113,6 +1231,8 @@ public final class PowerStats {
             } else {
                 reAdd(nNotif, nPanel, nAiB, nAiK,
                         nVCnt, nVMs, nWake, nDl);
+                reAddVf(nVfCnt, nVfMs, nVfW, nVfC,
+                        nVfG, nVfB);
                 restoreAppDeltas(rAppN);
                 restoreAppMap(APP_OPEN_DELTAS, rAppO);
                 restoreAppMap(APP_DISMISS_DELTAS,
@@ -1211,6 +1331,7 @@ public final class PowerStats {
             logI("PowerStats flush day=" + day
                     + " items=" + total
                     + " vMs=" + nVMs
+                    + " vfMs=" + nVfMs
                     + " pid=" + android.os.Process.myPid()
                     + " proc=" + procName()
                     + " file=" + okDir + "/" + fileName);
@@ -1219,6 +1340,8 @@ public final class PowerStats {
             // 页面再冲；err 点名试过的目录与进程。
             reAdd(nNotif, nPanel, nAiB, nAiK,
                     nVCnt, nVMs, nWake, nDl);
+            reAddVf(nVfCnt, nVfMs, nVfW, nVfC,
+                    nVfG, nVfB);
             restoreAppDeltas(appDrained);
             restoreAppMap(APP_OPEN_DELTAS,
                     appOpenedDrained);
@@ -1569,6 +1692,12 @@ public final class PowerStats {
                     case "vMs": s.voiceMs = v; break;
                     case "wake": s.wake = v; break;
                     case "dl": s.download = v; break;
+                    case "vfCnt": s.vfCnt = v; break;
+                    case "vfMs": s.vfMs = v; break;
+                    case "vfW": s.vfWifiMs = v; break;
+                    case "vfC": s.vfCellMs = v; break;
+                    case "vfG": s.vfGpsMs = v; break;
+                    case "vfB": s.vfBtMs = v; break;
                     default: break;
                 }
             }
@@ -1661,6 +1790,12 @@ public final class PowerStats {
                         case "vMs": s.voiceMs += v; break;
                         case "wake": s.wake += v; break;
                         case "dl": s.download += v; break;
+                        case "vfCnt": s.vfCnt += v; break;
+                        case "vfMs": s.vfMs += v; break;
+                        case "vfW": s.vfWifiMs += v; break;
+                        case "vfC": s.vfCellMs += v; break;
+                        case "vfG": s.vfGpsMs += v; break;
+                        case "vfB": s.vfBtMs += v; break;
                         default: break;
                     }
                 }
@@ -1720,7 +1855,13 @@ public final class PowerStats {
                 .append(";vCnt=").append(s.voiceCount)
                 .append(";vMs=").append(s.voiceMs)
                 .append(";wake=").append(s.wake)
-                .append(";dl=").append(s.download);
+                .append(";dl=").append(s.download)
+                .append(";vfCnt=").append(s.vfCnt)
+                .append(";vfMs=").append(s.vfMs)
+                .append(";vfW=").append(s.vfWifiMs)
+                .append(";vfC=").append(s.vfCellMs)
+                .append(";vfG=").append(s.vfGpsMs)
+                .append(";vfB=").append(s.vfBtMs);
         // v1025: 三账并集逐包写（只有到达的包仍
         // 写两段旧式，带点开/划掉的写四段）。
         java.util.Set<String> allAppKeys =

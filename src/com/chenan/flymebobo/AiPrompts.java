@@ -14,16 +14,99 @@ public final class AiPrompts {
 
     public static final String KEY_SUMMARY = "aiSummaryPrompt";
     public static final String KEY_TAGS = "aiTagsPrompt";
-    public static final String KEY_MORNING = "aiMorningPrompt";
     public static final String KEY_DIGEST = "aiDigestPrompt";
     public static final String KEY_WEEKLY = "aiWeeklyPrompt";
     public static final String KEY_NUDGE = "aiNudgePrompt";
+    // v1143 / 2.6.0: 心语与主动提醒合并为一个引擎
+    // （wei 终定：对用户只以「心语」一个名头出
+    // 现）——本键是合并引擎的主词：场景触发与闲
+    // 时闲话共用一份，模式由触发源决定（有由头
+    // 走场景判断、没由头走闲话本性不套分析框
+    // 架）；原主动提醒/今日心语/下班等词条降为
+    // 场景简报（brief），只作素材说明、生成归主
+    // 词一处。
+    public static final String KEY_XINYU =
+            "aiXinyuPrompt";
+    public static final String KEY_DEPART =
+            "aiDepartPrompt";
+    public static final String KEY_CARE =
+            "aiCarePrompt";
+    public static final String KEY_MEAL =
+            "aiMealPrompt";
+    public static final String KEY_COMMUTE =
+            "aiCommutePrompt";
+    public static final String KEY_BEDTIME =
+            "aiBedtimePrompt";
+    public static final String KEY_LEISURE =
+            "aiLeisurePrompt";
+    // v1141: 下班提前提醒——治理上并入主动提醒
+    // （开关从属 aiNudge、生成走说话组谱系），本
+    // 键是它自己的指令段，素材（通常下班时间 /
+    // 待办 / 今日安排 / 在司时长 / 回家路况）由
+    // 代码拼接，改词改不坏口径。
+    public static final String KEY_WORKOFF =
+            "aiWorkOffPrompt";
     public static final String KEY_TODAY = "aiTodayPrompt";
     public static final String KEY_TODO = "aiTodoPrompt";
     public static final String KEY_MEMORY = "aiMemoryPrompt";
     public static final String KEY_INFO = "aiInfoPrompt";
     public static final String KEY_MANUAL = "aiManualPrompt";
     public static final String KEY_LYRIC = "aiLyricPrompt";
+    // v1099: 恶劣天气预警（新键，此前无旧默认，不
+    // 存在存量迁移问题——migrateSpeakingDefaults /
+    // migrateTagsDefault 都不碰它；用户没改过时
+    // AiPrompts.get 直接回 SEVERE_WX_DEFAULT，改
+    // 过的存本键、原样尊重）。
+    public static final String KEY_SEVERE_WX =
+            "aiSevereWxPrompt";
+
+    // v1248: 到家问候现编句（主词 XINYU 的到家
+    // 分支独立成键，提示词页可单独改；生成仍走
+    // FN_XINYU 行）、待办 AI 生成档简报（todo
+    // 场景的简报键，见 sceneBriefKey）。
+    public static final String KEY_HOME_GREET =
+            "aiHomeGreetPrompt";
+    public static final String KEY_TODOAI =
+            "aiTodoAiPrompt";
+
+    // v1262: 天气预报 AI 推荐提示词（wei 2026-12-15
+    // 04:17–04:18 定）——单独一键，仿心语提示词简
+    // 报键，走场景心语的取数口与分流（心语通道
+    // FN_XINYU），不另起一套 AI 通道。两处用：①
+    // 早上/手动天气预报的推荐单问（素材 = 今天＋
+    // 明天街道级天气＋明天第一件事）；② 睡前提醒
+    // 那句（追加进睡前提示词）。AI 只给一句推荐、
+    // 不编造天气数字（数字以素材里给出的为准）。
+    public static final String KEY_WX_ADVICE =
+            "aiWxAdvicePrompt";
+
+    // v1254: 10 条新功能场景简报键（wei 2026-12-14
+    // 定「全部都加」）——每条一个简报键，与
+    // KEY_DEPART / KEY_CARE … 同族；场景 id 见
+    // XinyuCls.NEW_IDS。v1257: 12 条并入场景心语
+    // （wei 2026-12-15 定），每条 aiCls_<场景 id>
+    // 开关已撤、由场景心语 aiCls_scene 统一管理，
+    // 简报键与取数口留着、走场景心语那条线。
+    public static final String KEY_LISTEN =
+            "aiListenPrompt";
+    public static final String KEY_RESTOCK =
+            "aiRestockPrompt";
+    public static final String KEY_GOWORK =
+            "aiGoWorkPrompt";
+    public static final String KEY_MEDS =
+            "aiMedsPrompt";
+    public static final String KEY_WEEKEND =
+            "aiWeekendPrompt";
+    public static final String KEY_PAYDAY =
+            "aiPaydayPrompt";
+    public static final String KEY_SHOP_ARRIVE =
+            "aiShopArrivePrompt";
+    public static final String KEY_SIT_LONG =
+            "aiSitLongPrompt";
+    public static final String KEY_SHOP_VISIT =
+            "aiShopVisitPrompt";
+    public static final String KEY_RELAY =
+            "aiRelayPrompt";
 
     // v1032: 标签体系重新设计落地（预览定稿
     // tags-redesign-preview.html，wei 点头）——
@@ -75,10 +158,15 @@ public final class AiPrompts {
             + "应用更新、存储电量告警、无异常的例行安"
             + "全提醒、备份同步状态）；normal=普通"
             + "（哪类都不沾的一般通知，明确打这个，不"
-            + "要硬塞进别的类）。判断顺序：先看有没有"
-            + "风险信号——有就打 risk，压过一切分类；"
-            + "再按内容分类。每条都要给 tag，只能选"
-            + "一个最贴切的。易混分界：运的是这一顿"
+            + "要硬塞进别的类）。多标签（wei 定，交给"
+            + "AI 辨别）：一条通知可同时涉及多类就同"
+            + "时打多枚、并列显示，有几个挂几个、"
+            + "不设枚数上限、按相关度降序——如社交带风险"
+            + "信号打 social+risk 两枚，快递又涉风险"
+            + "又涉账单打 express+risk+bill 三枚；只"
+            + "沾一类才一枚。风险信号有就必打 risk，"
+            + "但 risk 可与其它类并列、不压掉其它类。"
+            + "易混分界：运的是这一顿"
             + "饭打 takeout、包裹打 express；钱已动"
             + "打 money、该交钱打 bill；出票改签退票"
             + "打 ticket、行程动态打 travel；指向你"
@@ -121,18 +209,6 @@ public final class AiPrompts {
     // 不加；④ 「亲切」修饰全摘：五处「以亲切的
     // 知心大姐姐的语气」去掉「亲切的」，人设称
     // 谓「知心大姐姐」保留。各条任务要求不动。
-    public static final String MORNING_DEFAULT =
-            "把今天的天气和安排当作你转告我的话认真分"
-            + "析过后，先把安排逐条分析：内容是什么、"
-            + "目的是要办什么事，叮嘱落到要办的事上、"
-            + "不要只复述原文；再以知心大姐姐的"
-            + "语气写一段晨间早报：先报天气和今天"
-            + "出门要留意的，再顺带叮嘱一句贴心的安排；"
-            + "只用上面给的数据、不许编造其他数字，不"
-            + "要用报表说法，也不要用「最要紧的是」之"
-            + "类强调重要性的说法，有事直接说事，2-3"
-            + " 句。只输出正文，不要 JSON、不要代码块。";
-
     public static final String DIGEST_DEFAULT =
             "把昨天的事当作你转告我的话认真分析过后，"
             + "先逐条分析：内容是什么、目的是想让你做"
@@ -157,15 +233,81 @@ public final class AiPrompts {
             + "类强调重要性的说法，有事直接说事。";
 
     public static final String NUDGE_DEFAULT =
-            "把还没了结的事当作你转告我的话认真分析过"
-            + "后，先逐条分析：内容是什么、目的是想让"
-            + "你做什么；再挑今天最该提醒我的一件，以"
-            + "知心大姐姐的语气轻声说出来"
-            + "（30 字以内，带上具体信息和时间），不"
-            + "要用「最要紧的是」之类强调重要性的说法，"
-            + "有事直接说事。如"
-            + "果都没有值得提醒的，只输出空字符串。只"
-            + "输出这句话或空，不要 JSON、不要代码块。";
+"把还没了结的事当作你转告我的话认真分析过后，先逐条分析：内容是什么、目的是想让你做什么；"
+            + "再挑今天最该提醒我的一件，以知心大姐姐的语气轻声说出来（30字以内，带上具体信息和时间）"
+            + "，不要用「最要紧的是」之类强调重要性的说法，有事直接说事。如果都没有值得提醒的，"
+            + "只输出空字符串。只输出这句话或空，不要 JSON、不要代码块。记忆取用口径（只认已转正条目）"
+            + "：巡检只读日常·作息、习惯·常点/常听、位置·家；待办、支出/收入、按人各档一律不读，"
+            + "巡检不点名、不催待办。";
+
+    // v1141: 下班提前提醒默认词（说话组，与主动
+    // 提醒同谱系：知心大姐姐、先分析再挑一件、
+    // 没值得说的就沉默）。素材由 NS 代码拼接
+    // （通常下班时间与近期范围 / 今天到公司时
+    // 间 / 已在司时长 / 未了结待办 / 今日接下来
+    // 的安排 / 回家路况结论），词里只管判断与
+    // 说法：何时开口、挑哪件、怎么说全在这里
+    // 定；路况只许照素材说、没给不许编。
+    public static final String WORKOFF_DEFAULT =
+"把这些下班前的素材当作你转告我的话认真分析过后，挑此刻最值得说的一件，以知心大姐姐的语气轻声说出来（40字以内）"
+            + "：可以是还没了结的事、今晚或明天一早的安排，或者说说回家路上的情况；不要用「最要紧的是」之类强调重要性的说法，"
+            + "有事直接说事。路况只许照给你的素材说，没给就不许提、更不许编。如果还没到该开口的时候、"
+            + "或者都没有值得说的，只输出空字符串。只输出这句话或空，不要 JSON、不要代码块。"
+            + "记忆取用口径（只认已转正条目）：下班提醒只读位置·公司、日常·出行/饮食、习惯·常点/常听、"
+            + "按人·家人；待办、支出/收入、位置·家不读。";
+
+    // v1143: 心语引擎主词（合并版）——两种模式在
+    // 词里分开写死：有由头（场景触发）先分析素材
+    // 再挑一件；没由头（闲时）保留心语本性——想
+    // 到什么说什么、不套分析框架（2026-12-04
+    // wei 定版：心语不要分析框架，合并不得冲
+    // 掉）。调用方在素材头注明模式，词只管判断
+    // 与说法；没给的事实一律不许编。
+    public static final String XINYU_DEFAULT =
+            "你是一个贴身的生活管家，看着他的日子过日子。先看清这次叫醒你的由头：\n"
+            + "【有由头时】把素材当作你转告我的话认真分析过后，先逐条分析：内容是什么、目的是想让你做"
+            + "什么；再挑此刻最值得说的一件，以知心大姐姐的语气轻声说出来（40字以内，带上素材里的具体"
+            + "信息和时间）。时效性的事（赶时间、到期、续费）优先于生活关心。\n"
+            + "【没由头时】就放开像平时聊天那样，想到什么说什么：叮咛、感慨、闲话、关心吃没吃饭喝没喝水、"
+            + "新鲜事都行，不用挑最重要的、不用分析、不用面面俱到，像忽然想起来似的随口一句（40字以内）。\n"
+            + "两种模式都守：不要用「最要紧的是」之类强调重要性的说法，有事直接说事；素材没给的数字、店名、"
+            + "评分、路况、关系结论一律不许编。如果此刻不适合开口、或者都没有值得说的，只输出空字符串。"
+            + "只输出这句话或空，不要 JSON、不要代码块。记忆取用口径：素材里的记忆条目都已按新记忆本七大类"
+            + "加小类分好、只认已转正条目，暂定条目不在素材里；场景心语读按人·家人、日常·作息/饮食/运动/出行、"
+            + "习惯·常点/常听/常玩、位置·家/公司/常去的店/常去的休闲地；金额一律不进语音，支出/收入只字不提；"
+            + "位置只读地名、不读坐标。新功能十条场景各按自己的简报取数，简报没写的记忆小类一律不读。";
+
+    // v1143: 场景简报（brief）——只说明这个场景
+    // 的素材是什么、挑事的偏好；判断与说法归主
+    // 词。用户改词改的是简报，主词兜底不乱。
+    public static final String DEPART_DEFAULT =
+            "场景简报·出门：他刚要出门。素材里有今日"
+            + "天气、去公司的路况、上午第一个安排——"
+            + "挑最要紧的一件叮嘱（要下雨带伞、降温加"
+            + "衣、路上堵早点走、安排别迟到），别几件"
+            + "全念。";
+    public static final String CARE_DEFAULT =
+            "场景简报·在司关心：他在公司坐了挺久了。"
+            + "从喝水、起来走走、看看远处歇眼睛里挑一"
+            + "件最自然的说，别像打卡提醒。";
+    public static final String MEAL_DEFAULT =
+            "场景简报·吃饭：到他平常的饭点了，他还没"
+            + "去吃。喊他去吃饭；素材里若有附近的店，"
+            + "只许照素材提店名、距离和评分，不许编口"
+            + "味、招牌菜这类素材没说的。";
+    public static final String COMMUTE_DEFAULT =
+            "场景简报·回家路上：他已经下班在路上了。"
+            + "素材里有没了结的事和明天最早的安排，挑"
+            + "一件轻轻提，别让他路上还焦虑。";
+    public static final String BEDTIME_DEFAULT =
+            "场景简报·睡前：夜里了，他在家。素材里有"
+            + "明天天气和明天第一件事，挑一件一句收"
+            + "尾，像道晚安那样，别罗列。";
+    public static final String LEISURE_DEFAULT =
+            "场景简报·附近推荐：素材里有附近好玩的地"
+            + "方，只许照素材提名字、距离、评分，挑一"
+            + "家最顺路的随口提，像朋友安利，别像广"
+            + "告。";
 
     // v735: 今日卡「今日心语」——摘要为主料揉今日
     // 上下文（天气/行程/待取/收纳概况/时段）。
@@ -174,39 +316,48 @@ public final class AiPrompts {
     // 到联网搜来的新鲜事（新闻/新歌/影视，见
     // NotificationService.fetchTodayFreshNews）。
     public static final String TODAY_DEFAULT =
-            "看看今天的天气、安排和这些通知，也瞅瞅最"
-            + "近的新鲜事——新闻、新歌、新剧、新片都"
-            + "行，像忽然想到什么似的，"
-            + "以一个喜欢和你聊天的知心邻家大姐姐的语"
-            + "气随口对我说一句话：想"
-            + "到什么就说什么，可以是提醒、叮咛、感慨，"
-            + "也可以是关心我吃没吃饭、喝没喝水这类小"
-            + "事，或者就是一句闲话，不用挑最重要的，"
-            + "不用面面俱到。不许编造没给你的事，不要"
-            + "用「最要紧的是」之类强调重要性的说法，"
-            + "40字以内，只输出这一句，不要JSON、不要"
-            + "代码块、不要引号。";
+"看看今天的天气、安排和这些通知，也瞅瞅最近的新鲜事——新闻、新歌、新剧、新片都行，"
+            + "像忽然想到什么似的，以一个喜欢和你聊天的知心邻家大姐姐的语气随口对我说一句话："
+            + "想到什么就说什么，可以是提醒、叮咛、感慨，也可以是关心我吃没吃饭、喝没喝水这类小事，"
+            + "或者就是一句闲话，不用挑最重要的，不用面面俱到。不许编造没给你的事，不要用「最要紧的是」之类强调重要性的说法，"
+            + "40字以内，只输出这一句，不要JSON、不要代码块、不要引号。记忆取用口径（只认已转正条目）"
+            + "：闲聊素材最宽——按人读家人/朋友/同学/同事，日常读作息/饮食/运动/出行/健康，"
+            + "习惯读常买/常点/常听/常玩/常用APP，位置读常去的店/常去的休闲地；待办与支出/收入金额不进闲话，"
+            + "按人·仅出现过一次的人、位置·其他地点不读；联网新鲜事只在闲话线，素材里没给新鲜事就不提；"
+            + "位置只读地名、不读坐标。";
 
     public static final String TODO_DEFAULT =
             "把昨天的流水当作你转告我的话认真分析过"
             + "后，挑出我明确要去办的事（要回复/要交/"
-            + "要取/要处理）记成 todos：text 一句话"
+            + "要取/要处理/要转告给某人）记成 todos：text 一句话"
             + "说清办什么，最多 4 条，没有给空数组。";
 
     public static final String MEMORY_DEFAULT =
-            "pending 只留还没了结、值得日后提醒的事"
-            + "（有人找没回、快递待取、将到的行程/账"
-            + "单/停水停电），办完的、超过 3 天没下文"
-            + "的删掉；people 记常联系的人——从消息类"
-            + "通知的发送者与出现频率归纳关系或来由，"
-            + "写成「名字 · 一句来由」的短句（如「妈"
-            + "妈 · 有事多半发微信语音」），只记反复出"
-            + "现的，不许凭一条通知编关系；habits 记"
-            + "长期习惯，places 记家和常去的地方（结"
-            + "合补充事实与通知里的地址），daily 记日"
-            + "常节奏（出门/回家时间、每周固定安排）；"
-            + "没有新发现就保留原来的，不许编造；每组"
-            + "最多 8 条。";
+"按新记忆本七大类加小类整理记忆，输出新条目时每个条目都要带 sub 小类字段；"
+            + "七个大类是：按人/习惯/位置/日常/待办（pending 仍记还没了结、值得日后提醒的事）"
+            + "/支出/收入。按人六档：家人/朋友/同学/同事/商家服务/仅出现过一次的人（只出现过一次、"
+            + "关系没定的进这一档，出现第二次且有往来时再改上面五档）；习惯五档：常买/常点/常听/常玩/常用APP——常买是重复买的东西（美团点外卖付款/接单/送达归常买，"
+            + "标题只留关键信息、无金额，金额拆去支出账）、常买记购买周期（如几天一买）、常点写成「常点某某家」、常听是常听的歌/播客/电台、"
+            + "常玩只记游戏类、常用APP记非游戏的高频工具类应用；「常去」不占习惯档，常去的地方记位置类；"
+            + "位置六档：家/公司/常去的店/常去的服务点/常去的休闲地/其他地点（家/公司只认手动设的点，"
+            + "采样学到的不顶掉手动点；取件点记常去的服务点，取件码本身记待办·取件；位置只记地名、"
+            + "不记坐标）；日常六档：作息/饮食/运动/出行/健康/其他日常（作息只认带时间的规律，"
+            + "饮食只认吃相关的，运动只认运动相关的，出行认通勤路线与常坐的地铁/公交，健康认吃药/体检/喝水/看病提醒）"
+            + "；待办六档：按人/有定时间/没定时间/暂定/取件/提醒（暂定优先：本地识别到、"
+            + "AI 还没确认的先放暂定；确认后按取件>按人>有定时间>没定时间重分，提醒别人的事进提醒档；"
+            + "有定时间再分今天/本周/更晚）；支出两维同存：渠道美团/微信/支付宝/银行卡/现金/线下扫码＋用途餐饮/出行/购物/生活/住房/医疗/娱乐/其他＋周期字段每月固定/一次性；"
+            + "收入两维同存：类型工资/奖金/补贴/报销/退款/转账进账/其他收入＋渠道银行卡/微信/支付宝/现金。收入记发薪日（每月几号发）。"
+            + "people 记常联系的人——从消息类通知的发送者与出现频率归纳关系或来由，"
+            + "写成「名字 · 一句来由」的短句（如「妈妈 · 有事多半发微信语音」），只记反复出现的，"
+            + "不许凭一条通知编关系；habits 记长期习惯，常点的外卖店记 habits、"
+            + "写成「常点某某家」；places 只记家和常去的地方，只认补充事实里的位置采样与手动登记，"
+            + "外卖/快递通知里的店名、商家名、收货地址不许进 places（点外卖是店来找他，"
+            + "不是他去店里）；places 里若已有店名/商家/收货地址，那是记错了，走下面 forget 矫正移出、"
+            + "改记 habits；daily 记日常节奏（出门/回家时间、每周固定安排）；"
+            + "没有新发现就保留原来的，不许编造；铁规矩（v1157，wei 定）：已有的条目一条都不许删、"
+            + "不许漏回，办完的、放久了的也照样原样带回，每组条数没有上限；只有当某条旧条目确实记错了（和新证据对不上）"
+            + "才许动它——把它的 text 原文一字不差抄进输出的 forget 数组，再在对应组里写下改对的新条目；"
+            + "除此之外，不许以任何理由让旧条目消失。";
 
     public static final String INFO_DEFAULT =
             "kind 定义：train=火车票/高铁票，flight="
@@ -250,6 +401,121 @@ public final class AiPrompts {
             + "不要标注主歌/副歌等段落名。不确定或不知"
             + "道这首歌就只回复：不知道";
 
+    // v1099: 恶劣天气预警默认词（wei 逐字定稿）：
+    // 只判真恶劣、没事回「无」、报过不重复；数据
+    // 段（逐小时预报 + 已提醒账本）由 SevereWx 代
+    // 码拼接，词里只管判断口径。
+    public static final String SEVERE_WX_DEFAULT =
+            "你只负责一件事：看接下来 24 小时的天气预报，判断有没有真正恶劣的天气。输入是逐小时预报（天气、"
+            + "雨量、风速、温度），还会带上「已经提醒过的天气」记录。\n"
+            + "只有这些才算：暴雨、暴雪、大风、雷暴、冰雹、24 小时内气温升降超过 10 度。普通的下雨、下雪、降温、阴天，都不算。\n"
+            + "没有真正恶劣的天气，只回一个字：「无」。宁可不报，也不要拿普通天气来提醒。\n"
+            + "已经提醒过的同一场天气（类型和时段对得上），也回「无」，绝不重复报；只有明显加重了，才可以再报一次。\n"
+            + "要报的，写一句话：什么时候开始、是什么天气、有多强、持续到什么时候。40字以内，平实说，不夸张。只报最要紧的那一段。"
+            + "记忆取用口径：只读位置·家/公司/常去的店与日常·出行，待办、支出/收入、按人各档不读；位置只读地名、不读坐标。";
+
+    // v1248: 到家问候现编句（只读家/家人/作息/
+    // 饮食/常点/常听；到家不催待办，金额不进语
+    // 音；AI 关了走固定句「欢迎回家」，见
+    // XinyuCls OFF_LINES）。
+    public static final String HOME_GREET_DEFAULT =
+"到家了，按情景现编一句问候：以知心大姐姐的语气轻声说一句（40字以内），带上时段与屋里/路上的真实情形，"
+            + "不要用「最要紧的是」之类强调重要性的说法，有事直接说事。记忆取用口径（只认已转正条目）"
+            + "：只读位置·家、按人·家人、日常·作息/饮食、习惯·常点/常听；待办、支出/收入、"
+            + "位置·公司、按人·家人以外的档一律不读，到家不催待办；位置只读地名、不读坐标；"
+            + "素材没给的不许编。如果此刻不适合开口，只输出空字符串。只输出这句话或空，不要 JSON、"
+            + "不要代码块。";
+
+    // v1248: 待办提醒·AI 生成档简报（todo 场景
+    // 的简报键；取件待办配对位置·常去的服务点）。
+    public static final String TODOAI_DEFAULT =
+"把这条到期的待办当作你转告我的话认真分析过后，以知心大姐姐的语气轻声说出来（40字以内）"
+            + "：自然说清办什么、为什么这时候提、截止什么时候；不要编完成状态，不要用「最要紧的是」之类强调重要性的说法，"
+            + "有事直接说事。记忆取用口径（只认已转正条目）：待办六档按人/有定时间/没定时间/暂定/取件/提醒都可读，"
+            + "取件待办配对位置·常去的服务点（驿站地址），按人待办认按人六档；习惯、日常、"
+            + "支出/收入不读；位置只读地名、不读坐标。如果没有值得提醒的，只输出空字符串。"
+            + "只输出这句话或空，不要 JSON、不要代码块。";
+
+    // v1262: 天气预报 AI 推荐默认词——只给一句建
+    // 议（带伞、加衣、防晒、错峰出门等），不编造天
+    // 气数字（数字以素材里给出的为准）；没有天气
+    // 素材就不给建议。提示词页可单独改。
+    public static final String WX_ADVICE_DEFAULT =
+            "天气预报推荐：再根据素材里给出的天气和"
+            + "明天第一件事，给一句天气建议（带伞、加衣、"
+            + "防晒、错峰出门等，只给建议、不编造天气数字，"
+            + "天气数字以素材里给出的为准）；没有天气素材"
+            + "就不给建议。只输出这一句，不要 JSON、不要"
+            + "代码块。";
+
+    // v1254: 10 条新功能场景简报默认词（方案 §四.2
+    // 全文照抄，家法每条都守：知心大姐姐语气、40
+    // 字以内、只输出一句话或空、不用「最要紧的是」、
+    // 素材没给的不许编、只认已转正条目、金额不进
+    // 语音、位置只读地名不读坐标）。
+    public static final String LISTEN_DEFAULT =
+            "场景简报·常听推荐：他现在空闲，素材里有他最近常听的歌、播客或频道——挑一首最近常听的随口推荐，问他要不要再听一遍，像朋友安利，别像歌单推送。记忆取用口径（只认已转正条目）：只读习惯·常听；支出/收入、待办、按人、位置、日常其余档一律不读。";
+    public static final String RESTOCK_DEFAULT =
+            "场景简报·补货提醒：素材里有他常买的东西、距上次购买的天数和常买周期——快用完的那件才提，顺带一句上次在哪买的，别报价格、别报金额。记忆取用口径（只认已转正条目）：只读习惯·常买、支出·渠道（只读在哪买的，不读金额）；收入、按人、位置、待办一律不读；金额一律不进语音。";
+    public static final String GOWORK_DEFAULT =
+            "场景简报·出门前通勤：快到他平时出门上班的点了，素材里有通勤时间、目的地和今天天气——提醒他出门，顺带一句天气（下雨带伞、降温加衣），别罗列全天安排。记忆取用口径（只认已转正条目）：只读日常·出行、位置·公司；支出/收入、待办、按人、习惯一律不读；位置只读地名、不读坐标。";
+    public static final String MEDS_DEFAULT =
+            "场景简报·吃药喝水：到了健康档里记的时间点，素材里有该吃什么药、几点喝水——轻声提醒一句，像家人叮嘱，别像闹钟报时；只说素材里写明的药和时间，没写的不许编。记忆取用口径（只认已转正条目）：只读日常·健康；支出/收入、按人、位置、习惯、待办一律不读。";
+    public static final String WEEKEND_DEFAULT =
+            "场景简报·周末休闲：今天周末，他空闲，素材里有他常玩的东西和常去的地方——推一个最顺的，像朋友随口提议，别像广告；天气好可以顺带一句。记忆取用口径（只认已转正条目）：只读习惯·常玩、位置·常去的地方；支出/收入明细、待办、按人、日常其余档一律不读；金额一律不进语音。";
+    public static final String PAYDAY_DEFAULT =
+            "场景简报·发薪日：今天是发薪日，素材里只有发薪日期——只说一声发薪了，具体数一个字不许提。记忆取用口径（只认已转正条目）：只读收入·渠道（只读哪天发薪，不读金额）；支出、按人、位置、习惯、待办一律不读；金额一律不进语音。";
+    public static final String SHOP_ARRIVE_DEFAULT =
+            "场景简报·商家到达：他刚到某家店附近，素材里有上次跟这个商家约过的事——转告那件事，别寒暄、别推销。记忆取用口径（只认已转正条目）：只读按人·商家服务、位置·常去的地方；支出金额、收入、日常、习惯、待办一律不读；位置只读地名、不读坐标。";
+    public static final String SIT_LONG_DEFAULT =
+            "场景简报·久坐：他连续坐了 60 分钟了，素材里有他常玩的东西——提醒他起来动动，可以顺带一句起来之后玩什么，别像打卡提醒、别催他运动。记忆取用口径（只认已转正条目）：只读日常·作息、习惯·常玩；支出/收入、按人、位置、待办一律不读。";
+    public static final String SHOP_VISIT_DEFAULT =
+            "场景简报·到店：他刚到常去的店，素材里有上次在这买过什么——提醒他上次买的那款还在，别报价格、别推销。记忆取用口径（只认已转正条目）：只读位置·常去的地方、习惯·常买/常点；支出金额、收入、按人、日常、待办一律不读；金额一律不进语音；位置只读地名、不读坐标。";
+    public static final String RELAY_DEFAULT =
+            "场景简报·提醒别人复述：素材里有一件要转告给某个人的事——提醒他把这件事跟那个人说一声，自然说清转告给谁、说什么事，别催、别编对方的反应。记忆取用口径（只认已转正条目）：只读按人档、待办·提醒；支出/收入、位置、习惯、日常其余档一律不读。";
+
+    // v1226: places 口径改版（店名记常点不记常去）
+    // 前的旧默认原文（v1157 版），仅供存量比对清除
+    // 用（见 migrateMemoryDefault），不再作生成默认。
+    private static final String OLD_MEMORY_DEFAULT_V1157 =
+            "pending 记还没了结、值得日后提醒的事"
+            + "（有人找没回、快递待取、将到的行程/账"
+            + "单/停水停电）；people 记常联系的人——从消息类"
+            + "通知的发送者与出现频率归纳关系或来由，"
+            + "写成「名字 · 一句来由」的短句（如「妈"
+            + "妈 · 有事多半发微信语音」），只记反复出"
+            + "现的，不许凭一条通知编关系；habits 记"
+            + "长期习惯，places 记家和常去的地方（结"
+            + "合补充事实与通知里的地址），daily 记日"
+            + "常节奏（出门/回家时间、每周固定安排）；"
+            + "没有新发现就保留原来的，不许编造；铁规"
+            + "矩（v1157，wei 定）：已有的条目一条都不"
+            + "许删、不许漏回，办完的、放久了的也照样"
+            + "原样带回，每组条数没有上限；只有当某条"
+            + "旧条目确实记错了（和新证据对不上）才许"
+            + "动它——把它的 text 原文一字不差抄进输"
+            + "出的 forget 数组，再在对应组里写下改对"
+            + "的新条目；除此之外，不许以任何理由让旧"
+            + "条目消失。";
+
+    // v1157: 记忆本规矩改版前的旧默认原文，仅供
+    // 存量比对清除用（见 migrateMemoryDefault），
+    // 不再作生成默认。
+    private static final String OLD_MEMORY_DEFAULT =
+            "pending 只留还没了结、值得日后提醒的事"
+            + "（有人找没回、快递待取、将到的行程/账"
+            + "单/停水停电），办完的、超过 3 天没下文"
+            + "的删掉；people 记常联系的人——从消息类"
+            + "通知的发送者与出现频率归纳关系或来由，"
+            + "写成「名字 · 一句来由」的短句（如「妈"
+            + "妈 · 有事多半发微信语音」），只记反复出"
+            + "现的，不许凭一条通知编关系；habits 记"
+            + "长期习惯，places 记家和常去的地方（结"
+            + "合补充事实与通知里的地址），daily 记日"
+            + "常节奏（出门/回家时间、每周固定安排）；"
+            + "没有新发现就保留原来的，不许编造；每组"
+            + "最多 8 条。";
+
     // v1008: 上一版（v1007 及以前）的六份说话组
     // 默认原文，仅供存量比对清除用（见
     // migrateSpeakingDefaults），不再作生成默认。
@@ -259,15 +525,6 @@ public final class AiPrompts {
             + "写一句摘要:先说最要紧的一件,再顺带提其"
             + "余的;不要用「共X条」「通知包括」这类报"
             + "表说法,40字以内。";
-
-    private static final String OLD_MORNING_DEFAULT =
-            "把今天的天气和安排当作你转告我的话认真分"
-            + "析过后，用亲切的称呼，以亲切的知心大姐"
-            + "姐的语气写一段晨间早报：先报天气和今天"
-            + "出门要留意的，再顺带叮嘱一句贴心的安排；"
-            + "只用上面给的数据、不许编造其他数字，不"
-            + "要用报表说法，2-3 句。只输出正文，不要"
-            + " JSON、不要代码块。";
 
     private static final String OLD_DIGEST_DEFAULT =
             "把昨天的事当作你转告我的话认真分析过后，"
@@ -325,7 +582,6 @@ public final class AiPrompts {
             }
             String[][] pairs = {
                     {KEY_SUMMARY, OLD_SUMMARY_DEFAULT},
-                    {KEY_MORNING, OLD_MORNING_DEFAULT},
                     {KEY_DIGEST, OLD_DIGEST_DEFAULT},
                     {KEY_WEEKLY, OLD_WEEKLY_DEFAULT},
                     {KEY_NUDGE, OLD_NUDGE_DEFAULT},
@@ -375,6 +631,148 @@ public final class AiPrompts {
                 cleared = 1;
             }
             e.putInt("aiPromptDefaultsRev", 1032);
+            e.apply();
+        } catch (Throwable t) {
+            return cleared;
+        }
+        return cleared;
+    }
+
+    /** v1157 一次性迁移（wei 定：记忆本不自动删
+     * 除、除非矫正）：记忆更新词（KEY_MEMORY）的
+     * 存量值若与旧默认一字不差（trim 后比对），
+     * 说明没被亲手改过，清掉该键让新默认（不删
+     * 条目 + forget 矫正通道）生效；亲手改过的自
+     * 定义原样保留。与前两支迁移共用
+     * aiPromptDefaultsRev 标记，必须排在
+     * migrateTagsDefault 之后调用，升到 1226 后
+     * 不再重复跑（v1226 追加 places 口径改版一段：
+     * 店名记常点不记常去）。返回清掉的键数（0/1）。 */
+    public static int migrateMemoryDefault(
+            Context ctx) {
+        int cleared = 0;
+        try {
+            SharedPreferences p = ctx.getSharedPreferences(
+                    PREFS, Context.MODE_PRIVATE);
+            if (p.getInt("aiPromptDefaultsRev", 0)
+                    >= 1226) {
+                return 0;
+            }
+            String v = p.getString(KEY_MEMORY, null);
+            SharedPreferences.Editor e = p.edit();
+            // v1157 前旧默认与 v1157 版旧默认（v1226
+            // places 口径改版前）任一命中即清键；亲手
+            // 改过的自定义与两者都不同，原样保留（其
+            // places 口径由 NS 写死铁规矩兜底）。
+            if (v != null && (v.trim().equals(
+                    OLD_MEMORY_DEFAULT.trim())
+                    || v.trim().equals(
+                    OLD_MEMORY_DEFAULT_V1157.trim()))) {
+                e.remove(KEY_MEMORY);
+                cleared = 1;
+            }
+            e.putInt("aiPromptDefaultsRev", 1226);
+            e.apply();
+        } catch (Throwable t) {
+            return cleared;
+        }
+        return cleared;
+    }
+
+    /** v1248 一次性迁移（心语重做 + 记忆小类）：
+     * 七份提示词的存量值若还带着旧默认的标志句、
+     * 又没有新默认的标志句，说明没被亲手改过，
+     * 清掉该键让新默认生效；亲手改过的自定义原
+     * 样保留（新标志句缺失但旧标志句也不在的，
+     * 视为自定义，不动）。与前面三支迁移共用
+     * aiPromptDefaultsRev 标记，必须排在
+     * migrateMemoryDefault 之后调用，升到 1248
+     * 后不再重复跑。返回清掉的键数。 */
+    public static int migrateXinyu1248Defaults(
+            Context ctx) {
+        int cleared = 0;
+        try {
+            SharedPreferences p = ctx.getSharedPreferences(
+                    PREFS, Context.MODE_PRIVATE);
+            if (p.getInt("aiPromptDefaultsRev", 0)
+                    >= 1248) {
+                return 0;
+            }
+            String[][] pairs = {
+                    {KEY_SUMMARY, "先说最要紧的一件",
+                            "认发件人是按人六档里哪一档"},
+                    {KEY_XINYU, "你是一个贴身的生活管家",
+                            "场景心语读按人"},
+                    {KEY_TODAY, "看看今天的天气、安排和这些通知",
+                            "闲聊素材最宽"},
+                    {KEY_NUDGE, "把还没了结的事当作你转告我的话",
+                            "巡检只读日常"},
+                    {KEY_WORKOFF, "把这些下班前的素材当作你转告我的话",
+                            "下班提醒只读位置"},
+                    {KEY_SEVERE_WX, "你只负责一件事",
+                            "只读位置·家/公司/常去的店"},
+                    {KEY_MEMORY, "pending 记还没了结",
+                            "按新记忆本七大类加小类整理记忆"},
+            };
+            SharedPreferences.Editor e = p.edit();
+            for (String[] pair : pairs) {
+                String v = p.getString(pair[0], null);
+                if (v != null && v.contains(pair[1])
+                        && !v.contains(pair[2])) {
+                    e.remove(pair[0]);
+                    cleared++;
+                }
+            }
+            e.putInt("aiPromptDefaultsRev", 1248);
+            e.apply();
+        } catch (Throwable t) {
+            return cleared;
+        }
+        return cleared;
+    }
+
+    /** v1254 一次性迁移（10 条新功能提示词）：四份
+     * 提示词的存量值若还带着旧默认的标志句、又没
+     * 有新默认的标志句，说明没被亲手改过，清掉
+     * 该键让新默认生效；亲手改过的自定义原样保
+     * 留。KEY_WORKOFF 本次只删一句、无新增标志
+     * 句——新标志句为空，只按旧标志句判（含旧句
+     * 即清键；空串不能直接套 contains 公式，见
+     * 下 isEmpty 特判）。10 个新简报键此前无旧
+     * 默认，不迁移。与前面迁移共用
+     * aiPromptDefaultsRev 标记，必须排在
+     * migrateXinyu1248Defaults 之后调用，升到
+     * 1254 后不再重复跑。返回清掉的键数。 */
+    public static int migrateXinyu1254Defaults(
+            Context ctx) {
+        int cleared = 0;
+        try {
+            SharedPreferences p = ctx.getSharedPreferences(
+                    PREFS, Context.MODE_PRIVATE);
+            if (p.getInt("aiPromptDefaultsRev", 0)
+                    >= 1254) {
+                return 0;
+            }
+            String[][] pairs = {
+                    {KEY_XINYU, "场景心语读按人",
+                            "新功能十条场景"},
+                    {KEY_WORKOFF, "坐得太久了", ""},
+                    {KEY_TODO, "要取/要处理",
+                            "要转告给某人"},
+                    {KEY_MEMORY, "常买是重复买的东西",
+                            "常买记购买周期"},
+            };
+            SharedPreferences.Editor e = p.edit();
+            for (String[] pair : pairs) {
+                String v = p.getString(pair[0], null);
+                if (v != null && v.contains(pair[1])
+                        && (pair[2].isEmpty()
+                                || !v.contains(pair[2]))) {
+                    e.remove(pair[0]);
+                    cleared++;
+                }
+            }
+            e.putInt("aiPromptDefaultsRev", 1254);
             e.apply();
         } catch (Throwable t) {
             return cleared;

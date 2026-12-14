@@ -387,6 +387,10 @@ public final class NotifCollectionHook {
     // Launcher，v690 拿顶层判把桌面呼吸灯误撤了）。
     // 候选类挨个试，挂上哪个算哪个，日志留痕；全落空
     // 只是退回没有概览让位，不影响其余功能。
+    // v1100: 本钩保留为信号源之一，边改转交场景引擎
+    // （BubbleWindow.onOverviewEdge）；旧让位状态机
+    // 已退役，钩全落空时场景引擎还有顶层轮询对账与
+    // 息屏两路，fail-open 不误藏。
     private boolean overviewHookDone;
 
     private void installOverviewHook() {
@@ -428,11 +432,12 @@ public final class NotifCollectionHook {
                                                     BubbleWindow
                                                             .getInstance();
                                             if (bw != null) {
-                                                if (shown) {
-                                                    bw.onOverviewShown();
-                                                } else {
-                                                    bw.onOverviewHidden();
-                                                }
+                                                // v1100: 边只转交
+                                                // 场景引擎记账（旧
+                                                // 让位状态机已退
+                                                // 役）。
+                                                bw.onOverviewEdge(
+                                                        shown);
                                             }
                                         } catch (Throwable ignored) {
                                         }

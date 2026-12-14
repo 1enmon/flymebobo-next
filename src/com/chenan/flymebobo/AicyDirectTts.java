@@ -138,6 +138,31 @@ public class AicyDirectTts {
          *  日志，真机一轮试听后按 speaker 清点网
          *  关认了哪几款。 */
         public String speaker = "";
+        /** v1156: 抓取版合成（synthesizeToBytes）
+         *  的 PCM 成品（24kHz/16bit/单声道，与播
+         *  放版同口径）；播放版恒 null。 */
+        public byte[] audio;
+        /** v1177: 播放实况（装表）——钉制/路由/
+         *  焦点/音量/播放头，synthesizeAndPlay
+         *  回填，VoiceAnnouncer 据此打 Voice
+         *  play 回执。trackPlayed=false 表示本
+         *  次没建轨没出声（没证/HTTP 失败等），
+         *  上层不打播放回执。 */
+        public boolean trackPlayed;
+        public boolean pinAttempted;
+        public boolean pinOk;
+        public String pinDevice = "";
+        /** none=钉上了 / repinned=复钉后落位 /
+         *  default-route=钉不住已放回默认路由 /
+         *  unpinned=本次没要求钉 / verify-fail。 */
+        public String pinFallback = "";
+        public String routed = "";
+        public boolean focusGranted;
+        public int streamVol = -1;
+        public int streamMax = -1;
+        public int playState = -1;
+        public long headFrames = -1;
+        public long totalFrames = 0;
 
         @Override
         public String toString() {
@@ -416,7 +441,287 @@ public class AicyDirectTts {
     // 合成 + 播放（Android 侧，同步执行）
     // ------------------------------------------------------------------
 
+    /** v1137: 出口钉扬声器时由 VoiceAnnouncer
+     * 在 synthesizeAndPlay 入口解析好的内置扬声
+     * 器设备，newTrack 建轨时钉上（交付串行、
+     * 单线程进出，入口设、出口清）。null = 不
+     * 钉、走系统默认路由（旧行为）。 */
+    private static volatile
+            android.media.AudioDeviceInfo
+            sForceSpeakerDevice;
+
+    /** v1177: newTrack 最近一次钉制的结果（入
+     *  口设 sForceSpeakerDevice、建轨时写、内
+     *  层读回填 Result；交付串行单线程，口径
+     *  与 sForceSpeakerDevice 同）。旧版 set-
+     *  PreferredDevice 的返回值被连同异常一
+     *  起吞掉——钉没钉上从来无人知道。 */
+    private static boolean sPinOk;
+    private static String sPinDeviceDesc = "";
+
+    /** v1177: 设备描述（type 名/产品名/#id），
+     *  回执用——「声音到底钉到哪、最后从哪
+     *  出」要能一眼认出设备。 */
+    static String devDesc(
+            android.media.AudioDeviceInfo d) {
+        if (d == null) {
+            return "none";
+        }
+        try {
+            return typeName(d.getType()) + "/"
+                    + String.valueOf(
+                            d.getProductName())
+                    + "#" + d.getId();
+        } catch (Throwable t) {
+            return "unknown";
+        }
+    }
+
+    static String typeName(int t) {
+        switch (t) {
+            case android.media.AudioDeviceInfo
+                    .TYPE_BUILTIN_EARPIECE:
+                return "builtin-earpiece";
+            case android.media.AudioDeviceInfo
+                    .TYPE_BUILTIN_SPEAKER:
+                return "builtin-speaker";
+            case android.media.AudioDeviceInfo
+                    .TYPE_BUILTIN_SPEAKER_SAFE:
+                return "builtin-speaker-safe";
+            case android.media.AudioDeviceInfo
+                    .TYPE_WIRED_HEADSET:
+                return "wired-headset";
+            case android.media.AudioDeviceInfo
+                    .TYPE_WIRED_HEADPHONES:
+                return "wired-headphones";
+            case android.media.AudioDeviceInfo
+                    .TYPE_BLUETOOTH_SCO:
+                return "bt-sco";
+            case android.media.AudioDeviceInfo
+                    .TYPE_BLUETOOTH_A2DP:
+                return "bt-a2dp";
+            case android.media.AudioDeviceInfo
+                    .TYPE_USB_DEVICE:
+                return "usb-device";
+            case android.media.AudioDeviceInfo
+                    .TYPE_USB_HEADSET:
+                return "usb-headset";
+            case android.media.AudioDeviceInfo
+                    .TYPE_HEARING_AID:
+                return "hearing-aid";
+            case android.media.AudioDeviceInfo
+                    .TYPE_BLE_HEADSET:
+                return "ble-headset";
+            case android.media.AudioDeviceInfo
+                    .TYPE_BLE_SPEAKER:
+                return "ble-speaker";
+            default:
+                return "type" + t;
+        }
+    }
+
     public static Result synthesizeAndPlay(
+            Context ctx, String bizToken,
+            String text) {
+        return synthesizeAndPlay(ctx, bizToken,
+                text, false);
+    }
+
+    public static Result synthesizeAndPlay(
+            Context ctx, String bizToken,
+            String text, boolean forceSpeaker) {
+        if (forceSpeaker && ctx != null) {
+            sForceSpeakerDevice = VoiceAnnouncer
+                    .builtinSpeakerDevice(ctx);
+        } else {
+            sForceSpeakerDevice = null;
+        }
+        try {
+            return synthesizeAndPlayInner(ctx,
+                    bizToken, text);
+        } finally {
+            sForceSpeakerDevice = null;
+        }
+    }
+
+    /** v1156: 抓取版合成——与 synthesizeAndPlay
+     *  同请求/同 SSE 解析，但不建 AudioTrack、不
+     *  抢焦点、不出声，PCM 累进内存回带（Result.
+     *  audio）。用途：主设备替副设备合成（数据走
+     *  主设备·语音委托），成品经 LanSync 回传、
+     *  副设备本地播放。超过 maxBytes 立刻断流回
+     *  ST_FAILED/detail=too-big（调用方据此回落
+     *  本机腿，不许拖住播报）。音色/语速/音调同
+     *  播放版现读本机 FeatureFlags（主设备用自己
+     *  的腿设置，天经地义）。 */
+    public static Result synthesizeToBytes(
+            Context ctx, String bizToken,
+            String text, int maxBytes) {
+        Result r = new Result();
+        r.speaker = FeatureFlags.parseVoiceSpeaker(
+                FeatureFlags.voiceSpeaker);
+        if (bizToken == null || bizToken.isEmpty()) {
+            r.stage = "token";
+            r.detail = "empty token";
+            return r;
+        }
+        HttpURLConnection conn = null;
+        try {
+            String reqId = "agentos-tts-"
+                    + new java.util.Random()
+                            .nextInt(10000)
+                    + "-" + System.currentTimeMillis();
+            String xReqId = UUID.randomUUID().toString()
+                    .replace("-", "");
+            URL url = new URL(ENDPOINT);
+            conn = (HttpURLConnection) url
+                    .openConnection();
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization",
+                    "Bearer " + bizToken);
+            conn.setRequestProperty("Content-Type",
+                    "application/json");
+            conn.setRequestProperty("Accept",
+                    "text/event-stream");
+            conn.setRequestProperty("X-Api-Request-Id",
+                    reqId);
+            conn.setRequestProperty("X-Request-ID",
+                    xReqId);
+            byte[] body = buildBodyJson(text,
+                    FeatureFlags.voiceRate,
+                    FeatureFlags.voicePitch,
+                    r.speaker)
+                    .getBytes(StandardCharsets.UTF_8);
+            conn.setRequestProperty("Content-Length",
+                    String.valueOf(body.length));
+            r.stage = "connect";
+            OutputStream os = conn.getOutputStream();
+            os.write(body);
+            os.flush();
+            os.close();
+            r.httpCode = conn.getResponseCode();
+            if (r.httpCode == 401) {
+                r.status = ST_HTTP_ERROR;
+                r.stage = "http";
+                r.detail = "401 unauthorized";
+                return r;
+            }
+            if (r.httpCode != 200) {
+                r.status = ST_HTTP_ERROR;
+                r.stage = "http";
+                r.detail = "http " + r.httpCode + " "
+                        + readSnippet(
+                                conn.getErrorStream());
+                return r;
+            }
+            r.stage = "sse";
+            InputStream in = conn.getInputStream();
+            BufferedReader br = new BufferedReader(
+                    new InputStreamReader(in,
+                            StandardCharsets.UTF_8));
+            java.io.ByteArrayOutputStream bos =
+                    new java.io.ByteArrayOutputStream();
+            String line;
+            int lastCode = -1;
+            String lastMsg = null;
+            StringBuilder rawHead = new StringBuilder();
+            while ((line = br.readLine()) != null) {
+                if (rawHead.length() < 300) {
+                    String t = line.trim();
+                    if (!t.isEmpty()) {
+                        if (rawHead.length() > 0) {
+                            rawHead.append(" | ");
+                        }
+                        int room = 300
+                                - rawHead.length();
+                        rawHead.append(t, 0, Math.min(
+                                room, t.length()));
+                    }
+                }
+                String s = line.trim();
+                if (s.isEmpty()) {
+                    continue;
+                }
+                if (s.startsWith("data:")) {
+                    s = s.substring(5).trim();
+                } else if (s.startsWith("event:")
+                        || s.startsWith("id:")
+                        || s.startsWith("retry:")) {
+                    continue;
+                }
+                if (s.isEmpty() || "[DONE]".equals(s)) {
+                    continue;
+                }
+                if (!s.startsWith("{")) {
+                    continue;
+                }
+                int code = extractCode(s);
+                String msg = extractJsonString(s,
+                        "message");
+                if (msg != null) {
+                    lastMsg = msg;
+                }
+                if (code > 0) {
+                    lastCode = code;
+                    continue;
+                }
+                String b64 = extractDataAudio(s);
+                if (b64 == null || b64.isEmpty()
+                        || "null".equals(b64)) {
+                    continue;
+                }
+                byte[] pcm = decodeB64(b64);
+                if (pcm.length == 0) {
+                    continue;
+                }
+                if (bos.size() + pcm.length
+                        > maxBytes) {
+                    r.status = ST_FAILED;
+                    r.stage = "capture";
+                    r.detail = "too-big cap="
+                            + maxBytes;
+                    r.audioBytes = bos.size();
+                    return r;
+                }
+                bos.write(pcm, 0, pcm.length);
+                r.audioBytes += pcm.length;
+                r.chunks++;
+            }
+            r.rawHead = rawHead.toString();
+            if (r.audioBytes <= 0) {
+                r.status = ST_NO_AUDIO;
+                r.stage = "sse";
+                r.detail = "no audio in stream"
+                        + " lastCode=" + lastCode
+                        + " lastMsg=" + lastMsg;
+                return r;
+            }
+            r.audio = bos.toByteArray();
+            r.status = ST_OK;
+            r.stage = "done";
+            r.detail = "lastCode=" + lastCode;
+            return r;
+        } catch (Throwable t) {
+            Log.i("flymebobo", "AicyDirectTts capture"
+                    + " fail " + t);
+            if (r.status == ST_FAILED) {
+                r.detail = String.valueOf(t);
+            }
+            return r;
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static Result synthesizeAndPlayInner(
             Context ctx, String bizToken,
             String text) {
         Result r = new Result();
@@ -434,6 +739,7 @@ public class AicyDirectTts {
         AudioManager am = null;
         AudioFocusRequest focusReq = null;
         boolean focusGranted = false;
+        boolean routeChecked = false;
         try {
             // v999: 请求头 ID 形状对齐客户端实锤——
             // X-Api-Request-Id = "agentos-tts-" +
@@ -622,6 +928,16 @@ public class AicyDirectTts {
                         return r;
                     }
                     track.play();
+                    // v1177: 装表回填——钉制三件
+                    // （试没试/成没成/钉的哪台设
+                    // 备）+ 焦点结果，收尾采样在
+                    // finishPlay。
+                    r.pinAttempted =
+                            sForceSpeakerDevice != null;
+                    r.pinOk = sPinOk;
+                    r.pinDevice = sPinDeviceDesc;
+                    r.focusGranted = focusGranted;
+                    r.trackPlayed = true;
                 }
                 r.stage = "play";
                 int off = 0;
@@ -634,12 +950,17 @@ public class AicyDirectTts {
                                 : ST_FAILED;
                         r.detail = "AudioTrack write"
                                 + " rc=" + w;
+                        finishPlay(r, track, am);
                         return r;
                     }
                     off += w;
                 }
                 r.audioBytes += pcm.length;
                 r.chunks++;
+                if (!routeChecked) {
+                    routeChecked = true;
+                    verifyRoute(track, r);
+                }
             }
             // v1000: 播完才算完——流读完时 AudioTrack
             // 缓冲里还压着最多约 1 秒（缓冲 = 采样率
@@ -649,6 +970,11 @@ public class AicyDirectTts {
             // 超时不改判结果）。
             if (track != null && r.audioBytes > 0) {
                 drainTrack(track, r.audioBytes / 2);
+            }
+            // v1177: 收尾采样（stop 在 finally、
+            // 在此之后，采样必须赶在前面）。
+            if (track != null) {
+                finishPlay(r, track, am);
             }
             r.rawHead = rawHead.toString();
             if (r.audioBytes <= 0) {
@@ -668,6 +994,9 @@ public class AicyDirectTts {
         } catch (Throwable t) {
             Log.i("flymebobo", "AicyDirectTts fail "
                     + t);
+            if (track != null) {
+                finishPlay(r, track, am);
+            }
             if (r.status == ST_FAILED) {
                 r.detail = String.valueOf(t);
                 if (r.audioBytes > 0) {
@@ -734,6 +1063,99 @@ public class AicyDirectTts {
         }
     }
 
+    /** v1177: 钉制落位校验 + 自愈。背景（真机
+     *  实证）：v1162 把 force 放宽到「出口=扬
+     *  声器即钉」后，借道腿回执全绿却无声；
+     *  v1162 前同格 force=false 不钉、走默认
+     *  路由时声音可闻。钉制是唯一新变量，而
+     *  旧代码从不读 setPreferredDevice 返回
+     *  值、从不看 getRoutedDevice——钉到哪
+     *  里全是盲区。本法：首帧写完后读实际路
+     *  由设备，不是内置扬声器就复钉一次；再
+     *  不落位就撤钉放回默认路由（实证可闻的
+     *  老路），宁可回到老行为也不许静默播
+     *  放。结果记进 Result.pinFallback 供回
+     *  执对账（最后一跳的真实落点由 Voice
+     *  play 回执的 routed 字段下次钉死）。 */
+    private static void verifyRoute(AudioTrack track,
+            Result r) {
+        android.media.AudioDeviceInfo want =
+                sForceSpeakerDevice;
+        if (want == null) {
+            r.pinFallback = "unpinned";
+            return;
+        }
+        try {
+            android.media.AudioDeviceInfo rd =
+                    track.getRoutedDevice();
+            if (rd != null && rd.getType()
+                    == android.media.AudioDeviceInfo
+                            .TYPE_BUILTIN_SPEAKER) {
+                r.pinFallback = "none";
+                return;
+            }
+            boolean ok = false;
+            try {
+                ok = track.setPreferredDevice(want);
+            } catch (Throwable ignored) {
+            }
+            try {
+                Thread.sleep(30);
+            } catch (Throwable ignored) {
+            }
+            rd = track.getRoutedDevice();
+            if (rd != null && rd.getType()
+                    == android.media.AudioDeviceInfo
+                            .TYPE_BUILTIN_SPEAKER) {
+                r.pinFallback = "repinned";
+                r.pinOk = ok;
+                return;
+            }
+            try {
+                track.setPreferredDevice(null);
+            } catch (Throwable ignored) {
+            }
+            r.pinFallback = "default-route";
+        } catch (Throwable t) {
+            r.pinFallback = "verify-fail";
+        }
+    }
+
+    /** v1177: 播放收尾采样——实际路由设备、
+     *  播放状态、播放头帧数（与总帧数对照可
+     *  分辨「头根本没动」与「头动了但路由不
+     *  对」）、通知流音量。必须在 stop/release
+     *  之前采（finally 收尾在返回值之后，所
+     *  以在各 return 前调用）。 */
+    private static void finishPlay(Result r,
+            AudioTrack track, AudioManager am) {
+        try {
+            if (track != null) {
+                r.playState = track.getPlayState();
+                r.headFrames = track
+                        .getPlaybackHeadPosition()
+                        & 0xffffffffL;
+                r.totalFrames = r.audioBytes / 2;
+                android.media.AudioDeviceInfo rd =
+                        null;
+                try {
+                    rd = track.getRoutedDevice();
+                } catch (Throwable ignored) {
+                }
+                r.routed = devDesc(rd);
+            }
+            if (am != null) {
+                r.streamVol = am.getStreamVolume(
+                        AudioManager
+                                .STREAM_NOTIFICATION);
+                r.streamMax = am.getStreamMaxVolume(
+                        AudioManager
+                                .STREAM_NOTIFICATION);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static AudioTrack newTrack() {
         try {
             AudioAttributes attrs =
@@ -756,8 +1178,24 @@ public class AicyDirectTts {
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT);
+            // v1177: 缓冲取 0.5s（24000B），不再
+            // 用 1.0s（48000B）。真机日志实证
+            // （v1176 全量样本统计）：整段 PCM
+            // 小于缓冲的短播报（到家提醒恒 5 字
+            // ≈46790B、下载完成 0.6–0.8s 片）在
+            // 该机上播放头不推进、drainTrack 等
+            // 满超时、stop 丢弃缓冲——回执全绿
+            // 但无声；超过缓冲的播报（arrival/
+            // msg/summary 全部 ≥62880B）因
+            // write 阻塞被混音器持续拉走而正
+            // 常。同为 download 节点：0.83s 片
+            // 哑、1.64s 片正常，分界恰在旧缓冲
+            // 48000B。缓冲减半后短片同样进入超
+            // 缓冲体制，与普通播报同一播放行
+            // 为——修在共享播放器上，不给单个
+            // 节点打补丁。
             int buf = Math.max(minBuf,
-                    SAMPLE_RATE * 2);
+                    SAMPLE_RATE);
             AudioTrack t = new AudioTrack.Builder()
                     .setAudioAttributes(attrs)
                     .setAudioFormat(fmt)
@@ -772,6 +1210,26 @@ public class AicyDirectTts {
                 } catch (Throwable ignored) {
                 }
                 return null;
+            }
+            // v1137: 出口钉扬声器——入口（Voice-
+            // Announcer 交付判定）要求扬声器时，
+            // 把这条轨道钉到内置扬声器；不钉时
+            // 一个字不设、默认路由逐值不变。
+            // v1177: setPreferredDevice 的返回
+            // 值必须收下（旧版连同异常一起吞，
+            // 钉没钉上无人知道）。
+            android.media.AudioDeviceInfo spk =
+                    sForceSpeakerDevice;
+            sPinOk = false;
+            sPinDeviceDesc = "";
+            if (spk != null) {
+                sPinDeviceDesc = devDesc(spk);
+                try {
+                    sPinOk = t.setPreferredDevice(
+                            spk);
+                } catch (Throwable ignored) {
+                    sPinOk = false;
+                }
             }
             return t;
         } catch (Throwable t) {

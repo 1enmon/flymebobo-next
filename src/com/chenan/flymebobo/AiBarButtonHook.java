@@ -222,6 +222,34 @@ import io.github.libxposed.api.XposedModule;
  * 步失败记日志并放行原关闭，不吞键。
  * 设置里「手动识别入口」关着时不换
  * （与 explain 替换同一道门）。
+ *
+ * v1108 识屏自动退出（wei 02:53–02:55
+ * 点定：识字、识图两个按钮，点了走我们
+ * 的识别之后，Aicy 识屏自动退出）：旧
+ * closeBarDelayed 自 v802 起就有退出尝
+ * 试（延迟试宿主 Activity 的 r()、异常
+ * 退 finish()），但全程静默——act 没解
+ * 出来、r() 没命中、finish 没执行都不记
+ * 日志，真机退不掉无从对账。本版换成
+ * exitPickerDelayed 多腿收口：先验宿主
+ * （FragmentManager 里有识屏形状
+ * Fragment，或窗口树里有 com.meizu.
+ * picker. 系 View，才算识屏宿主）→ 腿1
+ * 宿主自有 r()（形状校验：声明在宿主类
+ * 或非框架父类、public、无参、void；
+ * 调后 400ms 复查 isFinishing/
+ * isDestroyed，没真退 finish 兜底）→
+ * 腿2 finish() → 腿3 onBackPressed()。
+ * 每腿成败都落 "AicyScreen exit ..." 锚
+ * （经 ACTION_AICY_LOG 进导出日志）。
+ * 退的判据：识别请求广播真发出才退；
+ * 识字取不到字、识图任一步失败、广播
+ * 本身失败——都不退，用户留在识屏里重
+ * 试（识图失败时放行 Aicy 原关闭照旧，
+ * 只取消圈选）。只挂在我们两条识别链的
+ * 成功路径上，Aicy 原生识屏操作一概不
+ * 碰。fail-open：退出全腿失败只记
+ * "exit miss"，识别结果照常走浮卡/胶囊。
  */
 public class AiBarButtonHook {
 
@@ -1336,6 +1364,10 @@ public class AiBarButtonHook {
         }
         if (selected == null || selected.isEmpty()) {
             log("Explain recognize no selection");
+            // v1108：入口就失败（没拿到字）不
+            // 退识屏——用户留在文字层重选重试。
+            log("AicyScreen exit skip src=text"
+                    + " reason=no-selection");
             try {
                 Intent it = new Intent(
                         NotificationService
@@ -1353,16 +1385,27 @@ public class AiBarButtonHook {
         }
         log("Explain recognize selected len="
                 + selected.length());
+        boolean sent = false;
         try {
             Intent it = new Intent(
                     NotificationService
                             .ACTION_PICK_TEXT);
             it.putExtra("text", selected);
             app.sendBroadcast(it);
+            sent = true;
         } catch (Throwable t) {
             log("explain pick broadcast fail " + t);
         }
-        closeBarDelayed(act);
+        // v1108：广播真发出了才退识屏；广播
+        // 本身失败 = 请求没发出去，不退（旧
+        // closeBarDelayed 在这里是无条件调
+        // 的，一并修）。
+        if (sent) {
+            exitPickerDelayed(act, null, "text");
+        } else {
+            log("AicyScreen exit skip src=text"
+                    + " reason=send-fail");
+        }
     }
 
     // ---- v802 图片识别：图片菜单最后一键换「识图」 ----
@@ -1529,6 +1572,13 @@ public class AiBarButtonHook {
                                 // 步没成：原样放行走
                                 // Aicy 自己的关闭，
                                 // 不吞键（日志已记）。
+                                // v1108：识别没发出去
+                                // 就不退识屏（原关闭
+                                // 只取消圈选，用户留
+                                // 在识屏里重试）。
+                                log("AicyScreen exit skip"
+                                        + " src=image"
+                                        + " reason=tap-failed");
                                 return chain.proceed();
                             }
                             try {
@@ -1740,7 +1790,9 @@ public class AiBarButtonHook {
             }
             Activity act = activityFromContext(
                     layoutView.getContext());
-            closeBarDelayed(act);
+            // v1108：图已广播发出，退识屏（A0
+            // 一并作宿主解析的备腿来源）。
+            exitPickerDelayed(act, a0, "image");
             return true;
         } catch (Throwable t) {
             log("Pick image tap err " + t);
@@ -1939,27 +1991,305 @@ public class AiBarButtonHook {
         return null;
     }
 
-    /** 关掉识屏栏露出底下的应用画面（时机在
-     * 选中文字送出之后）。 */
-    private void closeBarDelayed(final Activity act) {
+    // ---- v1108 识屏自动退出（多腿、全程落锚） ----
+
+    /** 退出任务防叠：一次点击只排一个退出
+     * runnable，连点不堆叠。 */
+    private final java.util.concurrent.atomic
+            .AtomicBoolean exitPending =
+            new java.util.concurrent.atomic
+                    .AtomicBoolean();
+
+    /** 识别请求已发出后调：延迟 150ms（让
+     * 广播先离手、识字链的 ActionMode 先收
+     * 完）再退识屏，只排一次。宿主 Activity
+     * 的解析顺序：入参 act（视图 Context 解
+     * 包）→ fragHint（识屏 Fragment）的
+     * getActivity()。两个都解不到记 miss、
+     * 不退（识别本身不受影响）。 */
+    private void exitPickerDelayed(Activity actIn,
+            Object fragHint, final String src) {
+        Activity act = actIn;
+        if (act == null && fragHint != null) {
+            act = fragmentActivity(fragHint);
+        }
         if (act == null) {
+            log("AicyScreen exit miss src=" + src
+                    + " reason=no-host");
             return;
         }
-        new Handler(Looper.getMainLooper()).postDelayed(
-                new Runnable() {
+        if (!exitPending.compareAndSet(false, true)) {
+            log("AicyScreen exit skip src=" + src
+                    + " reason=pending");
+            return;
+        }
+        final Activity host = act;
+        final Object frag = fragHint;
+        new Handler(Looper.getMainLooper())
+                .postDelayed(new Runnable() {
                     @Override
                     public void run() {
                         try {
-                            Method r = act.getClass()
-                                    .getMethod("r");
-                            r.invoke(act);
+                            doExitPicker(host, frag,
+                                    src);
                         } catch (Throwable t) {
-                            try {
-                                act.finish();
-                            } catch (Throwable ignored) {
-                            }
+                            log("AicyScreen exit err"
+                                    + " src=" + src
+                                    + " " + t);
+                        } finally {
+                            exitPending.set(false);
                         }
                     }
                 }, 150);
+    }
+
+    /** 退出三腿（可靠性序）：
+     * 腿1 宿主自有 r()——形状校验过才调
+     * （见 findHostExitR），调完 400ms 复
+     * 查 isFinishing/isDestroyed：真退了
+     * 记 verify ok；没退说明 r() 不是退出
+     * 方法（或只收了一半），finish() 兜底
+     * 并记 after=host-r。
+     * 腿2 finish()——宿主 Activity 的正统
+     * 退出（r() 不存在/调用抛错时走）。
+     * 腿3 onBackPressed()——模拟识屏自己
+     * 的返回键路径（finish 都抛错才走）。
+     * verified = 宿主身份验证结果（见
+     * isPickerHost），只记日志不设门——解
+     * 到的 Activity 来自识屏视图自己的
+     * Context 链，验不验中都试，fail-open。 */
+    private void doExitPicker(final Activity host,
+            Object fragHint, final String src) {
+        final String hostName =
+                host.getClass().getName();
+        boolean verified = isPickerHost(host,
+                fragHint);
+        Method r = findHostExitR(host.getClass());
+        if (r != null) {
+            try {
+                r.invoke(host);
+                log("AicyScreen exit via=host-r"
+                        + " src=" + src + " host="
+                        + hostName + " verified="
+                        + verified);
+                new Handler(Looper.getMainLooper())
+                        .postDelayed(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    if (host.isFinishing()
+                                            || host
+                                                    .isDestroyed()) {
+                                        log("AicyScreen"
+                                                + " exit verify"
+                                                + " ok"
+                                                + " via=host-r"
+                                                + " src="
+                                                + src);
+                                        return;
+                                    }
+                                    host.finish();
+                                    log("AicyScreen exit"
+                                            + " via=finish"
+                                            + " src=" + src
+                                            + " after=host-r");
+                                } catch (Throwable t) {
+                                    log("AicyScreen exit"
+                                            + " verify fail"
+                                            + " src=" + src
+                                            + " " + t);
+                                }
+                            }
+                        }, 400);
+                return;
+            } catch (Throwable t) {
+                log("AicyScreen exit host-r fail"
+                        + " src=" + src + " " + t);
+            }
+        }
+        try {
+            host.finish();
+            log("AicyScreen exit via=finish src="
+                    + src + " host=" + hostName
+                    + " verified=" + verified);
+            return;
+        } catch (Throwable t) {
+            log("AicyScreen exit finish fail src="
+                    + src + " " + t);
+        }
+        try {
+            host.onBackPressed();
+            log("AicyScreen exit via=back src="
+                    + src + " host=" + hostName);
+        } catch (Throwable t) {
+            log("AicyScreen exit miss src=" + src
+                    + " reason=all-legs-fail host="
+                    + hostName);
+        }
+    }
+
+    /** 宿主自有退出方法候选「r」的形状校验
+     * （老规矩：死字符串名 + 形状，不合一
+     * 律不认）：沿宿主类层级向上找声明了
+     * 名为 r 的方法的类（到 android./
+     * androidx./java. 框架层为止），要求
+     * public、无参、void 返回。某层声明了
+     * r 但形状不对 → 直接判无（不拿父类的
+     * 同名方法冒充）。旧 closeBarDelayed
+     * 是 getMethod("r") 裸调、无校验无日
+     * 志，本版收口在此。 */
+    private static Method findHostExitR(
+            Class<?> cls) {
+        Class<?> c = cls;
+        while (c != null) {
+            String n = c.getName();
+            if (n.startsWith("android.")
+                    || n.startsWith("androidx.")
+                    || n.startsWith("java.")) {
+                return null;
+            }
+            try {
+                Method m = c.getDeclaredMethod("r");
+                if (java.lang.reflect.Modifier
+                                .isPublic(
+                                        m.getModifiers())
+                        && m.getParameterTypes()
+                                        .length == 0
+                        && m.getReturnType()
+                                == void.class) {
+                    m.setAccessible(true);
+                    return m;
+                }
+                return null;
+            } catch (NoSuchMethodException e) {
+                c = c.getSuperclass();
+            } catch (Throwable t) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** 宿主身份验证：这个 Activity 是不是
+     * 识屏宿主。任一命中即算：① fragHint
+     * 本人是识屏 Fragment 形状（isPicker-
+     * Fragment，死名 A0 + 形状双认）且它的
+     * getActivity() 就是本人；② 它的
+     * FragmentManager（support/框架两口都
+     * 试）里有识屏形状 Fragment；③ 它的窗
+     * 口视图树里有 com.meizu.picker. /
+     * com.meizu.ai.picker. 包的 View。全
+     * 扑空返回 false（只影响日志里的
+     * verified 标记，不拦退出）。 */
+    private boolean isPickerHost(Activity act,
+            Object fragHint) {
+        if (isPickerFragment(fragHint)
+                && fragmentActivity(fragHint)
+                        == act) {
+            return true;
+        }
+        try {
+            Method gfm = act.getClass().getMethod(
+                    "getSupportFragmentManager");
+            Object fm = gfm.invoke(act);
+            if (fmHasPickerFragment(fm)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Method gfm = act.getClass().getMethod(
+                    "getFragmentManager");
+            Object fm = gfm.invoke(act);
+            if (fmHasPickerFragment(fm)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            View root = act.getWindow() != null
+                    ? act.getWindow().getDecorView()
+                    : null;
+            if (root != null
+                    && treeHasPickerView(root)) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** FragmentManager 的 getFragments()
+     * 里有没有识屏形状 Fragment。 */
+    private boolean fmHasPickerFragment(
+            Object fm) {
+        if (fm == null) {
+            return false;
+        }
+        try {
+            Method gl = fm.getClass().getMethod(
+                    "getFragments");
+            Object list = gl.invoke(fm);
+            if (list instanceof java.util.List) {
+                for (Object fr
+                        : (java.util.List) list) {
+                    if (isPickerFragment(fr)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** 视图树里按类名找识屏系 View（深度
+     * 优先、节点上限 3000，与取字腿 2 同
+     * 预算口径）。 */
+    private boolean treeHasPickerView(View root) {
+        java.util.ArrayDeque<View> stack =
+                new java.util.ArrayDeque<>();
+        stack.push(root);
+        int budget = 3000;
+        while (!stack.isEmpty() && budget-- > 0) {
+            View v = stack.pop();
+            String cn = v.getClass().getName();
+            if (cn.startsWith("com.meizu.picker.")
+                    || cn.startsWith(
+                            "com.meizu.ai.picker.")) {
+                return true;
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = g.getChildCount() - 1;
+                        i >= 0; i--) {
+                    View ch = g.getChildAt(i);
+                    if (ch != null) {
+                        stack.push(ch);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Fragment 的宿主 Activity（反射调
+     * 公开 getActivity()，沿父类找）。解不
+     * 到返回 null。 */
+    private static Activity fragmentActivity(
+            Object frag) {
+        if (frag == null) {
+            return null;
+        }
+        try {
+            Method m = frag.getClass().getMethod(
+                    "getActivity");
+            Object a = m.invoke(frag);
+            if (a instanceof Activity) {
+                return (Activity) a;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 }

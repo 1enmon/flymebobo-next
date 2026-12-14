@@ -72,6 +72,14 @@ public class NotificationService extends NotificationListenerService {
     public static final String ACTION_LYRIC_LISTEN = "com.chenan.flymebobo.LYRIC_LISTEN";
     public static final String ACTION_AI_ANALYZE = "com.chenan.flymebobo.AI_ANALYZE";
     public static final String ACTION_AI_RESULT = "com.chenan.flymebobo.AI_RESULT";
+    // v1096: 验证码 AI 兜底（隐秘开关 aiVcode-
+    // Fallback）——BW 本地提码没提出、红线谓词命
+    // 中时经 ASK 托本进程送当前 AI 通道提取一
+    // 次，结果经 RESULT 回 BW 落码（onVcodeAi-
+    // Result）。日志只记命中 / 未命中与通道，绝
+    // 不落码明文。
+    public static final String ACTION_VCODE_AI_ASK = "com.chenan.flymebobo.VCODE_AI_ASK";
+    public static final String ACTION_VCODE_AI_RESULT = "com.chenan.flymebobo.VCODE_AI_RESULT";
     // v1061: 借道异常主动提醒——BorrowAlert 评估后
     // 把结论（级别/文案/是否闪一轮）推给 SystemUI
     // 显示（面板告知条 + 呼吸灯异常闪）。
@@ -81,14 +89,52 @@ public class NotificationService extends NotificationListenerService {
     // 件本身由设置页删，SystemUI 的文件缓存按改
     // 时间自动失效，这条广播只管已显示的标签）。
     public static final String ACTION_TAG_TABLE_CLEAR = "com.chenan.flymebobo.TAG_TABLE_CLEAR";
+    public static final String ACTION_TAG_CORRECT = "com.chenan.flymebobo.TAG_CORRECT";
     // v693: 概览（最近任务）显隐——启动器进程的探针
     // 钩到后广播给 SystemUI 的 BubbleWindow 让位/恢复。
     public static final String ACTION_OVERVIEW = "com.chenan.flymebobo.OVERVIEW";
+    // v1101: 概览状态查询——场景引擎在「顶层是启动
+    // 器、顶层信息分不开桌面/最近任务」时向启动器探
+    // 针问 RecentsView 的当前可见状态（只读状态、不
+    // 等边沿）；探针答不准就不回，回执走 ACTION_
+    // OVERVIEW 带 state_reply=true 区分边沿。
+    public static final String ACTION_OVERVIEW_QUERY = "com.chenan.flymebobo.OVERVIEW_QUERY";
+    // v1102: overview 锚点中继——SystemUI/启动器侧的
+    // Scene overview 进出锚与状态机钩子发现结果写在
+    // 各自进程的 FileLog 里、导出日志结构性缺席
+    // （SELinux 挡共享文件路，v1022 同款），当事进
+    // 程改广播来此、本进程（App）落 FileLog 中继行
+    // （Scene overview relay … / OverviewSM relay
+    // …），wei 导出即可对账。只带事件与来源腿，不
+    // 带任何敏感数据。
+    public static final String ACTION_OVERVIEW_RELAY = "com.chenan.flymebobo.OVERVIEW_RELAY";
+    // v1118: 字体判定回执中继——SystemUI 侧 FontShade
+    // 每次落色后的逐行判定回执（行数/每行 L25/L75 千
+    // 分值/判白 W 判黑 B/采样来源，整行由面板侧适配
+    // 器拼好放在 extra "line"）广播来此、本进程落
+    // FileLog（锚「FontShade relay …」），与 overview
+    // 中继同制：SystemUI 日志导出缺席，借中继对账。
+    // 只转记判定数字，不带任何通知内容。
+    public static final String ACTION_FONTSHADE_RELAY = "com.chenan.flymebobo.FONTSHADE_RELAY";
+    // v1192: 场景回执中继——SystemUI 侧场景守卫的翻
+    // 转 / hold / unhold、场景门决策与轻路径场景压制
+    // 回执（整行由发送侧拼好、行头「SceneRelay 」，
+    // extra "line"）广播来此、本进程落 FileLog，与
+    // overview / FontShade 中继同制：SystemUI 日志
+    // 导出缺席，借中继对账（v1191 场景弹窗审计根
+    // 因 3 的配套）。只转记事件与包名，不带通知内容。
+    public static final String ACTION_SCENE_RELAY = "com.chenan.flymebobo.SCENE_RELAY";
     public static final String ACTION_AI_INFO_RESULT = "com.chenan.flymebobo.AI_INFO_RESULT";
     // v647: 手动识别（识屏栏按钮 / 选中文字 / 分享 /
     // 快捷方式）——SystemUI 本地没认出时托 NS 用 AI
     // 兜底，结果回 SystemUI 弹悬浮卡。
     public static final String ACTION_MANUAL_RECOGNIZE = "com.chenan.flymebobo.MANUAL_RECOGNIZE";
+    /** v1178: 心语主动测试（设置页「发声测试 ›
+     * 立即测试心语」发来）——跳过巡检的时机/每日
+     * 一次/预算等触发条件，直跑 handleNudgePrep
+     * 真生成；结果经 VoiceAnnouncer 的测试回执
+     * 通道回设置页反馈行。 */
+    public static final String ACTION_XINYU_TEST = "com.chenan.flymebobo.XINYU_TEST";
     public static final String ACTION_MANUAL_RESULT = "com.chenan.flymebobo.MANUAL_RESULT";
     // v914: 手动识别「当前在跑哪条腿」信号（来源标
     // 签用）——借道腿开始发 leg=free、付费腿开始发
@@ -143,11 +189,20 @@ public class NotificationService extends NotificationListenerService {
     // SET_LIGHT_DOT_POS 通道：SystemUI 发广播、NS
     // 写 prefs + 镜像）。
     public static final String ACTION_SET_MUSIC_SCREEN_LYRIC = "com.chenan.flymebobo.SET_MUSIC_SCREEN_LYRIC";
+    // v1091: 面板底条出口片点按翻出口手动选择（同 SET_LIGHT_DOT_POS 通道：SystemUI 发广播、NS 落盘 + 镜像 + 回广播 FEATURE_TOGGLE 收敛各进程）。收编 v1087 的 SET_VOICE_HEADPHONE_ONLY（拨门）与 v1089 的 SET_VOICE_HOME_SUPPRESS（压制）两条旧广播——点片不再拨耳机门，两条一并退役。
+    public static final String ACTION_SET_VOICE_OUTLET_MANUAL = "com.chenan.flymebobo.SET_VOICE_OUTLET_MANUAL";
     public static final String ACTION_LIGHT_OPEN = "com.chenan.flymebobo.LIGHT_OPEN";
     public static final String ACTION_LIGHT_RECALL_OPEN = "com.chenan.flymebobo.LIGHT_RECALL_OPEN";
     // v925: App 主页快捷入口开面板（extra "recall"=true 时直达时光机页）。
     public static final String ACTION_LIGHT_PANEL_OPEN = "com.chenan.flymebobo.LIGHT_PANEL_OPEN";
     public static final String ACTION_MUSIC_GONE = "com.chenan.flymebobo.MUSIC_GONE";
+    // v1081: 局域网面板同步三条广播——REMOTE（NS →
+    // SystemUI：镜像行投递/状态变更/清行）、ACT
+    // （SystemUI → NS：用户在面板上的动作回账）、
+    // TOGGLE（设置页 → NS：总开关翻动，引擎启停）。
+    public static final String ACTION_LANSYNC_REMOTE = "com.chenan.flymebobo.LANSYNC_REMOTE";
+    public static final String ACTION_LANSYNC_ACT = "com.chenan.flymebobo.LANSYNC_ACT";
+    public static final String ACTION_LANSYNC_TOGGLE = "com.chenan.flymebobo.LANSYNC_TOGGLE";
     public static final String ACTION_SCENE_EXC = "com.chenan.flymebobo.SCENE_EXC";
     public static final String ACTION_SOUND_RULES = "com.chenan.flymebobo.SOUND_RULES";
     public static final String ACTION_GAME_LIST = "com.chenan.flymebobo.GAME_LIST";
@@ -297,6 +352,39 @@ public class NotificationService extends NotificationListenerService {
                 StoreSuggest.markBan(context, intent.getStringExtra(StoreSuggest.EXTRA_PKG));
                 return;
             }
+            // v1081: 局域网同步——面板动作回账（SystemUI
+            // 在本机面板上点/划/收纳了某行后发来，出身
+            // 设备 + 原 key + 动作，引擎记账并传播）。
+            if (NotificationService.ACTION_LANSYNC_ACT.equals(intent.getAction())) {
+                LanSync.onLocalAction(context,
+                        intent.getStringExtra("dev"),
+                        intent.getStringExtra("key"),
+                        intent.getStringExtra("act"));
+                return;
+            }
+            // v1081: 局域网同步总开关（设置页翻动后来，
+            // extra "on" 为目标值；以 prefs 现值为准再
+            // 核一次，防广播与落盘竞态）。
+            if (NotificationService.ACTION_LANSYNC_TOGGLE.equals(intent.getAction())) {
+                NotificationService.this.onLanSyncToggle(
+                        LanSync.isEnabled(context));
+                return;
+            }
+            if (NotificationService.ACTION_TAG_CORRECT.equals(intent.getAction())) {
+                // v1220 长按改标纠正回流：旧标记 bad、新标沉淀。
+                java.util.List<String> nt = new java.util.ArrayList<>();
+                String raw = intent.getStringExtra("tags");
+                if (raw != null) {
+                    for (String s : raw.split(",")) {
+                        if (!s.trim().isEmpty()) nt.add(s.trim());
+                    }
+                }
+                LearnedTags.correctByUser(context,
+                        intent.getStringExtra("pkg"),
+                        intent.getStringExtra("title"),
+                        intent.getStringExtra("text"), nt);
+                return;
+            }
             if (NotificationService.ACTION_SET_LIGHT_DOT_POS.equals(intent.getAction())) {
                 String parseLightDotPos = FeatureFlags.parseLightDotPos(intent.getStringExtra("pos"));
                 context.getSharedPreferences("flymebobo_features", 0).edit().putString("lightDotPos", parseLightDotPos).commit();
@@ -319,6 +407,11 @@ public class NotificationService extends NotificationListenerService {
                 context.getSharedPreferences("flymebobo_features", 0).edit().putBoolean("lightMusicScreenLyric", lyricOn).commit();
                 SettingsStore.saveAll(context);
                 FileLog.i("SetMusicScreenLyric -> " + lyricOn);
+                return;
+            }
+            // v1091: 面板出口片点按翻出口——只落手动选择键（VoiceAnnouncer.setVoiceOutletManual 一口落盘：写 prefs 字符串 + 镜像 + NS 本端内存 + 回广播 FEATURE_TOGGLE 带 pos 收敛各进程）。耳机门本体只在设置页拨，本通道绝不写 voiceHeadphoneOnly（收编 v1087 拨门与 v1089 压制两条旧处理）。
+            if (NotificationService.ACTION_SET_VOICE_OUTLET_MANUAL.equals(intent.getAction())) {
+                VoiceAnnouncer.setVoiceOutletManual(context, intent.getStringExtra("outlet"), "panel chip");
                 return;
             }
             if (NotificationService.ACTION_MUSIC_CONTROL.equals(intent.getAction())) {
@@ -2984,11 +3077,21 @@ public class NotificationService extends NotificationListenerService {
     private String appVersion() {
         try {
             PackageInfo packageInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
-            return packageInfo.versionName + " (" + packageInfo.versionCode + ")";
+            return packageInfo.versionName;
         } catch (Throwable th) {
             return "unknown";
         }
     }
+
+    // v1098: prep 发送计数（进程内静态）——只给
+    // handleAiAnalyze 的发送锚当实例计数用（纯日
+    // 志，不参与任何裁决）：同进程每送一套 prep
+    // +1，锚里带上它与 pid，真再犯双送时能一眼分
+    // 清是同进程双投递还是双进程各送一趟。
+    private static final java.util.concurrent.atomic
+            .AtomicInteger AI_PREP_SEND_SEQ =
+            new java.util.concurrent.atomic
+                    .AtomicInteger(0);
 
     @Override // android.service.notification.NotificationListenerService
     public void onListenerConnected() {
@@ -3009,6 +3112,15 @@ public class NotificationService extends NotificationListenerService {
         // v928: Agent 换供血配置推送器 + 借识图
         // 回包接收（与借道同路，NS 侧）。
         ensureAgentSwapPusher();
+        // v1154: 自带 Key 语音桥——接 SystemUI 的合
+        // 成单（Key 只在本进程解密使用）、并把非密
+        // 四值同步进镜像供 SystemUI 判可用。
+        OwnKeyTtsBridge.register(this);
+        OwnKeyTtsBridge.syncMirror(this, "ns");
+        // v1156: 语音播报委托桥——接 SystemUI 的
+        // 委托单（经 CfgShare 向主设备要合成成
+        // 品）、并承接主设备侧借道抓取的回执。
+        PrimaryTts.register(this);
         // v975: 更新后自动收尾（版本变化才跑序
         // 列：推配置 + 重启宿主 + 重启 SystemUI；
         // 同版本只补推一次）。推送器已就位，
@@ -3036,7 +3148,36 @@ public class NotificationService extends NotificationListenerService {
             FileLog.i("Tags prompt default migrated:"
                     + " cleared stale default");
         }
-        LearnedTags.migrateIfNeeded();
+        LearnedTags.migrateIfNeeded(this);
+        // v1157: 记忆本不自动删除（wei 定）——记
+        // 忆更新词存量与旧默认一字不差才清、让新
+        // 默认生效；必须排在 migrateTagsDefault
+        // 之后（共用 aiPromptDefaultsRev 标记）。
+        int memPromptCleared =
+                AiPrompts.migrateMemoryDefault(this);
+        if (memPromptCleared > 0) {
+            FileLog.i("Memory prompt default migrated:"
+                    + " cleared stale default");
+        }
+        // v1248: 心语重做 + 记忆小类——七份提示词存
+        // 量旧默认清键、让新默认生效；必须排在
+        // migrateMemoryDefault 之后。
+        int xinyuPromptCleared =
+                AiPrompts.migrateXinyu1248Defaults(this);
+        if (xinyuPromptCleared > 0) {
+            FileLog.i("Xinyu1248 prompt defaults migrated:"
+                    + " cleared " + xinyuPromptCleared);
+        }
+        // v1254: 10 条新功能提示词——四份提示词存
+        // 量旧默认清键、让新默认生效（KEY_XINYU /
+        // KEY_WORKOFF / KEY_TODO / KEY_MEMORY）；
+        // 必须排在 migrateXinyu1248Defaults 之后。
+        int xinyu1254PromptCleared =
+                AiPrompts.migrateXinyu1254Defaults(this);
+        if (xinyu1254PromptCleared > 0) {
+            FileLog.i("Xinyu1254 prompt defaults migrated:"
+                    + " cleared " + xinyu1254PromptCleared);
+        }
         // v990(P5): 下载判定规则线上层（延迟 + 每日
         // 至多一次的纯 GET 拉取，失败静默用现行规则）。
         maybeFetchDownloadRules();
@@ -3053,10 +3194,14 @@ public class NotificationService extends NotificationListenerService {
             intentFilter.addAction(ACTION_DISMISS);
             intentFilter.addAction(ACTION_MUSIC_CONTROL);
             intentFilter.addAction(ACTION_SET_APP_RULE);
+            intentFilter.addAction(ACTION_TAG_CORRECT);
             intentFilter.addAction(ACTION_SET_LIGHT_DOT_POS);
             intentFilter.addAction(ACTION_SET_MUSIC_SCREEN_LYRIC);
+            intentFilter.addAction(ACTION_SET_VOICE_OUTLET_MANUAL);
             intentFilter.addAction(StoreSuggest.ACTION_ASKED);
             intentFilter.addAction(StoreSuggest.ACTION_BAN);
+            intentFilter.addAction(ACTION_LANSYNC_ACT);
+            intentFilter.addAction(ACTION_LANSYNC_TOGGLE);
             method.invoke(this, this.callControlReceiver, intentFilter, 2);
         } catch (Throwable th) {
             try {
@@ -3064,18 +3209,130 @@ public class NotificationService extends NotificationListenerService {
                 intentFilter2.addAction(ACTION_DISMISS);
                 intentFilter2.addAction(ACTION_MUSIC_CONTROL);
                 intentFilter2.addAction(ACTION_SET_APP_RULE);
+                intentFilter2.addAction(ACTION_TAG_CORRECT);
                 intentFilter2.addAction(ACTION_SET_LIGHT_DOT_POS);
                 intentFilter2.addAction(ACTION_SET_MUSIC_SCREEN_LYRIC);
+                intentFilter2.addAction(ACTION_SET_VOICE_OUTLET_MANUAL);
                 intentFilter2.addAction(StoreSuggest.ACTION_ASKED);
                 intentFilter2.addAction(StoreSuggest.ACTION_BAN);
+                intentFilter2.addAction(ACTION_LANSYNC_ACT);
+                intentFilter2.addAction(ACTION_LANSYNC_TOGGLE);
                 registerReceiver(this.callControlReceiver, intentFilter2);
             } catch (Throwable th2) {
+            }
+        }
+        // v1180: 实时判定触发源接收器组（统一
+        // 「触发→全查→判定」骨架的系统事件
+        // 入口）：WiFi 连接状态（总开关）+ 解
+        // 锁亮屏 + 蓝牙连接变化（并联触发）；
+        // 基站变化走 TelephonyCallback 监听
+        // （registerCellWatch）。系统广播、免
+        // 导出标记；防重复注册闩罩住重连重入。
+        if (!netEvtRegistered) {
+            netEvtRegistered = true;
+            try {
+                IntentFilter netFilter =
+                        new IntentFilter();
+                netFilter.addAction(
+                        android.net.wifi.WifiManager
+                                .NETWORK_STATE_CHANGED_ACTION);
+                netFilter.addAction(
+                        android.content.Intent
+                                .ACTION_USER_PRESENT);
+                registerReceiver(netEventReceiver,
+                        netFilter);
+                IntentFilter btFilter =
+                        new IntentFilter();
+                btFilter.addAction(
+                        android.bluetooth
+                                .BluetoothDevice
+                                .ACTION_ACL_CONNECTED);
+                btFilter.addAction(
+                        android.bluetooth
+                                .BluetoothDevice
+                                .ACTION_ACL_DISCONNECTED);
+                registerReceiver(btEventReceiver,
+                        btFilter);
+                VoiceAnnouncer.registerCellWatch(
+                        this);
+                FileLog.i("Verdict fetch wifi-event"
+                        + " receiver registered");
+            } catch (Throwable th3) {
+                FileLog.i("Verdict fetch wifi-event"
+                        + " register fail " + th3);
             }
         }
         FeatureFlags.load(this);
         // v932: load 已给 NS 内存灌入 fileOrPrefs 初值，
         // 此后供血推送以内存活值为准（见 pushAgentSwapConfig）。
         agentSwapFlagsLoaded = true;
+        // v1150: 配置共享的数据服务执行口——本机作
+        // 主设备被从设备委托时，用本机通道与钥匙生
+        // 成（执行线程由 CfgShare 置 serving 标记，
+        // 本口内的 aiChatOnce/aicyAsk 不再二次委
+        // 托）；通道三元组按本机 aiPrefs 现行口径解
+        // 析，与常规调用方一致。
+        CfgShare.aiServer = new CfgShare.AiServer() {
+            @Override
+            public CfgShare.AiResult serveChat(
+                    String userText) {
+                try {
+                    android.content.SharedPreferences
+                            aiPrefs =
+                            NotificationService.this
+                                    .getSharedPreferences(
+                                            "flymebobo_ai",
+                                            android.content
+                                                    .Context
+                                                    .MODE_PRIVATE);
+                    String base = aiPrefs.getString(
+                            "aiBase",
+                            "https://api.deepseek.com");
+                    String key = AiKey.decrypt(
+                            aiPrefs.getString("aiKey",
+                                    ""));
+                    String model = aiPrefs.getString(
+                            "aiModel", "deepseek-chat");
+                    String r = NotificationService.this
+                            .aiChatOnce(base, key, model,
+                                    userText);
+                    if (r == null) {
+                        return null;
+                    }
+                    String prov = NotificationService
+                            .this.aiProvTl.get();
+                    return new CfgShare.AiResult(r,
+                            prov == null ? "" : prov);
+                } catch (Throwable t) {
+                    return null;
+                }
+            }
+
+            @Override
+            public CfgShare.AiResult serveAicy(
+                    String system, String user) {
+                try {
+                    String r = NotificationService.this
+                            .aicyAsk(system, user);
+                    if (r == null) {
+                        return null;
+                    }
+                    return new CfgShare.AiResult(r,
+                            "free");
+                } catch (Throwable t) {
+                    return null;
+                }
+            }
+        };
+        // v1081: 局域网面板同步——开关开着才启引擎
+        // （关着不扫描不监听，wei 定版）。监听每次连
+        // 上都核一次，start 内部防重入。
+        try {
+            if (LanSync.isEnabled(this)) {
+                LanSync.start(this, lanSyncSink);
+            }
+        } catch (Throwable ignored) {
+        }
         try {
             Context.class.getMethod("registerReceiver", BroadcastReceiver.class, IntentFilter.class, Integer.TYPE).invoke(this, new BroadcastReceiver() { // from class: com.chenan.flymebobo.NotificationService.11
                 @Override // android.content.BroadcastReceiver
@@ -3186,8 +3443,8 @@ public class NotificationService extends NotificationListenerService {
                         }
                         FileLog.i("NS aiTagsDisabled -> " + (FeatureFlags.aiTagsDisabled.isEmpty() ? "(none)" : FeatureFlags.aiTagsDisabled));
                     } else if ("aiTagPos".equals(intent.getStringExtra("key"))) {
-                        // v1035: 标签位置两档（show
-                        // extra 带 body/tail）——更新
+                        // 标签位置两档（show extra 带
+                        // after/bottom）——更新
                         // 内存活值（NS 本端不见行、只
                         // 记活值；SystemUI 侧
                         // XposedEntry 同口径换档建行）。
@@ -3210,6 +3467,22 @@ public class NotificationService extends NotificationListenerService {
                                     FeatureFlags.parseAiTagStyle(show);
                         }
                         FileLog.i("NS aiTagStyle -> " + FeatureFlags.aiTagStyle);
+                    } else if ("voiceOutletManual".equals(intent.getStringExtra("key"))) {
+                        // v1091: 出口手动选择（字符
+                        // 串，pos extra 带 speaker/
+                        // headphone/""=回自动）——更新
+                        // 内存活值，播报门下一笔判定
+                        // 即按新出口走（SystemUI 侧
+                        // XposedEntry 同口径重建底
+                        // 条；FeatureFlags.set 只吃
+                        // 布尔、管不到本键，同
+                        // aiTagPos 先例）。
+                        String pos = intent.getStringExtra("pos");
+                        if (pos != null) {
+                            FeatureFlags.voiceOutletManual =
+                                    FeatureFlags.parseVoiceOutletManual(pos);
+                        }
+                        FileLog.i("NS voiceOutletManual -> " + (FeatureFlags.voiceOutletManual.isEmpty() ? "auto" : FeatureFlags.voiceOutletManual));
                     }
                 }
             }, new IntentFilter(ACTION_FEATURE_TOGGLE), 2);
@@ -3419,6 +3692,37 @@ public class NotificationService extends NotificationListenerService {
             }
         } catch (Throwable th12) {
         }
+        // v1096: 验证码 AI 兜底问询接收（BW 发问、
+        // 本进程执行；同 AI_ANALYZE 的注册姿势）。
+        try {
+            IntentFilter vcodeFilter =
+                    new IntentFilter(ACTION_VCODE_AI_ASK);
+            BroadcastReceiver vcodeReceiver =
+                    new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context,
+                        Intent intent) {
+                    if (intent != null) {
+                        NotificationService.this
+                                .handleVcodeAiAsk(intent);
+                    }
+                }
+            };
+            try {
+                Context.class.getMethod("registerReceiver",
+                        BroadcastReceiver.class,
+                        IntentFilter.class, Integer.TYPE)
+                        .invoke(this, vcodeReceiver,
+                                vcodeFilter, 2);
+            } catch (Throwable thv1) {
+                try {
+                    registerReceiver(vcodeReceiver,
+                            vcodeFilter);
+                } catch (Throwable thv2) {
+                }
+            }
+        } catch (Throwable thv3) {
+        }
         try {
             IntentFilter intentFilter5 = new IntentFilter();
             intentFilter5.addAction(ACTION_INFO_REMIND);
@@ -3529,10 +3833,10 @@ public class NotificationService extends NotificationListenerService {
      * 开关开着）才记：① 地点类事实原文沉淀进 info_
      * facts（prep 时给 AI 归纳进 places/habits）；
      * ② 新落的待取快递、将到的行程当下并进记忆本
-     * pending（复用 mergeTodos 的归一去重 + 8 条上
-     * 限，与次日 prep 的 AI 整理不会重复记两份——
-     * prep 是整本重写、即时记的条目在流水里也有原
-     * 卡信息，AI 按同一件事归一）。 */
+     * pending（复用 mergeTodos 的归一去重，与次日
+     * prep 的 AI 整理不会重复记两份——v1157 起
+     * prep 落盘与旧账本对账保全、即时记的条目在流
+     * 水里也有原卡信息，AI 按同一件事归一）。 */
     private void handleInfoLanded(Intent intent) {
         try {
             android.content.SharedPreferences feats =
@@ -3540,7 +3844,7 @@ public class NotificationService extends NotificationListenerService {
                             "flymebobo_features",
                             android.content.Context
                                     .MODE_PRIVATE);
-            if (!feats.getBoolean("aiEnabled", false)
+            if (!feats.getBoolean("aiEnabled", true)
                     || !feats.getBoolean("aiMemory",
                             true)) {
                 return;
@@ -3587,6 +3891,12 @@ public class NotificationService extends NotificationListenerService {
                     t = t + " " + cabinet;
                 }
                 pendingText = "快递待取 · " + t;
+            } else if ("meeting".equals(kind)
+                    && event > System.currentTimeMillis()) {
+                String when = new java.text.SimpleDateFormat(
+                        "M月d日 HH:mm", java.util.Locale.CHINA)
+                        .format(new java.util.Date(event));
+                pendingText = "会议 · " + title + " " + when;
             } else if (("train".equals(kind)
                     || "flight".equals(kind)
                     || "bus".equals(kind)
@@ -3620,7 +3930,51 @@ public class NotificationService extends NotificationListenerService {
                                 java.util.Locale.US)
                                         .format(new java
                                                 .util.Date());
-                mergeTodos(one, todayStr);
+                mergeTodos(one, todayStr, false);
+                // v1207: 信息卡待办结构化（取件/会议才催；
+                // 票证行程只记 pending，不拿票号催）。
+                // v1246: 本地识别只到暂定——快递/会议结
+                // 构化数据也不直接进账（confirmed=false，
+                // 等 AI 确认或你点确认）；本地识别到即挂
+                // 面板展示（暂定态标“待确认”），AI 确认
+                // 后转正留着、确认不是再撤下来。
+                try {
+                    if ("courier".equals(kind)) {
+                        long due = event > System
+                                .currentTimeMillis()
+                                ? event : 0;
+                        if (due <= 0) {
+                            java.util.Calendar c =
+                                    java.util.Calendar
+                                            .getInstance();
+                            c.set(java.util.Calendar
+                                    .HOUR_OF_DAY, 20);
+                            c.set(java.util.Calendar.MINUTE, 0);
+                            c.set(java.util.Calendar.SECOND, 0);
+                            if (c.getTimeInMillis() <= System
+                                    .currentTimeMillis()) {
+                                c.add(java.util.Calendar
+                                        .DAY_OF_YEAR, 1);
+                                c.set(java.util.Calendar
+                                        .HOUR_OF_DAY, 9);
+                            }
+                            due = c.getTimeInMillis();
+                        }
+                        XinyuPeopleTodo.addTodo(this,
+                                pendingText, due,
+                                "通知提取 · 快递信息卡",
+                                pendingText, "", false);
+                    } else if ("meeting".equals(kind)
+                            && event > System
+                                    .currentTimeMillis()) {
+                        XinyuPeopleTodo.addTodo(this,
+                                pendingText, event,
+                                "通知提取 · 会议信息卡",
+                                pendingText, "", false);
+                    }
+                    MorningReceiver.notifyTodoChanged(this);
+                } catch (Throwable ignored) {
+                }
                 FileLog.i("Memory instant note kind="
                         + kind + " text=" + pendingText);
             }
@@ -3845,17 +4199,47 @@ public class NotificationService extends NotificationListenerService {
                 && chain.equals(owner[1]);
     }
 
-    private boolean aiUseAicy() {
+    /** v1234: 无全局免费/付费优先——本行选了系统
+     *  AI·免费才借道先行（失败回落该行付费配置），
+     *  选付费卡直走付费。旧 aiChannel 已迁移摘除。 */
+    private boolean aiFreeFirst(String fn) {
         try {
-            // v845: 通道没存过值时默认 aicy（wei 令：以
-            // 他导出的配置为新装默认，导出值 "aicy"）。
-            return "aicy".equals(getSharedPreferences(
-                    "flymebobo_ai",
-                    android.content.Context.MODE_PRIVATE)
-                    .getString("aiChannel", "aicy"));
+            return MultiApi.isFree(this, fn);
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    /** v1234: 按行选卡的统一问口（心语/早报/恶劣
+     *  天气等带人设系统词的链）：选免费借道先行、
+     *  失败回落该行付费配置；选付费直走付费漏斗
+     *  （含主设备委托），失败不回借道。来源账落
+     *  aiProvTl（free/paid/shared）。 */
+    private String rowAsk(String fn, boolean freeFirst,
+            String system, String apiBase, String apiKey,
+            String apiModel, String prompt) {
+        if (freeFirst) {
+            String r = aicyAsk(system, prompt);
+            if (r != null) {
+                if (!"shared".equals(aiProvTl.get())) {
+                    aiProvTl.set("free");
+                }
+                return r;
+            }
+            if (apiKey == null || apiKey.isEmpty()) {
+                FileLog.i("RowMode fn=" + fn
+                        + " free borrow-fail"
+                        + " no-paid-config -> null");
+                return null;
+            }
+            FileLog.i("RowMode fn=" + fn
+                    + " free borrow-fail"
+                    + " -> paid fallback");
+            return aiChatByok(apiBase, apiKey,
+                    apiModel, prompt);
+        }
+        return aiChatOnce(fn, apiBase, apiKey,
+                apiModel, prompt);
     }
 
     private void ensureAicyReceiver() {
@@ -3991,6 +4375,74 @@ public class NotificationService extends NotificationListenerService {
      * 则版早报 + 天气数据 + 昨日流水托过来，NS 用当
      * 前 AI 通道（哪个开着用哪个）富化后广播正式
      * REPORT；无论成败都回一份，发送方有超时兜底。 */
+    /** v1180: 网络变化 → 到家边沿实时取证触发
+     *  （wei 补定：连上 WiFi/网络变化即刻触发一
+     *  次实时取证+判定，专供到家边沿，不再等下
+     *  一拍）。v1180 细化后本体只分发三路系统
+     *  事件进 VoiceAnnouncer 的统一触发骨架：
+     *  WiFi 连接状态 → onWifiStateEvent（状态
+     *  开关/断开 proving）、解锁 → onUser-
+     *  Present、蓝牙 ACL → btEventReceiver →
+     *  onBtEvent；基站变化由 registerCellWatch
+     *  的 TelephonyCallback 监听。注册点在
+     *  onListenerConnected 的既有注册区、带防
+     *  重复注册闩（本服务会重连，不许叠注册）。 */
+    private boolean netEvtRegistered;
+    private final android.content.BroadcastReceiver
+            netEventReceiver =
+            new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(
+                        android.content.Context c,
+                        android.content.Intent intent) {
+                    try {
+                        String a = intent != null
+                                ? intent.getAction()
+                                : null;
+                        if (android.content.Intent
+                                .ACTION_USER_PRESENT
+                                .equals(a)) {
+                            VoiceAnnouncer
+                                    .onUserPresent(
+                                            NotificationService
+                                                    .this);
+                            return;
+                        }
+                        boolean connected = false;
+                        try {
+                            android.net.NetworkInfo
+                                    ni =
+                                    intent.getParcelableExtra(
+                                            android.net
+                                                    .wifi
+                                                    .WifiManager
+                                                    .EXTRA_NETWORK_INFO);
+                            connected = ni != null
+                                    && ni.isConnected();
+                        } catch (Throwable ignored) {
+                        }
+                        VoiceAnnouncer
+                                .onWifiStateEvent(
+                                        NotificationService
+                                                .this,
+                                        connected);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            };
+
+    private final android.content.BroadcastReceiver
+            btEventReceiver =
+            new android.content.BroadcastReceiver() {
+                @Override
+                public void onReceive(
+                        android.content.Context c,
+                        android.content.Intent intent) {
+                    VoiceAnnouncer.onBtEvent(
+                            NotificationService.this);
+                }
+            };
+
     private final android.content.BroadcastReceiver
             morningPrepReceiver =
             new android.content.BroadcastReceiver() {
@@ -4006,6 +4458,33 @@ public class NotificationService extends NotificationListenerService {
                                     .equals(intent
                                             .getAction())) {
                                 handleNudgePrep();
+                            } else if (ACTION_XINYU_TEST
+                                    .equals(intent
+                                            .getAction())) {
+                                handleXinyuTest(intent);
+                            } else if (MorningReceiver
+                                    .ACTION_WORKOFF_PREP
+                                    .equals(intent
+                                            .getAction())) {
+                                handleWorkOffPrep(
+                                        intent);
+                            } else if (MorningReceiver
+                                    .ACTION_SCENE_PREP
+                                    .equals(intent
+                                            .getAction())) {
+                                handleScenePrep(
+                                        intent);
+                            } else if (MorningReceiver
+                                    .ACTION_HOME_GREET_PREP
+                                    .equals(intent
+                                            .getAction())) {
+                                handleHomeGreetPrep(
+                                        intent);
+                            } else if (MorningReceiver
+                                    .ACTION_SEVERE_PREP
+                                    .equals(intent
+                                            .getAction())) {
+                                handleSeverePrep();
                             } else if (MorningReceiver
                                     .ACTION_TODAY_LINE_PREP
                                     .equals(intent
@@ -4017,8 +4496,31 @@ public class NotificationService extends NotificationListenerService {
                                     .equals(intent
                                             .getAction())) {
                                 handleTodayWeatherReq();
+                            } else if (MorningReceiver
+                                    .ACTION_DIGEST_TEST_GEN
+                                    .equals(intent
+                                            .getAction())) {
+                                FileLog.i("Morning test"
+                                        + " gen recv action="
+                                        + intent.getAction());
+                                MorningReceiver.testGen(
+                                        NotificationService.this,
+                                        true);
+                            } else if (MorningReceiver
+                                    .ACTION_DIGEST_PREP
+                                    .equals(intent
+                                            .getAction())) {
+                                handleDigestPrep(intent);
+                            } else if (MorningReceiver
+                                    .ACTION_WX_FORECAST_PREP
+                                    .equals(intent
+                                            .getAction())) {
+                                handleWxForecastPrep(
+                                        intent);
                             } else {
-                                handleMorningPrep(intent);
+                                // v1253: 早报线已摘除，未知
+                                // action 直接忽略。
+                                return;
                             }
                         }
                     }, "morning-prep").start();
@@ -4154,17 +4656,51 @@ public class NotificationService extends NotificationListenerService {
         // 起来都顺手把下一次排期续上（另有开机/早
         // 报/到点自续三重保险）。
         MorningReceiver.scheduleTodayLine(this);
+        // v1099: 恶劣天气每小时 tick 同样自恢复补排。
+        MorningReceiver.scheduleSevereTick(this);
+        // v1262: 07:30 维护闹钟与起床时间天气预报闹
+        // 钟同样自恢复补排（NS 启动时顺手续上）。
+        MorningReceiver.scheduleDigestTick(this);
+        MorningReceiver.scheduleWakeForecast(this);
         try {
             android.content.IntentFilter filter =
                     new android.content.IntentFilter(
-                            MorningReceiver.ACTION_MORNING_PREP);
+                            MorningReceiver.ACTION_DIGEST_PREP);
+            // v1232: 测试现生成广播由 SystemUI 跨
+            // uid 发来，MorningReceiver 清单
+            // exported=false 收不到（v1231 实测
+            // 生成中后无下文）——改走本动态
+            // exported 接收器转交。
+            filter.addAction(
+                    MorningReceiver
+                            .ACTION_DIGEST_TEST_GEN);
             filter.addAction(
                     MorningReceiver.ACTION_NUDGE_PREP);
+            filter.addAction(
+                    MorningReceiver.ACTION_WORKOFF_PREP);
+            filter.addAction(
+                    MorningReceiver.ACTION_SCENE_PREP);
+            filter.addAction(
+                    MorningReceiver.ACTION_SEVERE_PREP);
             filter.addAction(
                     MorningReceiver.ACTION_TODAY_LINE_PREP);
             filter.addAction(
                     MorningReceiver
                             .ACTION_TODAY_WEATHER_REQ);
+            // v1262: 天气预报播报组装（起床时间闹钟
+            // /诊断「报今天」「报明天」手动按钮）。
+            filter.addAction(
+                    MorningReceiver
+                            .ACTION_WX_FORECAST_PREP);
+            // v1189: 到家问候预生成（判定引擎/提
+            // 醒侧托来，与 prep 同一个接收器收、
+            // 同一条线程跑）。
+            filter.addAction(
+                    MorningReceiver
+                            .ACTION_HOME_GREET_PREP);
+            // v1178: 心语主动测试（设置页发来，与
+            // prep 同一个接收器收、同一条线程跑）。
+            filter.addAction(ACTION_XINYU_TEST);
             try {
                 java.lang.reflect.Method m = android.content
                         .Context.class.getMethod(
@@ -4182,6 +4718,31 @@ public class NotificationService extends NotificationListenerService {
             }
         } catch (Throwable t) {
             FileLog.i("Morning prep receiver fail " + t);
+        }
+        // v1207 充电提醒：电池变化即判边沿（低电/
+        // 充满），不只等巡检步点。无单独开关，随
+        // 心语总开关（MorningReceiver.batteryTick 内判）。
+        try {
+            android.content.IntentFilter bf =
+                    new android.content.IntentFilter(
+                            android.content.Intent
+                                    .ACTION_BATTERY_CHANGED);
+            bf.addAction(android.content.Intent
+                    .ACTION_POWER_CONNECTED);
+            bf.addAction(android.content.Intent
+                    .ACTION_POWER_DISCONNECTED);
+            registerReceiver(
+                    new android.content.BroadcastReceiver() {
+                        @Override
+                        public void onReceive(
+                                android.content.Context c,
+                                android.content.Intent i) {
+                            MorningReceiver.batteryTick(
+                                    NotificationService.this);
+                        }
+                    }, bf);
+        } catch (Throwable t) {
+            FileLog.i("Battery receiver fail " + t);
         }
     }
 
@@ -4221,25 +4782,986 @@ public class NotificationService extends NotificationListenerService {
                 : "你的名字是" + name + "。" + prompt;
     }
 
+    // v1189: 摘要称谓注入（v1151 的 summaryCall-
+    // Name / withSummaryCallName）整套退役——称
+    // 谓改由播报口 VoiceAnnouncer 在交付点对出
+    // 声文本统一加（callname.txt 改由它读），生
+    // 成侧不再要求文案带称呼。见 AiPrompts 与
+    // VoiceAnnouncer.spokenWithCallName。
+
     /** v640: 傍晚巡检——记忆 + 今天的流水喂给 AI，
      * 挑一件最该提醒的事，一句话广播给 SystemUI 闪。 */
-    private void handleNudgePrep() {
+
+// ------------------------------------------------------------
+// v1143 / 2.6.0: 心语引擎场景生成（ACTION_SCENE_PREP）
+// ------------------------------------------------------------
+
+/** 每日预算落账（引擎全家共用一本账：MR 评估
+* 侧读 xinyuFireCount、本处在真正生成成功时
+* +1；到家固定句与本地设备句不经此处、不占
+* 预算）。 */
+static void xinyuCountFire(
+android.content.SharedPreferences places) {
+try {
+String today = new java.text.SimpleDateFormat(
+"yyyy-MM-dd", java.util.Locale.US)
+.format(new java.util.Date());
+android.content.SharedPreferences.Editor ed =
+places.edit();
+if (!today.equals(places.getString(
+"xinyuFireDate", ""))) {
+ed.putString("xinyuFireDate", today);
+ed.putInt("xinyuFireCount", 1);
+} else {
+ed.putInt("xinyuFireCount",
+places.getInt("xinyuFireCount", 0)
++ 1);
+}
+ed.putLong("xinyuLastFireAt",
+System.currentTimeMillis());
+ed.apply();
+} catch (Throwable ignored) {
+}
+}
+
+private static String sceneBriefKey(String scene) {
+if ("depart".equals(scene)) {
+return AiPrompts.KEY_DEPART;
+}
+if ("care".equals(scene)) {
+return AiPrompts.KEY_CARE;
+}
+if ("meal".equals(scene)) {
+return AiPrompts.KEY_MEAL;
+}
+if ("commute".equals(scene)) {
+return AiPrompts.KEY_COMMUTE;
+}
+if ("bedtime".equals(scene)) {
+return AiPrompts.KEY_BEDTIME;
+}
+if ("leisure".equals(scene)) {
+return AiPrompts.KEY_LEISURE;
+}
+if ("todo".equals(scene)) {
+return AiPrompts.KEY_TODOAI;
+}
+// v1254: 10 条新功能场景简报键（wei 2026-12-14
+// 定「全部都加」；场景 id 见 XinyuCls.NEW_IDS）。
+if ("listen".equals(scene)) {
+return AiPrompts.KEY_LISTEN;
+}
+if ("restock".equals(scene)) {
+return AiPrompts.KEY_RESTOCK;
+}
+if ("go-work".equals(scene)) {
+return AiPrompts.KEY_GOWORK;
+}
+if ("meds".equals(scene)) {
+return AiPrompts.KEY_MEDS;
+}
+if ("weekend".equals(scene)) {
+return AiPrompts.KEY_WEEKEND;
+}
+if ("payday".equals(scene)) {
+return AiPrompts.KEY_PAYDAY;
+}
+if ("shop-arrive".equals(scene)) {
+return AiPrompts.KEY_SHOP_ARRIVE;
+}
+if ("sit-long".equals(scene)) {
+return AiPrompts.KEY_SIT_LONG;
+}
+if ("shop-visit".equals(scene)) {
+return AiPrompts.KEY_SHOP_VISIT;
+}
+if ("relay".equals(scene)) {
+return AiPrompts.KEY_RELAY;
+}
+return null;
+}
+
+private static String sceneBriefDef(String scene) {
+if ("depart".equals(scene)) {
+return AiPrompts.DEPART_DEFAULT;
+}
+if ("care".equals(scene)) {
+return AiPrompts.CARE_DEFAULT;
+}
+if ("meal".equals(scene)) {
+return AiPrompts.MEAL_DEFAULT;
+}
+if ("commute".equals(scene)) {
+return AiPrompts.COMMUTE_DEFAULT;
+}
+if ("bedtime".equals(scene)) {
+return AiPrompts.BEDTIME_DEFAULT;
+}
+if ("leisure".equals(scene)) {
+return AiPrompts.LEISURE_DEFAULT;
+}
+if ("todo".equals(scene)) {
+return AiPrompts.TODOAI_DEFAULT;
+}
+// v1254: 10 条新功能场景简报默认词（见
+// XinyuCls.NEW_IDS）。
+if ("listen".equals(scene)) {
+return AiPrompts.LISTEN_DEFAULT;
+}
+if ("restock".equals(scene)) {
+return AiPrompts.RESTOCK_DEFAULT;
+}
+if ("go-work".equals(scene)) {
+return AiPrompts.GOWORK_DEFAULT;
+}
+if ("meds".equals(scene)) {
+return AiPrompts.MEDS_DEFAULT;
+}
+if ("weekend".equals(scene)) {
+return AiPrompts.WEEKEND_DEFAULT;
+}
+if ("payday".equals(scene)) {
+return AiPrompts.PAYDAY_DEFAULT;
+}
+if ("shop-arrive".equals(scene)) {
+return AiPrompts.SHOP_ARRIVE_DEFAULT;
+}
+if ("sit-long".equals(scene)) {
+return AiPrompts.SIT_LONG_DEFAULT;
+}
+if ("shop-visit".equals(scene)) {
+return AiPrompts.SHOP_VISIT_DEFAULT;
+}
+if ("relay".equals(scene)) {
+return AiPrompts.RELAY_DEFAULT;
+}
+return null;
+}
+
+/** 场景素材 → 心语主词生成 → ACTION_SCENE 闪
+* 送。纪律：预算在此复核（评估到生成之间可能
+* 已被别的开口占满）；AI 回空/失败一律沉默
+* （记 declined + skip 分因），绝不回落模板
+* 句；生成成功才落预算账。 */
+private void handleScenePrep(
+android.content.Intent intent) {
+String scene = intent.getStringExtra("scene");
+if (scene == null) {
+scene = "";
+}
+String material = intent.getStringExtra(
+"material");
+String matKind = intent.getStringExtra(
+"matKind");
+try {
+android.content.SharedPreferences places =
+getSharedPreferences(
+"flymebobo_places",
+android.content.Context
+.MODE_PRIVATE);
+// v1207: 次数/冷却取消；安静时段 + 题材静默
+// 生成侧复核（待办跟进不被题材静默拦，靠
+// 「不是待办」逐件学习）。
+// v1260: 手动测试（manualTest=true，诊断「立即检
+// 测」发来）：安静时段不拦（用户现在要听）；题
+// 材静默只在解除拦截（测试）开着时放行；去重账
+// 只在关闭去重（测试）开着时放行；生成成功也不
+// 写去重账（测试不污染正常触发）。
+boolean manualTest = intent.getBooleanExtra(
+MorningReceiver.EXTRA_MANUAL_TEST, false);
+boolean diagBypass = intent.getBooleanExtra(
+MorningReceiver.EXTRA_DIAG_BYPASS, false);
+boolean diagNoDedup = intent.getBooleanExtra(
+MorningReceiver.EXTRA_DIAG_NODEDUP, false);
+String shopKey = intent.getStringExtra(
+MorningReceiver.EXTRA_SHOP_KEY);
+String dedupKey = intent.getStringExtra(
+MorningReceiver.EXTRA_DEDUP_KEY);
+if (!manualTest && XinyuEnh.inQuietHours(this)) {
+FileLog.i("Xinyu skip trigger=scene scene="
++ scene + " why=quiet-hours");
+return;
+}
+if (!"todo".equals(scene)
+&& !(manualTest && diagBypass)
+&& XinyuEnh.isTopicSilent(this,
+XinyuEnh.topicOf(scene))) {
+FileLog.i("Xinyu skip trigger=scene scene="
++ scene + " why=topic-silent");
+return;
+}
+// v1248: 心语九小类 AI 开关——场景心语关了不生成
+// 不念；待办跟进场景（todo）走 aiCls_todoai。
+// v1257: 12 条并入场景心语（wei 2026-12-15 定）——
+// 巡检/下班＋10 条新功能不再各走自己的 aiCls_<场景
+// id>，全部走 aiCls_scene（关场景心语 12 条都不生
+// 成、不念，开着照常）；todo 仍走 aiCls_todoai。
+// 12 条的 aiCls_<id> 旧键留作迁移兼容、无人再读
+// （默认全开，老用户升级后 12 条跟场景心语走）。
+String sceneCls = "todo".equals(scene)
+        ? XinyuCls.TODOAI : XinyuCls.SCENE;
+if (!XinyuCls.aiOn(this, sceneCls)) {
+FileLog.i("Xinyu skip trigger=scene scene="
++ scene + " why=aiCls-off");
+return;
+}
+// v1254: 同素材去重（触发侧记「已说」账，生成
+// 前检查——生成成功才落账，见下 sendBroadcast
+// 后）：⑧ 久坐与 CARE 在司关心同一小时只说
+// 一个（任一在另一方 60 分钟内已发则跳过）；
+// ⑨ 常去的店与 ⑦ 商家到达同店只提一条、商家
+// 那条优先（触发入口目前不带店标识，先按天级
+// 实现：shop-arrive 当天已发则 shop-visit 跳
+// 过；待触发入口带店标识后收窄到同店，见交付
+// 说明）。
+long nowMs = System.currentTimeMillis();
+// v1260: ⑦⑨ 按店去重（触发入口带店标识后收窄到
+// 同店；没带店标识时退回天级）；关闭去重（测试）
+// 开着的手动测试跳过去重账。
+if (!(manualTest && diagNoDedup)) {
+if ("sit-long".equals(scene)) {
+long careAt = places.getLong(
+"sceneFiredAt_care", 0);
+if (nowMs - careAt < 60L * 60000L) {
+FileLog.i("Xinyu skip trigger=scene scene="
++ scene + " why=dedup-care-hour");
+return;
+}
+}
+if ("care".equals(scene)) {
+long sitAt = places.getLong(
+"sceneFiredAt_sit-long", 0);
+if (nowMs - sitAt < 60L * 60000L) {
+FileLog.i("Xinyu skip trigger=scene scene="
++ scene + " why=dedup-sit-long-hour");
+return;
+}
+}
+if ("shop-arrive".equals(scene) && shopKey != null) {
+String todayDay = new java.text.SimpleDateFormat(
+"yyyy-MM-dd", java.util.Locale.US)
+.format(new java.util.Date(nowMs));
+if (todayDay.equals(places.getString(
+"sceneFiredKey_shop-arrive_" + shopKey, ""))) {
+FileLog.i("Xinyu skip trigger=scene scene="
++ scene + " why=dedup-shop-arrive-shop");
+return;
+}
+}
+if ("shop-visit".equals(scene)) {
+String todayDay = new java.text.SimpleDateFormat(
+"yyyy-MM-dd", java.util.Locale.US)
+.format(new java.util.Date(nowMs));
+if (shopKey != null && todayDay.equals(
+places.getString("sceneFiredKey_shop-arrive_"
++ shopKey, ""))) {
+FileLog.i("Xinyu skip trigger=scene scene="
++ scene + " why=dedup-shop-arrive-shop");
+return;
+}
+if (shopKey != null && todayDay.equals(
+places.getString("sceneFiredKey_shop-visit_"
++ shopKey, ""))) {
+FileLog.i("Xinyu skip trigger=scene scene="
++ scene + " why=dedup-shop-visit-shop");
+return;
+}
+if (shopKey == null && todayDay.equals(
+places.getString(
+"sceneFiredDay_shop-arrive", ""))) {
+FileLog.i("Xinyu skip trigger=scene scene="
++ scene + " why=dedup-shop-arrive-day");
+return;
+}
+}
+}
+android.content.SharedPreferences aiPrefs =
+getSharedPreferences("flymebobo_ai",
+android.content.Context
+.MODE_PRIVATE);
+String apiKey = multiKey("xinyu", AiKey.decrypt(
+aiPrefs.getString("aiKey", "")));
+boolean useAicy = aiFreeFirst(
+                    MultiApi.FN_XINYU);
+if (!useAicy && (apiKey == null
+|| apiKey.isEmpty())) {
+places.edit().putLong(
+"sceneDeclinedAt_" + scene,
+System.currentTimeMillis()).apply();
+FileLog.i("Xinyu skip trigger=scene scene="
++ scene + " why=no-channel");
+return;
+}
+String name = morningPersonaName();
+String who = name.isEmpty()
+? "贴身助理": "「" + name + "」";
+String briefKey = sceneBriefKey(scene);
+extractTodosFromMaterial(material);
+String[] relMat = new String[]{"", ""};
+try {
+android.content.SharedPreferences feats =
+getSharedPreferences("flymebobo_features",
+android.content.Context.MODE_PRIVATE);
+if (feats.getBoolean("aiMemory", true)) {
+relMat = XinyuPeopleTodo.relationMaterial(this,
+(material == null ? "" : material) + " "
++ intent.getStringExtra("todoTitle"), false);
+}
+} catch (Throwable ignored) {
+}
+aiFastOverride.set(Boolean.FALSE);
+String prompt = "\n"
++ withPersonaName(AiPrompts.get(this,
+AiPrompts.KEY_XINYU,
+AiPrompts.XINYU_DEFAULT))
++ (briefKey!= null
+? "\n\n"
++ withPersonaName(
+AiPrompts.get(this,
+briefKey,
+sceneBriefDef(
+scene)))
+: "")
+// v1262: 睡前提醒那句的天气预报 AI 推荐——开
+// 关开着时把推荐指令追加进睡前提示词（AI 在
+// 晚安句里顺带给一句天气建议）；关着不追加、
+// 不送天气/日程给 AI，晚安句只报本地天气。
++ (("bedtime".equals(scene)
+&& MorningReceiver.wxAdviceOn(this))
+? "\n\n"
++ withPersonaName(
+AiPrompts.get(this,
+AiPrompts.KEY_WX_ADVICE,
+AiPrompts.WX_ADVICE_DEFAULT))
+: "")
++ "\n\n"
++ (material == null? "": material)
++ ("todo".equals(scene)
+? "\n这是待办跟进提醒：自然说清办什么、为什么这时候提、截止什么时候；不要编完成状态。"
+: "")
++ relMat[0]
++ XinyuEnh.feedbackPrompt(this)
++ "\n（以" + who + "的身份说。）";
+String r = rowAsk(MultiApi.FN_XINYU, useAicy,
+"你是" + who + "，只输出正文。",
+multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+apiKey,
+multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
+String t = cleanNudgeReply(r);
+if (t == null) {
+places.edit().putLong(
+"sceneDeclinedAt_" + scene,
+System.currentTimeMillis()).apply();
+FileLog.i("Xinyu skip trigger=scene scene="
++ scene + " why="
++ (r == null? "ai-fail"
+: "ai-silent"));
+return;
+}
+android.content.Intent out =
+new android.content.Intent(
+MorningReceiver.ACTION_SCENE);
+out.setPackage("com.android.systemui");
+out.putExtra("text", t);
+out.putExtra("kind", scene);
+out.putExtra("aiGen", true);
+out.putExtra("xid", "scene-" + scene + "-"
++ System.currentTimeMillis());
+if (intent.getStringExtra("todoId") != null) {
+out.putExtra("todoId",
+intent.getStringExtra("todoId"));
+out.putExtra("todoWhy",
+intent.getStringExtra("todoWhy"));
+}
+sendBroadcast(out);
+xinyuCountFire(places);
+// v1254: 同素材去重落账（只在生成成功后记）：
+// sceneFiredAt_<scene> 毫秒时间戳（⑧ 久坐与
+// CARE 同一小时只说一个用）、sceneFiredDay_<
+// scene> 当天 yyyy-MM-dd（⑦⑨ 同店只提一条
+// 天级用、① 常听当天已推用）。账落
+// flymebobo_places，与 xinyuCountFire 同本。
+// v1260: 手动测试不写账（测试不污染正常触发）；
+// 按条/按店账 sceneFiredKey_<scene>_<key>（补货
+// 按件、吃药按时间点、周末按周、⑦⑨ 按店）只在
+// 正常触发成功后记。
+if (!manualTest) {
+try {
+String todayDay = new java.text.SimpleDateFormat(
+"yyyy-MM-dd", java.util.Locale.US)
+.format(new java.util.Date(
+System.currentTimeMillis()));
+android.content.SharedPreferences.Editor ed =
+places.edit()
+.putLong("sceneFiredAt_" + scene,
+System.currentTimeMillis())
+.putString("sceneFiredDay_" + scene, todayDay);
+if (dedupKey != null) {
+ed.putString("sceneFiredKey_" + scene + "_"
++ dedupKey, todayDay);
+}
+if (shopKey != null
+&& ("shop-arrive".equals(scene)
+|| "shop-visit".equals(scene))) {
+ed.putString("sceneFiredKey_" + scene + "_"
++ shopKey, todayDay);
+}
+ed.apply();
+} catch (Throwable ignored) {
+}
+}
+// v1202: 历史 + 真素材落盘（素材与联网页展开）。
+try {
+org.json.JSONObject mats = XinyuEnh.materialsOf(
+null, null, null, null, null, relMat[1]);
+if (material != null && !material.trim().isEmpty()) {
+String mm = material.trim();
+mats.put("scene", mm.length() > 300
+? mm.substring(0, 300) + "…" : mm);
+}
+String sSrc = aiProvTl.get();
+                        if (sSrc == null) {
+                            sSrc = useAicy
+                                    ? "free" : "paid";
+                        }
+XinyuEnh.recordHistory(this, scene, t,
+sSrc == null ? "" : sSrc, mats);
+} catch (Throwable ignored) {
+}
+FileLog.i("Xinyu fired trigger=scene scene="
++ scene + " picked="
++ (matKind == null? "": matKind)
++ " text=" + t);
+} catch (Throwable t) {
+FileLog.i("Xinyu scene prep fail scene="
++ scene + " " + t);
+} finally {
+aiFastOverride.remove();
+}
+}
+
+/** v1189: 到家问候预生成（ACTION_HOME_GREET_
+* PREP）——wei 定：到家提醒问候语改心语现编、
+* 固定句退兜底；即时性不破靠预生成：判定引擎
+* 进入接近到家阶段（找家会话/证明态）或提醒出
+* 声后托到这里，现编一句写进独立缓存账
+* flymebobo_greet（GreetCacheFile），落判当场
+* 由 SystemUI 侧 deliverHomeRemind 直读念缓存。
+* 口径：不查、也不计心语每日预算（与固定问候
+* 原豁免一致，仿 severeUrgentCheck 的预算外写
+* 法）；生成失败只打回执、静默回落固定句，绝
+* 不重试轰炸通道。extras：form=switch|plain
+* （生成时按耳机在场定的形——switch 时把「播
+* 报已切到扬声器」的事实喂进素材让它自然带
+* 出）、consumed=true 表示上一句已被念掉：
+* 先清缓存再编，编不出就留空（下次到家走固
+* 定句，不许旧句被重念）。 */
+private void replyHomeGreetTest(long token,
+String tag, boolean ok, String reason) {
+replyHomeGreetTest(token, tag, ok, reason,
+null, null, 0L);
+}
+
+// v1223: 回执带回句子本体——交付侧 SystemUI
+// 跨 uid 读不到 App 私有 prefs 缓存文件（wei
+// 00:05 实证 ok 回来仍「无缓存」），句子随广
+// 播进 SystemUI 内存缓存，文件缓存只作回落。
+// 非测试预生成（token=0）同样回，真实到家落
+// 判念内存缓存，不再单靠文件回读。
+private void replyHomeGreetTest(long token,
+String tag, boolean ok, String reason,
+String greetText, String greetForm,
+long greetAt) {
+try {
+android.content.Intent it =
+new android.content.Intent(
+VoiceAnnouncer.ACTION_HOME_REMIND_TEST);
+it.setPackage("com.android.systemui");
+it.putExtra("greetPrepDone", true);
+it.putExtra("greetOk", ok);
+it.putExtra("greetReason",
+reason == null ? "" : reason);
+it.putExtra("testToken", token);
+it.putExtra("tag", tag == null ? "" : tag);
+if (greetText != null) {
+it.putExtra("greetText", greetText);
+it.putExtra("greetForm",
+greetForm == null ? "" : greetForm);
+it.putExtra("greetAt", greetAt);
+}
+sendBroadcast(it);
+} catch (Throwable ignored) {
+}
+}
+
+private void handleHomeGreetPrep(
+android.content.Intent intent) {
+// v1210: 测试现编回执账——token 非 0 时编完/
+// 编不出都回广播 SystemUI 侧交付（见
+// VoiceAnnouncer.testHomeRemindAfterPrep）。
+final long testToken = intent.getLongExtra(
+"testToken", 0L);
+final String testTag = intent.getStringExtra(
+"testTag");
+String form = intent.getStringExtra("form");
+if (!"switch".equals(form)) {
+form = "plain";
+}
+boolean consumed = intent.getBooleanExtra(
+"consumed", false);
+String why = intent.getStringExtra("why");
+// v1230 wei 定：到家问候禁止打扰其他、最低优
+// 先级——有其他 AI 生成在跑（早报 prep 等）
+// 时预生成/replenish 让路排队重试，不抢借道
+// 通道；重试 4 次（约 2 分钟）仍忙就放弃本
+// 轮，落判念缓存/固定句。测试现编是用户主
+// 动点，不让路。
+if (testToken == 0L && AI_GEN_BUSY.get() > 0) {
+int retry = intent.getIntExtra("greetRetry", 0);
+FileLog.i("Home greet yield busy="
++ AI_GEN_BUSY.get() + " retry=" + retry
++ " trigger=" + why);
+if (retry < 4) {
+final android.content.Intent again =
+new android.content.Intent(intent);
+again.putExtra("greetRetry", retry + 1);
+new Thread(new Runnable() {
+@Override public void run() {
+try { Thread.sleep(30000L); }
+catch (Throwable ignored) {}
+handleHomeGreetPrep(again);
+}
+}, "home-greet-yield").start();
+}
+return;
+}
+try {
+android.content.SharedPreferences gp =
+GreetCacheFile.prefs(this);
+if (consumed) {
+PublicLedgerFile.write("home_remind.txt",
+PublicLedgerFile.kv("greetText", null,
+"greetAt", null, "greetForm", null));
+}
+if (consumed && gp != null) {
+gp.edit().remove(GreetCacheFile.KEY_TEXT)
+.remove(GreetCacheFile.KEY_AT)
+.remove(GreetCacheFile.KEY_DAY)
+.remove(GreetCacheFile.KEY_FORM)
+.commit();
+}
+android.content.SharedPreferences features =
+getSharedPreferences("flymebobo_features",
+android.content.Context.MODE_PRIVATE);
+// v1237: wei 补——到家问候总开关关 = 预生成全停：
+// 找家/证明/测试/补编四路触发都到此拦下，不生成；
+// 测试现编凭 token 回原因「到家问候总开关关着」。
+if (!features.getBoolean("voiceHomeHello",
+true)) {
+FileLog.i("Home greet skip why=hello-off"
++ " trigger=" + why);
+replyHomeGreetTest(testToken, testTag,
+false, "到家问候总开关关着");
+return;
+}
+if (!features.getBoolean("aiEnabled", true)
+|| !features.getBoolean("aiTodayLine",
+true)) {
+FileLog.i("Home greet skip why=gate-off"
++ " trigger=" + why);
+replyHomeGreetTest(testToken, testTag,
+false, "AI/心语总闸关着");
+return;
+}
+// v1248: 到家问候 AI 开关关了只停现编——不预生成，
+// 落判时 deliverHomeRemind 走固定句「欢迎回家」
+// 兜底；与 voiceHomeHello（总开关，关＝管线全停）
+// 是两层，不要混成一个。
+if (!features.getBoolean("aiCls_home", true)) {
+FileLog.i("Home greet skip why=aiCls-home-off"
++ " trigger=" + why);
+replyHomeGreetTest(testToken, testTag,
+false, "到家问候 AI 开关关着，现编停、固定句兜底");
+return;
+}
+android.content.SharedPreferences aiPrefs =
+getSharedPreferences("flymebobo_ai",
+android.content.Context.MODE_PRIVATE);
+String apiKey = multiKey("xinyu", AiKey.decrypt(
+aiPrefs.getString("aiKey", "")));
+boolean useAicy = aiFreeFirst(
+                    MultiApi.FN_XINYU);
+if (!useAicy && (apiKey == null
+|| apiKey.isEmpty())) {
+FileLog.i("Home greet skip why=no-channel"
++ " trigger=" + why);
+replyHomeGreetTest(testToken, testTag,
+false, "无可用 AI 通道");
+return;
+}
+// 素材只用现成事实、不许编造：时段（本机
+// 时钟）、天气（weather_live.txt 现成缓
+// 存，3 小时内才用）、切换事实（form=
+// switch 时喂入）。
+long now = System.currentTimeMillis();
+java.util.Calendar cal =
+java.util.Calendar.getInstance();
+int hh = cal.get(
+java.util.Calendar.HOUR_OF_DAY);
+int mm = cal.get(
+java.util.Calendar.MINUTE);
+String daypart;
+if (hh < 5) {
+daypart = "深夜";
+} else if (hh < 8) {
+daypart = "早上";
+} else if (hh < 11) {
+daypart = "上午";
+} else if (hh < 13) {
+daypart = "中午";
+} else if (hh < 18) {
+daypart = "下午";
+} else if (hh < 23) {
+daypart = "晚上";
+} else {
+daypart = "深夜";
+}
+StringBuilder mat = new StringBuilder();
+mat.append("现在是").append(daypart)
+.append(" ").append(hh).append(":")
+.append(mm < 10 ? "0" : "").append(mm)
+.append("。");
+try {
+java.io.File wf = new java.io.File(
+SettingsStore.DIR_PUBLIC
++ "/weather_live.txt");
+if (wf.exists()) {
+String raw = new String(
+java.nio.file.Files.readAllBytes(
+wf.toPath()), "UTF-8");
+String[] f = raw.split("\u0001");
+if (f.length > 6) {
+long wxAt = 0;
+try {
+wxAt = Long.parseLong(
+f[6].trim());
+} catch (Throwable ignored) {
+}
+if (wxAt > 0 && now - wxAt
+< 3L * 3600000L
+&& !f[1].trim().isEmpty()) {
+mat.append("今天天气")
+.append(f[1].trim());
+if (!f[5].trim().isEmpty()) {
+mat.append("，现在")
+.append(f[5].trim())
+.append("度");
+}
+mat.append("。");
+}
+}
+}
+} catch (Throwable ignored) {
+}
+if ("switch".equals(form)) {
+mat.append("他现在戴着耳机，回到家后播报"
++ "出口会切到扬声器，请在问候里自然"
++ "地带一句播报已切到扬声器。");
+}
+String name = morningPersonaName();
+String who = name.isEmpty()
+? "贴身助理" : "「" + name + "」";
+aiFastOverride.set(Boolean.FALSE);
+String r;
+try {
+String prompt = "\n"
++ withPersonaName(AiPrompts.get(this,
+AiPrompts.KEY_XINYU,
+AiPrompts.XINYU_DEFAULT))
++ "\n\n"
++ withPersonaName(AiPrompts.get(this,
+AiPrompts.KEY_HOME_GREET,
+AiPrompts.HOME_GREET_DEFAULT))
++ "\n素材（都是事实，只许用这些，不许编造）："
++ mat
++ "\n（以" + who + "的身份说。）";
+r = rowAsk(MultiApi.FN_XINYU, useAicy,
+"你是" + who + "，只输出正文。",
+multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+apiKey,
+multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
+// v1234: 借道失败回落付费配置在 rowAsk 内。
+} finally {
+aiFastOverride.remove();
+}
+String t = cleanNudgeReply(r);
+if (t == null || t.length() > 80) {
+FileLog.i("Home greet gen fail why="
++ (r == null ? "ai-fail"
+: "ai-silent")
++ " form=" + form
++ " trigger=" + why);
+replyHomeGreetTest(testToken, testTag,
+false, r == null ? "AI 生成失败"
+: "AI 没给出句子");
+return;
+}
+boolean wrote = false;
+if (gp != null) {
+wrote = gp.edit()
+.putString(GreetCacheFile.KEY_TEXT, t)
+.putLong(GreetCacheFile.KEY_AT, now)
+.putString(GreetCacheFile.KEY_DAY,
+GreetCacheFile.dayOf(now))
+.putString(GreetCacheFile.KEY_FORM, form)
+.commit();
+}
+PublicLedgerFile.write("home_remind.txt",
+PublicLedgerFile.kv("greetText", t,
+"greetAt", now, "greetForm", form));
+FileLog.i("Home greet cached form=" + form
++ " trigger=" + why + " wrote=" + wrote
++ " text=" + t);
+replyHomeGreetTest(testToken, testTag,
+true, "", t, form, now);
+} catch (Throwable t) {
+FileLog.i("Home greet prep fail " + t);
+replyHomeGreetTest(testToken, testTag,
+false, "生成异常");
+}
+}
+
+/** v1143: 恶劣天气 urgent 类别——SevereWx 判定
+* 侧（查询/粗筛/判定全照 v1099 原样）新落一条
+* 台风级（major）预警时，开口侧在此提级：措辞
+* 过心语主词 + 天气简报，即时闪送（kind=
+* weather-urgent，SystemUI 侧闪+语音），不受
+* 每日预算限；同一条只喊一次（severeUrgentFp
+* 落账）。普通恶劣天气不走这里——照旧经
+* currentAlert 攒进早报/摘要素材（v1099 既有
+* 出口，未动）。 */
+private void severeUrgentCheck(String apiKey,
+boolean useAicy,
+android.content.SharedPreferences aiPrefs) {
+try {
+String[] mj = SevereWx.latestMajor(this);
+if (mj == null) {
+return;
+}
+android.content.SharedPreferences places =
+getSharedPreferences(
+"flymebobo_places",
+android.content.Context
+.MODE_PRIVATE);
+if (mj[0].equals(places.getString(
+"severeUrgentFp", ""))) {
+return;
+}
+// v1248: 恶劣天气 AI 开关关了走判定原句照常播，
+// 不调 AI、不静默；aiGen=true 只是让这条走心语
+// 恶劣天气的出声闸（v1254：voiceCls_weather 已
+// 合进心语发声 voiceXinyu），与 AI 版同一条
+// 出声闸。
+if (!XinyuCls.aiOn(this, XinyuCls.WEATHER)) {
+android.content.Intent out2 =
+new android.content.Intent(
+MorningReceiver.ACTION_SCENE);
+out2.setPackage("com.android.systemui");
+out2.putExtra("text", mj[1]);
+out2.putExtra("kind", "weather-urgent");
+out2.putExtra("aiGen", true);
+out2.putExtra("xid", "wxurgent-" + mj[0]);
+sendBroadcast(out2);
+places.edit().putString("severeUrgentFp",
+mj[0]).apply();
+FileLog.i("Xinyu fired trigger=urgent"
++ " scene=weather weather=major text="
++ mj[1] + " via=rule-aiCls-off");
+return;
+}
+if (!useAicy && (apiKey == null
+|| apiKey.isEmpty())) {
+FileLog.i("Xinyu skip trigger=urgent"
++ " scene=weather why=no-channel"
++ " weather=major");
+return;
+}
+String name = morningPersonaName();
+String who = name.isEmpty()
+? "贴身助理": "「" + name + "」";
+aiFastOverride.set(Boolean.FALSE);
+String prompt = "\n"
++ withPersonaName(AiPrompts.get(this,
+AiPrompts.KEY_XINYU,
+AiPrompts.XINYU_DEFAULT))
++ "\n\n"
++ withPersonaName(AiPrompts.get(this,
+AiPrompts.KEY_SEVERE_WX,
+AiPrompts.SEVERE_WX_DEFAULT))
++ "\n台风级恶劣天气预警（已"
++ "判定成立，原文）："
++ mj[1]
++ "\n（以" + who
++ "的身份说，要让他立刻重视。）";
+String r = rowAsk(MultiApi.FN_XINYU, useAicy,
+"你是" + who + "，只输出正文。",
+multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+apiKey,
+multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
+String t = cleanNudgeReply(r);
+if (t == null) {
+// urgent 兜底：主词没出句就用判定原
+// 句本身（那是 AI 判定过的预警句、
+// 不是模板编造），喊醒优先于措辞。
+t = mj[1];
+}
+android.content.Intent out =
+new android.content.Intent(
+MorningReceiver.ACTION_SCENE);
+out.setPackage("com.android.systemui");
+out.putExtra("text", t);
+out.putExtra("kind", "weather-urgent");
+out.putExtra("aiGen", true);
+out.putExtra("xid", "wxurgent-" + mj[0]);
+sendBroadcast(out);
+places.edit().putString("severeUrgentFp",
+mj[0]).apply();
+FileLog.i("Xinyu fired trigger=urgent"
++ " scene=weather weather=major text="
++ t);
+} catch (Throwable t) {
+FileLog.i("Xinyu severe urgent fail " + t);
+} finally {
+aiFastOverride.remove();
+}
+}
+
+    /** v1178: 心语测试标记（morning-prep 线程内
+     * 传递）：handleXinyuTest 置位后调 handle-
+     * NudgePrep，生成成功时把 tag 捎进 ACTION_
+     * NUDGE 广播，SystemUI 侧出声结果回同一条反
+     * 馈行；生产巡检恒空、行为不变。 */
+    private final ThreadLocal<String>
+            XINYU_TEST_TAG = new ThreadLocal<>();
+
+    /** v1260: 诊断测试开关——立即测试心语带解除拦截
+     * extra 时的透传标记（与 XINYU_TEST_TAG 同形）：
+     * handleNudgePrep 发 ACTION_NUDGE 时把
+     * diagBypass extra 捎过去，SystemUI 侧出声漏
+     * 斗的临时静默门跟着放行。 */
+    private final ThreadLocal<Boolean>
+            XINYU_TEST_BYPASS = new ThreadLocal<>();
+
+    /** v1178: 心语主动测试（设置页「发声测试 ›
+     * 立即测试心语」）——跳过巡检触发侧的时机/
+     * 每日一次/预算/待办数门（那些是触发条件），
+     * AI 总开关与心语总闸照常真判；生成走
+     * handleNudgePrep 本体（通道/素材/AI 沉默
+     * 全真），结果如实回反馈行：生成没开口在这
+     * 里回，开口了由出声侧带 tag 回最终结果。不
+     * 许塞固定句冒充——AI 没话说就是没话说。 */
+    private void handleXinyuTest(
+            android.content.Intent in) {
+        final String tag = "xinyu";
+        try {
+            android.content.SharedPreferences
+                    features = getSharedPreferences(
+                            "flymebobo_features",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            if (!features.getBoolean("aiEnabled",
+                    true)) {
+                VoiceAnnouncer.reportTestResult(this,
+                        tag, false,
+                        "没开口：AI 总开关是关的");
+                return;
+            }
+            if (!features.getBoolean("aiTodayLine",
+                    true)) {
+                VoiceAnnouncer.reportTestResult(this,
+                        tag, false,
+                        "没开口：心语总闸是关的");
+                return;
+            }
+            XINYU_TEST_TAG.set(tag);
+            if (in != null && in.getBooleanExtra(
+                    MorningReceiver.EXTRA_DIAG_BYPASS,
+                    false)) {
+                XINYU_TEST_BYPASS.set(Boolean.TRUE);
+            }
+            String outcome = handleNudgePrep();
+            if (!"fired".equals(outcome)) {
+                VoiceAnnouncer.reportTestResult(this,
+                        tag, false,
+                        xinyuTestOutcomeText(outcome));
+            }
+            FileLog.i("Xinyu test outcome="
+                    + outcome);
+        } catch (Throwable t) {
+            FileLog.i("Xinyu test fail " + t);
+            VoiceAnnouncer.reportTestResult(this,
+                    tag, false,
+                    "没开口：心语测试异常 " + t);
+        } finally {
+            XINYU_TEST_TAG.remove();
+            XINYU_TEST_BYPASS.remove();
+        }
+    }
+
+    private static String xinyuTestOutcomeText(
+            String outcome) {
+        if ("no-channel".equals(outcome)) {
+            return "没开口：AI 通道不可用（借道未"
+                    + "通、又没填自带 Key）";
+        }
+        if ("no-matter".equals(outcome)) {
+            return "没开口：记忆本是空的，心语没有"
+                    + "素材可说";
+        }
+        if ("ai-silent".equals(outcome)) {
+            return "没开口：心语这次判断没什么值得"
+                    + "说的（AI 选择不开口）";
+        }
+        if ("ai-fail".equals(outcome)) {
+            return "没开口：AI 请求失败或没回内容";
+        }
+        return "没开口：心语生成异常";
+    }
+
+    private String handleNudgePrep() {
+        // v1248: 巡检提醒 AI 开关关了不生成、不念。
+        if (!XinyuCls.aiOn(this, XinyuCls.PATROL)) {
+            FileLog.i("Xinyu skip trigger=scene"
+                    + " scene=patrol why=aiCls-off");
+            return "aiCls-off";
+        }
+        String outcome = "fail";
         try {
             android.content.SharedPreferences aiPrefs =
                     getSharedPreferences("flymebobo_ai",
                             android.content.Context
                                     .MODE_PRIVATE);
-            String apiKey = AiKey.decrypt(
-                    aiPrefs.getString("aiKey", ""));
-            boolean useAicy = aiUseAicy();
+            String apiKey = multiKey("xinyu", AiKey.decrypt(
+                    aiPrefs.getString("aiKey", "")));
+            boolean useAicy = aiFreeFirst(
+                    MultiApi.FN_XINYU);
             if (!useAicy && (apiKey == null
                     || apiKey.isEmpty())) {
-                return;
+                FileLog.i("Xinyu skip trigger=scene"
+                        + " scene=patrol why=no-channel");
+                return "no-channel";
             }
             org.json.JSONObject mem = AiMemory.load(this);
-            String memText = AiMemory.promptText(mem);
+            // v1202: 暂定观察中不拿来主动开口。
+            // v1248: 按巡检小类取数（日常·作息、习惯·
+            // 常点/常听、位置·家），只认已转正条目。
+            String memText = XinyuEnh
+                    .promptTextForXinyu(this, mem,
+                            XinyuCls.PATROL);
             if (memText.isEmpty()) {
-                return;
+                FileLog.i("Xinyu skip trigger=scene"
+                        + " scene=patrol why=no-matter");
+                return "no-matter";
             }
             StringBuilder blob = new StringBuilder();
             try {
@@ -4281,23 +5803,34 @@ public class NotificationService extends NotificationListenerService {
             String who = name.isEmpty()
                     ? "贴身助理" : "「" + name + "」";
             aiFastOverride.set(Boolean.FALSE);
+            // v1143: 生成归心语主词一处——巡检词降
+            // 为场景简报（素材说明），身份/判断/说
+            // 法走主词的有由头模式。
+            String[] relMat = XinyuPeopleTodo
+                    .relationMaterial(this,
+                            blob.toString() + "\n" + memText,
+                            false);
             String prompt = "你的记忆本：\n" + memText
+                    + relMat[0]
                     + "\n今天到现在的通知流水：\n"
                     + blob
-                    + "\n现在是傍晚。请以" + who
-                    + "的身份，"
+                    + "\n现在是傍晚。"
+                    + "\n【心语主词】\n"
+                    + withPersonaName(AiPrompts.get(this,
+                            AiPrompts.KEY_XINYU,
+                            AiPrompts.XINYU_DEFAULT))
+                    + "\n【场景简报】\n"
                     + withPersonaName(AiPrompts.get(this,
                             AiPrompts.KEY_NUDGE,
-                            AiPrompts.NUDGE_DEFAULT));
-            String r = useAicy
-                    ? aicyAsk("你是" + who
-                            + "，只输出正文。", prompt)
-                    : aiChatOnce(
-                            aiPrefs.getString("aiBase",
-                                    "https://api.deepseek.com"),
-                            apiKey,
-                            aiPrefs.getString("aiModel",
-                                    "deepseek-chat"), prompt);
+                            AiPrompts.NUDGE_DEFAULT))
+                    + XinyuEnh.feedbackPrompt(this);
+            String r = rowAsk(MultiApi.FN_XINYU,
+                    useAicy,
+                    "你是" + who
+                            + "，只输出正文。",
+                    multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+                    apiKey,
+                    multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
             if (r != null) {
                 // v737: 同今日一句的防呆拆包（围栏
                 // JSON 回包别整坨上药丸）；拆不开就
@@ -4310,82 +5843,412 @@ public class NotificationService extends NotificationListenerService {
                                             .ACTION_NUDGE);
                     out.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
                     out.putExtra("text", t);
+                    out.putExtra("kind", "patrol");
+                    // v1178: 心语测试发起时把 tag 捎
+                    // 过去，出声结果回同一条反馈行。
+                    String xtt = XINYU_TEST_TAG.get();
+                    if (xtt != null) {
+                        out.putExtra("testTag", xtt);
+                    }
+                    // v1260: 诊断测试开关——立即测试心
+                    // 语带解除拦截 extra 时透传到
+                    // SystemUI 侧，出声漏斗的临时静默
+                    // 门跟着放行。
+                    if (XINYU_TEST_BYPASS.get()
+                            != null) {
+                        out.putExtra(
+                                MorningReceiver
+                                        .EXTRA_DIAG_BYPASS,
+                                true);
+                    }
                     sendBroadcast(out);
-                    FileLog.i("Butler nudge sent");
+                    android.content.SharedPreferences
+                            pl = getSharedPreferences(
+                                    "flymebobo_places",
+                                    android.content.Context
+                                            .MODE_PRIVATE);
+                    pl.edit().putString("patrolDate",
+                            new java.text.SimpleDateFormat(
+                                    "yyyy-MM-dd",
+                                    java.util.Locale.US)
+                                            .format(new java
+                                                    .util.Date()))
+                            .apply();
+                    xinyuCountFire(pl);
+                    // v1202: 历史 + 真素材落盘。
+                    try {
+                        String nSrc = aiProvTl.get();
+                        if (nSrc == null) {
+                            nSrc = useAicy
+                                    ? "free" : "paid";
+                        }
+                        XinyuEnh.recordHistory(this,
+                                "patrol", t,
+                                nSrc == null ? ""
+                                        : nSrc,
+                                XinyuEnh.materialsOf(
+                                        null, null,
+                                        blob.toString(),
+                                        null, memText,
+                                        relMat[1]));
+                    } catch (Throwable ignored) {
+                    }
+                    FileLog.i("Xinyu fired trigger=scene"
+                            + " scene=patrol picked=pending"
+                            + " text=" + t);
+                    outcome = "fired";
                 } else {
-                    FileLog.i("Nudge parse fallback");
+                    FileLog.i("Xinyu skip trigger=scene"
+                            + " scene=patrol why=ai-silent");
+                    outcome = "ai-silent";
                 }
+            } else {
+                outcome = "ai-fail";
             }
         } catch (Throwable t) {
             FileLog.i("Butler nudge fail " + t);
+            outcome = "fail";
+        } finally {
+            aiFastOverride.remove();
+        }
+        return outcome;
+    }
+
+    /** v1141: 下班提前提醒 prep——治理并入主动
+     * 提醒：MorningReceiver 巡检在学习窗口内、
+     * 三条件齐备时托过来（素材在 extras 里），
+     * 本处用说话组下班词（AiPrompts.KEY_WORK-
+     * OFF）让 AI 临场决定说不说、说什么；AI 回
+     * 空 = 这次不开口（记 declined，窗口内过会
+     * 儿可再问）。v1143: 生成改归心语主词 +
+     * 下班简报（KEY_WORKOFF 降为简报）；通道不
+     * 可用/请求失败一律沉默（v1141 的到点回落
+     * 固定句 workOffFallback 已整套删除——那本
+     * 质是定时器式开口，与合并红线冲突）。生成
+     * 成功经 ACTION_WORKOFF 闪给 SystemUI（只
+     * 闪不语音，BubbleWindow.onWorkOffNudge），
+     * 并落引擎每日预算账。 */
+    private void handleWorkOffPrep(
+            android.content.Intent intent) {
+        try {
+            android.content.SharedPreferences places =
+                    getSharedPreferences(
+                            "flymebobo_places",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            // v1207: 次数取消；安静时段 + 题材静默照常。
+            if (XinyuEnh.inQuietHours(this)
+                    || XinyuEnh.isTopicSilent(this,
+                            XinyuEnh.topicOf(
+                                    "workoff"))) {
+                FileLog.i("Xinyu skip trigger=scene"
+                        + " scene=workoff why="
+                        + (XinyuEnh.inQuietHours(this)
+                                ? "quiet-hours"
+                                : XinyuEnh.isTopicSilent(
+                                        this, XinyuEnh
+                                                .topicOf(
+                                                        "workoff"))
+                                        ? "topic-silent"
+                                        : "quiet-hours"));
+                return;
+            }
+            // v1248: 下班提醒 AI 开关关了不生成、不念。
+            if (!XinyuCls.aiOn(this, XinyuCls.OFFWORK)) {
+                FileLog.i("Xinyu skip trigger=scene"
+                        + " scene=workoff why=aiCls-off");
+                return;
+            }
+            String todo = intent.getStringExtra(
+                    "todo");
+            String schedule = intent.getStringExtra(
+                    "schedule");
+            int sitMin = intent.getIntExtra(
+                    "sitMin", 0);
+            int usualMin = intent.getIntExtra(
+                    "usualMin", -1);
+            int q1Min = intent.getIntExtra("q1Min",
+                    -1);
+            int arriveMin = intent.getIntExtra(
+                    "arriveMin", -1);
+            String traffic = intent.getStringExtra(
+                    "traffic");
+            android.content.SharedPreferences
+                    aiPrefs = getSharedPreferences(
+                            "flymebobo_ai",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            String apiKey = multiKey("xinyu", AiKey.decrypt(
+                    aiPrefs.getString("aiKey", "")));
+            boolean useAicy = aiFreeFirst(
+                    MultiApi.FN_XINYU);
+            if (!useAicy && (apiKey == null
+                    || apiKey.isEmpty())) {
+                // v1143: 合并引擎口径——AI 不可用一
+                // 律沉默（v1141 的到点回落固定句退
+                // 役：那本质是定时器式开口）。
+                places.edit().putLong(
+                        "workRemindDeclinedAt",
+                        System.currentTimeMillis())
+                        .apply();
+                FileLog.i("Xinyu skip trigger=scene"
+                        + " scene=workoff why=no-channel");
+                return;
+            }
+            // 素材拼接（代码骨架，词只管判断与说
+            // 法；没数据的行不出现，AI 没素材可编）。
+            java.text.SimpleDateFormat hmf =
+                    new java.text.SimpleDateFormat(
+                            "HH:mm",
+                            java.util.Locale.US);
+            String nowStr = hmf.format(
+                    new java.util.Date());
+            StringBuilder mat = new StringBuilder();
+            mat.append("现在是 ").append(nowStr)
+                    .append("。");
+            if (usualMin >= 0) {
+                mat.append("他通常 ")
+                        .append(minToHhmm(usualMin))
+                        .append(" 下班");
+                if (q1Min >= 0) {
+                    mat.append("（近些天最早 ")
+                            .append(minToHhmm(q1Min))
+                            .append("）");
+                }
+                mat.append("。");
+            }
+            if (arriveMin >= 0) {
+                mat.append("今天 ")
+                        .append(minToHhmm(arriveMin))
+                        .append(" 到公司，到现在约 ");
+                int h = sitMin / 60;
+                int m = sitMin % 60;
+                if (h > 0) {
+                    mat.append(h).append(" 小时 ");
+                }
+                mat.append(m).append(" 分钟。");
+            }
+            if (todo != null && !todo.isEmpty()) {
+                mat.append("还没了结的事：")
+                        .append(todo).append("。");
+            }
+            if (schedule != null
+                    && !schedule.isEmpty()) {
+                mat.append("今天接下来的安排：")
+                        .append(schedule).append("。");
+            }
+            if (traffic != null
+                    && !traffic.isEmpty()) {
+                mat.append(traffic).append("。");
+            }
+            String name = morningPersonaName();
+            String who = name.isEmpty()
+                    ? "贴身助理" : "「" + name + "」";
+            aiFastOverride.set(Boolean.FALSE);
+            String[] relMat = XinyuPeopleTodo
+                    .relationMaterial(this, mat.toString(),
+                            false);
+            String prompt = "【心语主词】\n"
+                    + withPersonaName(AiPrompts.get(
+                            this, AiPrompts.KEY_XINYU,
+                            AiPrompts.XINYU_DEFAULT))
+                    + "\n【场景简报】\n"
+                    + withPersonaName(AiPrompts.get(
+                            this, AiPrompts.KEY_WORKOFF,
+                            AiPrompts.WORKOFF_DEFAULT))
+                    + "\n【素材】下班前：\n" + mat
+                    + relMat[0]
+                    + XinyuEnh.feedbackPrompt(this)
+                    + "\n（以" + who + "的身份说。）";
+            String r = rowAsk(MultiApi.FN_XINYU,
+                    useAicy,
+                    "你是" + who
+                            + "，只输出正文。",
+                    multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+                    apiKey,
+                    multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
+            if (r == null) {
+                places.edit().putLong(
+                        "workRemindDeclinedAt",
+                        System.currentTimeMillis())
+                        .apply();
+                FileLog.i("Xinyu skip trigger=scene"
+                        + " scene=workoff why=ai-fail");
+                return;
+            }
+            String t = cleanNudgeReply(r);
+            if (t == null) {
+                places.edit().putLong(
+                        "workRemindDeclinedAt",
+                        System.currentTimeMillis())
+                        .apply();
+                FileLog.i("Work off prep declined"
+                        + " (ai silent)");
+                return;
+            }
+            // v1202: 历史 + 真素材落盘。
+            try {
+                String wSrc = aiProvTl.get();
+                        if (wSrc == null) {
+                            wSrc = useAicy
+                                    ? "free" : "paid";
+                        }
+                XinyuEnh.recordHistory(this, "workoff",
+                        t, wSrc == null ? "" : wSrc,
+                        XinyuEnh.materialsOf(null,
+                                mat.toString(), null,
+                                null, null, relMat[1]));
+            } catch (Throwable ignored) {
+            }
+            fireWorkOff(places, t, "ai");
+        } catch (Throwable t) {
+            FileLog.i("Work off prep fail " + t);
         } finally {
             aiFastOverride.remove();
         }
     }
 
-    /** v640: AI 摘出的待办并进记忆本 pending（去重）。 */
-    private void mergeTodos(org.json.JSONArray todos,
-            String yday) {
-        if (todos == null || todos.length() == 0) {
-            return;
+    private static String minToHhmm(int min) {
+        if (min < 0) {
+            return "--:--";
         }
+        return String.format(java.util.Locale.US,
+                "%02d:%02d", min / 60, min % 60);
+    }
+
+    /** v1141: 下班提醒闪送——广播给 SystemUI
+     * 边缘闪（只闪不语音），并把今日已提醒落账
+     * （workRemindDate，每日一次的闸在账上）。 */
+    private void fireWorkOff(
+            android.content.SharedPreferences places,
+            String text, String src) {
         try {
-            org.json.JSONObject mem = AiMemory.load(this);
-            org.json.JSONArray pending =
-                    mem.optJSONArray("pending");
-            if (pending == null) {
-                pending = new org.json.JSONArray();
-                mem.put("pending", pending);
-            }
-            java.util.ArrayList<String> have =
-                    new java.util.ArrayList<>();
-            for (int i = 0; i < pending.length(); i++) {
-                org.json.JSONObject e =
-                        pending.optJSONObject(i);
-                if (e != null) {
-                    have.add(e.optString("text", "")
-                            .replace(" ", ""));
+            android.content.Intent out =
+                    new android.content.Intent(
+                            MorningReceiver
+                                    .ACTION_WORKOFF);
+            out.setPackage("com.android.systemui");
+            out.putExtra("text", text);
+            sendBroadcast(out);
+            String today = new java.text
+                    .SimpleDateFormat("yyyy-MM-dd",
+                            java.util.Locale.US)
+                                    .format(new java
+                                            .util.Date());
+            places.edit().putString(
+                    "workRemindDate", today).apply();
+            xinyuCountFire(places);
+            FileLog.i("Xinyu fired trigger=scene"
+                    + " scene=workoff picked=schedule/"
+                    + "todo/traffic src=" + src
+                    + " text=" + text);
+        } catch (Throwable t) {
+            FileLog.i("Work off fire fail " + t);
+        }
+    }
+
+    /** v640/v1207: AI 摘出的待办并进同一本账：
+     * pending 本体 + 结构化待办（due/person/source/
+     * confidence）。广告/群聊闲话/无时间无动作不摘；
+     * 拿不准先暂定，确认后才催。 */
+    /** v1246: 本地暂定待办候选标题（供 AI 逐条裁决
+     * 用，最多 10 条；为空时返回“无”。 */
+    private String tentativeList(Context ctx) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            int n = 0;
+            for (XinyuPeopleTodo.Todo t
+                    : XinyuPeopleTodo.todos(ctx)) {
+                if (t == null
+                        || !"tentative".equals(t.status)) {
+                    continue;
                 }
+                if (n > 0) sb.append("；");
+                sb.append(t.title);
+                if (++n >= 10) break;
             }
-            boolean changed = false;
+            return n == 0 ? "无" : sb.toString();
+        } catch (Throwable ignored) {
+            return "无";
+        }
+    }
+
+    /** v1246: 待办归一落账——fromAi=true 时才是 AI
+     * 确认过的（confidence 非 low/暂定且有时间才
+     * open，否则暂定）；fromAi=false 是本地识别
+     * （信息卡即时记/流水摘取），一律先暂定，不
+     * 过 AI 不进账。确认后立即广播 TODO_CHANGED，
+     * 面板当场刷，不等下一轮。 */
+    private void mergeTodos(org.json.JSONArray todos,
+            String yday, boolean fromAi) {
+        if (todos == null || todos.length() == 0) return;
+        try {
             for (int i = 0; i < todos.length(); i++) {
-                org.json.JSONObject t =
-                        todos.optJSONObject(i);
-                if (t == null) {
+                org.json.JSONObject t = todos.optJSONObject(i);
+                if (t == null) continue;
+                String text = t.optString("text", "").trim();
+                if (text.isEmpty() || text.length() > 60
+                        || XinyuPeopleTodo.sensitive(text)
+                        || XinyuEnh.isDeletedMem(this,
+                                "pending", text)
+                        || XinyuPeopleTodo.todoRejected(this, text)) {
                     continue;
                 }
-                String text = t.optString("text", "")
-                        .trim();
-                if (text.isEmpty() || text.length() > 40) {
-                    continue;
+                String dueText = t.optString("due", "");
+                long due = XinyuPeopleTodo.parseDue(
+                        dueText + " " + text,
+                        System.currentTimeMillis());
+                String person = t.optString("person", "");
+                String source = t.optString("source", "");
+                if (source.isEmpty()) {
+                    source = "通知提取（通知流水）";
+                } else if (!source.contains("提取")) {
+                    source = "通知提取 · " + source;
                 }
-                String norm = text.replace(" ", "");
-                boolean dup = false;
-                for (String h : have) {
-                    if (!h.isEmpty() && (h.contains(norm)
-                            || norm.contains(h))) {
-                        dup = true;
+                String confidence = t.optString("confidence", "");
+                boolean confirmed = fromAi && due > 0
+                        && !"low".equals(confidence)
+                        && !"暂定".equals(confidence);
+                XinyuPeopleTodo.Todo todo =
+                        XinyuPeopleTodo.addTodo(this, text, due,
+                                source,
+                                t.optString("sourceText", text),
+                                person, confirmed);
+                if (todo != null && !confirmed) {
+                    XinyuEnh.noteLearned(this, "pending", text,
+                            "待办提取（通知流水）");
+                }
+            }
+            FileLog.i("Morning todos merged");
+            MorningReceiver.notifyTodoChanged(this);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1246: AI 逐条裁决“不是待办”——只撤暂定条
+     * 目（已进账的不动），走正常 reject 路子：记
+     * rejected、不再学回、不留脏数据；撤完立即通
+     * 知面板重刷。 */
+    private void applyNotTodos(org.json.JSONArray arr) {
+        if (arr == null || arr.length() == 0) return;
+        try {
+            for (int i = 0; i < arr.length(); i++) {
+                String text = arr.optString(i, "").trim();
+                if (text.isEmpty()) continue;
+                for (XinyuPeopleTodo.Todo t
+                        : XinyuPeopleTodo.todos(this)) {
+                    if (t != null
+                            && "tentative".equals(t.status)
+                            && (text.equals(t.title)
+                                    || t.title.contains(text)
+                                    || text.contains(t.title))) {
+                        XinyuPeopleTodo.reject(this, t.id);
+                        FileLog.i("Morning todo not-todo reject");
                         break;
                     }
                 }
-                if (dup) {
-                    continue;
-                }
-                org.json.JSONObject e =
-                        new org.json.JSONObject();
-                e.put("text", text);
-                e.put("since", yday == null ? "" : yday);
-                pending.put(e);
-                have.add(norm);
-                changed = true;
             }
-            while (pending.length() > 8) {
-                pending.remove(0);
-            }
-            if (changed) {
-                AiMemory.save(this, mem);
-                FileLog.i("Morning todos merged");
-            }
+            MorningReceiver.notifyTodoChanged(this);
         } catch (Throwable ignored) {
         }
     }
@@ -4425,6 +6288,11 @@ public class NotificationService extends NotificationListenerService {
                 // 内部天气代码 + 日出/日落分钟数——信
                 // 息卡实时天气背景映射状态/判昼夜用；
                 // SystemUI 侧旧下标 0..7 解析不破。
+                // v1156: 再尾加两字段（下标 11/12）：
+                // 彩云 realtime skycon 原码 + 冲突核
+                // 对结论——顶栏缓存复用时 WxNow 回执
+                // 照样对得上原料；旧解析只读 0..10
+                // 不破。
                 wr.write(city + "\u0001" + w[0]
                         + "\u0001" + w[1] + "\u0001"
                         + w[2] + "\u0001" + w[4]
@@ -4437,7 +6305,11 @@ public class NotificationService extends NotificationListenerService {
                         + "\u0001"
                         + MorningReceiver.lastWxSunriseMin
                         + "\u0001"
-                        + MorningReceiver.lastWxSunsetMin);
+                        + MorningReceiver.lastWxSunsetMin
+                        + "\u0001"
+                        + MorningReceiver.lastWxRtSkycon
+                        + "\u0001"
+                        + MorningReceiver.lastWxConflict);
                 wr.close();
             } catch (Throwable ignored) {
             }
@@ -4460,12 +6332,423 @@ public class NotificationService extends NotificationListenerService {
                     MorningReceiver.lastWxSunriseMin);
             out.putExtra("ss",
                     MorningReceiver.lastWxSunsetMin);
+            // v1156: 对账原料随行（顶栏 WxNow 回执
+            // 在 SystemUI 侧拼）。
+            out.putExtra("skycon",
+                    MorningReceiver.lastWxRtSkycon);
+            out.putExtra("conflict",
+                    MorningReceiver.lastWxConflict);
             sendBroadcast(out);
             FileLog.i("Today weather sent city=" + city
                     + " cond=" + w[0] + " cur=" + cur);
+            // v1156: 顶栏天气定版回执（原料对账行）
+            // ——刚拉回的新鲜成品 cacheAge=0；缓存
+            // 复用的定版行由 SystemUI 侧 today-
+            // Weather() 按缓存年龄打。
+            FileLog.i("WxNow src="
+                    + (MorningReceiver.lastWxServedBy
+                            .isEmpty() ? "-"
+                            : MorningReceiver
+                                    .lastWxServedBy)
+                    + " skycon="
+                    + (MorningReceiver.lastWxRtSkycon
+                            .isEmpty() ? "-"
+                            : MorningReceiver
+                                    .lastWxRtSkycon)
+                    + " mapped=" + w[0]
+                    + " cacheAge=0"
+                    + (MorningReceiver.lastWxConflict
+                            .isEmpty() ? ""
+                            : " conflict="
+                                    + MorningReceiver
+                                            .lastWxConflict));
         } catch (Throwable t) {
             FileLog.i("Today weather fail " + t);
         }
+    }
+
+    /** v1262: 天气预报播报组装（起床时间闹钟 / 诊断
+     * 「报今天」「报明天」手动按钮）——本地规则句
+     * （街道级）＋ AI 推荐句（开关开着才问 AI）＋
+     * 新闻段（只在早上报今天那句、联网新鲜事开着
+     * 才取），三段拼成一句、一次播报（NODE_MORNING
+     * 一个队列条目，整句播完才放行后面的播报）。
+     * 闸门：心语总开关（自动/手动都拦）、安静时段
+     * （自动拦、手动不拦）、心语发声（只拦出声、
+     * 不拦生成）；天气取不到整句不播（新闻跟随天
+     * 气，天气不播新闻也不播）；AI 不可用只报本地
+     * 句，不报错不卡住。手动不写去重账、不计节流。 */
+    private void handleWxForecastPrep(
+            android.content.Intent in) {
+        boolean manual = in.getBooleanExtra(
+                MorningReceiver.EXTRA_MANUAL_TEST, false);
+        String which = in.getStringExtra(
+                MorningReceiver.EXTRA_WX_WHICH);
+        if (which == null
+                || (!"today".equals(which)
+                        && !"tomorrow".equals(which))) {
+            which = "today";
+        }
+        boolean isToday = "today".equals(which);
+        // v1264: 普版行手动按钮（EXTRA_WX_FOLLOW_
+        // ADVICE）——非本地段（推荐句＋新闻段）跟
+        // AI 推荐开关走：开关开着才带，关着只报本
+        // 地句；诊断行/自动播报不带本 extra，口径
+        // 一字不动。反馈行 tag（默认 wxtest，普版
+        // 行传 wxlocal）。
+        boolean followAdvice = in.getBooleanExtra(
+                MorningReceiver.EXTRA_WX_FOLLOW_ADVICE,
+                false);
+        String fbTag = in.getStringExtra(
+                MorningReceiver.EXTRA_WX_TEST_TAG);
+        if (fbTag == null || fbTag.isEmpty()) {
+            fbTag = "wxtest";
+        }
+        try {
+            android.content.SharedPreferences feats =
+                    getSharedPreferences(
+                            "flymebobo_features",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            android.content.SharedPreferences places =
+                    getSharedPreferences(
+                            "flymebobo_places",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            if (!feats.getBoolean("aiEnabled", true)) {
+                FileLog.i("Wx forecast skip why=ai-off"
+                        + (manual ? " manual" : ""));
+                if (manual) {
+                    VoiceAnnouncer.reportTestResult(this,
+                            fbTag, false,
+                            "没播报：心语总开关关着");
+                }
+                return;
+            }
+            if (!manual && XinyuEnh.inQuietHours(this)) {
+                FileLog.i("Wx forecast skip why=quiet-hours");
+                return;
+            }
+            String today = new java.text.SimpleDateFormat(
+                    "yyyy-MM-dd", java.util.Locale.US)
+                    .format(new java.util.Date());
+            if (!manual && isToday && today.equals(
+                    places.getString("wxForecastDate", ""))) {
+                FileLog.i("Wx forecast skip why=dup-day");
+                return;
+            }
+            String todayLine =
+                    MorningReceiver.todayForecastLine(
+                            this, places);
+            String tomorrowLine =
+                    MorningReceiver.tomorrowForecastLine(
+                            this, places);
+            String ruleLine = isToday ? todayLine
+                    : tomorrowLine;
+            if (ruleLine == null || ruleLine.isEmpty()) {
+                FileLog.i("Wx forecast skip why=wx-fail");
+                if (manual) {
+                    VoiceAnnouncer.reportTestResult(this,
+                            fbTag, false,
+                            "没播报：天气取数失败");
+                }
+                return;
+            }
+            // v1264: 落一份最近命中源（普版行副文案
+            // 读它显示当前生效源；与 wxForecastDate
+            // 同一本 flymebobo_places、同一次取数
+            // 的落盘口径，不另起账本）。
+            try {
+                places.edit().putString("wxLastServedBy",
+                        MorningReceiver.lastWxServedBy
+                                == null ? ""
+                                : MorningReceiver
+                                        .lastWxServedBy)
+                        .apply();
+            } catch (Throwable ignored) {
+            }
+            String tmr = "";
+            try {
+                tmr = MorningReceiver.tomorrowFirstEvent(
+                        this);
+            } catch (Throwable ignored) {
+            }
+            String advice = null;
+            if (MorningReceiver.wxAdviceOn(this)) {
+                advice = askWxAdvice(todayLine,
+                        tomorrowLine, tmr, isToday);
+            }
+            String news = null;
+            // v1264: 普版行（followAdvice）才多一道
+            // 门——新闻段也跟 AI 推荐开关走（开关关
+            // 着只报本地句）；诊断行/自动播报仍只看
+            // 联网新鲜事开关，口径一字不动。
+            if (isToday && XinyuEnh.webOn(this)
+                    && (!followAdvice
+                            || MorningReceiver
+                                    .wxAdviceOn(this))) {
+                news = fetchMorningNews(
+                        XinyuEnh.newsTypes(this));
+            }
+            StringBuilder full = new StringBuilder(
+                    ruleLine);
+            if (advice != null && !advice.isEmpty()) {
+                full.append("。").append(advice);
+                char last = advice.charAt(
+                        advice.length() - 1);
+                if ("。！？".indexOf(last) < 0) {
+                    full.append("。");
+                }
+            }
+            if (news != null && !news.isEmpty()) {
+                full.append("。").append(news);
+            }
+            boolean voiceOn = feats.getBoolean(
+                    "voiceXinyu", true);
+            if (!voiceOn) {
+                FileLog.i("Wx forecast composed"
+                        + " voice-off, not spoken");
+                VoiceAnnouncer.reportTestResult(this,
+                        fbTag, true,
+                        "已生成，未出声（心语发声关着）");
+                return;
+            }
+            android.content.Intent out =
+                    new android.content.Intent(
+                            MorningReceiver
+                                    .ACTION_WX_FORECAST);
+            out.setPackage("com.android.systemui");
+            out.putExtra("text", full.toString());
+            out.putExtra("manualTest", manual);
+            if (manual) {
+                out.putExtra("testTag",
+                        fbTag + ":" + which);
+            }
+            sendBroadcast(out);
+            if (!manual && isToday) {
+                places.edit().putString("wxForecastDate",
+                        today).apply();
+            }
+            FileLog.i("Wx forecast sent which=" + which
+                    + (advice != null ? " +advice" : "")
+                    + (news != null ? " +news" : "")
+                    + " src="
+                    + (MorningReceiver.lastWxServedBy
+                            == null
+                            || MorningReceiver
+                                    .lastWxServedBy
+                                    .isEmpty()
+                            ? "-" : MorningReceiver
+                                    .lastWxServedBy)
+                    + (manual ? " manual" : ""));
+            VoiceAnnouncer.reportTestResult(this,
+                    fbTag, true,
+                    (manual ? "已播报" : "早上已播报")
+                            + (isToday ? "今天" : "明天")
+                            + "天气"
+                            + (advice != null ? "＋推荐" : "")
+                            + (news != null ? "＋新闻" : ""));
+        } catch (Throwable t) {
+            FileLog.i("Wx forecast fail " + t);
+            if (manual) {
+                VoiceAnnouncer.reportTestResult(this,
+                        fbTag, false,
+                        "没播报：组装异常");
+            }
+        }
+    }
+
+    /** v1262: 天气预报 AI 推荐——走场景心语的取数口
+     * 与分流（心语通道 FN_XINYU、主词＋天气预报推
+     * 荐简报键 KEY_WX_ADVICE），AI 只给一句推荐、
+     * 不编造天气数字（数字以给出的本地取数为准）。
+     * AI 不可用/回空返回 null（调用方只报本地句，
+     * 不报错不卡住）。开关关着时调用方根本不调这
+     * 里（天气/日程不送 AI，数据总纲）。 */
+    private String askWxAdvice(String todayLine,
+            String tomorrowLine, String tmr,
+            boolean isToday) {
+        try {
+            if ((todayLine == null || todayLine.isEmpty())
+                    && (tomorrowLine == null
+                            || tomorrowLine.isEmpty())) {
+                return null;
+            }
+            android.content.SharedPreferences aiPrefs =
+                    getSharedPreferences("flymebobo_ai",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            String apiKey = multiKey("xinyu",
+                    AiKey.decrypt(aiPrefs.getString(
+                            "aiKey", "")));
+            boolean useAicy = aiFreeFirst(
+                    MultiApi.FN_XINYU);
+            if (!useAicy && (apiKey == null
+                    || apiKey.isEmpty())) {
+                FileLog.i("Wx advice skip why=no-channel");
+                return null;
+            }
+            String name = morningPersonaName();
+            String who = name.isEmpty()
+                    ? "贴身助理" : "「" + name + "」";
+            StringBuilder mat = new StringBuilder();
+            if (todayLine != null && !todayLine.isEmpty()) {
+                mat.append("今天天气：").append(todayLine)
+                        .append("\n");
+            }
+            if (tomorrowLine != null
+                    && !tomorrowLine.isEmpty()) {
+                mat.append("明天天气：").append(tomorrowLine)
+                        .append("\n");
+            }
+            if (tmr != null && !tmr.isEmpty()) {
+                mat.append("明天第一件事：").append(tmr)
+                        .append("\n");
+            }
+            mat.append("这次是报")
+                    .append(isToday ? "今天" : "明天")
+                    .append("，只给这一天的建议。");
+            String prompt = "\n"
+                    + withPersonaName(AiPrompts.get(this,
+                            AiPrompts.KEY_XINYU,
+                            AiPrompts.XINYU_DEFAULT))
+                    + "\n\n"
+                    + withPersonaName(AiPrompts.get(this,
+                            AiPrompts.KEY_WX_ADVICE,
+                            AiPrompts.WX_ADVICE_DEFAULT))
+                    + "\n\n" + mat.toString()
+                    + "\n（以" + who + "的身份说。）";
+            String r = rowAsk(MultiApi.FN_XINYU, useAicy,
+                    "你是" + who + "，只输出正文。",
+                    multiBase("xinyu",
+                            aiPrefs.getString("aiBase",
+                                    "https://api.deepseek.com")),
+                    apiKey,
+                    multiModel("xinyu",
+                            aiPrefs.getString("aiModel",
+                                    "deepseek-chat")),
+                    prompt);
+            String t = cleanNudgeReply(r);
+            if (t == null || t.isEmpty()) {
+                FileLog.i("Wx advice ai empty/fail");
+                return null;
+            }
+            return t;
+        } catch (Throwable t) {
+            FileLog.i("Wx advice fail " + t);
+            return null;
+        }
+    }
+
+    /** v1265: 中文条目判定——含汉字且汉字数不少
+     * 于拉丁字母数（“NBA总决赛”这类中英混排算
+     * 中文，纯英文标题算非中文）。早上新闻段只
+     * 播中文，不改写、不翻译。 */
+    private static boolean isChineseNewsText(String s) {
+        if (s == null || s.isEmpty()) {
+            return false;
+        }
+        int cjk = 0;
+        int latin = 0;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if ((c >= '\u4E00' && c <= '\u9FFF')
+                    || (c >= '\u3400' && c <= '\u4DBF')) {
+                cjk++;
+            } else if ((c >= 'A' && c <= 'Z')
+                    || (c >= 'a' && c <= 'z')) {
+                latin++;
+            }
+        }
+        return cjk > 0 && cjk >= latin;
+    }
+
+    /** v1262: 早上播报的新闻段——按选中类型顺序各
+     * 查一次 Bing（zh-CN，今日＋类型），只查选中
+     * 的、不查没选中的；每条「类型：标题，摘要」
+     * （摘要按取到的长度正常说，不限一句话、不展
+     * 开全文），按标题去重，总共 10 条封顶。任一
+     * 类型失败/零结果只跳过该类型；全空回 null
+     * （调用方不拼这一段）。v1265: 只取中文条目
+     * （标题与摘要都须是中文，非中文跳过、按类
+     * 型顺序往后补够 10 条；某类取不到中文就不
+     * 播那条，不编造、不拿英文顶；只过滤，不改
+     * 写、不翻译）。短超时 4s（bing-
+     * SearchTitles 同款），只跟早上播报同行拉。 */
+    private String fetchMorningNews(
+            java.util.List<String> types) {
+        if (types == null || types.isEmpty()) {
+            return null;
+        }
+        String date = new java.text.SimpleDateFormat(
+                "yyyy年M月d日", java.util.Locale.CHINA)
+                .format(new java.util.Date());
+        StringBuilder sb = new StringBuilder();
+        java.util.HashSet<String> seen =
+                new java.util.HashSet<>();
+        int total = 0;
+        // v1265: 非中文条目跳过数（标题或摘要任一
+        // 非中文即跳过，不编造、不拿英文顶；往后
+        // 补够 10 条靠每类多取的余量）。
+        int skippedNonZh = 0;
+        for (String type : types) {
+            if (total >= 10) {
+                break;
+            }
+            String q = "国内热点".equals(type)
+                    ? date + " 今日新闻热点"
+                    : date + " 今日" + type + "新闻";
+            java.util.List<String[]> rs;
+            try {
+                rs = bingSearchTitles(this, q, 10);
+            } catch (Throwable t) {
+                continue;
+            }
+            for (String[] r : rs) {
+                if (total >= 10) {
+                    break;
+                }
+                if (r == null || r[0] == null
+                        || r[0].isEmpty()) {
+                    continue;
+                }
+                if (!isChineseNewsText(r[0])) {
+                    skippedNonZh++;
+                    continue;
+                }
+                if (r.length > 1 && r[1] != null
+                        && !r[1].isEmpty()
+                        && !isChineseNewsText(r[1])) {
+                    skippedNonZh++;
+                    continue;
+                }
+                if (!seen.add(r[0])) {
+                    continue;
+                }
+                StringBuilder item = new StringBuilder();
+                item.append(type).append("：")
+                        .append(r[0]);
+                if (r.length > 1 && r[1] != null
+                        && !r[1].isEmpty()) {
+                    item.append("，").append(r[1]);
+                }
+                char last = item.charAt(
+                        item.length() - 1);
+                if ("。！？".indexOf(last) < 0) {
+                    item.append("。");
+                }
+                sb.append(item);
+                total++;
+            }
+        }
+        if (total == 0) {
+            FileLog.i("Wx news fail skippedNonZh="
+                    + skippedNonZh);
+            return null;
+        }
+        FileLog.i("Wx news n=" + total
+                + " skippedNonZh=" + skippedNonZh);
+        return "新闻：" + sb.toString();
     }
 
     /** v735: 今日一句生成——SystemUI 把今日上下文
@@ -4473,6 +6756,42 @@ public class NotificationService extends NotificationListenerService {
      * 托过来，用当前 AI 通道出一句，回广播。AI 不
      * 可用/失败也回一份 ok=false，SystemUI 那边退
      * 回显示摘要原文或留上一句，不硬凑。 */
+    /** v1207: 心语素材里有时间有动作的事也摘成
+     * 待办（暂定，确认后才催）；只摘取件/会议/
+     * 回电/缴费等明确类，不摘闲话。 */
+    private void extractTodosFromMaterial(String material) {
+        if (material == null || material.isEmpty()) return;
+        try {
+            android.content.SharedPreferences feats =
+                    getSharedPreferences("flymebobo_features",
+                            android.content.Context.MODE_PRIVATE);
+            if (!feats.getBoolean("aiTodo", true)
+                    || !feats.getBoolean("aiMemory", true)) {
+                return;
+            }
+            String[] lines = material.split("\n");
+            for (String line : lines) {
+                String t = line.trim();
+                if (t.length() < 4 || t.length() > 80
+                        || XinyuPeopleTodo.sensitive(t)) continue;
+                boolean kind = t.contains("取件")
+                        || t.contains("快递") || t.contains("开会")
+                        || t.contains("会议") || t.contains("回电")
+                        || t.contains("回复") || t.contains("缴费")
+                        || t.contains("预约");
+                long due = XinyuPeopleTodo.parseDue(t,
+                        System.currentTimeMillis());
+                if (!kind || due <= 0) continue;
+                XinyuPeopleTodo.addTodo(this, t, due,
+                        "心语素材提取", t, "", false);
+            }
+            // v1246: 本地识别到即挂面板——摘完立即
+            // 广播，面板当场刷出暂定条目。
+            MorningReceiver.notifyTodoChanged(this);
+        } catch (Throwable ignored) {
+        }
+    }
+
     private void handleTodayLinePrep(
             android.content.Intent in) {
         android.content.Intent out =
@@ -4485,14 +6804,64 @@ public class NotificationService extends NotificationListenerService {
         // 保留，SystemUI 侧日志对账用）。v738 的按素
         // 材分等随跟刷一并作废。
         out.putExtra("fromSummary", false);
+        // v1178: 今日心语测试的 tag 透传——生成结
+        // 果回送 SystemUI 时带回，静默出口/出声结
+        // 果回设置页反馈行；生产路 in 无此 extra、
+        // 恒不带、行为不变。
+        String todayTestTag = in.getStringExtra(
+                "testTag");
+        if (todayTestTag != null) {
+            out.putExtra("testTag", todayTestTag);
+        }
+        // v1260: 诊断测试开关——今日心语测试带解除拦
+        // 截 extra 时透传到 SystemUI 侧，出声漏斗的
+        // 临时静默门跟着放行；生产路无 testTag、不
+        // 带、不变。
+        if (todayTestTag != null
+                && in.getBooleanExtra(
+                        MorningReceiver.EXTRA_DIAG_BYPASS,
+                        false)) {
+            out.putExtra(
+                    MorningReceiver.EXTRA_DIAG_BYPASS,
+                    true);
+        }
         try {
+            // v1202: 安静时段 + 闲话题材静默真管闲话
+            // 开口（测试 tag 除外，测试要真生成）。
+            if (todayTestTag == null
+                    && XinyuEnh.inQuietHours(this)) {
+                out.putExtra("ok", false);
+                sendBroadcast(out);
+                FileLog.i("Xinyu skip trigger=idle"
+                        + " why=quiet-hours");
+                return;
+            }
+            if (todayTestTag == null
+                    && XinyuEnh.isTopicSilent(this,
+                            XinyuEnh.topicOf("idle"))) {
+                out.putExtra("ok", false);
+                sendBroadcast(out);
+                FileLog.i("Xinyu skip trigger=idle"
+                        + " why=topic-silent");
+                return;
+            }
+            // v1248: 今日闲话 AI 开关关了不生成、不念。
+            if (todayTestTag == null
+                    && !XinyuCls.aiOn(this, XinyuCls.CHAT)) {
+                out.putExtra("ok", false);
+                sendBroadcast(out);
+                FileLog.i("Xinyu skip trigger=idle"
+                        + " why=aiCls-off");
+                return;
+            }
             android.content.SharedPreferences aiPrefs =
                     getSharedPreferences("flymebobo_ai",
                             android.content.Context
                                     .MODE_PRIVATE);
-            String apiKey = AiKey.decrypt(
-                    aiPrefs.getString("aiKey", ""));
-            boolean useAicy = aiUseAicy();
+            String apiKey = multiKey("xinyu", AiKey.decrypt(
+                    aiPrefs.getString("aiKey", "")));
+            boolean useAicy = aiFreeFirst(
+                    MultiApi.FN_XINYU);
             if (!useAicy && (apiKey == null
                     || apiKey.isEmpty())) {
                 out.putExtra("ok", false);
@@ -4504,12 +6873,18 @@ public class NotificationService extends NotificationListenerService {
             String who = name.isEmpty()
                     ? "贴身助理" : "「" + name + "」";
             StringBuilder blob = new StringBuilder();
+            // v1202: 生成时真素材留底（素材透明页
+            // 展开的就是这几份原文）。
+            final String matWeather =
+                    in.getStringExtra("weather");
+            final String matTrip =
+                    in.getStringExtra("trip");
+            final String matNotif =
+                    in.getStringExtra("summary");
             appendTodayPart(blob, "现在时段",
                     in.getStringExtra("period"));
-            appendTodayPart(blob, "天气",
-                    in.getStringExtra("weather"));
-            appendTodayPart(blob, "最近的行程",
-                    in.getStringExtra("trip"));
+            appendTodayPart(blob, "天气", matWeather);
+            appendTodayPart(blob, "最近的行程", matTrip);
             appendTodayPart(blob, "待取件",
                     in.getStringExtra("pickup"));
             appendTodayPart(blob, "收纳概况",
@@ -4522,17 +6897,28 @@ public class NotificationService extends NotificationListenerService {
             // 生成同行拉，不新增唤醒。
             // v788: 联网搜索两个通道都启用（wei 05:23
             // 拍板：系统 AI 与自带 Key 都搜）。
+            // v1202: 联网新鲜事改用户亲手开的开关
+            // （默认关、数据默认不送）；关着不搜，
+            // 只用本机素材。开着时两通道都搜不变。
+            final boolean webOnNow =
+                    XinyuEnh.webOn(this);
+            final String matWeb = webOnNow
+                    ? fetchTodayFreshNews() : null;
+            if (!webOnNow) {
+                FileLog.i("TodayLine news skip"
+                        + " why=web-off");
+            }
             appendTodayPart(blob, "最近的新鲜事",
-                    fetchTodayFreshNews());
+                    matWeb);
             appendTodayPart(blob,
-                    "手头通知的摘要（为主）",
-                    in.getStringExtra("summary"));
+                    "手头通知的摘要（为主）", matNotif);
             // v909: 心语也读记忆本（wei 定）——带上记
             // 忆本全文，让心语能结合他的习惯、还没了
             // 结的事和记住的人说话。记忆本关着或本子
             // 是空的就不带（promptText 空串自动跳过，
             // appendTodayPart 同口径）；心语原有规矩
             // 不动（下面仍强制关快速思考）。
+            String matMemory = "";
             try {
                 android.content.SharedPreferences
                         lineFeats = getSharedPreferences(
@@ -4541,9 +6927,17 @@ public class NotificationService extends NotificationListenerService {
                                         .MODE_PRIVATE);
                 if (lineFeats.getBoolean("aiMemory",
                         true)) {
+                    // v1202: 暂定观察中的条目不拿来
+                    // 主动开口（预览口径）。
+                    // v1248: 按闲话小类取数（素材最宽：
+                    // 常听/常玩/常用APP 都能聊），只认
+                    // 已转正条目。
+                    matMemory = XinyuEnh
+                            .promptTextForXinyu(this,
+                                    AiMemory.load(this),
+                                    XinyuCls.CHAT);
                     appendTodayPart(blob, "你的记忆本",
-                            AiMemory.promptText(
-                                    AiMemory.load(this)));
+                            matMemory);
                 }
             } catch (Throwable ignored) {
             }
@@ -4553,19 +6947,68 @@ public class NotificationService extends NotificationListenerService {
             // 各的开关）。
             aiFastOverride.set(Boolean.FALSE);
             FileLog.i("TodayLine fast forced off");
-            String prompt = blob.toString()
+            // v1254: 同素材去重——① 常听推荐当天已
+            // 推过，闲话当天不再推歌/播客（触发侧
+            // 记「已推」账：sceneFiredDay_listen，
+            // 落账见 handleScenePrep 生成成功后；
+            // 只在 prompt 末尾追加一句指令，不动
+            // KEY_TODAY 提示词）。
+            String listenDedup = "";
+            try {
+                android.content.SharedPreferences places =
+                        getSharedPreferences(
+                                "flymebobo_places",
+                                android.content.Context
+                                        .MODE_PRIVATE);
+                String todayDay =
+                        new java.text.SimpleDateFormat(
+                                "yyyy-MM-dd",
+                                java.util.Locale.US)
+                                .format(new java.util.Date());
+                if (todayDay.equals(places.getString(
+                        "sceneFiredDay_listen", ""))) {
+                    listenDedup = "\n（今天常听推荐已经推过一首歌了，"
+                            + "这次闲话不要再推荐歌或播客，聊点别的。）";
+                }
+            } catch (Throwable ignored) {
+            }
+            // v1143: 闲话生成归心语主词的「没由头
+            // 模式」（主词里写死：不套分析框架——
+            // 2026-12-04 定版不许被合并冲掉），原
+            // 今日心语词降为闲话简报附在主词后。
+            extractTodosFromMaterial(blob.toString());
+            String[] relMat = new String[]{"", ""};
+            try {
+                android.content.SharedPreferences feats =
+                        getSharedPreferences(
+                                "flymebobo_features",
+                                android.content.Context
+                                        .MODE_PRIVATE);
+                if (feats.getBoolean("aiMemory", true)) {
+                    relMat = XinyuPeopleTodo
+                            .relationMaterial(this,
+                                    blob.toString(), false);
+                }
+            } catch (Throwable ignored) {
+            }
+            String prompt = blob.toString() + relMat[0]
+                    + "\n【心语主词】\n"
+                    + withPersonaName(AiPrompts.get(this,
+                            AiPrompts.KEY_XINYU,
+                            AiPrompts.XINYU_DEFAULT))
+                    + "\n【闲话简报】\n"
                     + withPersonaName(AiPrompts.get(this,
                             AiPrompts.KEY_TODAY,
-                            AiPrompts.TODAY_DEFAULT));
-            String r = useAicy
-                    ? aicyAsk("你是" + who
-                            + "，只输出正文。", prompt)
-                    : aiChatOnce(
-                            aiPrefs.getString("aiBase",
-                                    "https://api.deepseek.com"),
-                            apiKey,
-                            aiPrefs.getString("aiModel",
-                                    "deepseek-chat"), prompt);
+                            AiPrompts.TODAY_DEFAULT))
+                    + listenDedup
+                    + XinyuEnh.feedbackPrompt(this);
+            String r = rowAsk(MultiApi.FN_XINYU,
+                    useAicy,
+                    "你是" + who
+                            + "，只输出正文。",
+                    multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+                    apiKey,
+                    multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
             String t = cleanTodayLineReply(r);
             if (t != null) {
                 out.putExtra("ok", true);
@@ -4573,13 +7016,36 @@ public class NotificationService extends NotificationListenerService {
                 // v914: 心语的实际生成通道——直走
                 // aicyAsk 的成功即借道（free）；走
                 // aiChatOnce 的读同线程 provenance。
-                String lineSrc = useAicy ? "free"
-                        : aiProvTl.get();
+                // v1151: aicyAsk 内部委托生成时账落
+                // shared，心语标跟随记「共享」。
+                String lineSrc = aiProvTl.get();
+                        if (lineSrc == null) {
+                            lineSrc = useAicy
+                                    ? "free" : "paid";
+                        }
                 out.putExtra("src",
                         lineSrc == null ? "" : lineSrc);
                 sendBroadcast(out);
-                FileLog.i("Today line ai ok len="
-                        + t.length());
+                xinyuCountFire(getSharedPreferences(
+                        "flymebobo_places",
+                        android.content.Context
+                                .MODE_PRIVATE));
+                // v1202: 历史 + 真素材落盘。
+                try {
+                    org.json.JSONObject mats =
+                            XinyuEnh.materialsOf(
+                                    matWeather, matTrip,
+                                    matNotif, matWeb,
+                                    matMemory, relMat[1]);
+                    mats.put("_webOn", webOnNow);
+                    XinyuEnh.recordHistory(this,
+                            "idle", t,
+                            lineSrc == null ? ""
+                                    : lineSrc, mats);
+                } catch (Throwable ignored) {
+                }
+                FileLog.i("Xinyu fired trigger=idle"
+                        + " picked=idle-materials text=" + t);
                 return;
             }
             if (r != null) {
@@ -4628,7 +7094,7 @@ public class NotificationService extends NotificationListenerService {
             }
             java.util.List<String[]> rs;
             try {
-                rs = bingSearchTitles(d[1], 3);
+                rs = bingSearchTitles(this, d[1], 3);
             } catch (Throwable t) {
                 continue;
             }
@@ -4670,7 +7136,7 @@ public class NotificationService extends NotificationListenerService {
      * 短超时（httpGetShortTimeout 连/读各 4s），
      * 只在本来就要送 AI 的线程里同行调用。 */
     private static String fetchPickSearchRef(
-            String text) {
+            android.content.Context ctx, String text) {
         try {
             String q = text.replaceAll("\\s+", " ")
                     .trim();
@@ -4682,7 +7148,7 @@ public class NotificationService extends NotificationListenerService {
                 return "";
             }
             java.util.List<String[]> rs =
-                    bingSearchTitles(q, 3);
+                    bingSearchTitles(ctx, q, 3);
             if (rs == null || rs.isEmpty()) {
                 FileLog.i("Pick ai search fail");
                 return "";
@@ -4734,10 +7200,22 @@ public class NotificationService extends NotificationListenerService {
                     "&#(\\d+);");
 
     /** v788: Bing 网页搜索（zh-CN）取前 max 条的标
-     * 题+摘要，解析法同 AicyChat v0.2 WebSearch。 */
-    private static java.util.List<String[]>
-            bingSearchTitles(String query, int max)
+     * 题+摘要，解析法同 AicyChat v0.2 WebSearch。
+     * v1156: 数据走主设备时先委托主设备搜（同一
+     * 份解析、成品回带），委托不成回落本机直搜；
+     * 改 package-private 供 CfgShare 主设备侧
+     * serve 直调（isServing 守卫防自委托）。 */
+    static java.util.List<String[]>
+            bingSearchTitles(android.content.Context ctx,
+                    String query, int max)
                     throws Exception {
+        if (ctx != null) {
+            java.util.List<String[]> via = CfgShare
+                    .searchViaPrimary(ctx, query, max);
+            if (via != null) {
+                return via;
+            }
+        }
         String url = "https://www.bing.com/search?q="
                 + java.net.URLEncoder.encode(
                         query, "UTF-8")
@@ -4954,55 +7432,6 @@ public class NotificationService extends NotificationListenerService {
         return null;
     }
 
-    /** v737: 早报正文拆包——正文不是单句：只剥围
-     * 栏与 JSON 外壳（取 body/message/text 等字
-     * 段），保留多句与换行，长度界沿用原有的
-     * 8–400，不套单句的正则抽取（那会把正文砍成
-     * 一句）。拆不开回 null，调用方回退规则版。 */
-    private static String cleanMorningBodyReply(
-            String r) {
-        if (r == null) {
-            return null;
-        }
-        String t = r.trim()
-                .replace("```json", " ")
-                .replace("```", " ").trim();
-        if (t.startsWith("{")) {
-            try {
-                org.json.JSONObject o =
-                        new org.json.JSONObject(t);
-                String[] keys = {"body", "message",
-                        "text", "content", "digest",
-                        "summary"};
-                for (String k : keys) {
-                    String v = o.optString(k, "");
-                    if (v != null
-                            && v.trim().length() >= 8) {
-                        t = v.trim();
-                        break;
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        // 壳没拆开（JSON 残体/数组/围栏残留）判失
-        // 败，带壳正文绝不上卡。
-        if (t.startsWith("{") || t.startsWith("[")
-                || t.contains("```")) {
-            return null;
-        }
-        if (t.length() < 8 || t.length() > 400) {
-            return null;
-        }
-        for (int i = 0; i < t.length(); i++) {
-            char c = t.charAt(i);
-            if (c >= '一' && c <= '龥') {
-                return t;
-            }
-        }
-        return null;
-    }
-
     /** v735: 今日一句上下文拼装——空段跳过。 */
     private static void appendTodayPart(
             StringBuilder blob, String label,
@@ -5014,47 +7443,148 @@ public class NotificationService extends NotificationListenerService {
                 .append(value.trim()).append("\n");
     }
 
-    private void handleMorningPrep(
+    /** v1099: 恶劣天气预警每小时判断——Morning-
+     * Receiver 的 tick 托过来，SevereWx.runTick
+     * 全权处理（门/定位/拉数/粗筛/记账在它那边）；
+     * 这里只按当前通道备好 Asker（借道 aicyAsk /
+     * 自带 Key aiChatOnce，与早报 prep 同口径）：
+     * 两样都没有时 Asker 恒回 null，runTick 走到
+     * 候选也只记 ask skip。干活组口径：关快速
+     * （aiFastOverride=FALSE，与早报/回顾同规）。 */
+    private void handleSeverePrep() {
+        try {
+            android.content.SharedPreferences aiPrefs =
+                    getSharedPreferences("flymebobo_ai",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            final String apiKey = multiKey("xinyu", AiKey.decrypt(
+                    aiPrefs.getString("aiKey", "")));
+            final boolean useAicy = aiFreeFirst(
+                    MultiApi.FN_XINYU);
+            final String apiBase = multiBase("xinyu",
+                    aiPrefs.getString("aiBase",
+                            "https://api.deepseek.com"));
+            final String apiModel = multiModel(
+                    "xinyu", aiPrefs.getString(
+                            "aiModel", "deepseek-chat"));
+            aiFastOverride.set(Boolean.FALSE);
+            try {
+                SevereWx.runTick(this, new SevereWx.Asker() {
+                    @Override
+                    public String ask(String prompt) {
+                        return rowAsk(
+                                MultiApi.FN_XINYU,
+                                useAicy,
+                                "你是天气预警判断助手，"
+                                        + "只输出一句提醒或"
+                                        + "「无」，不要解释。",
+                                apiBase, apiKey,
+                                apiModel, prompt);
+                    }
+                });
+            } finally {
+                aiFastOverride.remove();
+            }
+            // v1143: 判定完顺手查 urgent（台风级新
+            // 预警的开口侧提级；查询侧未动）。
+            severeUrgentCheck(apiKey, useAicy, aiPrefs);
+        } catch (Throwable t) {
+            FileLog.i("SevereWx prep fail " + t);
+        }
+    }
+
+    /** v1230 wei 定：早报生成借道超时或被
+     * 拦时，尝试通道组 API（心语行自带 Key）再
+     * 生成一次，不只等借道；API 也失败才回 null
+     * 走规则版。 */
+    private String morningAsk(boolean useAicy,
+            String apiBase, String apiKey,
+            String apiModel, String who,
+            String prompt) {
+        return morningAsk(useAicy, apiBase, apiKey,
+                apiModel, who, prompt,
+                "，只输出正文。");
+    }
+
+    private String morningAsk(boolean useAicy,
+            String apiBase, String apiKey,
+            String apiModel, String who,
+            String prompt, String sysTail) {
+        // v1234: 心语行选免费借道先行回落付费、
+        // 选付费直走付费（rowAsk 统一口径）。
+        return rowAsk(MultiApi.FN_XINYU, useAicy,
+                "你是" + who + sysTail, apiBase,
+                apiKey, apiModel, prompt);
+    }
+
+    /** v1231: 昨日线独立 prep——昨日流水/记忆更
+     * 新/待办/回顾/周回顾只在这条线生成，结果回
+     * DIGEST_REPORT 落卡不播报；与早报线各自线
+     * 程、各自计数，只共用借道→API 通道口径。 */
+    private void handleDigestPrep(
             android.content.Intent in) {
+        AI_GEN_BUSY.incrementAndGet();
+        DIGEST_GEN_BUSY.incrementAndGet();
+        try {
+            handleMorningPrepInner(in, true);
+        } finally {
+            DIGEST_GEN_BUSY.decrementAndGet();
+            AI_GEN_BUSY.decrementAndGet();
+        }
+    }
+
+    private void handleMorningPrepInner(
+            android.content.Intent in,
+            boolean digestLane) {
         android.content.Intent out =
                 new android.content.Intent(
-                        MorningReceiver.ACTION_REPORT);
+                        MorningReceiver
+                                .ACTION_DIGEST_REPORT);
+        out.putExtra("morningTest",
+                in.getBooleanExtra("morningTest",
+                        false));
+        out.putExtra("digestTest",
+                in.getBooleanExtra("digestTest",
+                        false));
+        out.putExtra("digestSilent",
+                in.getBooleanExtra("digestSilent",
+                        false));
+        out.putExtra("outlookSpeak",
+                in.getStringExtra("outlookSpeak"));
         out.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
         out.putExtra("line", in.getStringExtra("line"));
         out.putExtra("body", in.getStringExtra("body"));
         out.putExtra("dateStr",
                 in.getStringExtra("dateStr"));
         out.putExtra("city", in.getStringExtra("city"));
-        out.putExtra("digestHead",
-                in.getStringExtra("digestHead"));
-        out.putExtra("digestText",
-                in.getStringExtra("digestText"));
-        out.putExtra("digestChips",
-                in.getStringExtra("digestChips"));
+        // v1246: 昨日回顾取消——digestHead/Text/
+        // Chips/Stats 透传整段摘掉，只留 weekly。
         out.putExtra("weeklyHead",
                 in.getStringExtra("weeklyHead"));
         out.putExtra("weeklyText",
                 in.getStringExtra("weeklyText"));
-        // v753: 回顾/周总结页统计段透传（待办数在下
-        // 面待办合并处往 digestStats 尾段追加）。
-        out.putExtra("digestStats",
-                in.getStringExtra("digestStats"));
         out.putExtra("weeklyStats",
                 in.getStringExtra("weeklyStats"));
+        // v1233 wei 定：早报不用新闻了——不取不念，
+        // prep 只做 AI 富化（心语联网新鲜事开关与
+        // 心语自身素材不受影响）。
         try {
             android.content.SharedPreferences aiPrefs =
                     getSharedPreferences("flymebobo_ai",
                             android.content.Context
                                     .MODE_PRIVATE);
-            String apiKey = AiKey.decrypt(
-                    aiPrefs.getString("aiKey", ""));
-            boolean useAicy = aiUseAicy();
+            String apiKey = multiKey("xinyu", AiKey.decrypt(
+                    aiPrefs.getString("aiKey", "")));
+            boolean useAicy = aiFreeFirst(
+                    MultiApi.FN_XINYU);
             if (useAicy || (apiKey != null
                     && !apiKey.isEmpty())) {
-                String apiBase = aiPrefs.getString(
-                        "aiBase", "https://api.deepseek.com");
-                String apiModel = aiPrefs.getString(
-                        "aiModel", "deepseek-chat");
+                String apiBase = multiBase("xinyu",
+                        aiPrefs.getString("aiBase",
+                                "https://api.deepseek.com"));
+                String apiModel = multiModel("xinyu",
+                        aiPrefs.getString("aiModel",
+                                "deepseek-chat"));
                 android.content.SharedPreferences feats =
                         getSharedPreferences(
                                 "flymebobo_features",
@@ -5064,48 +7594,52 @@ public class NotificationService extends NotificationListenerService {
                 String who = name.isEmpty()
                         ? "贴身助理" : "「" + name + "」";
                 String blob = in.getStringExtra("aiBlob");
-                boolean wantMAi = in.getBooleanExtra(
-                        "wantMorningAi", false);
-                boolean wantDAi = in.getBooleanExtra(
-                        "wantDigestAi", false);
                 boolean wantMem = in.getBooleanExtra(
                         "wantMemory", false);
                 boolean wantTodo = in.getBooleanExtra(
                         "wantTodo", false);
-                boolean digestEnabled =
-                        in.getStringExtra("digestHead")
-                                != null;
-                boolean digestDone = false;
-                org.json.JSONObject memObj = wantMem
-                        ? AiMemory.load(this) : null;
+                // v1246: 昨日回顾取消——wantDigestAi/
+                // digestHead/combined 一并摘掉，记忆更
+                // 新不再合并回顾，只出记忆 + 待办。
+                // v1231: 早报线只读记忆本作往前看素
+                // 材（不更新，更新归昨日线）。
+                org.json.JSONObject memObj =
+                        wantMem
+                                ? AiMemory.load(this)
+                                : null;
                 // v909: 本机事实补充（使用情况/日历/
                 // 音乐/信息卡沉淀，全在本机统计成文字）
-                // ——记忆更新、回顾、早报共用一段，与
+                // ——记忆更新、早报共用一段，与
                 // placeFacts 并列拼进提示词。
                 String memExtraFacts = "";
-                if (wantMem || wantDAi || wantMAi
+                if (wantMem
                         || in.getBooleanExtra(
                                 "wantWeekly", false)) {
-                    memExtraFacts = MemoryFacts
-                            .extraFacts(this,
+                    memExtraFacts = digestLane
+                            ? MemoryFacts.extraFacts(
+                                    this,
                                     in.getStringExtra(
-                                            "yday"));
+                                            "yday"))
+                            : MemoryFacts
+                                    .extraFactsForward(
+                                            this);
                 }
-                // 1) 记忆更新：开了回顾 AI 就合并成一次
-                // 调用（记忆+回顾一起出），否则单独更。
+                // 1) 记忆更新：只出记忆（+ 待办）。
                 if (wantMem && blob != null
                         && !blob.isEmpty()) {
-                    boolean combined = wantDAi
-                            && digestEnabled;
                     aiFastOverride.set(Boolean.FALSE);
                     String placeFacts = "";
                     String pn = in.getStringExtra(
                             "placeNow");
                     String hm = in.getStringExtra(
                             "homeText");
+                    String wk = in.getStringExtra(
+                            "workText");
                     if ((pn != null && !pn.isEmpty())
                             || (hm != null
-                                    && !hm.isEmpty())) {
+                                    && !hm.isEmpty())
+                            || (wk != null
+                                    && !wk.isEmpty())) {
                         placeFacts = "\n补充事实："
                                 + (pn != null && !pn.isEmpty()
                                         ? "用户现在大概在 "
@@ -5113,6 +7647,10 @@ public class NotificationService extends NotificationListenerService {
                                         : "")
                                 + (hm != null && !hm.isEmpty()
                                         ? "学到的家在 " + hm
+                                                + "（供参考）。"
+                                        : "")
+                                + (wk != null && !wk.isEmpty()
+                                        ? "用户公司在 " + wk
                                                 + "（供参考）。"
                                         : "");
                     }
@@ -5135,14 +7673,17 @@ public class NotificationService extends NotificationListenerService {
                             + "\"people\":[],"
                             + "\"habits\":[],\"places\":[],"
                             + "\"daily\":[]}"
-                            + (combined
-                                    ? ",\"digest\":\"昨日回顾"
-                                            + "\",\"highlights"
-                                            + "\":[\"重点\"]"
-                                    : "")
+                            + ",\"forget\":[\"记错了的旧"
+                            + "条目原文text\"]"
                             + (wantTodo
                                     ? ",\"todos\":[{\"text\":"
-                                            + "\"\",\"due\":\"\"}]"
+                                            + "\"\",\"due\":\"\","
+                                            + "\"person\":\"\","
+                                            + "\"source\":\"\","
+                                            + "\"sourceText\":\"\","
+                                            + "\"confidence\":\"high/low\"}]"
+                                            + ",\"notTodos\":[\"不是待办"
+                                            + "的候选标题原文\"]"
                                     : "")
                             + "}。规矩："
                             + AiPrompts.get(this,
@@ -5150,27 +7691,23 @@ public class NotificationService extends NotificationListenerService {
                                     AiPrompts.MEMORY_DEFAULT)
                             + "新记的 since 填 " + yday
                             + "，老条目保留原 since。"
-                            + (combined
-                                    ? withPersonaName(
-                                            AiPrompts.get(this,
-                                                    AiPrompts
-                                                            .KEY_DIGEST,
-                                                    AiPrompts
-                                                            .DIGEST_DEFAULT))
-                                    : "")
                             + (wantTodo
                                     ? AiPrompts.get(this,
                                             AiPrompts
                                                     .KEY_TODO,
                                             AiPrompts
                                                     .TODO_DEFAULT)
+                                            + "本地暂定的待办候选："
+                                            + tentativeList(this)
+                                            + "。请逐条裁决：确实是待办"
+                                            + "的放进 todos，不是待办的"
+                                            + "（广告、促销、群聊闲话、"
+                                            + "纯状态通知）放进 notTodos，"
+                                            + "拿不准的两个都不放。"
                                     : "")
+                            + "铁规矩：验证码、校验码、取件码、取餐码、票号、座位、检票口、身份证、银行卡、密码不进记忆本任何一组，也不进待办原文；待办只摘有时间又有动作的事，广告、促销、群聊闲话不摘，拿不准 confidence 填 low；due 写原文里的时间说法，没有就空字符串，不许编时间。places 铁规矩（v1226 wei 定）：外卖/快递通知里的店名、商家名、收货地址不许进 places 常去地，常点的店记 habits 写成「常点某某家」；常去地只认补充事实里的位置采样与手动登记；places 里已有的店名/商家/收货地址是记错，走 forget 矫正移出、改记 habits。"
                             + "只输出 JSON。";
-                    String r = useAicy
-                            ? aicyAsk("你是" + who
-                                    + "，只输出 JSON。", prompt)
-                            : aiChatOnce(apiBase, apiKey,
-                                    apiModel, prompt);
+                    String r = morningAsk(useAicy, apiBase, apiKey, apiModel, who, prompt, "，只输出 JSON。");
                     if (r != null) {
                         try {
                             int l = r.indexOf('{');
@@ -5184,32 +7721,201 @@ public class NotificationService extends NotificationListenerService {
                                         o.optJSONObject(
                                                 "memory");
                                 if (nm != null) {
+                                    // v1157（wei 定：记忆本
+                                    // 不自动删除、除非矫
+                                    // 正）：落盘前与旧账本
+                                    // 对账——旧条目以旧对
+                                    // 象原样打头（offWork/
+                                    // shopKey 等本机键跟
+                                    // 着保住），AI 新写的
+                                    // 条目接在后面；旧条目
+                                    // 唯一的去向是被 AI 明
+                                    // 确列进 forget（记错
+                                    // 了要矫正，逐条留
+                                    // 痕）。原「每组截 8
+                                    // 条」已废，条数无上限。
+                                    org.json.JSONArray
+                                            forgetArr =
+                                            o.optJSONArray(
+                                                    "forget");
+                                    java.util.HashSet<String>
+                                            forgetSet =
+                                            new java.util
+                                                    .HashSet<>();
+                                    if (forgetArr != null) {
+                                        for (int fi = 0;
+                                                fi < forgetArr
+                                                        .length();
+                                                fi++) {
+                                            String ft =
+                                                    forgetArr
+                                                    .optString(
+                                                            fi,
+                                                            "")
+                                                    .trim();
+                                            if (!ft.isEmpty()) {
+                                                forgetSet.add(
+                                                        ft);
+                                            }
+                                        }
+                                    }
+                                    int keptBack = 0;
                                     for (String k
                                             : AiMemory.KEYS) {
                                         org.json.JSONArray a =
                                                 nm.optJSONArray(
                                                         k);
                                         if (a == null) {
-                                            nm.put(k,
-                                                    new org.json
-                                                            .JSONArray());
-                                        } else if (a.length()
-                                                > 8) {
-                                            org.json.JSONArray
-                                                    cut =
-                                                    new org.json
-                                                            .JSONArray();
-                                            for (int i = 0;
-                                                    i < 8; i++) {
-                                                cut.put(a
-                                                        .get(i));
-                                            }
-                                            nm.put(k, cut);
+                                            a = new org.json
+                                                    .JSONArray();
                                         }
+                                        java.util.HashSet
+                                                <String>
+                                                newTexts =
+                                                new java.util
+                                                        .HashSet<>();
+                                        for (int i = 0;
+                                                i < a.length();
+                                                i++) {
+                                            org.json.JSONObject
+                                                    e = a
+                                                    .optJSONObject(
+                                                            i);
+                                            if (e != null) {
+                                                newTexts.add(
+                                                        e.optString(
+                                                                "text",
+                                                                ""));
+                                            }
+                                        }
+                                        org.json.JSONArray
+                                                merged =
+                                                new org.json
+                                                        .JSONArray();
+                                        org.json.JSONArray
+                                                old = memObj
+                                                == null ? null
+                                                : memObj
+                                                        .optJSONArray(
+                                                                k);
+                                        java.util.HashSet
+                                                <String>
+                                                oldTexts =
+                                                new java.util
+                                                        .HashSet<>();
+                                        if (old != null) {
+                                            for (int i = 0;
+                                                    i < old
+                                                            .length();
+                                                    i++) {
+                                                org.json.JSONObject
+                                                        e = old
+                                                        .optJSONObject(
+                                                                i);
+                                                if (e == null) {
+                                                    continue;
+                                                }
+                                                String t =
+                                                        e.optString(
+                                                                "text",
+                                                                "");
+                                                oldTexts.add(
+                                                        t);
+                                                if (forgetSet
+                                                        .contains(
+                                                                t)) {
+                                                    FileLog.i(
+                                                            "Memory corrected forget group="
+                                                            + k
+                                                            + " text="
+                                                            + t);
+                                                    // v1202:
+                                                    // 矫正留痕
+                                                    // （旧→新
+                                                    // 展开可见）。
+                                                    XinyuEnh.noteCorrection(
+                                                            this,
+                                                            k, t,
+                                                            "（矫正后不再记这条）",
+                                                            "记忆整理时新证据推翻旧记");
+                                                    continue;
+                                                }
+                                                // v1202: 暂定
+                                                // 条目被再次
+                                                // 确认，观察
+                                                // +1 攒转正。
+                                                if (newTexts
+                                                        .contains(t)
+                                                        && XinyuEnh.isTentative(
+                                                                this,
+                                                                k, t)) {
+                                                    XinyuEnh.noteLearned(
+                                                            this, k,
+                                                            t, "AI 整理（通知/日程等素材）");
+                                                }
+                                                merged.put(
+                                                        e);
+                                                if (!newTexts
+                                                        .contains(
+                                                                t)) {
+                                                    keptBack++;
+                                                }
+                                            }
+                                        }
+                                        for (int i = 0;
+                                                i < a.length();
+                                                i++) {
+                                            org.json.JSONObject
+                                                    e = a
+                                                    .optJSONObject(
+                                                            i);
+                                            if (e != null
+                                                    && !oldTexts
+                                                            .contains(
+                                                                    e.optString(
+                                                                            "text",
+                                                                            ""))) {
+                                                String nt = e
+                                                        .optString(
+                                                                "text",
+                                                                "");
+                                                // v1202:
+                                                // 删过不学
+                                                // 回；新学
+                                                // 先暂定观
+                                                // 察。
+                                                if (XinyuPeopleTodo
+                                                        .sensitive(nt)) {
+                                                    FileLog.i(
+                                                            "Memory sensitive blocked group="
+                                                            + k);
+                                                    continue;
+                                                }
+                                                if (XinyuEnh.isDeletedMem(
+                                                        this, k,
+                                                        nt)) {
+                                                    FileLog.i(
+                                                            "Memory relearn blocked group="
+                                                            + k);
+                                                    continue;
+                                                }
+                                                merged.put(
+                                                        e);
+                                                XinyuEnh.noteLearned(
+                                                        this, k,
+                                                        nt,
+                                                        "AI 整理（通知/日程等素材）");
+                                            }
+                                        }
+                                        nm.put(k, merged);
                                     }
                                     AiMemory.save(this, nm);
                                     memObj = nm;
-                                    FileLog.i("Morning memory updated");
+                                    FileLog.i("Morning memory updated"
+                                            + " keptBack="
+                                            + keptBack
+                                            + " forget="
+                                            + forgetSet.size());
                                 }
                                 if (wantTodo) {
                                     org.json.JSONArray tdArr =
@@ -5217,56 +7923,12 @@ public class NotificationService extends NotificationListenerService {
                                                     "todos");
                                     mergeTodos(tdArr,
                                             in.getStringExtra(
-                                                    "yday"));
-                                    if (tdArr != null
-                                            && tdArr.length()
-                                                    > 0) {
-                                        String dsNow = out
-                                                .getStringExtra(
-                                                        "digestStats");
-                                        out.putExtra(
-                                                "digestStats",
-                                                (dsNow == null
-                                                        ? ""
-                                                        : dsNow)
-                                                        + "\u0001"
-                                                        + tdArr
-                                                                .length());
-                                    }
-                                }
-                                if (combined) {
-                                    String dg = o.optString(
-                                            "digest", "");
-                                    if (!dg.isEmpty()) {
-                                        out.putExtra(
-                                                "digestText",
-                                                dg);
-                                        digestDone = true;
-                                    }
-                                    org.json.JSONArray hl =
+                                                    "yday"), true);
+                                    // v1246: AI 裁决“不是待办”
+                                    // 的暂定条目撤下来。
+                                    applyNotTodos(
                                             o.optJSONArray(
-                                                    "highlights");
-                                    if (hl != null
-                                            && hl.length()
-                                                    > 0) {
-                                        StringBuilder cb =
-                                                new StringBuilder();
-                                        for (int i = 0;
-                                                i < hl.length()
-                                                        && i < 3;
-                                                i++) {
-                                            if (i > 0) {
-                                                cb.append(
-                                                        "\u0001");
-                                            }
-                                            cb.append(hl
-                                                    .optString(
-                                                            i, ""));
-                                        }
-                                        out.putExtra(
-                                                "digestChips",
-                                                cb.toString());
-                                    }
+                                                    "notTodos"));
                                 }
                             }
                         } catch (Throwable t) {
@@ -5274,8 +7936,14 @@ public class NotificationService extends NotificationListenerService {
                         }
                     }
                 }
+                // v1248: 早报按小类取数（日常五档、
+                // 待办·今天/取件、位置·公司、按人·家
+                // 人、习惯·常点），只认已转正条目；
+                // 金额与暂定待办不进早报素材。记忆更
+                // 新（wantMem）仍走原全文，不受影响。
                 String memText = memObj != null
-                        ? AiMemory.promptText(memObj) : "";
+                        ? AiMemory.promptText(memObj)
+                        : "";
                 // 1.5) 待办单独摘（没开记忆本时）。
                 if (wantTodo && !wantMem && blob != null
                         && !blob.isEmpty()) {
@@ -5283,118 +7951,92 @@ public class NotificationService extends NotificationListenerService {
                     String tp = "下面是昨天的通知流水（应"
                             + "用｜标题｜正文）：\n" + blob
                             + "\n只输出 JSON：{\"todos\":"
-                            + "[{\"text\":\"要办的事\"}]}"
-                            + "。把明确要去办的事（要回复/"
-                            + "要交/要取/要处理）摘出来，"
-                            + "text 一句话说清办什么，最多 "
-                            + "4 条，没有给空数组。";
-                    String tr = useAicy
-                            ? aicyAsk("你是" + who
-                                    + "，只输出 JSON。", tp)
-                            : aiChatOnce(apiBase, apiKey,
-                                    apiModel, tp);
+                            + "[{\"text\":\"要办的事\",\"due\":\"原文时间说法\",\"person\":\"相关的人\",\"source\":\"哪条通知\",\"sourceText\":\"原话\",\"confidence\":\"high/low\"}],\"notTodos\":[\"不是待办的候选标题原文\"]}"
+                            + "。只摘有时间又有动作的事（取件、开会、答应回电、缴费），广告、促销、群聊闲话不摘；拿不准 confidence 填 low；验证码、取件码、票号不进原文。最多 4 条，没有给空数组。"
+                            + "本地暂定的待办候选：" + tentativeList(this)
+                            + "。请逐条裁决：确实是待办的放进 todos，不是待办的放进 notTodos，拿不准的两个都不放。";
+                    String tr = morningAsk(useAicy, apiBase, apiKey, apiModel, who, tp, "，只输出 JSON。");
                     if (tr != null) {
                         try {
                             int l = tr.indexOf('{');
                             int rr = tr.lastIndexOf('}');
                             if (l >= 0 && rr > l) {
-                                org.json.JSONArray tdArr =
+                                org.json.JSONObject tro =
                                         new org.json.JSONObject(
                                                 tr.substring(l,
-                                                        rr + 1))
-                                                .optJSONArray(
-                                                        "todos");
+                                                        rr + 1));
+                                org.json.JSONArray tdArr =
+                                        tro.optJSONArray(
+                                                "todos");
                                 mergeTodos(tdArr,
                                         in.getStringExtra(
-                                                "yday"));
-                                if (tdArr != null
-                                        && tdArr.length() > 0) {
-                                    String dsNow = out
-                                            .getStringExtra(
-                                                    "digestStats");
-                                    out.putExtra(
-                                            "digestStats",
-                                            (dsNow == null
-                                                    ? ""
-                                                    : dsNow)
-                                                    + "\u0001"
-                                                    + tdArr
-                                                            .length());
-                                }
+                                                "yday"), true);
+                                applyNotTodos(
+                                        tro.optJSONArray(
+                                                "notTodos"));
                             }
                         } catch (Throwable ignored) {
                         }
                     }
                 }
-                // 2) 回顾单独调用（没合并成时）。
-                if (wantDAi && digestEnabled && !digestDone
-                        && blob != null
-                        && !blob.isEmpty()) {
-                    aiFastOverride.set(Boolean.FALSE);
-                    String prompt = "下面是昨天的通知流水"
-                            + "（应用｜标题｜正文）：\n"
-                            + blob
-                            + (memText.isEmpty() ? ""
-                                    : "\n你的记忆本：\n"
-                                            + memText + "\n")
-                            + memExtraFacts
-                            + "\n请以" + who
-                            + "的身份输出 JSON："
-                            + "{\"digest\":\"昨日回顾\","
-                            + "\"highlights\":[\"重点\"]}"
-                            + "。"
-                            + withPersonaName(AiPrompts.get(
-                                    this,
-                                    AiPrompts.KEY_DIGEST,
-                                    AiPrompts.DIGEST_DEFAULT))
-                            + "只输出 JSON。";
-                    String r = useAicy
-                            ? aicyAsk("你是" + who
-                                    + "，只输出 JSON。", prompt)
-                            : aiChatOnce(apiBase, apiKey,
-                                    apiModel, prompt);
-                    if (r != null) {
-                        try {
-                            int l = r.indexOf('{');
-                            int rr = r.lastIndexOf('}');
-                            if (l >= 0 && rr > l) {
-                                org.json.JSONObject o =
-                                        new org.json.JSONObject(
-                                                r.substring(l,
-                                                        rr + 1));
-                                String dg = o.optString(
-                                        "digest", "");
-                                if (!dg.isEmpty()) {
-                                    out.putExtra("digestText",
-                                            dg);
-                                }
-                                org.json.JSONArray hl =
-                                        o.optJSONArray(
-                                                "highlights");
-                                if (hl != null
-                                        && hl.length() > 0) {
-                                    StringBuilder cb =
-                                            new StringBuilder();
-                                    for (int i = 0;
-                                            i < hl.length()
-                                                    && i < 3;
-                                            i++) {
-                                        if (i > 0) {
-                                            cb.append(
-                                                    "\u0001");
-                                        }
-                                        cb.append(hl
-                                                .optString(i,
-                                                        ""));
+                // 2.4) 昨日回顾（v1262 恢复）：AI 写成
+                // 人话（原提示词 KEY_DIGEST、昨日流
+                // 水取数），落 yesterday_speak.txt 供
+                // 首页周结卡读；只生成＋落账，不上面
+                // 板、不播报（落盘见 BubbleWindow.
+                // onDigestReport）。
+                if (in.getBooleanExtra("wantDigest",
+                        false)) {
+                    if (blob != null && !blob.isEmpty()) {
+                        aiFastOverride.set(Boolean.FALSE);
+                        String yday = in.getStringExtra(
+                                "yday");
+                        if (yday == null) {
+                            yday = "";
+                        }
+                        String dp = "昨天（" + yday
+                                + "）的通知流水（应用｜标题｜"
+                                + "正文）：\n" + blob
+                                + (memText.isEmpty() ? ""
+                                        : "\n你的记忆本：\n"
+                                                + memText
+                                                + "\n")
+                                + memExtraFacts
+                                + "\n请以" + who
+                                + "的身份输出 JSON："
+                                + "{\"digest\":\"昨日回顾\"}"
+                                + "。"
+                                + withPersonaName(AiPrompts.get(
+                                        this,
+                                        AiPrompts.KEY_DIGEST,
+                                        AiPrompts.DIGEST_DEFAULT))
+                                + "只输出 JSON。";
+                        String dr = morningAsk(useAicy,
+                                apiBase, apiKey, apiModel,
+                                who, dp, "，只输出 JSON。");
+                        if (dr != null) {
+                            try {
+                                int l = dr.indexOf('{');
+                                int rr = dr.lastIndexOf('}');
+                                if (l >= 0 && rr > l) {
+                                    String dv =
+                                            new org.json
+                                                    .JSONObject(
+                                                    dr.substring(
+                                                            l,
+                                                            rr + 1))
+                                                    .optString(
+                                                            "digest",
+                                                            "");
+                                    if (!dv.isEmpty()) {
+                                        out.putExtra(
+                                                "digestText",
+                                                dv);
+                                        FileLog.i("Morning ai digest ok");
                                     }
-                                    out.putExtra(
-                                            "digestChips",
-                                            cb.toString());
                                 }
-                                FileLog.i("Morning ai digest ok");
+                            } catch (Throwable ignored) {
                             }
-                        } catch (Throwable t) {
-                            FileLog.i("Morning ai digest parse fail");
                         }
                     }
                 }
@@ -5424,11 +8066,7 @@ public class NotificationService extends NotificationListenerService {
                                         AiPrompts.KEY_WEEKLY,
                                         AiPrompts.WEEKLY_DEFAULT))
                                 + "只输出 JSON。";
-                        String wr = useAicy
-                                ? aicyAsk("你是" + who
-                                        + "，只输出 JSON。", wp)
-                                : aiChatOnce(apiBase, apiKey,
-                                        apiModel, wp);
+                        String wr = morningAsk(useAicy, apiBase, apiKey, apiModel, who, wp, "，只输出 JSON。");
                         if (wr != null) {
                             try {
                                 int l = wr.indexOf('{');
@@ -5455,62 +8093,30 @@ public class NotificationService extends NotificationListenerService {
                         }
                     }
                 }
-                // 3) 早报正文（带上记忆，今要紧的顺带提）。
-                if (wantMAi) {
-                    aiFastOverride.set(Boolean.FALSE);
-                    String prompt = "城市："
-                            + in.getStringExtra("city")
-                            + "；日期："
-                            + in.getStringExtra("dateStr")
-                            + "；天气："
-                            + in.getStringExtra("cond")
-                            + "；最低 "
-                            + in.getStringExtra("tmin")
-                            + "°C，最高 "
-                            + in.getStringExtra("tmax")
-                            + "°C；降雨概率 "
-                            + in.getStringExtra("pp")
-                            + "%；空气质量 AQI "
-                            + in.getStringExtra("aqi")
-                            + "。请以" + who
-                            + "的身份"
-                            + withPersonaName(AiPrompts.get(
-                                    this,
-                                    AiPrompts.KEY_MORNING,
-                                    AiPrompts.MORNING_DEFAULT))
-                            + (memText.isEmpty() ? ""
-                                    : "你的记忆本：\n"
-                                            + memText
-                                            + "\n如果里面有今天要"
-                                            + "紧的事，在正文里顺"
-                                            + "带一句提醒。")
-                            + memExtraFacts
-                            + "只输出正文。";
-                    String r = useAicy
-                            ? aicyAsk("你是" + who
-                                    + "，只输出正文。", prompt)
-                            : aiChatOnce(apiBase, apiKey,
-                                    apiModel, prompt);
-                    if (r != null) {
-                        // v737: 正文也过防呆拆包（剥围
-                        // 栏/JSON 壳、保留多句）；拆不开
-                        // 不覆盖，out 里仍是规则版正文。
-                        String body =
-                                cleanMorningBodyReply(r);
-                        if (body != null) {
-                            out.putExtra("body", body);
-                            FileLog.i("Morning ai body ok");
-                        } else {
-                            FileLog.i("Morning digest"
-                                    + " parse fallback");
-                        }
-                    }
-                }
             }
         } catch (Throwable t) {
             FileLog.i("Morning prep fail " + t);
         } finally {
             aiFastOverride.remove();
+        }
+        // v1099: 恶劣天气预警句并入早报正文——规则
+        // 版 body 已由 MorningReceiver 缀过（含了
+        // 就不重复）；AI 正文整段替换掉 body 时原
+        // 句会丢，这里按同一位置（第一句之后）补
+        // 回。账本无有效预警时一字不动。
+        try {
+            String sevWx = SevereWx.currentAlert(this);
+            String bNow = out.getStringExtra("body");
+            if (!sevWx.isEmpty() && bNow != null
+                    && !bNow.contains(sevWx)) {
+                int dot = bNow.indexOf('。');
+                out.putExtra("body", dot >= 0
+                        ? bNow.substring(0, dot + 1)
+                                + sevWx
+                                + bNow.substring(dot + 1)
+                        : bNow + sevWx);
+            }
+        } catch (Throwable ignored) {
         }
         sendBroadcast(out);
     }
@@ -5593,6 +8199,116 @@ public class NotificationService extends NotificationListenerService {
                                         "line"));
                         return;
                     }
+                    if (ACTION_OVERVIEW_RELAY
+                            .equals(it.getAction())) {
+                        // v1102: overview 锚点中继——
+                        // SystemUI 侧的 Scene overview
+                        // 进出锚、启动器侧的状态机钩子
+                        // 发现结果，都在本进程落一行
+                        // 中继（见 ACTION_OVERVIEW_
+                        // RELAY 常量注释）。只转记事
+                        // 件/来源/原始状态名，不碰任何
+                        // 显隐状态（状态归 SystemUI
+                        // 侧场景引擎，本处只是眼睛）。
+                        String kind = it.getStringExtra(
+                                "kind");
+                        if ("sm".equals(kind)) {
+                            String armed =
+                                    it.getStringExtra(
+                                            "armed");
+                            FileLog.i("OverviewSM relay"
+                                    + " armed="
+                                    + (armed != null
+                                            ? armed
+                                            : "unknown"));
+                        } else {
+                            String dir = it.getStringExtra(
+                                    "dir");
+                            String via = it.getStringExtra(
+                                    "via");
+                            String state =
+                                    it.getStringExtra(
+                                            "state");
+                            FileLog.i("Scene overview"
+                                    + " relay "
+                                    + (dir != null
+                                            ? dir : "?")
+                                    + " via="
+                                    + (via != null
+                                            ? via : "?")
+                                    + (state != null
+                                            && state.length()
+                                                    > 0
+                                            ? " state="
+                                                    + state
+                                            : ""));
+                        }
+                        return;
+                    }
+                    if (ACTION_FONTSHADE_RELAY
+                            .equals(it.getAction())) {
+                        // v1118: 字体判定回执——整行由
+                        // 面板侧适配器拼好（锚头
+                        // 「FontShade relay」在行内），
+                        // 本处只落盘，不解析不改状态。
+                        String line =
+                                it.getStringExtra("line");
+                        if (line != null) {
+                            FileLog.i(line);
+                        }
+                        return;
+                    }
+                    if (ACTION_SCENE_RELAY
+                            .equals(it.getAction())) {
+                        // v1192: 场景回执——整行由
+                        // SystemUI 侧守卫 / 场景门拼好
+                        // （锚头「SceneRelay」在行内），
+                        // 本处只落盘，不解析不改状态
+                        // （状态归 SystemUI 侧场景引
+                        // 擎，本处只是眼睛）。
+                        String line =
+                                it.getStringExtra("line");
+                        if (line != null) {
+                            FileLog.i(line);
+                        }
+                        return;
+                    }
+                    if (VoiceAnnouncer.ACTION_VERDICT_SNAP
+                            .equals(it.getAction())) {
+                        // v1176: 「最近判定」快照中继
+                        // ——SystemUI 侧写点跨进程写
+                        // 文件三度实证不通，改把组好
+                        // 的字段广播来此、由 App 进
+                        // 程落内部 files 目录（详见
+                        // VoiceAnnouncer 快照头注）。
+                        // 只带判定数字/尾段字符串，
+                        // 不带任何敏感物。
+                        android.os.Bundle b =
+                                it.getBundleExtra(
+                                        "snap");
+                        if (b != null) {
+                            java.util.LinkedHashMap<
+                                    String, String> m =
+                                    new java.util
+                                            .LinkedHashMap<>();
+                            for (String k
+                                    : b.keySet()) {
+                                Object v = b.get(k);
+                                if (v != null) {
+                                    m.put(k,
+                                            String
+                                                    .valueOf(
+                                                            v));
+                                }
+                            }
+                            VoiceAnnouncer
+                                    .persistVerdictSnap(
+                                            NotificationService
+                                                    .this,
+                                            m);
+                        }
+                        return;
+                    }
                     if (AicyBorrow.ACTION_AICY_VISION_REPLY
                             .equals(it.getAction())) {
                         String id = it.getStringExtra("id");
@@ -5622,6 +8338,19 @@ public class NotificationService extends NotificationListenerService {
             f.addAction(AicyBorrow.ACTION_AICY_SWAPREQ);
             f.addAction(AicyBorrow.ACTION_AICY_VISION_REPLY);
             f.addAction(PowerStats.ACTION_STATS);
+            // v1102: overview 锚点中继（SystemUI/启动
+            // 器 → 本进程落 FileLog）。
+            f.addAction(ACTION_OVERVIEW_RELAY);
+            // v1118: 字体判定回执中继（SystemUI → 本
+            // 进程落 FileLog）。
+            f.addAction(ACTION_FONTSHADE_RELAY);
+            // v1192: 场景回执中继（SystemUI → 本进程
+            // 落 FileLog）。
+            f.addAction(ACTION_SCENE_RELAY);
+            // v1176: 「最近判定」快照中继（SystemUI 写
+            // 点 → 本进程落内部目录）。
+            f.addAction(
+                    VoiceAnnouncer.ACTION_VERDICT_SNAP);
             try {
                 Context.class.getMethod("registerReceiver",
                         BroadcastReceiver.class,
@@ -5659,6 +8388,40 @@ public class NotificationService extends NotificationListenerService {
                     + t);
         }
         pushAgentSwapConfig();
+    }
+
+
+    // v1200: 多 API 功能解析——功能行选的卡＋模型
+    // 为源头；未选/卡未就绪回旧投影值并具名日志，
+    // 不偷偷指默认卡。免费借道不通时既有漏斗回退
+    // 到这里解析出的自选配置。
+    private String multiBase(String fn, String fb) {
+        MultiApi.Resolved r = MultiApi.resolve(this, fn);
+        if (r != null && r.ready()) {
+            return r.card.effectiveBase();
+        }
+        if (r == null) {
+            FileLog.i("MultiApi fn=" + fn
+                    + " unselected fallback=legacy");
+        }
+        return fb;
+    }
+
+    private String multiKey(String fn, String fb) {
+        MultiApi.Resolved r = MultiApi.resolve(this, fn);
+        if (r != null && r.ready()) {
+            return r.card.key();
+        }
+        return fb;
+    }
+
+    private String multiModel(String fn, String fb) {
+        MultiApi.Resolved r = MultiApi.resolve(this, fn);
+        if (r != null && r.ready()
+                && !r.model.isEmpty()) {
+            return r.model;
+        }
+        return fb;
     }
 
     /** v928: 整包推送当前供血配置给 Aicy 进程。 */
@@ -5735,17 +8498,31 @@ public class NotificationService extends NotificationListenerService {
             if (!"paid".equals(brainMode)) {
                 brainMode = "free";
             }
-            String key = AiKey.decrypt(
-                    ai.getString("aiKey", ""));
-            String base = ai.getString("aiBase",
-                    "https://api.siliconflow.cn/v1");
-            String model = ai.getString("aiModel",
-                    "deepseek-chat");
+            // v1200: 超级 Aicy/任务机器人是功能行，
+            // 借道也自选 API＋模型——推送取各自指派。
+            String key = multiKey(MultiApi.FN_AICY,
+                    AiKey.decrypt(
+                            ai.getString("aiKey", "")));
+            String base = multiBase(MultiApi.FN_AICY,
+                    ai.getString("aiBase",
+                            "https://api.siliconflow.cn/v1"));
+            String model = multiModel(MultiApi.FN_AICY,
+                    ai.getString("aiModel",
+                            "deepseek-chat"));
+            FileLog.i("MultiApi borrow-model fn=aicy"
+                    + " model=" + model
+                    + " receipt=pushed-pending-verify"
+                    + "（模型生效/被忽略回默认待实测）");
             // v956: 自费腿的视觉模型口径（v795 既有
             // 口径：优先 aiManualModel、空回退
             // aiModel）——不新开第二个模型字段。
-            String visionModel = ai.getString(
-                    "aiManualModel", "");
+            String visionModel = multiModel(
+                    MultiApi.FN_ROBOT, ai.getString(
+                            "aiManualModel", ""));
+            FileLog.i("MultiApi borrow-model fn=robot"
+                    + " model=" + visionModel
+                    + " receipt=pushed-pending-verify"
+                    + "（模型生效/被忽略回默认待实测）");
             if (visionModel == null
                     || visionModel.trim().isEmpty()) {
                 visionModel = model == null ? ""
@@ -6034,7 +8811,47 @@ public class NotificationService extends NotificationListenerService {
         return true;
     }
 
+    // v1230 wei 定：到家问候禁止打扰其他——生成
+    // 全局在跑计数（借道+自带 Key 两腿），问候
+    // 预生成见此计数非零就让路排队，不抢通道。
+    private static final java.util.concurrent.atomic
+            .AtomicInteger AI_GEN_BUSY =
+            new java.util.concurrent.atomic
+                    .AtomicInteger(0);
+    // v1231: 昨日线生成计数（早报线 v1253 已摘除）；
+    // 到家问候让路看该计数（仍最低优先级、禁止
+    // 打扰其他）。
+    private static final java.util.concurrent.atomic
+            .AtomicInteger DIGEST_GEN_BUSY =
+            new java.util.concurrent.atomic
+                    .AtomicInteger(0);
+
     private String aicyAsk(String system, String user) {
+        // v1151: 来源账先清零——本次若走委托生成，
+        // 由下方委托出口落「shared」账（副设备一
+        // 律记共享，主设备那边免费/付费不影响这边）。
+        aiProvTl.remove();
+        // v1150: 数据走主设备（从设备）——借道类生
+        // 成同样委托主设备执行；委托不成回落本机借
+        // 道。手动识别的带上限直问变体
+        // （aicyAskDirect/Timed）守本机时限契约、不
+        // 委托。
+        if (!CfgShare.isServing()) {
+            CfgShare.AiResult via = CfgShare
+                    .aiViaPrimary(this, "aicy", system,
+                            user);
+            if (via != null && via.text != null) {
+                aiProvTl.set("shared");
+                return via.text;
+            }
+        }
+        // v1151: 安全区「AI 素材外送」门（预览定
+        // 稿）。v1153: 逐项撤掉、只读安全开关。
+        // v1184: wei 定版——只把素材外送拿出安全
+        // 开关，本门整段摘除；借道发送只归 AI 总
+        // 开关与通道自身口径。委托腿由 CfgShare
+        // 入口的「副设备数据走主设备」门另管（该
+        // 门保留不动），不经此门。
         return aicyAskInternal(system, user, true);
     }
 
@@ -6095,12 +8912,33 @@ public class NotificationService extends NotificationListenerService {
                 awaitSec, null, null);
     }
 
+    /** v1234: 手动文字付费腿专用——借道腿已在调用
+     *  方试过（选免费）或本行选付费，付费腿只走
+     *  付费、不再进漏斗借道（免重复等借道）。 */
+    private String aiChatOnceTimedPaidOnly(
+            final String base, final String key,
+            final String model, final String prompt,
+            long awaitSec, final String reqId,
+            final String chain) {
+        return aiChatOnceTimed(base, key, model, prompt,
+                awaitSec, reqId, chain, true);
+    }
+
     /** v863: 付费腿把手动请求归属带进工作线程——
      * aiChatOnce 若内部转借道，迟到回包同样认请求。 */
     private String aiChatOnceTimed(final String base,
             final String key, final String model,
             final String prompt, long awaitSec,
             final String reqId, final String chain) {
+        return aiChatOnceTimed(base, key, model, prompt,
+                awaitSec, reqId, chain, false);
+    }
+
+    private String aiChatOnceTimed(final String base,
+            final String key, final String model,
+            final String prompt, long awaitSec,
+            final String reqId, final String chain,
+            final boolean paidOnly) {
         manualPaidTimedOut.set(Boolean.FALSE);
         // v856: fast 覆盖是 ThreadLocal、不跨线
         // 程——在调用线程先摘下、带进工作线程
@@ -6110,7 +8948,7 @@ public class NotificationService extends NotificationListenerService {
         final Boolean fastOv = aiFastOverride.get();
         final Object[] slot = new Object[]{
                 new java.util.concurrent.CountDownLatch(1),
-                null};
+                null, null};
         final java.util.concurrent.atomic.AtomicBoolean
                 detached = new java.util.concurrent
                         .atomic.AtomicBoolean(false);
@@ -6126,8 +8964,13 @@ public class NotificationService extends NotificationListenerService {
                         aicyManualOwner.set(new String[]{
                                 reqId, chain});
                     }
-                    r = aiChatOnce(base, key, model,
-                            prompt);
+                    r = paidOnly
+                            ? aiChatOnce(
+                                    MultiApi.FN_MANUAL_TEXT,
+                                    base, key, model,
+                                    prompt, true)
+                            : aiChatOnce(base, key,
+                                    model, prompt);
                 } catch (Throwable ignored) {
                 } finally {
                     aiFastOverride.remove();
@@ -6135,6 +8978,10 @@ public class NotificationService extends NotificationListenerService {
                 }
                 if (!detached.get()) {
                     slot[1] = r;
+                    // v1151: 工作线程的来源账带回调
+                    // 用线程（委托生成 = shared），
+                    // 手动链据此给忙碌药丸补正标签。
+                    slot[2] = aiProvTl.get();
                 }
                 ((java.util.concurrent.CountDownLatch)
                         slot[0]).countDown();
@@ -6154,6 +9001,11 @@ public class NotificationService extends NotificationListenerService {
         } catch (Throwable t) {
             detached.set(true);
             return null;
+        }
+        if (slot[2] != null) {
+            aiProvTl.set((String) slot[2]);
+        } else {
+            aiProvTl.remove();
         }
         return (String) slot[1];
     }
@@ -6383,6 +9235,167 @@ public class NotificationService extends NotificationListenerService {
                 || "normal".equals(tag);
     }
 
+    /** v1096: 验证码 AI 兜底执行（BW 经
+     * ACTION_VCODE_AI_ASK 托来）——隐秘开关与
+     * AI 总开关双查（BW 侧已查、本进程再查一遍
+     * 防陈旧广播）；通道口径与摘要同路：当前所
+     * 选通道借 aiChatOnce（aicy 选档时其内部先
+     * 借道、失败且有 Key 才回退 Key；byok 选档
+     * 时直走 Key），超时同其既有口径。纯干活提
+     * 示词、不套人设。AI 给的码必须能在原文里找
+     * 回来（归一化后逐字对上）才作数，防模型编
+     * 码。AI 总开关关 / 通道不可用一律静默跳
+     * 过，不报错不打扰。日志只记命中 / 未命中
+     * 与通道（aiProvTl），绝不落码明文。 */
+    // v1201 归属：验证码 AI 兜底不跟手动识别两
+    // 行，仍跟摘要行投影（aiBase/aiKey/aiModel，
+    // v1200 既有行为不变）；是否改跟文字行待 wei
+    // 定，见 v1201 交付说明归属表。
+    private void handleVcodeAiAsk(
+            final android.content.Intent intent) {
+        final String key = intent.getStringExtra("key");
+        final String title = intent.getStringExtra("title");
+        final String text = intent.getStringExtra("text");
+        if (key == null || text == null || text.isEmpty()) {
+            return;
+        }
+        // v1155: 同 BubbleWindow.maybeAskAiVcode
+        // ——兜底开关行已摘除，启停只跟安全开关
+        // （安全关 = 启用）+ AI 总开关。
+        if (!FeatureFlags.aiEnabled
+                || FeatureFlags.safetyMaster) {
+            FileLog.i("VcodeAi skip off");
+            return;
+        }
+        android.content.SharedPreferences aiPrefs =
+                getSharedPreferences("flymebobo_ai",
+                        android.content.Context.MODE_PRIVATE);
+        final String apiKey = AiKey.decrypt(
+                aiPrefs.getString("aiKey", ""));
+        // v1201: 两档都有借道回退，没 Key 不再整条跳过。
+        final String apiBase = aiPrefs.getString("aiBase",
+                "https://api.deepseek.com");
+        final String apiModel = aiPrefs.getString("aiModel",
+                "deepseek-chat");
+        final String body = ((title != null ? title : "")
+                + "\n" + text);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String userText = "下面是一条通知，"
+                            + "本地规则没能提出其中的验"
+                            + "证码。请只输出一个 JSON "
+                            + "对象：{\"code\":\"验证码\"}"
+                            + "；验证码是通知里出现的 "
+                            + "4 到 8 位数字（也可能是数"
+                            + "字与字母混合），必须逐字"
+                            + "照抄通知原文里出现过的字"
+                            + "符串，不要编造、不要补位"
+                            + "；确实没有验证码就输出 "
+                            + "{\"code\":\"\"}。通知如下"
+                            + "：\n" + body;
+                    String out = aiChatOnce(apiBase, apiKey,
+                            apiModel, userText);
+                    if (out == null) {
+                        FileLog.i("VcodeAi miss no-reply");
+                        return;
+                    }
+                    String via = aiProvTl.get();
+                    String code = null;
+                    try {
+                        int lb = out.indexOf('{');
+                        int rb = out.lastIndexOf('}');
+                        if (lb >= 0 && rb > lb) {
+                            org.json.JSONObject jo =
+                                    new org.json.JSONObject(
+                                            out.substring(lb,
+                                                    rb + 1));
+                            code = jo.optString("code",
+                                    "");
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    if (code != null) {
+                        code = code.trim();
+                    }
+                    // 形态：4–8 位纯数字，或含数字的
+                    // 字母数字混合（与本地提码同一
+                    // 套）；且必须在原文里找得回来。
+                    boolean shape = code != null
+                            && (code.matches("[0-9]{4,8}")
+                            || (code.matches(
+                                    "[A-Za-z0-9]{4,8}")
+                                    && code.matches(
+                                            ".*[0-9].*")));
+                    if (shape) {
+                        String normBody = body.replaceAll(
+                                "[^A-Za-z0-9]", "")
+                                .toLowerCase(
+                                        java.util.Locale
+                                                .ROOT);
+                        String normCode = code.replaceAll(
+                                "[^A-Za-z0-9]", "")
+                                .toLowerCase(
+                                        java.util.Locale
+                                                .ROOT);
+                        if (normCode.isEmpty()
+                                || !normBody.contains(
+                                        normCode)) {
+                            shape = false;
+                        }
+                    }
+                    if (!shape) {
+                        FileLog.i("VcodeAi miss via="
+                                + via);
+                        return;
+                    }
+                    FileLog.i("VcodeAi hit via=" + via);
+                    android.content.Intent ri =
+                            new android.content.Intent(
+                                    ACTION_VCODE_AI_RESULT);
+                    ri.putExtra("key", key);
+                    ri.putExtra("code", code);
+                    ri.setPackage("com.android.systemui");
+                    sendBroadcast(ri);
+                } catch (Throwable th) {
+                    FileLog.i("VcodeAi miss err");
+                }
+            }
+        }, "vcode-ai").start();
+    }
+
+    /** v1248: 规则版摘要（摘要 AI 开关关了走这条）——
+     * 通知原文拼一句：首条标题 + 正文，40 字以内；
+     * 多条顺带一句「另有 N 条」。不调 AI、不编造。 */
+    private static String ruleSummaryText(
+            java.util.List<String> titles,
+            java.util.List<String> texts) {
+        try {
+            if (titles == null || titles.isEmpty()) {
+                return "";
+            }
+            String t0 = titles.get(0) == null ? ""
+                    : titles.get(0);
+            String x0 = texts != null && !texts.isEmpty()
+                    && texts.get(0) != null ? texts.get(0)
+                    : "";
+            String s = t0;
+            if (!x0.isEmpty()) {
+                s = s.isEmpty() ? x0 : s + "：" + x0;
+            }
+            if (titles.size() > 1) {
+                s += "（另有 " + (titles.size() - 1) + " 条）";
+            }
+            if (s.length() > 40) {
+                s = s.substring(0, 40);
+            }
+            return s;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     private void handleAiAnalyze(
             final android.content.Intent intent) {
         // v635: 顺带攒位置样本（自带 3 小时节流），
@@ -6399,24 +9412,36 @@ public class NotificationService extends NotificationListenerService {
         if (sig == null || blob == null || blob.isEmpty()) {
             return;
         }
+        // v1098: 纯日志发送锚（wei 19:06 定：不做
+        // 任何行为修改、不掐不拦）——prep 每送出一
+        // 套在此记一笔：sig + 请求序号 + 本进程
+        // pid + 进程内发送计数（AI_PREP_SEND_SEQ）。
+        // 此处是摘要与打标两条线程的共同入口，一
+        // 锚覆盖整套送出。真再出现同 sig 双送时：
+        // 两条锚 pid 同、计数连号＝同进程双投递；
+        // pid 不同＝双进程各送一趟——日志直接坐
+        // 实，供日后针对性修复。
+        FileLog.i("AiPrep send sig=" + sig
+                + " seq=" + seq
+                + " pid=" + android.os.Process.myPid()
+                + " inst="
+                + AI_PREP_SEND_SEQ.incrementAndGet());
         android.content.SharedPreferences aiPrefs =
                 getSharedPreferences("flymebobo_ai",
                         android.content.Context.MODE_PRIVATE);
         // v603: Key 落盘是 AiKey 密文（系统密钥库），
         // 读时解密；旧版明文原样兼容。
-        final String apiKey = AiKey.decrypt(
-                aiPrefs.getString("aiKey", ""));
-        if (!aiUseAicy()
-                && (apiKey == null || apiKey.isEmpty())) {
-            FileLog.i("Light ai skip: no key");
-            return;
-        }
-        final String apiBase = aiPrefs.getString("aiBase",
-                "https://api.deepseek.com");
-        final String apiModel = aiPrefs.getString("aiModel",
-                "deepseek-chat");
-        String fastPref = aiPrefs.getString("aiModelFast",
-                "");
+        final String apiKey = multiKey("summary", AiKey.decrypt(
+                aiPrefs.getString("aiKey", "")));
+        // v1201: 两档都有借道回退，没 Key 不再整条跳过。
+        final String apiBase = multiBase("summary",
+                aiPrefs.getString("aiBase",
+                        "https://api.deepseek.com"));
+        final String apiModel = multiModel("summary",
+                aiPrefs.getString("aiModel",
+                        "deepseek-chat"));
+        String fastPref = multiModel("tag",
+                aiPrefs.getString("aiModelFast", ""));
         final String fastModel = (fastPref == null
                 || fastPref.trim().isEmpty())
                 ? apiModel : fastPref.trim();
@@ -6526,9 +9551,19 @@ public class NotificationService extends NotificationListenerService {
                             + tKeys.size()
                             + "条通知，逐条打标后只输出一个 JSON 对象，不要解释。\n"
                             + tItemsText
-                            + "输出格式：{\"tags\":[{\"i\":序号,\"tag\":\""
+                            + "输出格式：{\"tags\":[{\"i\":序号,\"tags\":[\""
                             + tagEnum
-                            + "\"}]}。"
+                            + "\"],\"conf\":0到100的整数}]}。"
+                            + "多标签铁规（wei 定，交给 AI 辨别）：一条通知"
+                            + "可同时涉及多类就同时给多枚、并列显示，"
+                            + "如社交+风险给 [\"social\",\"risk\"]、"
+                            + "快递+风险+账单给 [\"express\",\"risk\",\"bill\"]、"
+                            + "又涉及快递又涉及账单给 express 与 bill 两枚；"
+                            + "有几个挂几个、不设枚数上限、按相关度降序，不要单选截断；"
+                            + "只沾一类才一枚，哪类都不沾给 [\"normal\"]。"
+                            + "下面定义段若写只能选一个，以本段多标签为准。"
+                            + "conf 是你对这组标签的"
+                            + "把握（百分数），拿不准就如实给低分，不要虚高。"
                             + AiPrompts.get(
                                     NotificationService.this,
                                     AiPrompts.KEY_TAGS,
@@ -6547,7 +9582,13 @@ public class NotificationService extends NotificationListenerService {
                             // .boundarySpec 按类型开关组装
                             // （全开时与 v1032 固定段等义）。
                             + TagSwitches.boundarySpec(tagsOff);
-                    String out = aiChatOnce(apiBase, apiKey,
+                    // v1204: 打标走打标行选的卡（地址/
+                    // Key/模型同卡），不再借摘要卡的
+                    // 地址配打标模型（通道组指派错位）。
+                    String out = aiChatOnce(
+                            MultiApi.FN_TAG,
+                            multiBase("tag", apiBase),
+                            multiKey("tag", apiKey),
                             fastModel, prompt);
                     if (out == null) {
                         return;
@@ -6573,67 +9614,73 @@ public class NotificationService extends NotificationListenerService {
                                 org.json.JSONObject t =
                                         tags.getJSONObject(i);
                                 int idx = t.optInt("i", -1);
-                                String tag = t.optString("tag",
-                                        "none");
-                                // v1032: 旧 key 映射垫片
-                                // ——存量自定义提示词（旧
-                                // 表）可能还产 suspect/
-                                // important/video/job/
-                                // none，先映射到新 key；
-                                // 映射后仍不在新表内的未
-                                // 知 key 一律归普通（新体
-                                // 系下每条都有归属，不再
-                                // 静默丢标）。
-                                tag = LearnedTags
-                                        .mapLegacyTag(tag);
-                                if (!isKnownAiTag(tag)) {
-                                    tag = "normal";
+                                // v1220 多标签解析：tags 数组优先，
+                                // 兼容旧 tag 单值/逗号串（存量自定义
+                                // 提示词）；conf<95 不出标不沉淀
+                                // （准确度门，归普通不误标），
+                                // 缺 conf 按旧口径放行。
+                                int conf = t.optInt("conf", 100);
+                                java.util.List<String> tagList =
+                                        new java.util.ArrayList<>();
+                                org.json.JSONArray ta =
+                                        t.optJSONArray("tags");
+                                if (ta != null) {
+                                    for (int q = 0; q < ta.length(); q++) {
+                                        tagList.add(ta.optString(q, ""));
+                                    }
+                                } else {
+                                    for (String s : t.optString("tag",
+                                            "none").split(",")) {
+                                        tagList.add(s.trim());
+                                    }
                                 }
+                                java.util.LinkedHashSet<String> clean =
+                                        new java.util.LinkedHashSet<>();
+                                for (String one : tagList) {
+                                    String m = LearnedTags
+                                            .mapLegacyTag(one);
+                                    if (!isKnownAiTag(m)) m = "normal";
+                                    if (idx >= 0 && idx < tKeys.size()) {
+                                        m = LearnedTags.correctTag(
+                                                tPkgs.get(idx),
+                                                tTitles.get(idx),
+                                                tTexts.get(idx), m);
+                                    }
+                                    if (tagsOff.contains(m)) m = "normal";
+                                    // 判定不设枚数上限：AI 返回
+                                    // 几枚全量落标（去重/验表内
+                                    // 后），显示层折 +N 只是呈现。
+                                    clean.add(m);
+                                }
+                                if (clean.size() > 1) {
+                                    clean.remove("normal");
+                                }
+                                if (clean.isEmpty()) clean.add("normal");
+                                if (conf < 95) {
+                                    FileLog.i("Light ai tags low conf="
+                                            + conf + " dropped");
+                                    clean.clear();
+                                    clean.add("normal");
+                                }
+                                String tag = android.text.TextUtils.join(
+                                        ",", clean);
                                 if (idx >= 0
                                         && idx < tKeys.size()) {
-                                    // v1031: 外卖纠偏——
-                                    // 美团/饿了么 + 骑手/
-                                    // 取餐/送餐特征被 AI
-                                    // 打成 express 的，在
-                                    // 回递与沉淀之前统一
-                                    // 改判 takeout（外卖
-                                    // 优先），不让旧误标
-                                    // 进面板、更不进词表。
-                                    tag = LearnedTags
-                                            .correctTag(
-                                                    tPkgs.get(idx),
-                                                    tTitles.get(idx),
-                                                    tTexts.get(idx),
-                                                    tag);
-                                    // v1034: 类型开关解析兜
-                                    // 底——AI 没听枚举/边界
-                                    // 段、仍回了被关类型，一
-                                    // 律归普通（在回递与沉
-                                    // 淀之前拦，关掉的类型
-                                    // 既不上面板、也不进词
-                                    // 表；learn 侧另有同口
-                                    // 径拦截防其他入口）。
-                                    if (tagsOff.contains(tag)) {
-                                        tag = "normal";
-                                    }
                                     tagsBlob.append(
                                                     tKeys.get(idx))
                                             .append("\u0001")
                                             .append(tag)
                                             .append("\n");
                                     hit++;
-                                    // v1031: 打标自学沉
-                                    // 淀——AI 刚确认的
-                                    // （应用+特征词→标
-                                    // 签）记进本地词表，
-                                    // 同关联确认 ≥2 次
-                                    // 转正，之后同类通
-                                    // 知本地直接打标。
-                                    LearnedTags.learn(
-                                            tPkgs.get(idx),
-                                            tTitles.get(idx),
-                                            tTexts.get(idx),
-                                            tag);
+                                    if (conf >= 95) {
+                                        LearnedTags.learnMulti(
+                                                NotificationService.this,
+                                                tPkgs.get(idx),
+                                                tTitles.get(idx),
+                                                tTexts.get(idx),
+                                                new java.util.ArrayList<>(
+                                                        clean));
+                                    }
                                 }
                             }
                         }
@@ -6660,18 +9707,115 @@ public class NotificationService extends NotificationListenerService {
             new Thread(new Runnable() {
                 @Override
                 public void run() {
+                    // v1248: 摘要 AI 开关关了走规则版摘要
+                    // （通知原文拼一句：首条标题+正文，
+                    // 40 字以内；多条顺带条数），不调 AI。
+                    if (!XinyuCls.aiOn(
+                            NotificationService.this,
+                            XinyuCls.SUMMARY)) {
+                        String rule = ruleSummaryText(
+                                titles, texts);
+                        android.content.Intent result =
+                                new android.content.Intent(
+                                        ACTION_AI_RESULT);
+                        result.setPackage(
+                                "com.android.systemui");
+                        result.putExtra("sig", sig);
+                        result.putExtra("seq", seq);
+                        result.putExtra("summaryText", rule);
+                        result.putExtra("summarySrc", "rule");
+                        sendBroadcast(result);
+                        XinyuEnh.recordSummaryMaterial(
+                                NotificationService.this,
+                                rule, "", itemsText);
+                        FileLog.i("Light ai summary rule"
+                                + " fallback aiCls-summary-off");
+                        return;
+                    }
                     aiFastOverride.set(Boolean.valueOf(
                             aiFastFor("aiSummaryFast")));
                     // v660: 摘要提示词可自定义（AI 卡
                     // 里改），留空用默认朋友口吻；JSON
                     // 格式段由代码兜底拼接，用户改提示
                     // 词改不坏解析。
+                    // v1189: 摘要称谓注入退役——称谓
+                    // 改由播报口（VoiceAnnouncer 交
+                    // 付点）对出声文本统一加，生成文
+                    // 案不再要求带称呼（说话组默认提
+                    // 示词自 v1008 起本就不带称呼要
+                    // 求；存量自定义词若仍要求带，
+                    // 播报口有防叠加守卫兜底）。
                     String instr = withPersonaName(
                             AiPrompts.get(
                                     NotificationService.this,
                                     AiPrompts.KEY_SUMMARY,
                                     SUMMARY_PROMPT_DEFAULT));
-                    String prompt = instr
+                    // v1099: 恶劣天气预警上下文注入
+                    // （与记忆本素材同构的一段参考料）：
+                    // 账本里有未过期的有效预警才带，
+                    // 让摘要碰上出门/行程类通知时能顺
+                    // 带一句；没有就一字不加。
+                    String sevWx = "";
+                    try {
+                        sevWx = SevereWx.currentAlert(
+                                NotificationService.this);
+                    } catch (Throwable ignored) {
+                    }
+                    // v1143: 出行日模式——行程日摘要
+                    // 对证件/检票类通知优先转述（出
+                    // 行提级在引擎侧 updateTravelMode
+                    // 落 travelDate，本处只顺势偏置）。
+                    String travelBias = "";
+                    try {
+                        android.content.SharedPreferences
+                                tpl = getSharedPreferences(
+                                        "flymebobo_places",
+                                        android.content.Context
+                                                .MODE_PRIVATE);
+                        String tday = new java.text
+                                .SimpleDateFormat(
+                                        "yyyy-MM-dd",
+                                        java.util.Locale.US)
+                                                .format(new java
+                                                        .util.Date());
+                        if (tday.equals(tpl.getString(
+                                "travelDate", ""))) {
+                            travelBias = "\n他今天有行程"
+                                    + "（赶车/赶飞机），证"
+                                    + "件、检票、登机、发车"
+                                    + "类通知请优先转述。";
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    String[] relMat = new String[]{"", ""};
+                    try {
+                        android.content.SharedPreferences feats =
+                                getSharedPreferences(
+                                        "flymebobo_features",
+                                        android.content.Context
+                                                .MODE_PRIVATE);
+                        if (feats.getBoolean("aiMemory", true)) {
+                            relMat = XinyuPeopleTodo
+                                    .relationMaterial(
+                                            NotificationService.this,
+                                            itemsText, true);
+                        } else {
+                            relMat[1] = "没用上：记忆本开关关着";
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    final String[] relMatFinal = relMat;
+                    String prompt = instr + relMat[0]
+                            + (sevWx.isEmpty() ? ""
+                                    : "\n当前有一条恶劣天气"
+                                            + "提醒（供参考：如"
+                                            + "果下面的通知与出"
+                                            + "门、行程有关，可"
+                                            + "以在摘要里顺带一"
+                                            + "句；无关就不要提）"
+                                            + "：「" + sevWx
+                                            + "」")
+                            + travelBias
                             + "\n下面是手机通知收纳盒里的"
                             + itemCount
                             + "条通知：\n"
@@ -6711,6 +9855,62 @@ public class NotificationService extends NotificationListenerService {
                         result.putExtra("summarySrc",
                                 sumSrc == null ? "" : sumSrc);
                         sendBroadcast(result);
+                        XinyuEnh.recordSummaryMaterial(
+                                NotificationService.this,
+                                summary, relMatFinal[1],
+                                itemsText);
+                        // v1205: 今日摘要计数落账（总览
+                        // 卡三计数之一；与心语
+                        // xinyuFireCount 同账同口径，
+                        // 摘要真生成非空才 +1，自然日
+                        // 清零，本版起记不补旧账）。
+                        if (summary != null
+                                && !summary.trim()
+                                        .isEmpty()) {
+                            try {
+                                android.content
+                                        .SharedPreferences
+                                        places =
+                                        getSharedPreferences(
+                                                "flymebobo_places",
+                                                android.content
+                                                        .Context
+                                                        .MODE_PRIVATE);
+                                String today = new java
+                                        .text
+                                        .SimpleDateFormat(
+                                                "yyyy-MM-dd",
+                                                java.util
+                                                        .Locale
+                                                        .US)
+                                        .format(new java
+                                                .util
+                                                .Date());
+                                android.content
+                                        .SharedPreferences
+                                        .Editor ed =
+                                        places.edit();
+                                if (!today.equals(
+                                        places.getString(
+                                                "summaryFireDate",
+                                                ""))) {
+                                    ed.putString(
+                                            "summaryFireDate",
+                                            today);
+                                    ed.putInt(
+                                            "summaryFireCount",
+                                            1);
+                                } else {
+                                    ed.putInt(
+                                            "summaryFireCount",
+                                            places.getInt(
+                                                    "summaryFireCount",
+                                                    0) + 1);
+                                }
+                                ed.apply();
+                            } catch (Throwable ignored) {
+                            }
+                        }
                         FileLog.i("Light ai summary sig=" + sig
                                 + " model=" + apiModel);
                     } catch (Throwable t) {
@@ -7278,15 +10478,15 @@ public class NotificationService extends NotificationListenerService {
                     reqId);
             return;
         }
-        if (!features.getBoolean("aiEnabled", false)) {
+        if (!features.getBoolean("aiEnabled", true)) {
             sendManualResult("none", text, null, null,
                     reqId);
             return;
         }
         SharedPreferences aiPrefs =
                 getSharedPreferences("flymebobo_ai", 0);
-        final String key = AiKey.decrypt(
-                aiPrefs.getString("aiKey", ""));
+        final String key = multiKey(MultiApi.FN_MANUAL_TEXT, AiKey.decrypt(
+                aiPrefs.getString("aiKey", "")));
         // v806: 文字链借道优先（wei 09:10/09:11
         // 定「文字先走免费」）——入口不再按全局
         // 通道/Key 先拦：先走借道腿，借道没成才
@@ -7294,18 +10494,19 @@ public class NotificationService extends NotificationListenerService {
         // 口径回 none（在识别线程内收口）。
         // v807 更正（wei 09:21 定版：所有通道正
         // 常跟随选择，不搞文字链例外）：借道腿
-        // 只在全局通道=aicy 时启用；通道=byok
+        // 只在本行选免费时启用；选付费
         // 直走摘要路线，对账 miss=channel-byok。
         final boolean hasKey = key != null
                 && !key.isEmpty();
-        final String base = aiPrefs.getString("aiBase",
-                "https://api.deepseek.com");
-        // v806: 回退腿 = 摘要路线，模型只读摘要
-        // 模型 aiModel（aiChatOnce 常规口径）；
-        // aiManualModel 自此只服务图片链，文字
-        // 链不再读它。
-        final String model = aiPrefs.getString(
-                "aiModel", "deepseek-chat");
+        final String base = multiBase(MultiApi.FN_MANUAL_TEXT,
+                aiPrefs.getString("aiBase",
+                        "https://api.deepseek.com"));
+        // v1201: 文字链只认文字行指派；未选/未就绪
+        // 回旧 aiModel 投影兜底。aiManualModel 只
+        // 服务图片链，文字链不读它、不串图片行。
+        final String model = multiModel(MultiApi.FN_MANUAL_TEXT,
+                aiPrefs.getString("aiModel",
+                        "deepseek-chat"));
         final String clip = text.length() > 1500
                 ? text.substring(0, 1500) : text;
         // v1015: 全链 25 秒总闸——截止点记在线程
@@ -7348,7 +10549,9 @@ public class NotificationService extends NotificationListenerService {
                                     NotificationService.this,
                                     AiPrompts.KEY_MANUAL,
                                     AiPrompts.MANUAL_DEFAULT)
-                            + fetchPickSearchRef(text)
+                            + fetchPickSearchRef(
+                                    NotificationService.this,
+                                    text)
                             + "\n文字：\n"
                             + clip;
                     // v806: 文字链路由（wei 09:10/
@@ -7383,13 +10586,13 @@ public class NotificationService extends NotificationListenerService {
                                             true);
                     long aiT0 = System
                             .currentTimeMillis();
-                    // v807: 借道第一腿跟随全局
-                    // 通道，只在通道=aicy 时启
-                    // 用；通道=byok 整腿跳过、
-                    // 直走下面的摘要路线。
+                    // v1234: 借道第一腿只在文字行
+                    // 选免费时启用；选付费整腿跳
+                    // 过、直走付费腿。
                     boolean useBorrow =
                             NotificationService.this
-                                    .aiUseAicy();
+                                    .aiFreeFirst(
+                                            MultiApi.FN_MANUAL_TEXT);
                     String bOut = null;
                     boolean borrowTimedOut = false;
                     if (useBorrow) {
@@ -7469,9 +10672,9 @@ public class NotificationService extends NotificationListenerService {
                         usedModel = "aicy-borrow";
                     } else {
                         if (!useBorrow) {
-                            // v807: 通道=byok，借道
-                            // 腿未启用，直走摘要路线。
-                            aiMiss = "channel-byok";
+                            // v1234: 选付费，借道腿不先行，
+                            // 直走付费腿、失败不回借道。
+                            aiMiss = "paid-selected";
                         } else if (borrowTimedOut) {
                             // v846: 借道没定案、已
                             // 摘槽换通道（回退动作
@@ -7528,7 +10731,7 @@ public class NotificationService extends NotificationListenerService {
                                         manualRemainSec(
                                                 manualDeadline));
                                 if (paidSec > 0L) {
-                                    out = aiChatOnceTimed(
+                                    out = aiChatOnceTimedPaidOnly(
                                             base, key,
                                             model, prompt,
                                             paidSec, reqId,
@@ -7536,6 +10739,15 @@ public class NotificationService extends NotificationListenerService {
                                 }
                             } finally {
                                 aiFastOverride.remove();
+                            }
+                            // v1151: 付费腿实际走了委托
+                            // 生成 → 忙碌药丸来源标补正
+                            // 为「共享」（腿宣告时还不知
+                            // 道会不会委托）。
+                            if (out != null && "shared"
+                                    .equals(aiProvTl.get())) {
+                                sendManualLeg(reqId,
+                                        "shared");
                             }
                             if (Boolean.TRUE.equals(
                                     manualPaidTimedOut
@@ -7692,10 +10904,30 @@ public class NotificationService extends NotificationListenerService {
         if (body == null || body.length() > 300) {
             return false;
         }
-        if (!body.contains("验证码")
-                && !body.contains("校验码")
-                && !body.contains("动态码")
-                && !body.contains("验证代码")) {
+        // v1096: 词族与 BW 提码关键词族、BW 同名
+        // 谓词、VoiceAnnouncer.containsVcode 对
+        // 齐成同一套（补确认码 / 安全码 / 一次性
+        // 密码与英文词），别再两边打架。
+        boolean word = body.contains("验证码")
+                || body.contains("校验码")
+                || body.contains("动态码")
+                || body.contains("验证代码")
+                || body.contains("确认码")
+                || body.contains("安全码")
+                || body.contains("一次性密码");
+        if (!word) {
+            String low = body.toLowerCase(
+                    java.util.Locale.ROOT);
+            word = low.contains("verification code")
+                    || low.contains("security code")
+                    || low.contains("confirmation code")
+                    || low.contains("authentication code")
+                    || low.contains("one-time code")
+                    || low.contains("one-time password")
+                    || low.contains("passcode")
+                    || low.contains("otp");
+        }
+        if (!word) {
             return false;
         }
         return java.util.regex.Pattern
@@ -7759,7 +10991,7 @@ public class NotificationService extends NotificationListenerService {
                     reqChain);
             return;
         }
-        if (!features.getBoolean("aiEnabled", false)) {
+        if (!features.getBoolean("aiEnabled", true)) {
             sendOcrAiResult("none", text, "", null,
                     null, true, false, review, reqId,
                     reqChain);
@@ -7767,8 +10999,8 @@ public class NotificationService extends NotificationListenerService {
         }
         SharedPreferences aiPrefs =
                 getSharedPreferences("flymebobo_ai", 0);
-        final String key = AiKey.decrypt(
-                aiPrefs.getString("aiKey", ""));
+        final String key = multiKey(MultiApi.FN_MANUAL_TEXT, AiKey.decrypt(
+                aiPrefs.getString("aiKey", "")));
         // v806: 文字链借道优先（wei 09:10/09:11
         // 定）——入口不再按全局通道/Key 先拦：
         // 先走借道腿，借道没成才回摘要路线；没
@@ -7777,13 +11009,16 @@ public class NotificationService extends NotificationListenerService {
         // 门在本方法入口、两腿之前，不变。
         final boolean hasKey = key != null
                 && !key.isEmpty();
-        final String base = aiPrefs.getString("aiBase",
-                "https://api.deepseek.com");
-        // v806: 回退腿 = 摘要路线，模型只读摘要
-        // 模型 aiModel；aiManualModel 自此只服
-        // 务图片链，文字链不再读它。
-        final String model = aiPrefs.getString(
-                "aiModel", "deepseek-chat");
+        final String base = multiBase(MultiApi.FN_MANUAL_TEXT,
+                aiPrefs.getString("aiBase",
+                        "https://api.deepseek.com"));
+        // v1201: OCR 文字链归文字行（输入是 OCR
+        // 全文、入口开关 manualRecognize 与文字链
+        // 同门；归属待 wei 定，见交付说明）。未选
+        // 回旧 aiModel 投影兜底，不串图片行。
+        final String model = multiModel(MultiApi.FN_MANUAL_TEXT,
+                aiPrefs.getString("aiModel",
+                        "deepseek-chat"));
         final String clip = text.length() > 1500
                 ? text.substring(0, 1500) : text;
         // v1015: 全链 25 秒总闸（同分享链口径）——
@@ -7831,7 +11066,9 @@ public class NotificationService extends NotificationListenerService {
                                     NotificationService.this,
                                     AiPrompts.KEY_MANUAL,
                                     AiPrompts.MANUAL_DEFAULT)
-                            + fetchPickSearchRef(text)
+                            + fetchPickSearchRef(
+                                    NotificationService.this,
+                                    text)
                             + "\n文字：\n"
                             + clip;
                     // v806: 文字链路由（wei 09:10/
@@ -7866,13 +11103,13 @@ public class NotificationService extends NotificationListenerService {
                                             true);
                     long aiT0 = System
                             .currentTimeMillis();
-                    // v807: 借道第一腿跟随全局
-                    // 通道，只在通道=aicy 时启
-                    // 用；通道=byok 整腿跳过、
-                    // 直走下面的摘要路线。
+                    // v1234: 借道第一腿只在文字行
+                    // 选免费时启用；选付费整腿跳
+                    // 过、直走付费腿。
                     boolean useBorrow =
                             NotificationService.this
-                                    .aiUseAicy();
+                                    .aiFreeFirst(
+                                            MultiApi.FN_MANUAL_TEXT);
                     String bOut = null;
                     boolean borrowTimedOut = false;
                     if (useBorrow) {
@@ -7936,9 +11173,9 @@ public class NotificationService extends NotificationListenerService {
                         usedModel = "aicy-borrow";
                     } else {
                         if (!useBorrow) {
-                            // v807: 通道=byok，借道
-                            // 腿未启用，直走摘要路线。
-                            aiMiss = "channel-byok";
+                            // v1234: 选付费，借道腿不先行，
+                            // 直走付费腿、失败不回借道。
+                            aiMiss = "paid-selected";
                         } else if (borrowTimedOut) {
                             // v1015: 借道上限已改
                             // 7 秒，归因随之更新。
@@ -7987,7 +11224,7 @@ public class NotificationService extends NotificationListenerService {
                                         manualRemainSec(
                                                 manualDeadline));
                                 if (paidSec > 0L) {
-                                    out = aiChatOnceTimed(
+                                    out = aiChatOnceTimedPaidOnly(
                                             base, key,
                                             model, prompt,
                                             paidSec, reqId,
@@ -7995,6 +11232,14 @@ public class NotificationService extends NotificationListenerService {
                                 }
                             } finally {
                                 aiFastOverride.remove();
+                            }
+                            // v1151: 同手动文字链——付费
+                            // 腿实际走委托则药丸标补正
+                            // 「共享」。
+                            if (out != null && "shared"
+                                    .equals(aiProvTl.get())) {
+                                sendManualLeg(reqId,
+                                        "shared");
                             }
                             if (Boolean.TRUE.equals(
                                     manualPaidTimedOut
@@ -8214,7 +11459,7 @@ public class NotificationService extends NotificationListenerService {
                 getSharedPreferences(
                         "flymebobo_features", 0);
         if (!features.getBoolean("aiEnabled",
-                false)) {
+                true)) {
             sendPickImageResult("none", "", null,
                     null, true, false, false, "",
                     -1L, false, reqId);
@@ -8234,22 +11479,29 @@ public class NotificationService extends NotificationListenerService {
         }
         SharedPreferences aiPrefs =
                 getSharedPreferences("flymebobo_ai", 0);
-        final String key = AiKey.decrypt(
-                aiPrefs.getString("aiKey", ""));
+        final String key = multiKey(MultiApi.FN_MANUAL_IMAGE, AiKey.decrypt(
+                aiPrefs.getString("aiKey", "")));
         // v928: 图片链双通道化——Key 判空挪进工
         // 作线程、排在借道腿之后：先借 Aicy 多模
         // 态识图（探针 v0.35 验通），借道失败且没
         // Key 才回 noKey。v805–v927 的「借道带不
         // 了图、没 Key 不降级」旧口径随之作废。
-        final String base = aiPrefs.getString(
-                "aiBase", "https://api.deepseek.com");
+        final String base = multiBase(MultiApi.FN_MANUAL_IMAGE,
+                aiPrefs.getString("aiBase",
+                        "https://api.deepseek.com"));
+        // v1201: 图片链只认图片行指派；未选/未就绪
+        // 才回旧投影（aiManualModel 现由图片行投影，
+        // 空回退 aiModel，v795 口径保留作兜底）。
         final String manualModelPref =
                 aiPrefs.getString("aiManualModel", "");
-        final String model = manualModelPref != null
-                && !manualModelPref.trim().isEmpty()
-                ? manualModelPref.trim()
-                : aiPrefs.getString("aiModel",
-                        "deepseek-chat");
+        final String model = multiModel(
+                MultiApi.FN_MANUAL_IMAGE,
+                manualModelPref != null
+                        && !manualModelPref.trim()
+                                .isEmpty()
+                        ? manualModelPref.trim()
+                        : aiPrefs.getString("aiModel",
+                                "deepseek-chat"));
         // v805: 图片链快速思考开关（默认开）：
         // 开 → 识图请求关思考；关 → 不干预。
         final boolean imageFast = features
@@ -8306,19 +11558,39 @@ public class NotificationService extends NotificationListenerService {
                             + "\n图片已附在下方。\n";
                     long aiT0 = System
                             .currentTimeMillis();
-                    // v952: 识图通道跟随全局通道
-                    // 选择（wei 定：同步一下，万一
-                    // 有人不要免费）——与文字链同
-                    // 口径 aiUseAicy() 读 aiChannel：
-                    // 选 aicy 时保持 v928 双通道原
-                    // 样（借道第一腿、失败回退
-                    // Key、药丸标先免费后付费）；
-                    // 选 byok（自带 Key）时跳过借
-                    // 道腿、直落下面付费视觉链，
-                    // 药丸来源标一开始就发 paid。
+                    // v1234: 识图按图片行选卡——选免费借道
+                    // 识图先行、不通走图片行付费配置；
+                    // 选付费直走付费视觉链、不回借道。
                     final boolean imgByok =
-                            !aiUseAicy();
-                    if (!imgByok) {
+                            !aiFreeFirst(
+                                    MultiApi.FN_MANUAL_IMAGE);
+                    boolean imgPaidOk = false;
+                    if (imgByok && key != null
+                            && !key.isEmpty()) {
+                        sendManualLeg(reqId, "paid");
+                        long preSec = Math.min(
+                                MANUAL_IMAGE_PAID_SEC,
+                                manualRemainSec(
+                                        manualDeadline));
+                        if (preSec > 0L) {
+                            out = aiChatOnceVisionTimed(
+                                    base, key, model,
+                                    prompt, fDataUri,
+                                    imageFast, preSec);
+                        }
+                        manualVisionTimedOut.remove();
+                        if (out != null
+                                && !out.trim()
+                                        .isEmpty()) {
+                            imgPaidOk = true;
+                        } else {
+                            out = null;
+                            FileLog.i("RowMode fn=manual_image"
+                                    + " paid selected"
+                                    + " paid-fail -> none");
+                        }
+                    }
+                    if (out == null && !imgByok) {
                         // v928: 双通道第一腿——借
                         // Aicy 多模态（图走
                         // data_url 内联；系统词与
@@ -8347,16 +11619,14 @@ public class NotificationService extends NotificationListenerService {
                                     prompt, imgBytes,
                                     imgBorrowSec);
                         }
-                    } else {
-                        FileLog.i("Pick image"
-                                + " channel=byok"
-                                + " -> direct paid"
-                                + " vision");
                     }
                     if (out != null
                             && !out.trim().isEmpty()) {
-                        aiProvTl.set("free");
-                        FileLog.i("Pick image borrow"
+                        aiProvTl.set(imgPaidOk
+                                ? "paid" : "free");
+                        FileLog.i("Pick image "
+                                + (imgPaidOk ? "paid"
+                                        : "borrow")
                                 + " ok len="
                                 + out.length());
                     } else {
@@ -8380,6 +11650,15 @@ public class NotificationService extends NotificationListenerService {
                                     -1L, false, reqId);
                             return;
                         }
+                        if (imgByok) {
+                            // v1234: 选付费只走付费、
+                            // 不回借道——out 保持 null，
+                            // 下方按 aiFail 结算（具名
+                            // 日志已在回退点打明）。
+                            FileLog.i("RowMode fn=manual_image"
+                                    + " paid selected"
+                                    + " -> none");
+                        } else {
                         // v928: 双通道第二腿——回退
                         // 自带 Key 视觉链（v927 行
                         // 为原样：25 秒硬超时、迟到
@@ -8433,6 +11712,7 @@ public class NotificationService extends NotificationListenerService {
                             return;
                         }
                         manualVisionTimedOut.remove();
+                        }
                     }
                     aiMs = System.currentTimeMillis()
                             - aiT0;
@@ -8974,29 +12254,105 @@ public class NotificationService extends NotificationListenerService {
             + "写一句摘要:先说最要紧的一件,再顺带提其"
             + "余的;不要用「共X条」「通知包括」这类报"
             + "表说法,也不要用「最要紧的是」之类强调"
-            + "重要性的开场,有事直接说事,40字以内。";
+            + "重要性的开场,有事直接说事,40字以内。"
+            + "记忆取用口径（只认已转正条目）：先认发件人是按人六档里哪一档"
+            + "（家人/朋友/同学/同事/商家服务/仅出现过一次的人），称呼与转告语气按档走"
+            + "——家人亲昵、朋友随意、商家服务正式不套亲昵；位置只取家/公司作场景，"
+            + "待办只取取件（快递类通知摘要后顺带一句取件码，不另起提醒）；习惯、日常、"
+            + "支出/收入一律不读，摘要只转告通知本身，不掺习惯与账；位置只读地名、不读坐标。";
 
+    /** 旧口（摘要行投影：摘要/验证码兜底/主设备
+     *  委托生成）——按摘要行选卡判免费/付费。 */
     private String aiChatOnce(String apiBase, String apiKey,
             String model, String userText) {
+        return aiChatOnce(MultiApi.FN_SUMMARY, apiBase,
+                apiKey, model, userText, false);
+    }
+
+    private String aiChatOnce(String fn, String apiBase,
+            String apiKey, String model,
+            String userText) {
+        return aiChatOnce(fn, apiBase, apiKey, model,
+                userText, false);
+    }
+
+    private String aiChatOnce(String fn, String apiBase,
+            String apiKey, String model,
+            String userText, boolean paidOnly) {
+        // v1150: 数据走主设备（从设备）——生成委托
+        // 主设备执行（主设备用自己的通道与钥匙），
+        // 本机只呈现；委托不成（链路断/被拒/超时）
+        // 回落下面本机通道，口径见
+        // CfgShare.aiViaPrimary。
+        if (!CfgShare.isServing()) {
+            CfgShare.AiResult via = CfgShare
+                    .aiViaPrimary(this, "chat", null,
+                            userText);
+            if (via != null && via.text != null) {
+                // v1151: 来源标签第三档「共享」——
+                // 委托主设备生成的一律记 shared，
+                // 不沿用主设备回带的 prov（主设备
+                // 那边免费/付费不影响副设备记账）。
+                aiProvTl.set("shared");
+                return via.text;
+            }
+        }
+        // v1151: 安全区「AI 素材外送」门（预览定
+        // 稿）。v1153: 只读安全开关。
+        // v1184: wei 定版——只把素材外送拿出安全
+        // 开关，本门整段摘除（借道腿同门在 aicyAsk
+        // 一并摘）；自带 Key 直连腿只归 AI 总开
+        // 关与各功能自身开关。
         // v914: provenance 先清零，本次实际生成者由
         // 下面两条成功出口各自落账（aiProvTl）。
         aiProvTl.remove();
-        // v626: 系统 AI 通道优先借道 Aicy；借道失败且填过
-        // Key 时静默回退自带 Key（预览定版行为）。
-        // v726: wei 拍板恢复——v724 测试期曾摘掉回退（验
-        // 档位纯粹性），现按原样加回：没填 Key 才干净失败。
-        if (aiUseAicy()) {
+        // v1234: 无全局优先——本行选免费借道先行、
+        // 不通回落本行付费配置（传入的 base/key/
+        // model）；选付费直走付费、失败不回借道。
+        // paidOnly=调用方已试过借道的付费腿。
+        boolean freeFirst = !paidOnly
+                && aiFreeFirst(fn);
+        boolean hasKey = apiKey != null
+                && !apiKey.isEmpty();
+        if (freeFirst) {
             String aicyOut = aicyAsk(
                     "你是通知整理助手，只输出 JSON。", userText);
             if (aicyOut != null) {
-                aiProvTl.set("free");
+                if (!"shared".equals(aiProvTl.get())) {
+                    aiProvTl.set("free");
+                }
                 return aicyOut;
             }
-            if (apiKey == null || apiKey.isEmpty()) {
+            if (!hasKey) {
+                FileLog.i("RowMode fn=" + fn + " free"
+                        + " borrow-fail no-key -> null");
                 return null;
             }
-            FileLog.i("Light ai aicy fallback to byok");
+            FileLog.i("RowMode fn=" + fn + " free"
+                    + " borrow-fail -> paid fallback");
+            return aiChatByok(apiBase, apiKey, model,
+                    userText);
         }
+        if (!hasKey) {
+            FileLog.i("RowMode fn=" + fn
+                    + " paid selected no-key -> null");
+            return null;
+        }
+        String paidOut = aiChatByok(apiBase, apiKey,
+                model, userText);
+        if (paidOut == null) {
+            FileLog.i("RowMode fn=" + fn
+                    + " paid selected paid-fail"
+                    + " -> null");
+        }
+        return paidOut;
+    }
+
+    /** 自选 API 直连腿（原 aiChatOnce BYOK 段抽出，
+     *  失败回 null 供优先模式回退，具名日志照旧）。 */
+    private String aiChatByok(String apiBase,
+            String apiKey, String model,
+            String userText) {
         try {
             org.json.JSONObject req =
                     new org.json.JSONObject();
@@ -9101,6 +12457,10 @@ public class NotificationService extends NotificationListenerService {
         }
     }
 
+    // v1201 归属：信息核对/票务核对不跟手动识别
+    // 两行，仍跟摘要行投影（aiModel，v1200 既有
+    // 行为不变）；是否改跟文字行待 wei 定。手动
+    // 识别链内的票务组卡随所在链（文字/图片行）。
     private void handleAiInfoCheck(Intent intent) {
         final String stringExtra = intent.getStringExtra("infoBlob");
         if (stringExtra == null || stringExtra.isEmpty()) {
@@ -9108,11 +12468,7 @@ public class NotificationService extends NotificationListenerService {
         }
         SharedPreferences sharedPreferences = getSharedPreferences("flymebobo_ai", 0);
         final String decrypt = AiKey.decrypt(sharedPreferences.getString("aiKey", ""));
-        if (!aiUseAicy()
-                && (decrypt == null || decrypt.isEmpty())) {
-            FileLog.i("Light info ai skip: no key");
-            return;
-        }
+        // v1201: 两档都有借道回退，没 Key 不再整条跳过。
         final String string = sharedPreferences.getString("aiBase", "https://api.deepseek.com");
         final String string2 = sharedPreferences.getString("aiModel", "deepseek-chat");
         new Thread(new Runnable() { // from class: com.chenan.flymebobo.NotificationService.18
@@ -9161,7 +12517,8 @@ public class NotificationService extends NotificationListenerService {
                     jSONObject.put("messages", jSONArray);
                     jSONObject.put("temperature", 0.1d);
                     String string3 = null;
-                    if (aiUseAicy()) {
+                    if (aiFreeFirst(
+                            MultiApi.FN_SUMMARY)) {
                         string3 = aicyAsk("你是通知信息提取器，只输出 JSON 数组。", sb.toString());
                         if (string3 == null && (decrypt == null || decrypt.isEmpty())) {
                             FileLog.i("Light info ai aicy fail, no key fallback");
@@ -9193,9 +12550,14 @@ public class NotificationService extends NotificationListenerService {
                     bufferedReader.close();
                     if (responseCode < 200 || responseCode >= 300) {
                         FileLog.i("Light info ai http " + responseCode);
+                        // v1234: 选付费只走付费、失败
+                        // 不回借道；选免费借道已试过。
+                        FileLog.i("RowMode fn=summary"
+                                + " info paid-fail -> null");
                         return;
-                    }
+                    } else {
                     string3 = new JSONObject(sb2.toString()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+                    }
                     }
                     int indexOf = string3.indexOf(91);
                     int lastIndexOf = string3.lastIndexOf(93);
@@ -9246,6 +12608,7 @@ public class NotificationService extends NotificationListenerService {
                                                 optString,
                                                 gateText)) {
                                     LearnedRules.learn(
+                                            NotificationService.this,
                                             (String) arrayList4
                                                     .get(optInt),
                                             (String) arrayList3
@@ -9273,6 +12636,406 @@ public class NotificationService extends NotificationListenerService {
                 }
             }
         }).start();
+    }
+
+
+    // ------------------------------------------------------------
+    // v1143: 陌生来电查黄页（心语提醒，同一闸同一纪律）
+    // ------------------------------------------------------------
+
+    /** 来电通知命中时的号码识别：通讯录里没有的号
+     * 码，响铃期快速查黄页（只发号码本身、主源
+     * 2.5s 超时上限、同号本地缓存 30 天不重复
+     * 查），查到才以心语提醒告知（ACTION_CALLERID
+     * → 边缘闪 + 播报出口口径语音）；查不到/超时/
+     * 无网就只当普通陌生号、不编造身份。通讯录联
+     * 系人不查不播。治理：心语总闸（aiTodayLine）
+     * + 通讯录权限（无权限整件静默、每日一行回
+     * 执）。数据源（v1145）：主源 tmini PhoneInfo
+     * （无 Key，只看 Text 判机构名/标记，IsHave 不
+     * 是标记旗禁用），失败/超时/无标记需归属地时
+     * 回落 360 归属地库；接线只在 callerIdLookup
+     * 一处，回执带 source 与结果类别。 */
+    private void callerIdCheck(
+            StatusBarNotification sbn,
+            Notification notification) {
+        try {
+            android.content.SharedPreferences feats =
+                    getSharedPreferences(
+                            "flymebobo_features",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            if (!feats.getBoolean("aiTodayLine", true)) {
+                return;
+            }
+            // v1151: 安全区「陌生来电黄页查询」门
+            // （预览定稿）。v1153: 只读安全开关——
+            // 安全开时整件不查（号码不出设备）；安
+            // 全关 = 全开。
+            if (FeatureFlags.safetyMaster) {
+                return;
+            }
+            Bundle ex = notification.extras;
+            if (ex == null) {
+                return;
+            }
+            String title = ex.getString("android.title");
+            CharSequence textCs = ex.getCharSequence(
+                    "android.text");
+            String both = (title == null ? "" : title)
+                    + " " + (textCs == null
+                            ? "" : textCs.toString());
+            java.util.regex.Matcher m =
+                    java.util.regex.Pattern.compile(
+                            "1[3-9]\\d{9}|0\\d{2,3}-?\\d{7,8}")
+                            .matcher(both.replace(" ", ""));
+            if (!m.find()) {
+                return;
+            }
+            final String num = m.group(0).replace("-", "");
+            android.content.SharedPreferences places =
+                    getSharedPreferences(
+                            "flymebobo_places",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            if (num.equals(places.getString(
+                    "callerIdLastNum", ""))
+                    && now - places.getLong(
+                            "callerIdLastAt", 0)
+                                    < 10L * 60000L) {
+                return;
+            }
+            places.edit().putString("callerIdLastNum", num)
+                    .putLong("callerIdLastAt", now).apply();
+            if (checkSelfPermission(
+                    "android.permission.READ_CONTACTS")
+                    != android.content.pm.PackageManager
+                            .PERMISSION_GRANTED) {
+                String today = new java.text
+                        .SimpleDateFormat("yyyy-MM-dd",
+                                java.util.Locale.US)
+                                        .format(new java
+                                                .util.Date());
+                if (!today.equals(places.getString(
+                        "callerIdPermLogDate", ""))) {
+                    places.edit().putString(
+                            "callerIdPermLogDate", today)
+                            .apply();
+                    FileLog.i("Xinyu skip caller-id"
+                            + " why=no-contacts-perm");
+                }
+                return;
+            }
+            // 通讯录命中 → 照原姓名逻辑，不查不播。
+            // v1151: 这次读取归安全区「通讯录与通话
+            // 记录读取」管。v1153: 只读安全开关——
+            // 安全开时跳过读取（号码照常走黄页：黄
+            // 页门只发号码本身、不发通讯录内容，两
+            // 门同读安全开关、各自落点不变）。
+            android.database.Cursor cur = null;
+            try {
+                if (!FeatureFlags.safetyMaster) {
+                android.net.Uri uri = android.net.Uri
+                        .withAppendedPath(
+                                android.provider.ContactsContract
+                                        .PhoneLookup
+                                        .CONTENT_FILTER_URI,
+                                android.net.Uri.encode(num));
+                cur = getContentResolver().query(uri,
+                        new String[]{android.provider
+                                .ContactsContract.PhoneLookup
+                                .DISPLAY_NAME},
+                        null, null, null);
+                if (cur != null && cur.moveToFirst()) {
+                    FileLog.i("Xinyu caller-id contact"
+                            + " (no lookup)");
+                    return;
+                }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (cur != null) {
+                    try {
+                        cur.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            // 本地缓存（同号 30 天）。
+            try {
+                org.json.JSONObject cache =
+                        new org.json.JSONObject(
+                                places.getString(
+                                        "callerIdCache",
+                                        "{}"));
+                org.json.JSONObject hit =
+                        cache.optJSONObject(num);
+                if (hit != null && now - hit.optLong(
+                        "ts", 0) < 30L * 86400000L) {
+                    fireCallerId(hit.optString("text"),
+                            hit.optString("tag", ""));
+                    String hcat = hit.optString("cat",
+                            "");
+                    if (hcat.isEmpty()) {
+                        hcat = hit.optString("tag", "")
+                                .isEmpty() ? "none"
+                                        : "tag";
+                    }
+                    FileLog.i("Xinyu caller-id hit"
+                            + " source=cache cat=" + hcat
+                            + " text="
+                            + hit.optString("text"));
+                    return;
+                }
+            } catch (Throwable ignored) {
+            }
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    // v1156: 数据走主设备——黄页查
+                    // 询先委托主设备跑同一份查询，
+                    // 委托不成（离线/超时/被拒）回
+                    // 落本机直查，口径与时限不变。
+                    String[] r = CfgShare
+                            .callerIdViaPrimary(
+                                    NotificationService.this,
+                                    num);
+                    boolean viaPrimary = r != null;
+                    if (r == null) {
+                        r = callerIdLookup(num);
+                    }
+                    android.content.SharedPreferences pl =
+                            getSharedPreferences(
+                                    "flymebobo_places",
+                                    android.content.Context
+                                            .MODE_PRIVATE);
+                    if (r == null) {
+                        FileLog.i("Xinyu caller-id miss"
+                                + " source=none cat=miss"
+                                + " num=***"
+                                + num.substring(Math.max(0,
+                                        num.length() - 4)));
+                        return;
+                    }
+                    try {
+                        org.json.JSONObject cache =
+                                new org.json.JSONObject(
+                                        pl.getString(
+                                                "callerIdCache",
+                                                "{}"));
+                        org.json.JSONObject e =
+                                new org.json.JSONObject();
+                        e.put("text", r[0]);
+                        e.put("tag", r[1]);
+                        e.put("src", r[2]);
+                        e.put("cat", r[3]);
+                        e.put("ts", System
+                                .currentTimeMillis());
+                        cache.put(num, e);
+                        pl.edit().putString("callerIdCache",
+                                cache.toString()).apply();
+                    } catch (Throwable ignored) {
+                    }
+                    fireCallerId(r[0], r[1]);
+                    FileLog.i("Xinyu caller-id result"
+                            + " source=" + (viaPrimary
+                                    ? "primary" : r[2])
+                            + (viaPrimary
+                                    ? " inner=" + r[2]
+                                    : "")
+                            + " cat=" + r[3]
+                            + (r[1].isEmpty() ? ""
+                                    : " tag=" + r[1])
+                            + " text=" + r[0]);
+                }
+            }, "caller-id").start();
+        } catch (Throwable t) {
+            FileLog.i("CallerId check fail " + t);
+        }
+    }
+
+    /** Text 是否为标记词（机构名不含这些词）：
+     * 命中即按标记处理，主体另用归属地。 */
+    private static boolean isCallerTagText(String text) {
+        String[] kw = {"诈骗", "推销", "骚扰", "广告",
+                "营销", "中介", "催收", "快递", "送餐",
+                "外卖", "贷款", "保险", "房产", "装修",
+                "猎头", "培训"};
+        for (String k : kw) {
+            if (text.contains(k)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 归属地拼装（与 360 口径一致）：地域在前、
+     * 运营商以「 · 」缀后，任一为空自动省略。 */
+    private static String callerPlaceText(String loc,
+            String sp) {
+        loc = loc == null ? "" : loc.trim();
+        sp = sp == null ? "" : sp.trim();
+        if (loc.isEmpty()) {
+            return sp;
+        }
+        return sp.isEmpty() ? loc : loc + " · " + sp;
+    }
+
+    /** 号码查询接线（v1145，只发号码本身）：
+     * 主源 tmini PhoneInfo（无 Key 无签名）——
+     * 只看 Text：非空非标记词＝机构名（identity，
+     * 原样作展示主体）；非空含标记词＝标记（tag，
+     * 主体用归属地）；空＝普通号（none，只用归
+     * 属地）。IsHave 不是标记旗，禁止据此判标
+     * 记。主源连接 1s + 读取 1.5s（响铃期上限
+     * 2.5s），失败/超时/Text 空且无归属地时回
+     * 落 360 归属地库。返回 {主体, 标记,
+     * source, 类别}，全无结果返回 null（miss）。
+     * v1156: 改 package-private——CfgShare 主设
+     * 备侧 serve 的 callerid 服务直调同一份查询
+     * （isServing 守卫下不会自委托）。 */
+    static String[] callerIdLookup(String num) {
+        java.net.HttpURLConnection conn = null;
+        try {
+            java.net.URL url = new java.net.URL(
+                    "https://tmini.net/api/PhoneInfo"
+                            + "?phone=" + num);
+            conn = (java.net.HttpURLConnection)
+                    url.openConnection();
+            conn.setConnectTimeout(1000);
+            conn.setReadTimeout(1500);
+            conn.setRequestMethod("GET");
+            java.io.BufferedReader br =
+                    new java.io.BufferedReader(
+                            new java.io.InputStreamReader(
+                                    conn.getInputStream(),
+                                    "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+            br.close();
+            org.json.JSONObject j =
+                    new org.json.JSONObject(sb.toString());
+            org.json.JSONObject d =
+                    j.optJSONObject("data");
+            if (j.optInt("code", -1) == 0 && d != null) {
+                String text = d.optString("Text", "")
+                        .trim();
+                String place = callerPlaceText(
+                        d.optString("Province", "")
+                                + d.optString("City", ""),
+                        d.optString("CardType", ""));
+                if (!text.isEmpty()) {
+                    if (isCallerTagText(text)) {
+                        String who = place;
+                        if (who.isEmpty()) {
+                            String p360 =
+                                    callerId360Place(num);
+                            who = p360 == null
+                                    ? "陌生号码" : p360;
+                        }
+                        return new String[]{who, text,
+                                "tmini", "tag"};
+                    }
+                    return new String[]{text, "",
+                            "tmini", "identity"};
+                }
+                if (!place.isEmpty()) {
+                    return new String[]{place, "",
+                            "tmini", "none"};
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        String p = callerId360Place(num);
+        if (p != null && !p.isEmpty()) {
+            return new String[]{p, "", "360", "none"};
+        }
+        return null;
+    }
+
+    /** 360 归属地库（兜底，只发号码本身，连接/
+     * 读取各 1.5s 超时）：返回拼好的「地域 · 运
+     * 营商」，查不到/失败返回 null。 */
+    private static String callerId360Place(String num) {
+        java.net.HttpURLConnection conn = null;
+        try {
+            java.net.URL url = new java.net.URL(
+                    "https://cx.shouji.360.cn/phonearea"
+                            + ".php?number=" + num);
+            conn = (java.net.HttpURLConnection)
+                    url.openConnection();
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(1500);
+            conn.setRequestMethod("GET");
+            java.io.BufferedReader br =
+                    new java.io.BufferedReader(
+                            new java.io.InputStreamReader(
+                                    conn.getInputStream(),
+                                    "UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line);
+            }
+            br.close();
+            org.json.JSONObject j =
+                    new org.json.JSONObject(sb.toString());
+            org.json.JSONObject d = j.optJSONObject("data");
+            if (d == null) {
+                return null;
+            }
+            String place = callerPlaceText(
+                    d.optString("province", "")
+                            + d.optString("city", ""),
+                    d.optString("sp", ""));
+            return place.isEmpty() ? null : place;
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private void fireCallerId(String who, String tag) {
+        try {
+            String text;
+            boolean warn = "推销".equals(tag)
+                    || "诈骗".equals(tag)
+                    || (tag != null && (tag.contains("推销")
+                            || tag.contains("诈骗")));
+            if (tag != null && !tag.isEmpty()
+                    && !warn) {
+                text = who + " 来电（标记：" + tag + "）";
+            } else if (warn) {
+                text = "小心，" + who + " 来电，标记为"
+                        + tag;
+            } else {
+                text = "陌生来电：" + who;
+            }
+            android.content.Intent out =
+                    new android.content.Intent(
+                            MorningReceiver.ACTION_CALLERID);
+            out.setPackage("com.android.systemui");
+            out.putExtra("text", text);
+            sendBroadcast(out);
+        } catch (Throwable ignored) {
+        }
     }
 
     private boolean isCallNotification(StatusBarNotification statusBarNotification, Notification notification) {
@@ -9346,7 +13109,7 @@ public class NotificationService extends NotificationListenerService {
             // 点位、含被收纳的），总数对得上。
             PowerStats.noteAppNotif(
                     statusBarNotification.getPackageName());
-            if (isCallNotification(statusBarNotification, notification)) return;
+            if (isCallNotification(statusBarNotification, notification)) { callerIdCheck(statusBarNotification, notification); return; }
             MediaSession.Token token = null;
             Bundle bundle2 = notification.extras;
             if (bundle2 != null) {
@@ -9911,6 +13674,26 @@ public class NotificationService extends NotificationListenerService {
                         + " rel=" + z14
                         + " lk=" + nsLockKeep
                         + " master=" + nsNotifOn);
+                // v1180 模式切换（wei 21:41
+                // 定）：判定已落判到家（模式 B）
+                // 时，每条保留通知到达触发引擎
+                // 一趟实时查询刷新判定——通知本
+                // 身只管播报，查询是引擎被通知触
+                // 发的。未落判到家（模式 A）时本
+                // 调用直接返回，保鲜归基站变化＋
+                // 15s 查询会话。门与模式判读在
+                // VoiceAnnouncer.onKeptNotifi-
+                // cation 内收口；异步、不阻塞转
+                // 发链。
+                if (!origCancelled) {
+                    try {
+                        VoiceAnnouncer
+                                .onKeptNotification(this,
+                                        statusBarNotification
+                                                .getKey());
+                    } catch (Throwable ignored) {
+                    }
+                }
                 // v988(P3): v842 的 KeepAlive 诊断探针
                 // 整套下线——它要回答的问题（保留的通知
                 // 被谁撤走）当期已结案，探针却一直常开：
@@ -10008,6 +13791,21 @@ public class NotificationService extends NotificationListenerService {
                     sendBroadcast(intent3);
                 } catch (Throwable th24) {
                 }
+                // v1081: 局域网同步到达记账——与面板投递
+                // 同点位（唯一漏斗）：普通通知进账发给
+                // 对端，音乐/下载在 LanSync 源头拦下。
+                // 同步关着时 LanSync 未启动、零开销。
+                try {
+                    LanSync.onLocalPost(this,
+                            statusBarNotification.getKey(),
+                            statusBarNotification
+                                    .getPackageName(),
+                            text, text2,
+                            statusBarNotification
+                                    .getPostTime(),
+                            z6, z10);
+                } catch (Throwable ignored) {
+                }
                 if (origCancelled) {
                     try {
                         cancelNotif(statusBarNotification);
@@ -10016,6 +13814,107 @@ public class NotificationService extends NotificationListenerService {
                 }
             }
         } catch (Throwable th27) {
+        }
+    }
+
+    // ================= v1081 局域网面板同步桥 =================
+
+    /** 同步引擎的本机出口：远端事件落账后的效果全
+     * 在这里转成广播/本机动作——镜像行（出身是对
+     * 端）直投面板；本机通知被对端动过（出身是本
+     * 机、actor 是对端）按动作落地：read 只通知面
+     * 板标读，clear 连原通知一并撤（cancelByKey，
+     * 面板行由随后的移除链与状态广播双路收），
+     * store 通知面板挪进时光机。 */
+    private final LanSync.Sink lanSyncSink =
+            new LanSync.Sink() {
+                @Override
+                public void onRemotePost(LanSync.Entry e) {
+                    sendLanSyncRemote("post", e);
+                }
+
+                @Override
+                public void onRemoteState(LanSync.Entry e) {
+                    if (e == null) {
+                        return;
+                    }
+                    boolean mine = LanSync.myDevId(
+                            NotificationService.this)
+                            .equals(e.dev);
+                    if (mine
+                            && e.state == LanSync.ST_CLEARED) {
+                        try {
+                            cancelByKey(e.key, e.pkg);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    sendLanSyncRemote("state", e);
+                }
+
+                @Override
+                public void onCatchUp(int n) {
+                    FileLog.i("LanSync catchup applied n="
+                            + n);
+                }
+            };
+
+    /** 引擎 → 面板广播。target 由出身决定：本机通
+     * 知 = "local"（面板按真 key 找行），对端通知
+     * = "mirror"（面板按合成键找行）。 */
+    private void sendLanSyncRemote(String kind,
+            LanSync.Entry e) {
+        if (e == null) {
+            return;
+        }
+        try {
+            boolean mine = LanSync.myDevId(this)
+                    .equals(e.dev);
+            Intent it = new Intent(ACTION_LANSYNC_REMOTE);
+            it.setPackage("com.android.systemui");
+            it.putExtra("kind", kind);
+            it.putExtra("target", mine ? "local"
+                    : "mirror");
+            it.putExtra("dev", e.dev);
+            String name = "";
+            try {
+                name = LanSync.peerName(e.dev);
+            } catch (Throwable ignored) {
+            }
+            it.putExtra("name", mine
+                    ? LanSync.deviceName() : name);
+            it.putExtra("key", e.key);
+            it.putExtra("pkg", e.pkg == null
+                    ? "" : e.pkg);
+            it.putExtra("title", e.title == null
+                    ? "" : e.title);
+            it.putExtra("text", e.text == null
+                    ? "" : e.text);
+            it.putExtra("postTime", e.postTime);
+            it.putExtra("state", e.state);
+            sendBroadcast(it);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 关同步时的清行广播：面板把镜像行全摘掉。 */
+    private void sendLanSyncPurge() {
+        try {
+            Intent it = new Intent(ACTION_LANSYNC_REMOTE);
+            it.setPackage("com.android.systemui");
+            it.putExtra("kind", "purge");
+            sendBroadcast(it);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 总开关翻动（设置页广播来）：开 → 启引擎；
+     * 关 → 停引擎 + 面板清镜像行。 */
+    private void onLanSyncToggle(boolean on) {
+        if (on) {
+            LanSync.start(this, lanSyncSink);
+        } else {
+            LanSync.stop();
+            sendLanSyncPurge();
         }
     }
 
@@ -10083,6 +13982,11 @@ public class NotificationService extends NotificationListenerService {
             Intent intent2 = new Intent(ACTION_MUSIC_GONE);
             intent2.setPackage("com.android.systemui"); // v840 explicit delivery (audit high-5)
             intent2.putExtra("key", statusBarNotification.getKey());
+            // v1213: 带上包名——SystemUI 侧 key 漂移
+            // 时靠同包认领音乐结束，免得小签不自动
+            // 隐藏（用户反馈）。
+            intent2.putExtra("pkg",
+                    statusBarNotification.getPackageName());
             sendBroadcast(intent2);
         } catch (Throwable th4) {
         }
