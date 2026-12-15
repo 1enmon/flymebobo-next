@@ -260,6 +260,44 @@ public class InfoRemindReceiver extends BroadcastReceiver {
             }
             return;
         }
+        if (MorningReceiver.ACTION_POLISH_WATCHDOG.equals(
+                intent.getAction())) {
+            // v1268: 润色看门狗——8 秒到了，NS 已回
+            // （state=replied）就清标记走人；没回就补
+            // 念本地句（不空轮），并把 state 记成
+            // watchdog（NS 迟到回音见到它就不补一句）。
+            String roundKey = intent.getStringExtra("roundKey");
+            if (roundKey == null || roundKey.isEmpty()) {
+                return;
+            }
+            android.content.SharedPreferences polish =
+                    ctx.getSharedPreferences(
+                            MorningReceiver.POLISH_PREFS,
+                            Context.MODE_PRIVATE);
+            if ("replied".equals(polish.getString(
+                    "st_" + roundKey, ""))) {
+                polish.edit().remove("st_" + roundKey)
+                        .apply();
+                FileLog.i("Light polish watchdog done round="
+                        + roundKey);
+                return;
+            }
+            polish.edit().putString("st_" + roundKey,
+                    "watchdog").apply();
+            Intent out = new Intent(
+                    intent.getStringExtra("replyAction"));
+            out.setPackage("com.android.systemui");
+            out.putExtra("text",
+                    intent.getStringExtra("localText"));
+            out.putExtra("kind",
+                    intent.getStringExtra("replyKind"));
+            out.putExtra("xid",
+                    intent.getStringExtra("replyXid"));
+            ctx.sendBroadcast(out);
+            FileLog.i("Light polish watchdog speak local round="
+                    + roundKey);
+            return;
+        }
         if (!ACTION_FIRE.equals(intent.getAction())) {
             return;
         }
@@ -326,7 +364,26 @@ public class InfoRemindReceiver extends BroadcastReceiver {
         String head = headOf(kind);
         notifyOnce(ctx, id, title, sub, kind,
                 head + " · 还有" + minutes + "分钟 · " + title);
-        sendCountdownSpeak(ctx, id, kind, minutes);
+        String localText = "还有" + minutes + "分钟"
+                + verbOf(kind);
+        if (XinyuCls.polishOn(ctx)
+                && !XinyuEnh.inQuietHours(ctx)
+                && !TempSilence.isSystemDndOn(ctx)) {
+            // v1268: 开了心语 AI——先交 NS 写一句再念；
+            // 安静时段/免打扰不发 PREP（本轮只弹通知，
+            // 与本地路同口径）；NS 必回一次（润色句或
+            // 本地句），8 秒看门狗防无回音。
+            MorningReceiver.sendPolishPrep(ctx,
+                    "ticket-countdown",
+                    ticketMaterial(kind, title, minutes),
+                    localText, String.valueOf(minutes),
+                    MorningReceiver.ACTION_TICKET_COUNTDOWN,
+                    "ticket-countdown", "ticket-" + id,
+                    id + "_" + eventTime + "_" + minutes,
+                    null, null);
+        } else {
+            sendCountdownSpeak(ctx, id, kind, minutes);
+        }
         long next = now + ROUND_MS;
         if (next < eventTime) {
             setAlarm(ctx, id, next);
@@ -360,8 +417,10 @@ public class InfoRemindReceiver extends BroadcastReceiver {
         }
     }
 
-    /** v1257: 倒数播报动词——航班起飞、会议开会、
-     * 火车/公交/门票/演出/电影发车，其余出发。 */
+    /** v1268: 倒数播报动词——航班起飞、会议开会、电
+     * 影开场、演出开演、门票入场、火车/汽车发车，
+     * 其余出发。（v1257 把门票/演出/电影都算成发车
+     * 是错的，本版按种类说对；AI 润色时也按这张表。） */
     private static String verbOf(String kind) {
         if ("flight".equals(kind)) {
             return "起飞";
@@ -369,14 +428,37 @@ public class InfoRemindReceiver extends BroadcastReceiver {
         if ("meeting".equals(kind)) {
             return "开会";
         }
+        if ("movie".equals(kind)) {
+            return "开场";
+        }
+        if ("show".equals(kind)) {
+            return "开演";
+        }
+        if ("ticket".equals(kind)) {
+            return "入场";
+        }
         if ("train".equals(kind)
-                || "bus".equals(kind)
-                || "ticket".equals(kind)
-                || "show".equals(kind)
-                || "movie".equals(kind)) {
+                || "bus".equals(kind)) {
             return "发车";
         }
         return "出发";
+    }
+
+    /** v1268: 倒数润色的事实素材——种类名、标题、还
+     * 剩几分钟（数字以本地算好的为准，AI 只写句）。 */
+    private static String ticketMaterial(String kind,
+            String title, int minutes) {
+        String kindName = "train".equals(kind) ? "火车票"
+                : "flight".equals(kind) ? "机票"
+                : "meeting".equals(kind) ? "会议"
+                : "movie".equals(kind) ? "电影票"
+                : "show".equals(kind) ? "演出票"
+                : "ticket".equals(kind) ? "门票"
+                : "bus".equals(kind) ? "汽车票"
+                : "行程";
+        return "种类：" + kindName + "；标题："
+                + (title == null ? "" : title)
+                + "；还剩 " + minutes + " 分钟。";
     }
 
     private static String headOf(String kind) {

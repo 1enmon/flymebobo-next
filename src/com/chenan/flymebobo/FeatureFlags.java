@@ -361,6 +361,11 @@ public class FeatureFlags {
     // 不进本类（SystemUI 不碰 Key）。
     public static volatile boolean aiEnabled = true;
     public static volatile boolean aiSummary = true;
+    // v1268: 场景心语 AI 开关（aiCls_scene）的 SystemUI
+    // 镜像——通知播报润色在 SystemUI 侧先判这道门
+    // （App 进程侧读 XinyuCls.polishOn，同键同口径；
+    // 拨动走 FEATURE_TOGGLE 的 aiCls_scene 分支）。
+    public static volatile boolean aiClsScene = true;
     // v1151: 安全区两级显形（wei 定，取代 v1096
     // 的点版本号 7 次隐秘解锁——暗门整套取消）。
     // v1153: wei 改定，九项逐项开关全部撤掉、叠
@@ -1890,6 +1895,11 @@ public class FeatureFlags {
             aiEnabled = enabled;
             FileLog.i("Light ai -> "
                     + (enabled ? "on" : "off"));
+        } else if ("aiCls_scene".equals(key)) {
+            // v1268: 场景心语 AI 开关（播报润色门）。
+            aiClsScene = enabled;
+            FileLog.i("Light aiCls_scene -> "
+                    + (enabled ? "on" : "off"));
         } else if ("aiSummary".equals(key)) {
             aiSummary = enabled;
             FileLog.i("Light aiSummary -> "
@@ -2448,6 +2458,10 @@ public class FeatureFlags {
                     "aiEnabled", prefs, true);
             aiSummary = fileOrPrefsBool(
                     "aiSummary", prefs, true);
+            // v1268: 场景心语 AI 开关（aiCls_scene）
+            // 镜像——默认开。
+            aiClsScene = fileOrPrefsBool(
+                    "aiCls_scene", prefs, true);
             // v991: 语音播报十键（总开关默认关，其余
             // 默认开；口径见字段处注）。
             voiceAnnounce = fileOrPrefsBool(

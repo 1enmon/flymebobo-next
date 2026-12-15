@@ -1223,6 +1223,10 @@ public class XposedEntry extends XposedModule {
         // v1257: 票务倒数播报（只念不闪）。
         filter.addAction(
                 MorningReceiver.ACTION_TICKET_COUNTDOWN);
+        // v1268: 通知播报润色回程（NS 写的润色句或
+        // 本地句，BubbleWindow.onNotifPolished 收）。
+        filter.addAction(
+                MorningReceiver.ACTION_NOTIF_POLISHED);
         // v1262: 天气预报播报（只念不闪，走
         // NODE_MORNING）。
         filter.addAction(
@@ -2907,6 +2911,21 @@ public class XposedEntry extends XposedModule {
                     if (bw != null) {
                         bw.speakTicketCountdown(
                                 intent.getStringExtra("text"));
+                    }
+                    return;
+                }
+                // v1268: 通知播报润色回程——NS 写的润色
+                // 句（或本地句）到了就念，迟到回包由
+                // BubbleWindow 的待回表丢弃。
+                if (MorningReceiver.ACTION_NOTIF_POLISHED
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onNotifPolished(
+                                intent.getStringExtra("reqId"),
+                                intent.getStringExtra("text"),
+                                intent.getBooleanExtra(
+                                        "polished", false));
                     }
                     return;
                 }

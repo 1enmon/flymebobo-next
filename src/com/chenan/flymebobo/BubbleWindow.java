@@ -2487,6 +2487,14 @@ public class BubbleWindow {
     // 进程分析，结果回来存这里。标签值 suspect /
     // promo / important，按通知 key 存。
     private String lightAiSummary;
+    // v1268: 通知播报润色待回表（reqId → 本地句 +
+    // 源通知 + 兜底任务），6 秒无回音就念本地句
+    // （不空轮）；NS 迟到回包到时表里已没了，直接
+    // 丢弃、不念两遍。
+    private final java.util.Map<String, Object[]>
+            notifPolishPending =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long NOTIF_POLISH_WAIT_MS = 6000L;
     // v735: 今日卡改版——实时天气（NS 代拉、30 分
     // 钟缓存，落盘 weather_live.txt）、今日一句
     // （后台随机自刷新，落盘 today_line.txt）、今
@@ -7035,18 +7043,33 @@ public class BubbleWindow {
                 // 进此块，不念；续闪不经此地，不重
                 // 念）。v1027: 移进本支——纯更新派生
                 // 的只刷文本、不出声（与不重闪同口径）。
-                VoiceAnnouncer.speak(app,
-                        VoiceAnnouncer.NODE_SUMMARY,
-                        lightAiSummary);
+                // v1268: 详细档通知播报开着时不念摘要
+                // （每条通知已全文念过，摘要再念一遍
+                // 是重复；闪与显示照旧，只拦出声）。
+                if (!detailedBroadcastOn()) {
+                    VoiceAnnouncer.speak(app,
+                            VoiceAnnouncer.NODE_SUMMARY,
+                            lightAiSummary);
+                } else {
+                    FileLog.i("Light ai summary held"
+                            + " (detailed broadcast on)");
+                }
             } else {
                 FileLog.i("Light ai summary held"
                         + " (lockscreen, no flash)");
                 // v1010 原口径：锁屏留置时出声仍走
                 // VoiceAnnouncer 自己的锁屏门（见上
                 // 方 v1010 注），此处保持。
-                VoiceAnnouncer.speak(app,
-                        VoiceAnnouncer.NODE_SUMMARY,
-                        lightAiSummary);
+                // v1268: 详细档播报开着时同样不念
+                // 摘要（同上支）。
+                if (!detailedBroadcastOn()) {
+                    VoiceAnnouncer.speak(app,
+                            VoiceAnnouncer.NODE_SUMMARY,
+                            lightAiSummary);
+                } else {
+                    FileLog.i("Light ai summary held"
+                            + " (detailed broadcast on)");
+                }
             }
         } else if (adoptedQuiet
                 && lightAiSummary != null
@@ -27056,11 +27079,16 @@ public class BubbleWindow {
             // （原回落旧句「有一条新通知」随本
             // 版一并换，原行为路径不变、只换
             // 句式）。
-            VoiceAnnouncer.speak(app,
-                    VoiceAnnouncer.NODE_ARRIVAL,
-                    t.isEmpty()
-                            ? label + "来消息了"
-                            : label + "那边说，" + t, d);
+            String titleLocal = t.isEmpty()
+                    ? label + "来消息了"
+                    : label + "那边说，" + t;
+            if (t.isEmpty()
+                    || !speakArrivalPolished(label, t, "",
+                            "", "title", titleLocal, d)) {
+                VoiceAnnouncer.speak(app,
+                        VoiceAnnouncer.NODE_ARRIVAL,
+                        titleLocal, d);
+            }
             return;
         }
         // full 档：标题是「人」时走「{应用名}
@@ -27074,6 +27102,12 @@ public class BubbleWindow {
         // 出说话人，全回落事由式，绝不对事由标
         // 题用「说」。标题正文都空回落 app 档句。
         String fullText;
+        // v1268: 润色校验用的事实（人句：说话人＋
+        // 正文；事由式：标题＋正文）——两档都空时
+        // 留空、直接念本地句。
+        String polishTitle = "";
+        String polishContent = "";
+        String polishSender = "";
         if (t.isEmpty() && x.isEmpty()) {
             fullText = label + "有一条新通知";
         } else if (isLightMsgApp(d.pkg)
@@ -27088,16 +27122,149 @@ public class BubbleWindow {
                     && !content.equals(sender)) {
                 fullText = label + "里，" + sender
                         + "说，" + content;
+                polishTitle = sender;
+                polishContent = content;
+                polishSender = sender;
             } else {
                 fullText = arrivalMatterText(label,
                         t, x);
+                polishTitle = t;
+                polishContent = x;
             }
         } else {
             fullText = arrivalMatterText(label, t, x);
+            polishTitle = t;
+            polishContent = x;
         }
-        VoiceAnnouncer.speak(app,
-                VoiceAnnouncer.NODE_ARRIVAL,
-                fullText, d);
+        if (polishContent.isEmpty()
+                && polishTitle.isEmpty()) {
+            VoiceAnnouncer.speak(app,
+                    VoiceAnnouncer.NODE_ARRIVAL,
+                    fullText, d);
+        } else if (!speakArrivalPolished(label,
+                polishTitle, polishContent, polishSender,
+                "full", fullText, d)) {
+            VoiceAnnouncer.speak(app,
+                    VoiceAnnouncer.NODE_ARRIVAL,
+                    fullText, d);
+        }
+    }
+
+    /** v1268: 通知播报润色——开了心语 AI（AI 总开关
+     * ＋场景心语 AI 开关）就把事实托 NS 写一句再
+     * 念（应用名/标题/正文一字不改，NS 侧校验）；
+     * AI 关着就回 false、调用方念本地句。回 true
+     * 表示 PREP 已发、回音到了由 onNotifPolished
+     * 念；6 秒无回音由兜底任务念本地句（不空轮）。
+     * app 档与打码分支不走这里（没内容可润色、
+     * 或根本不念内容）。 */
+    private boolean speakArrivalPolished(String label,
+            String title, String content, String sender,
+            String detail, String localText,
+            NotifData d) {
+        try {
+            if (!FeatureFlags.aiEnabled
+                    || !FeatureFlags.aiClsScene) {
+                return false;
+            }
+            String reqId = java.util.UUID.randomUUID()
+                    .toString();
+            StringBuilder mat = new StringBuilder();
+            mat.append("应用：").append(label).append("\n");
+            if (title != null && !title.isEmpty()) {
+                mat.append("标题：").append(title)
+                        .append("\n");
+            }
+            if (sender != null && !sender.isEmpty()
+                    && !sender.equals(title)) {
+                mat.append("说话人：").append(sender)
+                        .append("\n");
+            }
+            if (content != null && !content.isEmpty()) {
+                mat.append("正文：").append(content)
+                        .append("\n");
+            }
+            mat.append("档位：").append(detail);
+            android.content.Intent prep =
+                    new android.content.Intent(
+                            MorningReceiver
+                                    .ACTION_POLISH_PREP);
+            prep.putExtra("polishKind", "notif");
+            prep.putExtra("material", mat.toString());
+            prep.putExtra("localText", localText);
+            prep.putExtra("replyAction",
+                    MorningReceiver.ACTION_NOTIF_POLISHED);
+            prep.putExtra("reqId", reqId);
+            prep.putExtra("checkLabel", label);
+            prep.putExtra("checkTitle",
+                    title == null ? "" : title);
+            prep.putExtra("checkContent",
+                    content == null ? "" : content);
+            prep.putExtra("roundKey", "");
+            app.sendBroadcast(prep);
+            final String rid = reqId;
+            final String lText = localText;
+            final NotifData src = d;
+            Runnable fallback = new Runnable() {
+                @Override
+                public void run() {
+                    Object[] slot =
+                            notifPolishPending.remove(rid);
+                    if (slot == null) {
+                        return;
+                    }
+                    FileLog.i("Voice notif polish timeout,"
+                            + " speak local");
+                    VoiceAnnouncer.speak(app,
+                            VoiceAnnouncer.NODE_ARRIVAL,
+                            lText, src);
+                }
+            };
+            notifPolishPending.put(reqId,
+                    new Object[]{localText, d, fallback});
+            handler.postDelayed(fallback,
+                    NOTIF_POLISH_WAIT_MS);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** v1268: 通知播报润色回程——NS 写的润色句（或
+     * 本地句）到了就念它，6 秒看门狗已念本地句的
+     * 迟到回包直接丢弃（不念两遍）。 */
+    public void onNotifPolished(String reqId, String text,
+            boolean polished) {
+        try {
+            if (reqId == null) {
+                return;
+            }
+            Object[] slot =
+                    notifPolishPending.remove(reqId);
+            if (slot == null) {
+                FileLog.i("Voice notif polish late drop");
+                return;
+            }
+            handler.removeCallbacks((Runnable) slot[2]);
+            String finalText = text == null || text.isEmpty()
+                    ? (String) slot[0] : text;
+            VoiceAnnouncer.speak(app,
+                    VoiceAnnouncer.NODE_ARRIVAL, finalText,
+                    (NotifData) slot[1]);
+            FileLog.i("Voice notif polished=" + polished);
+        } catch (Throwable t) {
+            FileLog.i("Voice notif polished fail " + t);
+        }
+    }
+
+    /** v1268: 详细档通知播报是否开着——语音播报总开
+     * 关开、普通通知播报范围开、详细程度是「应用名
+     * 和内容」（全文档）。开着时摘要只显示、不念
+     * （每条通知已全文念过）。 */
+    private static boolean detailedBroadcastOn() {
+        return FeatureFlags.voiceAnnounce
+                && FeatureFlags.voiceScopeArrival
+                && "full".equals(FeatureFlags.voiceNormalDetail);
     }
 
     /** v1011 full 档事由式组词：「{应用名}提醒

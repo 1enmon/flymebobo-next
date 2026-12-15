@@ -66,6 +66,26 @@ public class MorningReceiver extends BroadcastReceiver {
     // 侧 BubbleWindow.speakTicketCountdown 只念、不闪。
     public static final String ACTION_TICKET_COUNTDOWN =
             "com.chenan.flymebobo.TICKET_COUNTDOWN";
+    // v1268: 播报润色——固定模板播报先交心语写一句
+    // 再念。PREP 从触发侧（App 进程）发到 NS，NS 生
+    // 成后按 replyAction 回 SystemUI；8 秒看门狗
+    // （POLISH_WATCHDOG，InfoRemindReceiver 收）防
+    // NS 无回音时本轮漏念。NOTIF_POLISHED 是通知播
+    // 报润色回 SystemUI 的动作。
+    public static final String ACTION_POLISH_PREP =
+            "com.chenan.flymebobo.POLISH_PREP";
+    public static final String ACTION_POLISH_WATCHDOG =
+            "com.chenan.flymebobo.POLISH_WATCHDOG";
+    public static final String ACTION_NOTIF_POLISHED =
+            "com.chenan.flymebobo.NOTIF_POLISHED";
+    // v1268: 润色总预算 5 秒（借道＋付费合起来不超
+    // 5 秒）；看门狗 8 秒（留 3 秒回程余量）。完成
+    // 标记存档（触发侧与 NS 共用；只记本轮是否已
+    // 回，看门狗到点凭它决定补不补念）。
+    public static final long POLISH_BUDGET_SEC = 5L;
+    public static final long POLISH_WATCHDOG_MS = 8000L;
+    public static final String POLISH_PREFS =
+            "flymebobo_polish";
     // v1207: 待办提醒三出口（办完了/晚点再提/不是
     // 待办）从面板回 App 进程落账。
     public static final String ACTION_TODO_ACTION =
@@ -8948,6 +8968,92 @@ public class MorningReceiver extends BroadcastReceiver {
                 + " basis " + basis + " text=" + text);
     }
 
+    /** v1268: 播报润色 PREP——触发侧只发一次，NS 生成
+     * 后按 replyAction 回 SystemUI（润色句或本地句，
+     * 必回一次）；8 秒看门狗防 NS 无回音。material
+     * 是给 AI 的事实（数字以本地算好的为准），
+     * localText 是 AI 关/失败时的本地句。checkNums
+     * 是润色句必须原样含着的数字（逗号隔开，如分钟/
+     * 电量/存储/亮屏小时，防 AI 编数字）。matsJson
+     * 非空且 histKind 非空时，NS 用终稿句记一条心语
+     * 历史（只记 AI 路，本地路触发侧自己记）。 */
+    static void sendPolishPrep(Context ctx,
+            String polishKind, String material,
+            String localText, String checkNums,
+            String replyAction, String replyKind,
+            String replyXid, String roundKey,
+            String histKind, String matsJson) {
+        try {
+            Intent prep = new Intent(ACTION_POLISH_PREP);
+            prep.putExtra("polishKind", polishKind);
+            prep.putExtra("material", material);
+            prep.putExtra("localText", localText);
+            prep.putExtra("checkNums", checkNums);
+            prep.putExtra("replyAction", replyAction);
+            prep.putExtra("replyKind", replyKind);
+            prep.putExtra("replyXid", replyXid);
+            prep.putExtra("roundKey", roundKey);
+            prep.putExtra("histKind", histKind);
+            prep.putExtra("matsJson", matsJson);
+            ctx.sendBroadcast(prep);
+            // 看门狗：NS 回音到点前先排好，8 秒后凭
+            // 完成标记决定补不补念。
+            schedulePolishWatchdog(ctx, roundKey, localText,
+                    replyAction, replyKind, replyXid);
+            FileLog.i("Xinyu polish prep kind=" + polishKind
+                    + " round=" + roundKey);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1268: 润色看门狗——一轮只排一次，8 秒后由
+     * InfoRemindReceiver 收：NS 已回（state=replied）
+     * 就清标记走人；没回就补念本地句（不空轮）。 */
+    static void schedulePolishWatchdog(Context ctx,
+            String roundKey, String localText,
+            String replyAction, String replyKind,
+            String replyXid) {
+        try {
+            if (roundKey == null || roundKey.isEmpty()) {
+                return;
+            }
+            android.app.AlarmManager am =
+                    (android.app.AlarmManager)
+                            ctx.getSystemService(
+                                    Context.ALARM_SERVICE);
+            if (am == null) {
+                return;
+            }
+            Intent i = new Intent(ctx,
+                    InfoRemindReceiver.class);
+            i.setAction(ACTION_POLISH_WATCHDOG);
+            i.putExtra("roundKey", roundKey);
+            i.putExtra("localText", localText);
+            i.putExtra("replyAction", replyAction);
+            i.putExtra("replyKind", replyKind);
+            i.putExtra("replyXid", replyXid);
+            android.app.PendingIntent pi =
+                    android.app.PendingIntent.getBroadcast(ctx,
+                            roundKey.hashCode(), i,
+                            android.app.PendingIntent
+                                    .FLAG_UPDATE_CURRENT
+                                    | android.app.PendingIntent
+                                            .FLAG_IMMUTABLE);
+            long trigger = System.currentTimeMillis()
+                    + POLISH_WATCHDOG_MS;
+            try {
+                am.setExactAndAllowWhileIdle(
+                        android.app.AlarmManager.RTC_WAKEUP,
+                        trigger, pi);
+            } catch (Throwable t) {
+                am.setAndAllowWhileIdle(
+                        android.app.AlarmManager.RTC_WAKEUP,
+                        trigger, pi);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 通话中引擎不开口（Kai 自加·未接来电件的红线
      * 延伸到全引擎）：best-effort 查通话状态，无权限
      * 时按不在通话处理（闪本身无声、低风险）。 */
@@ -9113,9 +9219,6 @@ public class MorningReceiver extends BroadcastReceiver {
                     FileLog.i("XinyuBattery held kind=" + kind
                             + " pct=" + pct + " why=timing-gate");
                 } else {
-                    sendSceneFlash(ctx, kind, text,
-                            "pct=" + pct + " low=" + low
-                                    + " full=" + full);
                     JSONObject mats = XinyuEnh.materialsOf(
                             null, null, null, null, null,
                             "电量 " + pct + "% · "
@@ -9129,8 +9232,28 @@ public class MorningReceiver extends BroadcastReceiver {
                         mats.remove("relation");
                     } catch (Throwable ignored) {
                     }
-                    XinyuEnh.recordHistory(ctx, kind, text,
-                            "free", mats);
+                    if (XinyuCls.polishOn(ctx)) {
+                        // v1268: 开了心语 AI——先交 NS 写
+                        // 一句再念（NS 回本地句兜底、8 秒
+                        // 看门狗补念）；历史由 NS 用终稿
+                        // 句记，触发侧不再记。
+                        String xid = "local-" + kind + "-"
+                                + System.currentTimeMillis();
+                        sendPolishPrep(ctx, kind,
+                                "电量 " + pct + "% · "
+                                        + (charging ? "充电中" : "未充电")
+                                        + " · 阈值低电 " + low
+                                        + "% / 充满 " + full + "%",
+                                text, String.valueOf(pct),
+                                ACTION_SCENE, kind, xid, xid,
+                                kind, mats.toString());
+                    } else {
+                        sendSceneFlash(ctx, kind, text,
+                                "pct=" + pct + " low=" + low
+                                        + " full=" + full);
+                        XinyuEnh.recordHistory(ctx, kind, text,
+                                "free", mats);
+                    }
                     if ("battery-low".equals(kind)) {
                         lowFired = true;
                     } else {
@@ -9176,11 +9299,23 @@ public class MorningReceiver extends BroadcastReceiver {
             }
             places.edit().putString("sceneStorageDate",
                     today).apply();
-            sendSceneFlash(ctx, "storage",
-                    "手机存储只剩 "
-                            + (free / 1048576L)
-                            + " MB 了，抽空清一清吧。",
-                    "freeMB=" + (free / 1048576L));
+            long freeMB = free / 1048576L;
+            String localText = "手机存储只剩 " + freeMB
+                    + " MB 了，抽空清一清吧。";
+            if (XinyuCls.polishOn(ctx)) {
+                // v1268: 开了心语 AI——先交 NS 写一句
+                // 再念（NS 回本地句兜底、8 秒看门狗补念）。
+                String xid = "local-storage-"
+                        + System.currentTimeMillis();
+                sendPolishPrep(ctx, "storage",
+                        "手机剩余存储 " + freeMB + " MB",
+                        localText, String.valueOf(freeMB),
+                        ACTION_SCENE, "storage", xid, xid,
+                        null, null);
+            } else {
+                sendSceneFlash(ctx, "storage", localText,
+                        "freeMB=" + freeMB);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -9231,15 +9366,27 @@ public class MorningReceiver extends BroadcastReceiver {
                                     "sceneCareCount", 0)
                             : 0) + 1);
             ed.apply();
-            sendSceneFlash(ctx, "screen",
-                    "盯屏幕快 "
-                            + ((now - since) / 3600000L)
-                            + " 小时了，起来活动活动、"
-                            + "看看远处吧。",
-                    "screenOnMin="
-                            + ((now - since) / 60000L)
-                            + " at=" + (atWork ? "work"
-                                    : "home"));
+            long hours = (now - since) / 3600000L;
+            String localText = "盯屏幕快 " + hours
+                    + " 小时了，起来活动活动、看看远处吧。";
+            if (XinyuCls.polishOn(ctx)) {
+                // v1268: 开了心语 AI——先交 NS 写一句
+                // 再念（NS 回本地句兜底、8 秒看门狗补念）。
+                String xid = "local-screen-"
+                        + System.currentTimeMillis();
+                sendPolishPrep(ctx, "screen",
+                        "连续亮屏 " + hours + " 小时 · "
+                                + (atWork ? "在公司" : "在家"),
+                        localText, String.valueOf(hours),
+                        ACTION_SCENE, "screen", xid, xid,
+                        null, null);
+            } else {
+                sendSceneFlash(ctx, "screen", localText,
+                        "screenOnMin="
+                                + ((now - since) / 60000L)
+                                + " at=" + (atWork ? "work"
+                                        : "home"));
+            }
         } catch (Throwable ignored) {
         }
     }

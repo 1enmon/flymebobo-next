@@ -4475,6 +4475,16 @@ public class NotificationService extends NotificationListenerService {
                                 handleScenePrep(
                                         intent);
                             } else if (MorningReceiver
+                                    .ACTION_POLISH_PREP
+                                    .equals(intent
+                                            .getAction())) {
+                                // v1268: 播报润色（票务倒数/
+                                // 充电/存储/久屏/通知播报）——
+                                // 本接收器已在线程里跑，与
+                                // handleScenePrep 同路。
+                                handlePolishPrep(
+                                        intent);
+                            } else if (MorningReceiver
                                     .ACTION_HOME_GREET_PREP
                                     .equals(intent
                                             .getAction())) {
@@ -4680,6 +4690,10 @@ public class NotificationService extends NotificationListenerService {
                     MorningReceiver.ACTION_WORKOFF_PREP);
             filter.addAction(
                     MorningReceiver.ACTION_SCENE_PREP);
+            // v1268: 播报润色 PREP（票务倒数/充电/存
+            // 储/久屏/通知播报，先交心语写一句再念）。
+            filter.addAction(
+                    MorningReceiver.ACTION_POLISH_PREP);
             filter.addAction(
                     MorningReceiver.ACTION_SEVERE_PREP);
             filter.addAction(
@@ -6638,6 +6652,303 @@ aiFastOverride.remove();
             FileLog.i("Wx advice fail " + t);
             return null;
         }
+    }
+
+    /** v1268: 播报润色——触发侧（票务倒数/充电/存储/
+     * 久屏/通知播报）把固定模板句与事实素材托来，
+     * 这里用心语通道现写一句再回 SystemUI 念。门：
+     * AI 总开关与场景心语 AI 开关任一关着、或安静
+     * 时段/免打扰、或 AI 调用失败/超时/回空/没过校
+     * 验，都回本地句（不空轮、不报错）。回程必有一
+     * 次（润色句或本地句）；触发侧 8 秒看门狗兜底。
+     * 看门狗已补念过本地句（state=watchdog）时不
+     * 再回，避免一轮念两遍。 */
+    private void handlePolishPrep(
+            android.content.Intent intent) {
+        String polishKind =
+                intent.getStringExtra("polishKind");
+        String material =
+                intent.getStringExtra("material");
+        String localText =
+                intent.getStringExtra("localText");
+        String replyAction =
+                intent.getStringExtra("replyAction");
+        String replyKind =
+                intent.getStringExtra("replyKind");
+        String replyXid =
+                intent.getStringExtra("replyXid");
+        String roundKey =
+                intent.getStringExtra("roundKey");
+        String reqId = intent.getStringExtra("reqId");
+        String matsJson =
+                intent.getStringExtra("matsJson");
+        String histKind =
+                intent.getStringExtra("histKind");
+        if (polishKind == null) polishKind = "";
+        if (localText == null) localText = "";
+        if (replyAction == null || replyAction.isEmpty()) {
+            return;
+        }
+        String finalText = localText;
+        boolean polished = false;
+        try {
+            // 安静时段/免打扰：不调 AI（省额度），回本地
+            // 句——SystemUI 漏斗到点仍会拦下不念。
+            if (XinyuCls.polishOn(this)
+                    && !XinyuEnh.inQuietHours(this)
+                    && !TempSilence.isSystemDndOn(this)) {
+                String polishedText = askPolish(polishKind,
+                        material, localText, intent);
+                if (polishedText != null
+                        && !polishedText.isEmpty()) {
+                    finalText = polishedText;
+                    polished = true;
+                }
+            }
+        } catch (Throwable t) {
+            FileLog.i("Polish fail kind=" + polishKind
+                    + " " + t);
+        }
+        try {
+            // 看门狗已补念过本地句（state=watchdog）——
+            // 不再补一句，免一轮念两遍。
+            android.content.SharedPreferences polish =
+                    getSharedPreferences(
+                            MorningReceiver.POLISH_PREFS,
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            if (roundKey != null && !roundKey.isEmpty()) {
+                String st = polish.getString(
+                        "st_" + roundKey, "");
+                if ("watchdog".equals(st)) {
+                    polish.edit().remove("st_" + roundKey)
+                            .apply();
+                    FileLog.i("Polish skip late kind="
+                            + polishKind + " round="
+                            + roundKey);
+                    return;
+                }
+                polish.edit().putString("st_" + roundKey,
+                        "replied").apply();
+            }
+            android.content.Intent out =
+                    new android.content.Intent(replyAction);
+            out.setPackage("com.android.systemui");
+            out.putExtra("text", finalText);
+            out.putExtra("polished", polished);
+            if (replyKind != null) {
+                out.putExtra("kind", replyKind);
+            }
+            if (replyXid != null) {
+                out.putExtra("xid", replyXid);
+            }
+            if (reqId != null) {
+                out.putExtra("reqId", reqId);
+            }
+            sendBroadcast(out);
+            // 充电类：AI 路的历史由这里用终稿句记（本
+            // 地路触发侧已记过，不重复；AI 失败回本地
+            // 句时也记，src 记 free，与旧口径一致）。
+            if (histKind != null && !histKind.isEmpty()) {
+                try {
+                    org.json.JSONObject mats = null;
+                    if (matsJson != null
+                            && !matsJson.isEmpty()) {
+                        mats = new org.json.JSONObject(
+                                matsJson);
+                    }
+                    String sSrc = aiProvTl.get();
+                    if (sSrc == null || sSrc.isEmpty()) {
+                        sSrc = polished ? "paid" : "free";
+                    }
+                    XinyuEnh.recordHistory(this, histKind,
+                            finalText, sSrc, mats);
+                } catch (Throwable ignored) {
+                }
+            }
+            FileLog.i("Polish reply kind=" + polishKind
+                    + " polished=" + polished);
+        } catch (Throwable t) {
+            FileLog.i("Polish reply fail " + t);
+        }
+    }
+
+    /** v1268: 润色单问——走场景心语的取数口与分流
+     * （心语通道 FN_XINYU、主词＋润色简报键），总
+     * 预算 5 秒。AI 只写一句、不编数字（数字以素材
+     * 为准）；通知类必须原样含着应用名、标题与正文，
+     * 否则判失败回本地。 */
+    private String askPolish(String polishKind,
+            String material, String localText,
+            android.content.Intent intent) {
+        try {
+            boolean isNotif = "notif".equals(polishKind);
+            String briefKey = isNotif
+                    ? AiPrompts.KEY_POLISH_NOTIF
+                    : AiPrompts.KEY_POLISH_REMIND;
+            String briefDef = isNotif
+                    ? AiPrompts.POLISH_NOTIF_DEFAULT
+                    : AiPrompts.POLISH_REMIND_DEFAULT;
+            android.content.SharedPreferences aiPrefs =
+                    getSharedPreferences("flymebobo_ai",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            String apiKey = multiKey("xinyu",
+                    AiKey.decrypt(aiPrefs.getString(
+                            "aiKey", "")));
+            boolean useAicy = aiFreeFirst(
+                    MultiApi.FN_XINYU);
+            if (!useAicy && (apiKey == null
+                    || apiKey.isEmpty())) {
+                FileLog.i("Polish skip kind=" + polishKind
+                        + " why=no-channel");
+                return null;
+            }
+            String name = morningPersonaName();
+            String who = name.isEmpty()
+                    ? "贴身助理" : "「" + name + "」";
+            StringBuilder mat = new StringBuilder();
+            if (material != null && !material.isEmpty()) {
+                mat.append(material).append("\n");
+            }
+            mat.append("本地句（AI 关着/失败时就念这句）：")
+                    .append(localText == null ? ""
+                            : localText);
+            String prompt = "\n"
+                    + withPersonaName(AiPrompts.get(this,
+                            AiPrompts.KEY_XINYU,
+                            AiPrompts.XINYU_DEFAULT))
+                    + "\n\n"
+                    + withPersonaName(AiPrompts.get(this,
+                            briefKey, briefDef))
+                    + "\n\n" + mat.toString()
+                    + "\n（以" + who + "的身份说。）";
+            String r = rowAskTimed(MultiApi.FN_XINYU,
+                    useAicy,
+                    "你是" + who + "，只输出正文。",
+                    multiBase("xinyu",
+                            aiPrefs.getString("aiBase",
+                                    "https://api.deepseek.com")),
+                    apiKey,
+                    multiModel("xinyu",
+                            aiPrefs.getString("aiModel",
+                                    "deepseek-chat")),
+                    prompt,
+                    MorningReceiver.POLISH_BUDGET_SEC);
+            String t = isNotif
+                    ? cleanLineReply(r, 1, 600)
+                    : cleanLineReply(r, 4, 80);
+            if (t == null || t.isEmpty()) {
+                FileLog.i("Polish ai empty/fail kind="
+                        + polishKind);
+                return null;
+            }
+            // 通知类：润色句必须原样含着应用名、标题
+            // 与正文（防 AI 概括/改写消息内容）；提醒
+            // 类：必须含着素材里的数字（防编数字）。
+            if (!polishCheck(polishKind, t, intent)) {
+                FileLog.i("Polish check fail kind="
+                        + polishKind);
+                return null;
+            }
+            return t;
+        } catch (Throwable t) {
+            FileLog.i("Polish fail " + t);
+            return null;
+        }
+    }
+
+    /** v1268: 润色校验——通知类：润色句须原样含着应
+     * 用名、标题与正文（去空白后比对，防 AI 概括/改
+     * 写消息内容）；提醒类：润色句须含着 checkNums
+     * 里的每个数字（逗号隔开，如分钟/电量/存储/亮
+     * 屏小时，防 AI 编数字）。任一缺了都判失败、回
+     * 本地。 */
+    private static boolean polishCheck(String polishKind,
+            String text, android.content.Intent intent) {
+        try {
+            String norm = text.replaceAll("\\s+", "");
+            if ("notif".equals(polishKind)) {
+                String[] keys = {
+                        intent.getStringExtra("checkLabel"),
+                        intent.getStringExtra("checkTitle"),
+                        intent.getStringExtra("checkContent"),
+                };
+                for (String k : keys) {
+                    if (k == null || k.isEmpty()) {
+                        continue;
+                    }
+                    String nk = k.replaceAll("\\s+", "");
+                    if (!nk.isEmpty() && !norm.contains(nk)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            String nums = intent.getStringExtra("checkNums");
+            if (nums == null || nums.isEmpty()) {
+                return true;
+            }
+            for (String n : nums.split(",")) {
+                String num = n.trim();
+                if (!num.isEmpty() && !norm.contains(num)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** v1268: 带总预算的 rowAsk（播报润色专用）——借
+     * 道腿先问（上限 awaitSec），不通且有 Key 再走
+     * 付费腿（用剩下的时间）；总耗时不超 awaitSec
+     * 太多。超时/失败都回 null，调用方回本地句。 */
+    private String rowAskTimed(String fn,
+            boolean freeFirst, String system,
+            String apiBase, String apiKey, String apiModel,
+            String prompt, long awaitSec) {
+        long start = android.os.SystemClock
+                .elapsedRealtime();
+        if (freeFirst) {
+            String r = aicyAskTimed(system, prompt,
+                    awaitSec);
+            if (r != null) {
+                if (!"shared".equals(aiProvTl.get())) {
+                    aiProvTl.set("free");
+                }
+                return r;
+            }
+            if (apiKey == null || apiKey.isEmpty()) {
+                FileLog.i("RowModeTimed fn=" + fn
+                        + " free borrow-fail no-key -> null");
+                return null;
+            }
+        }
+        long left = awaitSec - (android.os.SystemClock
+                .elapsedRealtime() - start) / 1000;
+        if (left <= 0) {
+            return null;
+        }
+        return aiChatOnceTimedPaidOnly(apiBase, apiKey,
+                apiModel, prompt, left, null, null);
+    }
+
+    /** v1268: 带上限的借道直问（aicyAsk 的限时版，
+     * 同 ping 门口径；委托主设备那步同款先走）。 */
+    private String aicyAskTimed(String system, String user,
+            long awaitSec) {
+        aiProvTl.remove();
+        if (!CfgShare.isServing()) {
+            CfgShare.AiResult via = CfgShare
+                    .aiViaPrimary(this, "aicy", system, user);
+            if (via != null && via.text != null) {
+                aiProvTl.set("shared");
+                return via.text;
+            }
+        }
+        return aicyAskInternal(system, user, true, awaitSec);
     }
 
     /** v1265: 中文条目判定——含汉字且汉字数不少

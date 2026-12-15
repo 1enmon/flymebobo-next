@@ -145,6 +145,14 @@ public class PromptSettingsActivity extends Activity {
             new Item("对你说话的", "心语简报 · 天气预报推荐",
                     AiPrompts.KEY_WX_ADVICE,
                     AiPrompts.WX_ADVICE_DEFAULT),
+            // v1268: 播报润色提示词（固定模板播报先交
+            // 心语写一句再念；提醒类与通知播报各一键）。
+            new Item("对你说话的", "心语简报 · 播报润色（提醒）",
+                    AiPrompts.KEY_POLISH_REMIND,
+                    AiPrompts.POLISH_REMIND_DEFAULT),
+            new Item("对你说话的", "心语简报 · 播报润色（通知）",
+                    AiPrompts.KEY_POLISH_NOTIF,
+                    AiPrompts.POLISH_NOTIF_DEFAULT),
             // v1254: 10 条新功能场景简报（wei 2026-12-14
             // 定「全部都加」）——点开是方案 §四.2 的
             // 默认词，可改可存；场景 id 见 XinyuCls.

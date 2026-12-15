@@ -170,6 +170,26 @@ public final class XinyuCls {
         }
     }
 
+    /** v1268: AI 总开关是否开着（默认开；aiEnabled，
+     * 与 FeatureFlags.aiEnabled 同键同口径）。 */
+    public static boolean masterOn(Context ctx) {
+        try {
+            return ctx.getSharedPreferences(
+                    "flymebobo_features",
+                    Context.MODE_PRIVATE)
+                    .getBoolean("aiEnabled", true);
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
+    /** v1268: 播报润色门——AI 总开关开着、且场景心语
+     * AI 开关（aiCls_scene）开着，才把播报先交给心
+     * 语写一句；任一关着都念本地版。不新增开关。 */
+    public static boolean polishOn(Context ctx) {
+        return masterOn(ctx) && aiOn(ctx, SCENE);
+    }
+
     // v1249: speakOn() 已删——全树无人调用（真正读
     // voiceCls 的是 FeatureFlags.voiceCls_* 字段）。
     // v1251: aiGenOn() 已删——同样零调用的死代码。
