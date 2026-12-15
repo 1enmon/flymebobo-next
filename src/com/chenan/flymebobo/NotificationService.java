@@ -9927,9 +9927,14 @@ aiFastOverride.remove();
                                 int idx = t.optInt("i", -1);
                                 // v1220 多标签解析：tags 数组优先，
                                 // 兼容旧 tag 单值/逗号串（存量自定义
-                                // 提示词）；conf<95 不出标不沉淀
-                                // （准确度门，归普通不误标），
-                                // 缺 conf 按旧口径放行。
+                                // 提示词）；缺 conf 按旧口径放行。
+                                // v1269（wei 定：AI 那边不要可信
+                                // 度，可信度是真对本地的）：
+                                // conf 只记日志、不作门——AI 返回
+                                // 的标不管 conf 多少都照常出标；
+                                // 沉淀也无条件调 learnMulti，信不
+                                // 信由本地机制定（CONFIRM_MIN=2
+                                // 转正、matchMulti 准确度门）。
                                 int conf = t.optInt("conf", 100);
                                 java.util.List<String> tagList =
                                         new java.util.ArrayList<>();
@@ -9967,12 +9972,10 @@ aiFastOverride.remove();
                                     clean.remove("normal");
                                 }
                                 if (clean.isEmpty()) clean.add("normal");
-                                if (conf < 95) {
-                                    FileLog.i("Light ai tags low conf="
-                                            + conf + " dropped");
-                                    clean.clear();
-                                    clean.add("normal");
-                                }
+                                // v1269: conf 只记、不拦（wei 定：
+                                // AI 那边不要可信度门）。
+                                FileLog.i("Light ai tags conf="
+                                        + conf);
                                 String tag = android.text.TextUtils.join(
                                         ",", clean);
                                 if (idx >= 0
@@ -9983,15 +9986,15 @@ aiFastOverride.remove();
                                             .append(tag)
                                             .append("\n");
                                     hit++;
-                                    if (conf >= 95) {
-                                        LearnedTags.learnMulti(
-                                                NotificationService.this,
-                                                tPkgs.get(idx),
-                                                tTitles.get(idx),
-                                                tTexts.get(idx),
-                                                new java.util.ArrayList<>(
-                                                        clean));
-                                    }
+                                    // v1269: 无条件沉淀本地学习
+                                    // （转正与否由 CONFIRM_MIN 定）。
+                                    LearnedTags.learnMulti(
+                                            NotificationService.this,
+                                            tPkgs.get(idx),
+                                            tTitles.get(idx),
+                                            tTexts.get(idx),
+                                            new java.util.ArrayList<>(
+                                                    clean));
                                 }
                             }
                         }

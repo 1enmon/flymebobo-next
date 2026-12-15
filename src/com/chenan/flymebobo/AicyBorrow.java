@@ -3160,8 +3160,28 @@ public class AicyBorrow {
             return;
         }
         if (json == null) {
-            catalogFail(why, "catalog-json-null (key absent)");
-            return;
+            // v1269: 冷启动竞态——宿主还没来得及
+            // 写 catalog key 就触发了导出（2026-
+            // 12-15 日志 08:15:26 首读 null、0.3
+            // 秒后重读即有 6120 字节）。先等 2 秒
+            // 重读一次，仍没有才记失败；aicy-
+            // catalog 是后台线程，等多久都不挡 UI。
+            try {
+                Thread.sleep(2000);
+            } catch (Throwable ignored) {
+            }
+            try {
+                json = kvGetString(kv, CATALOG_JSON_KEY);
+            } catch (Throwable t) {
+                catalogFail(why, "kv-read-threw: "
+                        + rootCause(t));
+                return;
+            }
+            if (json == null) {
+                catalogFail(why, "catalog-json-null "
+                        + "(key absent)");
+                return;
+            }
         }
         if (json.trim().isEmpty()) {
             catalogFail(why, "catalog-json-empty");

@@ -2452,6 +2452,12 @@ public class MorningReceiver extends BroadcastReceiver {
         String key = amapKey(ctx);
         if (key == null || key.isEmpty()) {
             lastAmapFail = "no-key";
+            // v1269: 这条原来静默（2026-12-15 日志
+            // 里 17 次 amap=fail、一次 "Weather amap
+            // fail" 都没有，就是死在这）——自报，
+            // 种子被旧标记拦下时种子侧另记一行。
+            FileLog.i("Weather amap fail: "
+                    + lastAmapFail);
             return null;
         }
         try {
@@ -3403,7 +3409,14 @@ public class MorningReceiver extends BroadcastReceiver {
     }
 
     /** v935: 取一次定位——先用数小时内的 last-
-     * known；没有再单次请求（总等约 10 秒）。
+     * known；没有再单次请求（总等约 30 秒）。
+     * v1269: 10 秒 → 30 秒——2026-12-15 日志
+     * 里早上 17 次 "no fix (no last-known, single
+     * update timeout)"，都是隔夜闲置后冷启动、
+     * last-known 为空又 10 秒内拿不到现 fix；到
+     * 09:47 last-known 已是 age=0h，证明只是冷
+     * 启动慢。≤100m 的点一到就提前收工（latch），
+     * 30 秒只是上限，平常不受影响。
      * v1135: 精确口径——GPS 优先序、last-known 在
      * 新鲜窗内按精度择优、单次请求拿到 ≤100m 的点
      * 即收工（先到的粗点只作兜底、更准的后到点覆
@@ -3524,7 +3537,7 @@ public class MorningReceiver extends BroadcastReceiver {
             }
             if (any) {
                 try {
-                    latch.await(10,
+                    latch.await(30,
                             java.util.concurrent
                                     .TimeUnit.SECONDS);
                 } catch (Throwable ignored) {
@@ -5301,7 +5314,14 @@ public class MorningReceiver extends BroadcastReceiver {
                             "amapKey", "");
             if (enc != null && !enc.isEmpty()) {
                 String plain = AiKey.decrypt(enc);
-                if (plain != null) {
+                // v1269: 存值在但解出空串别直接回——
+                // decrypt 失败回 "" 不是 null（跨进
+                // 程/跨 UID 钥匙串对不上就会这样），
+                // 原 `plain != null` 恒真，种子永无
+                // 机会，裁判腿静默 no-key；空串掉到
+                // 底下的种子路。
+                if (plain != null
+                        && !plain.trim().isEmpty()) {
                     return plain.trim();
                 }
             }

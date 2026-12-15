@@ -49,7 +49,8 @@ import java.util.concurrent.TimeUnit;
  * 解析时跳过坏行，不炸。
  */
 public class SettingsStore {
-    /** v464 的旧位置（SELinux-blocked，大概率写不进去，仍顺手写一份）。 */
+    /** v464 的旧位置（SELinux-blocked，大概率写不进去；
+     * v1269 起不再写，只留作读候选）。 */
     public static final String FILE_TMP =
             "/data/local/tmp/flymebobo_settings.txt";
     /** 备份文件名。 */
@@ -1228,8 +1229,13 @@ public class SettingsStore {
     /** v923: 原 saveAll 本体（同步全量落盘），现只由保存
      * 线程调用。主位置是 /sdcard/flymebobo/（v473，用户
      * 指定；自动建文件夹，公开目录，卸载不删，SystemUI
-     * 也能读）。App 专属外部目录和 /data/local/tmp 顺手
-     * 也写一份（能写就写，写不上拉倒，不报错）。 */
+     * 也能读）。App 专属外部目录顺手也写一份（能写就写，
+     * 写不上拉倒，不报错）。
+     * v1269: /data/local/tmp 写腿已撤——这条路自 v464
+     * 起就是 SELinux-blocked（见本文件头注释），每
+     * 次保存都在日志里报 fail（2026-12-15 日志 25
+     * 次），读腿仍保留（readPaths 里还有 FILE_TMP，
+     * 旧文件在就当恢复候选，不写只读）。 */
     private static void saveAllSync(Context appCtx) {
         if (appCtx == null) {
             return;
@@ -1278,18 +1284,9 @@ public class SettingsStore {
         if (extPath != null) {
             noteSave(okList, failList, extPath, extOk);
         }
-        // 兜底位置 2：/data/local/tmp（能写就写，写不上拉倒）。
-        boolean tmpOk = false;
-        try {
-            File tmp = new File(FILE_TMP);
-            File parent = tmp.getParentFile();
-            if (parent != null) {
-                parent.mkdirs();
-            }
-            tmpOk = writeFile(tmp, content);
-        } catch (Throwable ignored) {
-        }
-        noteSave(okList, failList, FILE_TMP, tmpOk);
+        // v1269: 兜底位置 2（/data/local/tmp）写腿已撤，
+        // 见本方法头注释（SELinux-blocked 的死腿，
+        // 每回保存都报 fail）；读腿不动。
         try {
             FileLog.i("SettingsStore save ok="
                     + (okList.length() == 0 ? "-" : okList.toString())
