@@ -1,0 +1,1154 @@
+package com.chenan.flymebobo;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.net.URLEncoder;
+import java.util.ArrayList;
+import java.util.List;
+
+/** v1271: 推荐动作卡（面板问答卡 · 打开 App）——
+ * 心语开口问推荐（歌/店/东西）时，面板上出一张
+ * 带动作的问答卡：点「放」拉起音乐 App 接着放，
+ * 点「打开看看」打开 App 并自动搜出那个东西。
+ *
+ * 存储分册（wei 2026-12-08 定）：待答的推荐卡
+ * 独占 flymebobo_recocard 一册（与问答卡
+ * flymebobo_panelask、登记账 flymebobo_places
+ * 各分其册）；记下的 App 链接独占
+ * flymebobo_applinks 一册（与记忆本 AiMemory
+ * 主账分开，链接只是记忆本的附属记法，不混进
+ * 七大类条目）。
+ *
+ * 打开分两档（wei 2026-12-16 定）：「搜到」档
+ * 肯定能——打开 App 进搜索结果页；「直达」档
+ * 有条件——记忆里有那一家在对应 App 里的专属
+ * 链接才能一步到位，没有先走搜到，不硬凑。
+ * 链接的合法来源只有两个：① 模块自己用直达链
+ * 打开时记下用的那条链；② wei 通过系统分享把
+ * 一家店/一件东西/一首歌的链接分享给
+ * flymebobo 时记下来。不钩任何 App 的进程。 */
+public final class RecoCard {
+
+    public static final String PREFS =
+            "flymebobo_recocard";
+    public static final String LINK_PREFS =
+            "flymebobo_applinks";
+    /** 面板上一次最多挂几张未答的推荐卡。 */
+    public static final int MAX_QUEUE = 3;
+
+    /** v1273: 诊断测试卡 id 前缀——测试卡与心语
+     * 真推荐的卡同队同渲染，面板侧凭此前缀认出
+     * 测试卡（安静时段不拦手动测试）。
+     * v1282: 直插口 offerTest 已撤，测试卡改由
+     * 真路生成后经正常 offer() 进队（队尾、不插
+     * 队首、不撤上一张）；此前缀只留作面板侧认
+     * 手动测试卡的标记（安静时段不拦手动测试那
+     * 条显示规则），不再代表直插。 */
+    public static final String TEST_ID_PREFIX =
+            "reco-test-";
+
+    /** v1273: 是不是诊断测试卡。 */
+    public static boolean isTestCard(Card c) {
+        return c != null && c.id != null
+                && c.id.startsWith(TEST_ID_PREFIX);
+    }
+
+    /** 音乐 App（与 NotificationService 的
+     * isKnownMusicApp 同表）。 */
+    public static final String[] MUSIC_PKGS = {
+            "com.tencent.qqmusic",
+            "com.netease.cloudmusic",
+            "com.kugou.android",
+            "cn.kuwo.player",
+            "cmccwm.mobilemusic",
+            "com.ximalaya.ting.android",
+            "com.luna.music",
+            "com.meizu.media.music"};
+
+    /** v1278: 挑一台装了的音乐 App（上次用的优先，
+     * 再按 MUSIC_PKGS 顺序）。原在 MorningReceiver，
+     * 面板侧直接放歌也要用，搬到 RecoCard 共用——
+     * 只读 PackageManager 与 flymebobo_features 里
+     * 的 lastMusicPkg，SystemUI 进程读 prefs 为空
+     * 时自然落到按表挑，不会崩。 */
+    public static String pickMusicPkg(Context ctx,
+            String want) {
+        try {
+            android.content.pm.PackageManager pm =
+                    ctx.getPackageManager();
+            if (want != null && !want.isEmpty()
+                    && pm.getLaunchIntentForPackage(want)
+                            != null) {
+                return want;
+            }
+            String last = ctx.getSharedPreferences(
+                    "flymebobo_features",
+                    Context.MODE_PRIVATE).getString(
+                    "lastMusicPkg", "");
+            if (last != null && !last.isEmpty()
+                    && pm.getLaunchIntentForPackage(last)
+                            != null) {
+                return last;
+            }
+            for (String p : MUSIC_PKGS) {
+                if (pm.getLaunchIntentForPackage(p)
+                        != null) {
+                    return p;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    public static final String PKG_MEITUAN =
+            "com.sankuai.meituan";
+
+    /** v1286: App/游戏名 → 包名（提到就上面板
+     * 用）：按已安装 App 的启动器显示名精确匹
+     * 配（去空格后比对），找不到返回空、不猜。
+     * 走 queryIntentActivities（启动器入口可见，
+     * 不用 QUERY_ALL_PACKAGES）。 */
+    public static String pkgForAppLabel(Context ctx,
+            String name) {
+        if (ctx == null || name == null) return "";
+        String want = name.replace(" ", "")
+                .replace("　", "").trim();
+        if (want.isEmpty()) return "";
+        try {
+            android.content.pm.PackageManager pm =
+                    ctx.getPackageManager();
+            android.content.Intent li =
+                    new android.content.Intent(
+                            android.content.Intent
+                                    .ACTION_MAIN);
+            li.addCategory(android.content.Intent
+                    .CATEGORY_LAUNCHER);
+            java.util.List<android.content.pm.ResolveInfo>
+                    rs = pm.queryIntentActivities(li, 0);
+            for (android.content.pm.ResolveInfo r : rs) {
+                if (r == null
+                        || r.activityInfo == null) {
+                    continue;
+                }
+                String label = "";
+                try {
+                    CharSequence cs = r.loadLabel(pm);
+                    label = cs == null ? ""
+                            : cs.toString();
+                } catch (Throwable ignored) {
+                }
+                String norm = label.replace(" ", "")
+                        .replace("　", "").trim();
+                if (want.equalsIgnoreCase(norm)) {
+                    return r.activityInfo.packageName;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+    public static final String PKG_TAOBAO =
+            "com.taobao.taobao";
+    public static final String PKG_WAIMAI =
+            "com.sankuai.meituan.takeoutnew";
+    public static final String PKG_AMAP =
+            "com.autonavi.minimap";
+
+    /** v1288: 高德关键字导航深链（附近推荐直接导
+     * 航用，2026-12-16 高德官方 URI API 文档核实：
+     * androidamap://keywordNavi?sourceApplication=
+     * …&keyword=…&style=2，按名称搜终点、选定后直
+     * 接导航；keyword 中文要 URI 编码）。 */
+    public static String naviUriFor(String keyword) {
+        if (keyword == null) return null;
+        keyword = keyword.trim();
+        if (keyword.isEmpty()) return null;
+        try {
+            String q = java.net.URLEncoder.encode(
+                    keyword, "UTF-8");
+            return "androidamap://keywordNavi"
+                    + "?sourceApplication=flymebobo"
+                    + "&keyword=" + q + "&style=2";
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** v1288: 找一个已装的视频 App（看什么用）——
+     * 按启动器显示名认（哔哩哔哩/爱奇艺/腾讯视频/
+     * 优酷/芒果TV），找到返回包名，找不到返回空。
+     * 只打开 App，不编搜剧深链（没核实过）。 */
+    public static String videoAppPkg(Context ctx) {
+        if (ctx == null) return "";
+        String[] wants = {"哔哩哔哩", "爱奇艺", "腾讯视频",
+                "优酷", "芒果TV"};
+        try {
+            android.content.pm.PackageManager pm =
+                    ctx.getPackageManager();
+            android.content.Intent li =
+                    new android.content.Intent(
+                            android.content.Intent
+                                    .ACTION_MAIN);
+            li.addCategory(android.content.Intent
+                    .CATEGORY_LAUNCHER);
+            java.util.List<android.content.pm.ResolveInfo>
+                    rs = pm.queryIntentActivities(li, 0);
+            for (String w : wants) {
+                for (android.content.pm.ResolveInfo r : rs) {
+                    if (r == null
+                            || r.activityInfo == null) {
+                        continue;
+                    }
+                    String label = "";
+                    try {
+                        CharSequence cs = r.loadLabel(pm);
+                        label = cs == null ? ""
+                                : cs.toString();
+                    } catch (Throwable ignored) {
+                    }
+                    String norm = label.replace(" ", "")
+                            .replace("　", "").trim();
+                    if (w.equalsIgnoreCase(norm)) {
+                        return r.activityInfo.packageName;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    private RecoCard() {
+    }
+
+    public static final class Card {
+        public String id = "";
+        public String scene = "";
+        /** song / shop / item / app / navi / video
+         * （v1286 提到就上面板：游戏/App 只打开，
+         * 不搜；v1288：navi=附近推荐直接导航（高德
+         * keywordNavi），video=看什么（只打开视频
+         * App，搜剧深链没核实过不编） */
+        public String kind = "";
+        public String name = "";
+        /** 目标 App 包名（可空：放歌时现场再定） */
+        public String pkg = "";
+        /** 搜关键词（默认同 name） */
+        public String keyword = "";
+        /** 心语开口问的那句话（卡面正文） */
+        public String text = "";
+        public long createdAt = 0;
+    }
+
+    public static final class OpenPlan {
+        /** direct / search / launch */
+        public String mode = "";
+        public String uri = "";
+        public String pkg = "";
+        public String detail = "";
+    }
+
+    private static SharedPreferences prefs(Context ctx) {
+        return ctx.getSharedPreferences(PREFS,
+                Context.MODE_PRIVATE);
+    }
+
+    private static SharedPreferences linkPrefs(
+            Context ctx) {
+        return ctx.getSharedPreferences(LINK_PREFS,
+                Context.MODE_PRIVATE);
+    }
+
+    private static JSONObject cardJson(Card c) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("id", c.id);
+            o.put("scene", c.scene);
+            o.put("kind", c.kind);
+            o.put("name", c.name);
+            o.put("pkg", c.pkg);
+            o.put("keyword", c.keyword);
+            o.put("text", c.text);
+            o.put("createdAt", c.createdAt);
+            return o;
+        } catch (Throwable t) {
+            return new JSONObject();
+        }
+    }
+
+    private static Card cardFrom(JSONObject o) {
+        if (o == null) return null;
+        Card c = new Card();
+        c.id = o.optString("id", "");
+        c.scene = o.optString("scene", "");
+        c.kind = o.optString("kind", "");
+        c.name = o.optString("name", "");
+        c.pkg = o.optString("pkg", "");
+        c.keyword = o.optString("keyword", "");
+        c.text = o.optString("text", "");
+        c.createdAt = o.optLong("createdAt", 0);
+        if (c.id.isEmpty() || c.kind.isEmpty()) return null;
+        return c;
+    }
+
+    private static JSONArray queueFromPrefs(Context ctx) {
+        try {
+            return new JSONArray(prefs(ctx).getString(
+                    "queue", "[]"));
+        } catch (Throwable t) {
+            return new JSONArray();
+        }
+    }
+
+    /** v1275: 跨进程镜像文件——队写在 App 进程、
+     * 读在 SystemUI 进程（BubbleWindow），
+     * SharedPreferences 每进程一份内存缓存、写了
+     * 另一边照旧读旧值（v1273 的 queueSeq 失效机
+     * 制跨进程无效：seq 本身也是从过期缓存里读
+     * 的——05:29:24 那次打开距上次 23 秒、seq 仍
+     * 是旧值，05:31:15 那次 peek 读的还是过期空
+     * 队）。照 SettingsStore 的做法走磁盘镜像：
+     * /sdcard/flymebobo/flymebobo_recocard.json，
+     * 每次读都从磁盘重新解析、不缓存；文件缺失/
+     * 读错/解析失败回落到 prefs。读哪份凭 seq：
+     * 镜像 seq 更大用镜像，否则用 prefs（写侧
+     * 自己的 prefs 永远最新，读侧过期缓存的 seq
+     * 永远追不上镜像）。 */
+    public static final String MIRROR_NAME =
+            "flymebobo_recocard.json";
+
+    private static File mirrorFile() {
+        return new File(SettingsStore.DIR_PUBLIC,
+                MIRROR_NAME);
+    }
+
+    /** v1276: 镜像读走 SettingsStore.readTextRobust
+     * （普通读 + su -c cat 兜底；读不到时分类记在
+     * lastTextReadStatus，供原因日志区分“文件不在”
+     * 还是“在但读不出来”）——v1275 的裸
+     * FileInputStream 在 SystemUI 侧被分区存储拦
+     * 住时静默回 null，与裸写一样是 v1204/v716
+     * 早就修过的病根（LearnedTags 词表 0 条同
+     * 病）。文件不在 / 解析失败仍回 null，读侧
+     * 回落 prefs。 */
+    private static JSONObject readMirror() {
+        try {
+            String s = SettingsStore.readTextRobust(
+                    mirrorFile().getAbsolutePath());
+            if (s == null || s.isEmpty()) return null;
+            return new JSONObject(s);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** v1276: 镜像写走 SettingsStore.writeTextRobust
+     * （普通写 + su 兜底 cp + chmod 644 + mv，与
+     * 设置镜像、LearnedTags 词表同口径）——v1275
+     * 的裸 FileOutputStream 写 /sdcard/flymebobo/
+     * 被 Android 11+ 分区存储拦住、静默失败，镜
+     * 像文件根本没建起来（v475/v1204 同病），读
+     * 侧回落过期 prefs、todoask 六次 false。写
+     * 在单线程后台跑：su 最多等 10 秒，不能堵
+     * MorningReceiver 主线程；单线程保证多次改
+     * 队按调用顺序落盘，不会新写被旧写盖掉。队
+     * 从本进程内存里的 prefs 读，一定是新鲜的。
+     * 写失败记一行 FileLog（App 进程，能进导出
+     * 日志）；失败不删旧镜像（旧镜像 seq 仍比过
+     * 期 prefs 新，留着比删了强）。全程
+     * try/catch，绝不影响 prefs 写。 */
+    private static final java.util.concurrent.ExecutorService
+            MIRROR_WRITER =
+            java.util.concurrent.Executors
+                    .newSingleThreadExecutor();
+
+    private static void writeMirror(Context ctx) {
+        final String json;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("queue", queueFromPrefs(ctx));
+            o.put("queueSeq", prefs(ctx).getLong(
+                    "queueSeq", 0L));
+            json = o.toString();
+        } catch (Throwable t) {
+            return;
+        }
+        final Context appCtx =
+                ctx == null ? null : ctx.getApplicationContext();
+        final File dest = mirrorFile();
+        MIRROR_WRITER.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    boolean ok = SettingsStore.writeTextRobust(
+                            appCtx, dest, json);
+                    if (!ok) {
+                        FileLog.i("RecoCard mirror write fail");
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    /** v1278: App 链接记忆的磁盘镜像（与队列镜像
+     * 同口径）——面板跑在 SystemUI 进程，读不到
+     * App 的私有 prefs（flymebobo_applinks），
+     * 面板侧直接发打开深链时 resolveOpen 会看不
+     * 到直达档、只能走搜索档；镜像让面板侧也能
+     * 读到记下的链接，直达档照常一步到位。文件
+     * /sdcard/flymebobo/flymebobo_applinks.json，
+     * 读走 SettingsStore.readTextRobust，写走
+     * writeTextRobust（单线程后台，与队列镜像共
+     * 用 MIRROR_WRITER）；写失败记一行、不删旧
+     * 镜像。prefs 非空时以 prefs 为准（App 进程
+     * 自己的 prefs 永远最新），prefs 为空才读镜
+     * 像——只在 SystemUI 侧生效。 */
+    public static final String LINK_MIRROR_NAME =
+            "flymebobo_applinks.json";
+
+    private static File linkMirrorFile() {
+        return new File(SettingsStore.DIR_PUBLIC,
+                LINK_MIRROR_NAME);
+    }
+
+    private static JSONArray readLinkMirror() {
+        try {
+            String s = SettingsStore.readTextRobust(
+                    linkMirrorFile().getAbsolutePath());
+            if (s == null || s.isEmpty()) return null;
+            JSONObject o = new JSONObject(s);
+            if (!o.has("links")) return null;
+            return o.getJSONArray("links");
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static void writeLinkMirror(Context ctx) {
+        final String json;
+        try {
+            JSONObject o = new JSONObject();
+            o.put("links", links(ctx));
+            json = o.toString();
+        } catch (Throwable t) {
+            return;
+        }
+        final Context appCtx =
+                ctx == null ? null : ctx.getApplicationContext();
+        final File dest = linkMirrorFile();
+        MIRROR_WRITER.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    boolean ok = SettingsStore.writeTextRobust(
+                            appCtx, dest, json);
+                    if (!ok) {
+                        FileLog.i(
+                                "RecoCard link mirror write fail");
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    private static JSONArray queue(Context ctx) {
+        try {
+            JSONObject m = readMirror();
+            if (m != null && m.has("queue")) {
+                long mSeq = m.optLong("queueSeq", -1);
+                long pSeq = prefs(ctx).getLong(
+                        "queueSeq", 0L);
+                if (mSeq > pSeq) {
+                    return m.getJSONArray("queue");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return queueFromPrefs(ctx);
+    }
+
+    private static void saveQueue(Context ctx,
+            JSONArray a) {
+        try {
+            prefs(ctx).edit().putString("queue",
+                    a.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 新推荐卡进队（同 id 去重；满 3 张时最老
+     * 的一并丢掉并打日志）。 */
+    public static void offer(Context ctx, Card c) {
+        if (ctx == null || c == null
+                || c.id == null || c.id.isEmpty()) {
+            return;
+        }
+        try {
+            JSONArray a = queue(ctx);
+            JSONArray kept = new JSONArray();
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                if (c.id.equals(o.optString("id", ""))) {
+                    continue;
+                }
+                kept.put(o);
+            }
+            while (kept.length() >= MAX_QUEUE) {
+                JSONObject drop = kept.optJSONObject(0);
+                JSONArray next = new JSONArray();
+                for (int i = 1; i < kept.length(); i++) {
+                    next.put(kept.optJSONObject(i));
+                }
+                kept = next;
+                FileLog.i("RecoCard queue full drop id="
+                        + (drop == null ? ""
+                                : drop.optString("id", "")));
+            }
+            kept.put(cardJson(c));
+            saveQueue(ctx, kept);
+            bumpSeq(ctx);
+            FileLog.i("RecoCard offer kind=" + c.kind
+                    + " name=" + c.name + " id=" + c.id);
+        } catch (Throwable t) {
+            FileLog.i("RecoCard offer fail " + t);
+        }
+    }
+
+    /** v1273: 队列序号（面板侧凭它认出队变了，
+     * 不用等 30 秒缓存过期再读队首）。offer /
+     * remove 都 bump 一次（v1282: offerTest 已撤）。
+     * v1275: seq 也跨进程失效——镜像 seq 更大
+     * 时认镜像，否则认 prefs（取两边更新的那
+     * 个）。 */
+    public static long queueSeq(Context ctx) {
+        if (ctx == null) return 0;
+        try {
+            long pSeq = prefs(ctx).getLong("queueSeq", 0L);
+            JSONObject m = readMirror();
+            if (m != null) {
+                long mSeq = m.optLong("queueSeq", -1);
+                if (mSeq > pSeq) return mSeq;
+            }
+            return pSeq;
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** v1276: 读队诊断串（供面板侧原因日志，一行
+     * 打全）：镜像在不在 / 能不能读 / 多长、镜像
+     * seq 与队里几张、prefs seq 与队里几张、队首
+     * id、最近一次稳健读的分类（0=OK 1=文件不在
+     * 2=读失败，见 SettingsStore.lastTextReadStatus
+     * ——读的是本次 readMirror 刚那次的分类）。
+     * 只做一次镜像读 + 一次 prefs 读，不重复读。 */
+    public static String diagQueue(Context ctx) {
+        File f = mirrorFile();
+        boolean ex = false;
+        boolean cr = false;
+        long len = -1;
+        try {
+            ex = f.exists();
+            cr = f.canRead();
+            len = f.length();
+        } catch (Throwable ignored) {
+        }
+        long mSeq = -1;
+        int mN = -1;
+        String peekId = "null";
+        JSONObject m = readMirror();
+        if (m != null) {
+            mSeq = m.optLong("queueSeq", -1);
+            try {
+                JSONArray q = m.getJSONArray("queue");
+                mN = q.length();
+                for (int i = 0; i < q.length(); i++) {
+                    Card c = cardFrom(q.optJSONObject(i));
+                    if (c != null) {
+                        peekId = c.id;
+                        break;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        long pSeq = -1;
+        int pN = -1;
+        try {
+            pSeq = prefs(ctx).getLong("queueSeq", 0L);
+            pN = queueFromPrefs(ctx).length();
+        } catch (Throwable ignored) {
+        }
+        int rs = SettingsStore.lastTextReadStatus();
+        return "mirror:ex=" + ex + "/canRead=" + cr
+                + "/len=" + len + "/mSeq=" + mSeq
+                + "/mN=" + mN + " prefs:pSeq=" + pSeq
+                + "/pN=" + pN + " peek=" + peekId
+                + " read=" + rs;
+    }
+
+    private static void bumpSeq(Context ctx) {
+        try {
+            SharedPreferences p = prefs(ctx);
+            p.edit().putLong("queueSeq",
+                    p.getLong("queueSeq", 0L) + 1)
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+        // v1275: prefs 写完再写镜像（offer /
+        // remove 两处改队后都调 bumpSeq，
+        // 别处没有改队不调 bumpSeq 的路）。
+        writeMirror(ctx);
+    }
+
+    /** 队首未答的卡（面板一次只露一张）。 */
+    public static Card peek(Context ctx) {
+        if (ctx == null) return null;
+        try {
+            JSONArray a = queue(ctx);
+            for (int i = 0; i < a.length(); i++) {
+                Card c = cardFrom(a.optJSONObject(i));
+                if (c != null) return c;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** v1282: 队里有没有这张卡（诊断真路测试报
+     * 结果时核验：offer() 之后队里认得到这张卡
+     * 才算进队）。 */
+    public static boolean containsId(Context ctx,
+            String id) {
+        if (ctx == null || id == null
+                || id.isEmpty()) return false;
+        try {
+            JSONArray a = queue(ctx);
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o != null
+                        && id.equals(o.optString(
+                                "id", ""))) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    public static int pendingCount(Context ctx) {
+        if (ctx == null) return 0;
+        try {
+            return queue(ctx).length();
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** 答完/不要后撤下这张卡。 */
+    public static void remove(Context ctx, String id) {
+        if (ctx == null || id == null) return;
+        try {
+            JSONArray a = queue(ctx);
+            JSONArray kept = new JSONArray();
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                if (id.equals(o.optString("id", ""))) {
+                    continue;
+                }
+                kept.put(o);
+            }
+            if (kept.length() != a.length()) {
+                saveQueue(ctx, kept);
+                bumpSeq(ctx);
+                FileLog.i("RecoCard remove id=" + id);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ---------- 名字归一 ----------
+
+    /** 剥《》「」与空白，转小写，供链接匹配用。 */
+    public static String normalizeName(String s) {
+        if (s == null) return "";
+        return s.replace("《", "").replace("》", "")
+                .replace("「", "").replace("」", "")
+                .replace(" ", "").replace("　", "")
+                .toLowerCase(java.util.Locale.US).trim();
+    }
+
+    /** 取文本里第一个《歌名》；没有返回空。 */
+    public static String parseSongName(String text) {
+        if (text == null) return "";
+        int a = text.indexOf('《');
+        int b = a >= 0 ? text.indexOf('》', a + 1) : -1;
+        if (a < 0 || b <= a + 1) return "";
+        return text.substring(a + 1, b).trim();
+    }
+
+    // ---------- App 链接记忆 ----------
+
+    private static JSONArray links(Context ctx) {
+        try {
+            JSONArray a = new JSONArray(linkPrefs(ctx).getString(
+                    "links", "[]"));
+            if (a.length() > 0) return a;
+            // v1278: prefs 为空时读链接镜像——面板在
+            // SystemUI 进程，App 私有 prefs 读出来永远
+            // 是空；镜像是 saveLink 时同写的副本。
+            JSONArray m = readLinkMirror();
+            if (m != null) return m;
+            return a;
+        } catch (Throwable t) {
+            return new JSONArray();
+        }
+    }
+
+    private static void saveLinks(Context ctx,
+            JSONArray a) {
+        try {
+            linkPrefs(ctx).edit().putString("links",
+                    a.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+        // v1278: 同写磁盘镜像，供面板侧（SystemUI
+        // 进程）读直达档链接。
+        writeLinkMirror(ctx);
+    }
+
+    /** 记下一条链接（同名同类同包覆盖旧的，只留
+     * 最新一条）。name 为空或 url 为空不记。 */
+    public static boolean saveLink(Context ctx,
+            String name, String kind, String pkg,
+            String url) {
+        if (ctx == null || name == null || kind == null
+                || url == null) {
+            return false;
+        }
+        name = name.trim();
+        url = url.trim();
+        if (name.isEmpty() || url.isEmpty()) return false;
+        try {
+            String nn = normalizeName(name);
+            JSONArray a = links(ctx);
+            JSONArray kept = new JSONArray();
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                if (kind.equals(o.optString("kind", ""))
+                        && nn.equals(normalizeName(
+                                o.optString("name", "")))
+                        && (pkg == null || pkg.isEmpty()
+                                || pkg.equals(o.optString(
+                                        "pkg", "")))) {
+                    continue;
+                }
+                kept.put(o);
+            }
+            JSONObject o = new JSONObject();
+            o.put("name", name);
+            o.put("kind", kind);
+            o.put("pkg", pkg == null ? "" : pkg);
+            o.put("url", url);
+            o.put("ts", System.currentTimeMillis());
+            kept.put(o);
+            saveLinks(ctx, kept);
+            FileLog.i("RecoCard link saved kind=" + kind
+                    + " name=" + name + " pkg=" + pkg);
+            return true;
+        } catch (Throwable t) {
+            FileLog.i("RecoCard link save fail " + t);
+            return false;
+        }
+    }
+
+    /** 按（类、名）找记忆里的链接：名归一后互含
+     * 即算同一家；同包优先。 */
+    public static JSONObject findLink(Context ctx,
+            String kind, String name, String pkg) {
+        if (ctx == null || name == null) return null;
+        String nn = normalizeName(name);
+        if (nn.isEmpty()) return null;
+        try {
+            JSONArray a = links(ctx);
+            JSONObject best = null;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                if (kind != null && !kind.isEmpty()
+                        && !kind.equals(
+                                o.optString("kind", ""))) {
+                    continue;
+                }
+                String on = normalizeName(
+                        o.optString("name", ""));
+                if (on.isEmpty()) continue;
+                if (!on.contains(nn) && !nn.contains(on)) {
+                    continue;
+                }
+                if (best == null) best = o;
+                if (pkg != null && !pkg.isEmpty()
+                        && pkg.equals(o.optString(
+                                "pkg", ""))) {
+                    best = o;
+                    break;
+                }
+            }
+            return best;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    public static int linkCount(Context ctx) {
+        if (ctx == null) return 0;
+        try {
+            return links(ctx).length();
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    public static List<JSONObject> allLinks(Context ctx) {
+        List<JSONObject> out = new ArrayList<>();
+        if (ctx == null) return out;
+        try {
+            JSONArray a = links(ctx);
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o != null) out.add(o);
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    // ---------- 打开分档 ----------
+
+    /** 搜关键词的深链（只加核实过的三条：美团/
+     * 淘宝/美团外卖，2026-12-16 网上核实；别的
+     * App 没有核实过的深链，返回 null 走只打开
+     * App，别编深链。v1289 例外：视频 App 搜剧
+     * 深链——哔哩哔哩 bilibili://search?keyword=…
+     * 已核实；爱奇艺/腾讯视频/优酷/芒果TV 按同款
+     * pattern 给候选（scheme 已核实，search 路径
+     * 是候选），resolveOpen 里运行时验（queryIntent-
+     * Activities 认不出就回落到只打开 App，不发
+     * 错链；两处打开通道本来就有失败回落）。 */
+    public static String searchUriFor(String pkg,
+            String keyword) {
+        if (pkg == null || keyword == null) return null;
+        keyword = keyword.trim();
+        if (keyword.isEmpty()) return null;
+        try {
+            String q = URLEncoder.encode(keyword, "UTF-8");
+            if (PKG_MEITUAN.equals(pkg)) {
+                return "imeituan://www.meituan.com/search?q="
+                        + q;
+            }
+            if (PKG_TAOBAO.equals(pkg)) {
+                return "taobao://s.taobao.com/search?q=" + q;
+            }
+            if (PKG_WAIMAI.equals(pkg)) {
+                return "meituanwaimai://waimai.meituan.com/search?query="
+                        + q;
+            }
+            if ("tv.danmaku.bili".equals(pkg)) {
+                return "bilibili://search?keyword=" + q;
+            }
+            if ("com.qiyi.video".equals(pkg)) {
+                return "iqiyi://search?keyword=" + q;
+            }
+            if ("com.tencent.qqlive".equals(pkg)) {
+                return "tenvideo://search?keyword=" + q;
+            }
+            if ("com.youku.phone".equals(pkg)) {
+                return "youku://search?keyword=" + q;
+            }
+            if ("com.hunantv.imgo.activity".equals(pkg)) {
+                return "imgotv://search?keyword=" + q;
+            }
+            // v1290: 音乐 App 搜歌深链（候选，scheme 已核
+            // 实，search 路径是候选）——网易云 orpheus、
+            // QQ音乐 qqmusic、酷狗 kugouURL、酷我 kuwo。
+            // resolveOpen 里 song 档走 search 之前先运行
+            // 时验（uriResolves），认不出就回落到只打开
+            // App / MediaSession 续队列按播放，不发错链。
+            if ("com.netease.cloudmusic".equals(pkg)) {
+                return "orpheus://search?keyword=" + q;
+            }
+            if ("com.tencent.qqmusic".equals(pkg)) {
+                return "qqmusic://search?keyword=" + q;
+            }
+            if ("com.kugou.android".equals(pkg)) {
+                return "kugouURL://search?keyword=" + q;
+            }
+            if ("cn.kuwo.player".equals(pkg)) {
+                return "kuwo://search?keyword=" + q;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** v1289: 这条深链系统认不认得出接手 App（
+     * queryIntentActivities 有结果才算认得出）。
+     * video 档搜剧深链走 search 之前先验这个。 */
+    public static boolean uriResolves(Context ctx,
+            String uri) {
+        if (ctx == null || uri == null
+                || uri.isEmpty()) return false;
+        try {
+            android.content.Intent it =
+                    new android.content.Intent(
+                            android.content.Intent.ACTION_VIEW,
+                            android.net.Uri.parse(uri));
+            java.util.List<android.content.pm.ResolveInfo> rs =
+                    ctx.getPackageManager()
+                            .queryIntentActivities(it, 0);
+            return rs != null && !rs.isEmpty();
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** 包名 → 面板上显示的 App 名（RobotTool 的
+     * 别名表同口径，核实过的才写）。 */
+    public static String appDisplayName(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "音乐 App";
+        if (PKG_MEITUAN.equals(pkg)) return "美团";
+        if (PKG_TAOBAO.equals(pkg)) return "淘宝";
+        if (PKG_WAIMAI.equals(pkg)) return "美团外卖";
+        if ("com.jingdong.app.mall".equals(pkg)) {
+            return "京东";
+        }
+        if ("com.xunmeng.pinduoduo".equals(pkg)) {
+            return "拼多多";
+        }
+        if ("me.ele".equals(pkg)) return "饿了么";
+        if ("com.tencent.qqmusic".equals(pkg)) {
+            return "QQ音乐";
+        }
+        if ("com.netease.cloudmusic".equals(pkg)) {
+            return "网易云音乐";
+        }
+        if ("com.kugou.android".equals(pkg)) return "酷狗";
+        if ("cn.kuwo.player".equals(pkg)) return "酷我";
+        if ("com.meizu.media.music".equals(pkg)) {
+            return "魅族音乐";
+        }
+        return pkg;
+    }
+
+    /** 买东西的渠道名 → 包名（补货提醒用：上次在
+     * 哪买的就走哪家；对不上时返回空，调用方按
+     * 淘宝默认——自定口径，见交付说明）。 */
+    public static String pkgForShopLabel(String label) {
+        if (label == null) return "";
+        if (label.contains("淘宝")) return PKG_TAOBAO;
+        if (label.contains("美团外卖")) return PKG_WAIMAI;
+        if (label.contains("美团")) return PKG_MEITUAN;
+        if (label.contains("京东")) {
+            return "com.jingdong.app.mall";
+        }
+        if (label.contains("拼多多")) {
+            return "com.xunmeng.pinduoduo";
+        }
+        if (label.contains("饿了么")) return "me.ele";
+        return "";
+    }
+
+    public static boolean isKnownMusicPkg(String pkg) {
+        if (pkg == null) return false;
+        for (String p : MUSIC_PKGS) {
+            if (p.equals(pkg)) return true;
+        }
+        return false;
+    }
+
+    /** 打开方案：先查记忆里的直达链（有就直达），
+     * 没有就搜关键词的深链（核实过的三家），再
+     * 没有就只打开 App。 */
+    public static OpenPlan resolveOpen(Context ctx,
+            Card c) {
+        OpenPlan p = new OpenPlan();
+        if (c == null) {
+            p.mode = "";
+            p.detail = "没有推荐卡";
+            return p;
+        }
+        String kw = c.keyword != null
+                && !c.keyword.isEmpty() ? c.keyword
+                : c.name;
+        // v1288: 附近推荐直接导航——navi 档不走
+        // root/链接/搜索三档，直接给高德 keywordNavi
+        // 深链（按名搜终点、选定后直接导航），走
+        // direct 档由 ACTION_VIEW 拉起。
+        if ("navi".equals(c.kind)) {
+            String uri = naviUriFor(kw);
+            if (uri != null) {
+                p.mode = "direct";
+                p.uri = uri;
+                p.pkg = PKG_AMAP;
+                p.detail = "打开高德导航去「" + kw + "」";
+                return p;
+            }
+            p.mode = "";
+            p.detail = "不知道导航去哪";
+            return p;
+        }
+        // v1285: 直达三档——先走 root 直达档
+        // （RootDirect：root 读到的直达地址；音乐
+        // 类走 v1284 前台唤醒，不编 uri）。root 档
+        // 验不过就往下走原有的记下链接/搜索兜底，
+        // 不冒充直达。
+        RootDirect.Plan root = RootDirect.resolve(ctx,
+                c.pkg, c.kind, kw);
+        if (RootDirect.TIER_ROOT.equals(root.tier)
+                && root.verified) {
+            p.mode = "direct";
+            p.uri = root.uri;
+            p.pkg = root.pkg;
+            p.detail = root.detail;
+            return p;
+        }
+        JSONObject link = findLink(ctx, c.kind, c.name,
+                c.pkg);
+        if (link != null) {
+            p.mode = "direct";
+            p.uri = link.optString("url", "");
+            p.pkg = link.optString("pkg", c.pkg);
+            p.detail = "记忆里有链接，直接打开"
+                    + appDisplayName(p.pkg) + "里的「"
+                    + link.optString("name", c.name)
+                    + "」";
+            return p;
+        }
+        String uri = searchUriFor(c.pkg, kw);
+        if (uri != null) {
+            // v1289/v1290: video 档搜剧、song 档搜歌深链
+            // 运行时验——只有系统认得出接手 App 才走
+            // search，否则回落到只打开 App（video）或
+            // MediaSession 续队列（song 在 play 侧另行
+            // 回落，这里只不发错链）。
+            if (("video".equals(c.kind)
+                    || "song".equals(c.kind))
+                    && !uriResolves(ctx, uri)) {
+                FileLog.i("RecoCard search uri"
+                        + " no handler kind=" + c.kind
+                        + " pkg=" + c.pkg);
+            } else {
+                p.mode = "search";
+                p.uri = uri;
+                p.pkg = c.pkg;
+                p.detail = "打开" + appDisplayName(c.pkg)
+                        + "并搜「" + kw + "」";
+                return p;
+            }
+        }
+        if (c.pkg != null && !c.pkg.isEmpty()) {
+            p.mode = "launch";
+            p.pkg = c.pkg;
+            p.detail = "只打开" + appDisplayName(c.pkg)
+                    + "（这家没有核实过的搜深链）";
+            return p;
+        }
+        p.mode = "";
+        p.detail = "不知道打开哪个 App";
+        return p;
+    }
+
+    // ---------- 分享来的链接 ----------
+
+    /** 链接 → 包名（按 host/scheme 认，只认核实
+     * 过的几家；认不出返回空）。 */
+    public static String pkgForUrl(String url) {
+        if (url == null) return "";
+        String u = url.toLowerCase(java.util.Locale.US);
+        if (u.startsWith("imeituan://")
+                || u.contains("meituan.com")) {
+            return PKG_MEITUAN;
+        }
+        if (u.startsWith("taobao://")
+                || u.contains("taobao.com")
+                || u.contains("tmall.com")) {
+            return PKG_TAOBAO;
+        }
+        if (u.startsWith("meituanwaimai://")) {
+            return PKG_WAIMAI;
+        }
+        if (u.contains("jingdong.com")
+                || u.contains("jd.com")) {
+            return "com.jingdong.app.mall";
+        }
+        if (u.contains("pinduoduo.com")) {
+            return "com.xunmeng.pinduoduo";
+        }
+        if (u.contains("ele.me")) return "me.ele";
+        return "";
+    }
+
+    /** 从一段分享文字里取第一个链接（http/https
+     * 或已知 App 的 scheme）。 */
+    public static String extractUrl(String text) {
+        if (text == null) return "";
+        try {
+            java.util.regex.Matcher m =
+                    java.util.regex.Pattern.compile(
+                            "(https?://\\S+|imeituan://\\S+"
+                            + "|taobao://\\S+"
+                            + "|meituanwaimai://\\S+)")
+                            .matcher(text);
+            if (!m.find()) return "";
+            String u = m.group(1);
+            while (u.length() > 0 && ",.;!?)]}".indexOf(
+                    u.charAt(u.length() - 1)) >= 0) {
+                u = u.substring(0, u.length() - 1);
+            }
+            return u;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 分享来的文字里有链接就记下来：名字取第
+     * 一行去链接后的文字（截 20 字）；类按包名
+     * 定（美团的算店，淘宝/京东/拼多多的算东西，
+     * 其余算店）。返回记下的名字，没有链接返回
+     * 空。 */
+    public static String saveFromShare(Context ctx,
+            String text) {
+        if (ctx == null || text == null) return "";
+        String url = extractUrl(text);
+        if (url.isEmpty()) return "";
+        String pkg = pkgForUrl(url);
+        String name = text.replace(url, " ")
+                .replace("\n", " ").trim();
+        if (name.length() > 20) {
+            name = name.substring(0, 20).trim();
+        }
+        if (name.isEmpty()) {
+            name = appDisplayName(pkg);
+        }
+        String kind = PKG_TAOBAO.equals(pkg)
+                || "com.jingdong.app.mall".equals(pkg)
+                || "com.xunmeng.pinduoduo".equals(pkg)
+                ? "item" : "shop";
+        if (saveLink(ctx, name, kind, pkg, url)) {
+            return name;
+        }
+        return "";
+    }
+}

@@ -48,6 +48,36 @@ public class RecognizeActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         try {
+            // v1271: 分享来的链接先记下来（推荐动作
+            // 卡「直达」档用），再走下面的识别流程
+            // ——记链接不走手动识别开关：分享来就是
+            // 要记的，开关关着也照记。
+            try {
+                Intent shareIn = getIntent();
+                CharSequence shareCs = null;
+                if (shareIn != null) {
+                    shareCs = shareIn.getCharSequenceExtra(
+                            Intent.EXTRA_TEXT);
+                }
+                if (shareCs != null) {
+                    String shareText = shareCs.toString()
+                            .trim();
+                    if (!shareText.isEmpty()) {
+                        String savedLink =
+                                RecoCard.saveFromShare(
+                                        this, shareText);
+                        if (!savedLink.isEmpty()) {
+                            Toast.makeText(this,
+                                    "已记下「" + savedLink
+                                    + "」的链接，下回推荐到"
+                                    + "这家直接打开",
+                                    Toast.LENGTH_SHORT)
+                                    .show();
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
             SharedPreferences features =
                     getSharedPreferences(
                             "flymebobo_features", 0);

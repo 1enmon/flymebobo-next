@@ -2161,6 +2161,13 @@ public class BubbleWindow {
     private long panelAskAt;
     private String panelAskSuppressed;
     private boolean panelAskCollapsed;
+    // v1271 推荐动作卡（与问答卡同一临时卡槽，另
+    // 外一张卡，不混）：30 秒缓存、答完本地抑制
+    // 防广播未落账前重现。
+    private RecoCard.Card recoCache;
+    private long recoAt;
+    private long recoSeq = -1;
+    private String recoSuppressed;
     private String activeTodoText;
     private String activeTodoWhy;
     private boolean activeTodoWhyOpen;
@@ -2842,6 +2849,16 @@ public class BubbleWindow {
     }
     private final java.util.HashMap<String, String>
             lightAiTags = new java.util.HashMap<>();
+    // v1270: 标签相关度表——lightAiTags 里每个 key 对
+    // 应的每枚标签的相关度（本地词表命中按 95 计，
+    // AI 补充按回包的 rel 计）；显示串由它重建（按
+    // 相关度降序，多枚时 normal 不占位）。本地与 AI
+    // 来源在 lightLocalTagSet 里分账：AI 补充只替换
+    // 上一轮 AI 集，本地打上的留着。
+    private final java.util.HashMap<String, java.util.HashMap<String, Integer>>
+            lightTagRel = new java.util.HashMap<>();
+    private final java.util.HashMap<String, java.util.HashSet<String>>
+            lightLocalTagSet = new java.util.HashMap<>();
     // v1096: 验证码 AI 兜底已问过的通知 key（同
     // key 只问一次；无界增长防护在 maybeAskAiVcode
     // 里，超量整表清掉重记）。
@@ -2851,8 +2868,10 @@ public class BubbleWindow {
     // 标签是本地词表（LearnedTags）命中的。本地标
     // 签与 AI 开关解耦：AI 全关时照样显示、照样命
     // 中（onAiSettingsChanged 清标签时只清 AI 来
-    // 源的）；AI 后来给同一条回了标，以 AI 为准、
-    // 摘掉本地名分。
+    // 源的）；v1270（wei 定：本地先上、AI 再补充）：
+    // AI 后来给同一条回了标也不顶掉本地标，两边按
+    // 相关度降序去重合并（本地 95、AI 按回包 rel），
+    // 本地来源名分保留在 lightLocalTagSet 里。
     private final java.util.HashSet<String>
             lightLocalTagKeys = new java.util.HashSet<>();
     private String lightAiReqSig;
@@ -6533,13 +6552,156 @@ public class BubbleWindow {
      * v602 由 12 秒缩短；连续进出栈只发最后一发）。
      * 验证码条目在组包时剔除，永不外送（wei 定红
      * 线）。 */
+    /** v1270: 按 lightTagRel 重建某 key 的显示串
+     * （相关度降序；多枚时 normal 不占位；空则摘串）。 */
+    private void rebuildTagString(String key) {
+        java.util.HashMap<String, Integer> rels = lightTagRel.get(key);
+        if (rels == null || rels.isEmpty()) {
+            lightAiTags.remove(key);
+            return;
+        }
+        java.util.ArrayList<java.util.Map.Entry<String, Integer>> list =
+                new java.util.ArrayList<>(rels.entrySet());
+        java.util.Collections.sort(list,
+                new java.util.Comparator<java.util.Map.Entry<String, Integer>>() {
+                    @Override
+                    public int compare(java.util.Map.Entry<String, Integer> a,
+                            java.util.Map.Entry<String, Integer> b) {
+                        int c = b.getValue().compareTo(a.getValue());
+                        return c != 0 ? c : a.getKey().compareTo(b.getKey());
+                    }
+                });
+        StringBuilder sb = new StringBuilder();
+        boolean multi = list.size() > 1;
+        for (java.util.Map.Entry<String, Integer> e : list) {
+            if (multi && "normal".equals(e.getKey())) continue;
+            if (sb.length() > 0) sb.append(",");
+            sb.append(e.getKey());
+        }
+        if (sb.length() == 0) {
+            lightAiTags.remove(key);
+        } else {
+            lightAiTags.put(key, sb.toString());
+        }
+    }
+
+    /** v1270: 落本地标签（相关度按 95 计），与已
+     * 有的 AI 补充去重合并（同枚取高）。 */
+    private void putLocalTags(String key, java.util.List<String> tags) {
+        if (key == null || tags == null || tags.isEmpty()) return;
+        java.util.HashMap<String, Integer> rels = lightTagRel.get(key);
+        if (rels == null) {
+            rels = new java.util.HashMap<>();
+            lightTagRel.put(key, rels);
+        }
+        java.util.HashSet<String> local = lightLocalTagSet.get(key);
+        if (local == null) {
+            local = new java.util.HashSet<>();
+            lightLocalTagSet.put(key, local);
+        }
+        for (String t : tags) {
+            if (t == null || t.isEmpty()) continue;
+            Integer cur = rels.get(t);
+            if (cur == null || 95 > cur) rels.put(t, 95);
+            local.add(t);
+        }
+        lightLocalTagKeys.add(key);
+        rebuildTagString(key);
+    }
+
+    /** v1270: 落 AI 补充标签（相关度按回包 rel 计）。
+     * 本轮 AI 集替换上一轮 AI 集（新判为准，不攒旧
+     * 标），本地打上的留着；同枚取高。 */
+    private void putAiTags(String key, java.util.Map<String, Integer> tags) {
+        if (key == null || tags == null) return;
+        java.util.HashMap<String, Integer> rels = lightTagRel.get(key);
+        if (rels == null) {
+            rels = new java.util.HashMap<>();
+            lightTagRel.put(key, rels);
+        }
+        java.util.HashSet<String> local = lightLocalTagSet.get(key);
+        java.util.Iterator<String> it = rels.keySet().iterator();
+        while (it.hasNext()) {
+            String t = it.next();
+            if (local == null || !local.contains(t)) it.remove();
+        }
+        for (java.util.Map.Entry<String, Integer> e : tags.entrySet()) {
+            String t = e.getKey();
+            if (t == null || t.isEmpty()) continue;
+            int rel = e.getValue() == null ? 100 : e.getValue();
+            if (rel < 0) rel = 0;
+            if (rel > 100) rel = 100;
+            Integer cur = rels.get(t);
+            if (cur == null || rel > cur) rels.put(t, rel);
+        }
+        rebuildTagString(key);
+    }
+
+    /** v1270: 摘掉某 key 的本地来源标签（AI 补充的留着）。 */
+    private void removeLocalTags(String key) {
+        if (key == null) return;
+        java.util.HashSet<String> local = lightLocalTagSet.remove(key);
+        lightLocalTagKeys.remove(key);
+        if (local == null || local.isEmpty()) return;
+        java.util.HashMap<String, Integer> rels = lightTagRel.get(key);
+        if (rels != null) {
+            for (String t : local) rels.remove(t);
+            if (rels.isEmpty()) lightTagRel.remove(key);
+        }
+        rebuildTagString(key);
+    }
+
+    /** v1270: 摘掉某 key 的 AI 补充标签（本地打上的留着）。 */
+    private void removeAiTags(String key) {
+        if (key == null) return;
+        java.util.HashMap<String, Integer> rels = lightTagRel.get(key);
+        if (rels == null || rels.isEmpty()) return;
+        java.util.HashSet<String> local = lightLocalTagSet.get(key);
+        java.util.Iterator<String> it = rels.keySet().iterator();
+        while (it.hasNext()) {
+            String t = it.next();
+            if (local == null || !local.contains(t)) it.remove();
+        }
+        if (rels.isEmpty()) lightTagRel.remove(key);
+        rebuildTagString(key);
+    }
+
+    /** v1270: 解析 AI 回包的 tag:rel 串（"social:95,risk:85"；
+     * 无 rel 按 100；未知标签跳过）。 */
+    private java.util.HashMap<String, Integer> parseTagRels(String s) {
+        java.util.HashMap<String, Integer> out = new java.util.HashMap<>();
+        if (s == null) return out;
+        for (String part : s.split(",")) {
+            String p = part.trim();
+            if (p.isEmpty()) continue;
+            String tag = p;
+            int rel = 100;
+            int c = p.lastIndexOf(':');
+            if (c > 0) {
+                tag = p.substring(0, c).trim();
+                try {
+                    rel = Integer.parseInt(p.substring(c + 1).trim());
+                } catch (Throwable ignored) {
+                    rel = 100;
+                }
+                if (rel < 0) rel = 0;
+                if (rel > 100) rel = 100;
+            }
+            if (lightTagLabel(tag) == null) continue;
+            Integer cur = out.get(tag);
+            if (cur == null || rel > cur) out.put(tag, rel);
+        }
+        return out;
+    }
+
     /** v1031: 打标自学·本地命中应用——查 LearnedTags
      * 词表给这条打标。与 AI 开关解耦（AI 全关也跑）：
      * 本地标签的意义就是离线可用。红线：带码条目与
-     * 含验证码/校验码的内容永不本地打标。AI 已给
-     * 这条打过标（非本地来源）时不覆盖——AI 是准
-     * 的，本地只补 AI 还没管的；同 key 更新改了内
-     * 容、原本地标签不再命中时摘掉旧的。 */
+     * 含验证码/校验码的内容永不本地打标。v1270
+     * （wei 定：本地先上、AI 再补充）：AI 已给这条
+     * 打过标也不跳过，本地打上的与 AI 补充去重合并
+     * （本地按 95 计）；同 key 更新改了内容、原本地
+     * 标签不再命中时只摘本地标，AI 补充的留着。 */
     private void applyLocalTags(NotifData d) {
         if (d == null || d.key == null || d.code != null) {
             return;
@@ -6550,31 +6712,31 @@ public class BubbleWindow {
                 || x.contains("验证码")
                 || x.contains("校验码")) {
             if (lightLocalTagKeys.remove(d.key)) {
+                lightTagRel.remove(d.key);
+                lightLocalTagSet.remove(d.key);
                 lightAiTags.remove(d.key);
             }
             return;
         }
         boolean hadLocal = lightLocalTagKeys.contains(d.key);
-        if (!hadLocal && lightAiTags.containsKey(d.key)) {
-            return; // AI 来源的标签在身，本地不插手
-        }
+        // v1270: 本地先上——AI 标签在身也不跳过，
+        // 本地打上的与 AI 补充去重合并（本地按 95 计）。
         java.util.List<String> mTags =
                 LearnedTags.matchMulti(d.pkg, t, x);
-        String tag = mTags.isEmpty() ? null
-                : android.text.TextUtils.join(",", mTags);
-        if (tag == null) {
+        if (mTags.isEmpty()) {
             if (hadLocal) {
-                lightLocalTagKeys.remove(d.key);
-                lightAiTags.remove(d.key);
+                // 内容变了、本地不再命中：只摘本
+                // 地标，AI 补充的留着（下一轮 AI 再判）。
+                removeLocalTags(d.key);
                 FileLog.i("Light ai tags local miss"
                         + " (changed) pkg=" + d.pkg);
             }
             return;
         }
         String prev = lightAiTags.get(d.key);
-        lightAiTags.put(d.key, tag);
-        lightLocalTagKeys.add(d.key);
-        if (!tag.equals(prev)) {
+        putLocalTags(d.key, mTags);
+        String tag = lightAiTags.get(d.key);
+        if (tag != null && !tag.equals(prev)) {
             FileLog.i("Light ai tags local hit pkg="
                     + d.pkg + " tag=" + tag);
         }
@@ -6588,8 +6750,12 @@ public class BubbleWindow {
         handler.post(new Runnable() {
             @Override
             public void run() {
-                for (String k : lightLocalTagKeys) {
-                    lightAiTags.remove(k);
+                // v1270: 只摘本地来源的标签，AI 补
+                // 充的留着（词表清空不影响已补的标）。
+                for (String k
+                        : new java.util.ArrayList<>(
+                                lightLocalTagKeys)) {
+                    removeLocalTags(k);
                 }
                 lightLocalTagKeys.clear();
                 FileLog.i("Light ai tags local cleared");
@@ -6777,9 +6943,9 @@ public class BubbleWindow {
             return;
         }
         StringBuilder blob = new StringBuilder();
-        // v1031: 打标专用子集——本地词表已命中的条
-        // 目不进这份（不再为打标单独麻烦 AI）；摘
-        // 要仍吃 blob 全量，两条线就此解耦。
+        // v1270: 打标全量送——本地先上、AI 再补充，
+        // 每条都过一遍 AI（本地已命中的也在内，只
+        // 补缺的）；摘要仍吃 blob 全量。
         StringBuilder tagsBlob = new StringBuilder();
         int n = 0;
         for (NotifData d : lightStack) {
@@ -6810,9 +6976,9 @@ public class BubbleWindow {
                     + (d.pkg == null ? "" : d.pkg)
                     + "\n";
             blob.append(line);
-            if (!lightLocalTagKeys.contains(d.key)) {
-                tagsBlob.append(line);
-            }
+            // v1270: 全量送 AI 补充（本地已命中
+            // 的也在内，不再过滤）。
+            tagsBlob.append(line);
             // v663: 真送出去了才记为已知（中途签名
             // 变了没发成的，下轮还当新面孔）。
             lightAiKnownKeys.add(d.key);
@@ -6878,9 +7044,10 @@ public class BubbleWindow {
                     + " (in flight) sig=" + sig);
             return;
         }
-        // v1031: 摘要关着、且这轮可打标条目全被本
-        // 地词表命中（tagsBlob 空）——NS 无事可
-        // 做，整发不发（状态字段还没动，干净退）。
+        // v1270: 摘要关着、且这轮没有可打标条目
+        // （tagsBlob 空）——NS 无事可做，整发不发。
+        // （v1031 旧口径“全被本地命中就跳过”已撤：
+        // 全量送 AI 补充，本地命中的也在内。）
         if (!FeatureFlags.aiSummary
                 && tagsBlob.length() == 0) {
             FileLog.i("Light ai request skipped"
@@ -6908,8 +7075,8 @@ public class BubbleWindow {
         intent.putExtra("sig", sig);
         intent.putExtra("seq", seq);
         intent.putExtra("blob", blob.toString());
-        // v1031: 打标子集随行（本地已命中的不在
-        // 内，可为空——NS 见空跳过打标线程）。
+        // v1270: 打标全量随行（每条都在内，可为空
+        // ——NS 见空跳过打标线程）。
         intent.putExtra("tagsBlob", tagsBlob.toString());
         intent.putExtra("summary", FeatureFlags.aiSummary);
         intent.putExtra("tags", FeatureFlags.aiTags);
@@ -7102,12 +7269,12 @@ public class BubbleWindow {
                 String[] parts = line.split("\u0001", -1);
                 if (parts.length == 2
                         && live.contains(parts[0])) {
-                    lightAiTags.put(parts[0], parts[1]);
-                    // v1031: AI 亲自回了标 → 以 AI
-                    // 为准，摘掉这条的本地来源名分
-                    // （之后 AI 关掉它随 AI 标签一
-                    // 起清，不冒充本地标签留存）。
-                    lightLocalTagKeys.remove(parts[0]);
+                    // v1270: 本地先上、AI 只补缺的——
+                    // 本轮 AI 集替换上一轮 AI 集，本地
+                    // 打上的留着，按相关度降序合并，
+                    // 不设枚数上限；本地来源名分保留。
+                    putAiTags(parts[0],
+                            parseTagRels(parts[1]));
                 }
             }
         }
@@ -7283,17 +7450,15 @@ public class BubbleWindow {
                     lightAiSummary = null;
                     // v1031: 只清 AI 来源的标签——本
                     // 地词表命中的留着（打标自学的意
-                    // 义就是 AI 关了照样打标）；清完
-                    // 再对全栈补跑一遍本地命中，刚被
-                    // 清掉 AI 标签的条目若能本地命中
-                    // 当场补上。
-                    java.util.Iterator<String> tit =
-                            lightAiTags.keySet().iterator();
-                    while (tit.hasNext()) {
-                        if (!lightLocalTagKeys.contains(
-                                tit.next())) {
-                            tit.remove();
-                        }
+                    // 义就是 AI 关了照样打标）；v1270
+                    // 按来源分账清（只摘 AI 补充的）；
+                    // 清完再对全栈补跑一遍本地命中，
+                    // 刚被清掉 AI 标签的条目若能本地
+                    // 命中当场补上。
+                    for (String k
+                            : new java.util.ArrayList<>(
+                                    lightAiTags.keySet())) {
+                        removeAiTags(k);
                     }
                     for (NotifData d : lightStack) {
                         applyLocalTags(d);
@@ -15517,9 +15682,14 @@ public class BubbleWindow {
             Intent i = new Intent(
                     MorningReceiver
                             .ACTION_PANEL_ASK_ACTION);
+            // v1277: 面板跑在 SystemUI 进程，
+            // MorningReceiver 不导出，跨进程显式广
+            // 播到不了它（v1276 日志证实：点按到了、
+            // MR 侧零行）；改指导出的
+            // PanelActionReceiver 转发。
             i.setClassName("com.chenan.flymebobo",
                     "com.chenan.flymebobo"
-                            + ".MorningReceiver");
+                            + ".PanelActionReceiver");
             i.putExtra("id", c.id);
             i.putExtra("kind", c.kind);
             i.putExtra("name", c.name);
@@ -15539,6 +15709,256 @@ public class BubbleWindow {
         panelAskCollapsed = false;
         impPeopleAt = 0;
         rebuildLightPanelRows();
+    }
+
+    /** v1271: 推荐动作卡候选——与问答卡同一套门
+     * （今日心语开关、场景/临时静默、安静时段），
+     * 队首未答的一张；答完 30 秒内本地抑制防重
+     * 现（MR 侧落账是异步广播）。 */
+    private RecoCard.Card recoCardCandidate() {
+        try {
+            if (!FeatureFlags.aiTodayLine) {
+                return null;
+            }
+            if (TempSilence.suppressionOn(app)
+                    || SceneStateFile.sceneSuppressed()) {
+                return null;
+            }
+            long now = System.currentTimeMillis();
+            Context c = impAppCtx();
+            // v1273: 队变了就重读队首（RecoCard 队
+            // 列序号变了），不用等 30 秒缓存过期
+            // ——诊断点下去卡才立刻上到面板。
+            long seq = c == null ? -1
+                    : RecoCard.queueSeq(c);
+            if (now - recoAt > 30000 || seq != recoSeq) {
+                RecoCard.Card peeked = c == null ? null
+                        : RecoCard.peek(c);
+                if (peeked != null
+                        && RecoCard.isTestCard(peeked)) {
+                    // v1273: 手动测试卡——安静时段
+                    // 不拦（与触发检测手动测试同口
+                    // 径）；今日心语开关、场景/临时
+                    // 静默照常管（在上面已拦）。
+                    recoCache = peeked;
+                } else if (c != null
+                        && XinyuEnh.inQuietHours(c)) {
+                    recoCache = null;
+                } else {
+                    recoCache = peeked;
+                }
+                recoSeq = seq;
+                recoAt = now;
+            }
+            if (recoCache != null
+                    && recoCache.id != null
+                    && recoCache.id.equals(recoSuppressed)) {
+                return null;
+            }
+            return recoCache;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** v1271: 推荐动作卡点选——发广播回 App 进程
+     * 真执行（放/打开看看）并撤卡；「不要」只撤
+     * 卡。本地先抑制防重现，下一张排队接着露。 */
+    private void recoCardAnswer(RecoCard.Card c,
+            String act) {
+        boolean panelOpen = false;
+        boolean panelPlay = false;
+        boolean panelLaunched = false;
+        try {
+            // v1278: 「打开看看」/「放」不再等广播
+            // round-trip——面板侧（用户点按手势）直
+            // 接走系统：open 直接发 ACTION_VIEW 深链
+            // （搜索档/直达档），发失败回落到只开 App；
+            // play 有对应 App 的 Session 就直接按播放，
+            // 没有就先从面板拉起 App 再等 Session。
+            // 广播仍发，作记账＋兜底（等 Session 的武
+            // 装仍在 NS 侧），不再是主路。
+            if ("open".equals(act)) {
+                panelOpen = recoOpenDirect(c);
+            } else if ("play".equals(act)) {
+                Context appCtx = impAppCtx();
+                // v1290: 音乐推荐也走深链——先试搜歌深链
+                // （resolveOpen，song 档；搜得到就直接
+                // 进音乐 App 搜这首歌，不走 MediaSession
+                // 续队列；搜不到回落到原有 Session/前台
+                // 拉起＋等 Session 按播放）。deepLink
+                // 走通时 panelOpen=true，App 侧不再发
+                // RECO_PLAY（不续队列按播放）。
+                boolean deepLinked = false;
+                boolean didSomething = false;
+                if (appCtx != null) {
+                    RecoCard.OpenPlan p =
+                            RecoCard.resolveOpen(appCtx, c);
+                    if (p != null && "search".equals(p.mode)
+                            && p.uri != null
+                            && !p.uri.isEmpty()) {
+                        try {
+                            Intent it = new Intent(
+                                    Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(
+                                            p.uri));
+                            if (openIntent(it, false)) {
+                                deepLinked = true;
+                                didSomething = true;
+                                panelOpen = true;
+                                FileLog.i("RecoCard play"
+                                        + " deepLink mode=search"
+                                        + " pkg=" + p.pkg
+                                        + " song=" + c.name);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+                if (!deepLinked) {
+                String pkg = appCtx == null ? null
+                        : RecoCard.pickMusicPkg(appCtx, c.pkg);
+                if (pkg != null) {
+                    if (lightMusicData != null
+                            && pkg.equals(lightMusicData.pkg)) {
+                        sendMusicControl("play", -1);
+                        panelPlay = true;
+                        FileLog.i("RecoCard play direct pkg="
+                                + pkg + " song=" + c.name
+                                + " session=current");
+                    } else {
+                        // v1284: 无 Session 时改回前台拉起
+                        // （wei 2026-12-16 07:44 定「改成
+                        // 前台唤醒播放吧」；后台播放已撤，
+                        // 不再等 NS 侧发播放键）。面板侧是
+                        // 用户点按手势，前台拉起最稳；目标
+                        // 包是卡上的那家（pickMusicPkg 定
+                        // 的），五家音乐 App 都走同一条路。
+                        // 拉起后 NS 侧 armRecoPlay 等 Session
+                        // 再按播放；拉没拉起来日志如实记。
+                        try {
+                            android.content.Intent li =
+                                    appCtx.getPackageManager()
+                                    .getLaunchIntentForPackage(
+                                            pkg);
+                            if (li != null
+                                    && openIntent(li, false)) {
+                                panelLaunched = true;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        FileLog.i("RecoPlay fgLaunch pkg="
+                                + pkg + " ok=" + panelLaunched
+                                + " via=panel song=" + c.name);
+                    }
+                    // v1284: 点「放」后仍自动收面板
+                    // （v1280 规则）——放歌走 openIntent
+                    // 拉起 App（v1284 改回前台唤醒），成功
+                    // 分支的收面板改在下面统一调一次；
+                    // App 窗口会弹出来（wei 定的前台唤
+                    // 醒），面板照常收。
+                    didSomething = true;
+                }
+                }
+                // v1284/v1290: 点「放」后收面板只调一次
+                // （v1280 规则：凡是面板上点了会打开 App
+                // 的动作，都自动缩小面板）——深链走通与
+                // 原有拉起/按播放都走这一处。
+                if (didSomething) {
+                    dismissLightPanel();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Intent i = new Intent(
+                    MorningReceiver.ACTION_RECO_ACTION);
+            // v1277: 与 panelAskAnswer 同因——面板
+            // 在 SystemUI 进程，MorningReceiver 不
+            // 导出，跨进程显式广播被系统静默丢掉
+            // （v1276 日志证实）；改指导出的
+            // PanelActionReceiver 转发。
+            i.setClassName("com.chenan.flymebobo",
+                    "com.chenan.flymebobo"
+                            + ".PanelActionReceiver");
+            i.putExtra("id", c.id);
+            i.putExtra("scene", c.scene);
+            i.putExtra("kind", c.kind);
+            i.putExtra("name", c.name);
+            i.putExtra("pkg", c.pkg);
+            i.putExtra("keyword", c.keyword);
+            i.putExtra("text", c.text);
+            i.putExtra("act", act);
+            if (panelOpen) i.putExtra("panelOpen", true);
+            if (panelPlay) i.putExtra("panelPlay", true);
+            if (panelLaunched) {
+                i.putExtra("panelLaunched", true);
+            }
+            app.sendBroadcast(i);
+        } catch (Throwable ignored) {
+        }
+        recoSuppressed = c.id;
+        recoCache = null;
+        recoAt = 0;
+        rebuildLightPanelRows();
+    }
+
+    /** v1278: 面板侧直接发打开深链——走系统解析，
+     * 不等广播 round-trip。direct/search 走
+     * ACTION_VIEW（openIntent 全屏拉起，与面板
+     * 现有打开通道同款），发失败/没接手回落到只
+     * 打开 App；launch 档本来就只开 App。返回面
+     * 板侧是不是已经打开了（true 时广播只记账，
+     * false 时广播里不带 panelOpen、App 进程再
+     * 试一次 openRecoPlan）。 */
+    private boolean recoOpenDirect(RecoCard.Card c) {
+        try {
+            Context appCtx = impAppCtx();
+            if (appCtx == null || c == null) return false;
+            RecoCard.OpenPlan p =
+                    RecoCard.resolveOpen(appCtx, c);
+            if (p == null || p.mode == null
+                    || p.mode.isEmpty()) {
+                return false;
+            }
+            if (("direct".equals(p.mode)
+                    || "search".equals(p.mode))
+                    && p.uri != null && !p.uri.isEmpty()) {
+                try {
+                    Intent it = new Intent(
+                            Intent.ACTION_VIEW,
+                            android.net.Uri.parse(p.uri));
+                    if (openIntent(it, false)) {
+                        FileLog.i("RecoCard open direct mode="
+                                + p.mode + " pkg=" + p.pkg
+                                + " " + p.detail);
+                        return true;
+                    }
+                    FileLog.i("RecoCard open direct uri fail"
+                            + " mode=" + p.mode);
+                } catch (Throwable t) {
+                    FileLog.i("RecoCard open direct uri fail "
+                            + p.mode + " " + t);
+                }
+            }
+            if (p.pkg != null && !p.pkg.isEmpty()) {
+                try {
+                    Intent li = appCtx.getPackageManager()
+                            .getLaunchIntentForPackage(p.pkg);
+                    if (li != null && openIntent(li, false)) {
+                        FileLog.i("RecoCard open direct "
+                                + "fallback launch pkg="
+                                + p.pkg);
+                        return true;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            FileLog.i("RecoCard open direct fail " + t);
+            return false;
+        }
     }
 
     private View buildPanelAskCard(int ink, int faint,
@@ -15603,14 +16023,10 @@ public class BubbleWindow {
                                 .LayoutParams.WRAP_CONTENT);
         lp.topMargin = dp(10);
         box.setLayoutParams(lp);
-        android.widget.TextView title =
-                new android.widget.TextView(app);
-        title.setText(c.title);
-        title.setTextSize(11);
-        title.setTextColor(Color.rgb(13, 159, 138));
-        title.setTypeface(
-                android.graphics.Typeface.DEFAULT_BOLD);
-        box.addView(title);
+        // v1279: 类别小标题「心语 · 想跟你确认」已摘
+        // （卡上什么都不写）；与行程卡同高（tripCardH，
+        // 最小高度实现，内容超长时自然长出、不断按钮）。
+        box.setMinimumHeight(tripCardH());
         android.widget.TextView body =
                 new android.widget.TextView(app);
         body.setText(c.body);
@@ -15732,8 +16148,115 @@ public class BubbleWindow {
         return box;
     }
 
+    /** v1271: 推荐动作卡（面板问答卡 · 打开 App，
+     * 预览三组样机原样）：心语问的那句话＋主按钮
+     * （放/打开看看）与「不要」。
+     * v1279: 类别小标题「问答卡 · 推荐歌/推荐店/
+     * 补货推荐」已摘（卡上什么都不写）；与行程卡
+     * 同高（tripCardH，最小高度实现）。
+     * v1287: 卡脚小字「答完消失；不答一直留着」
+     * 与说明行（点「打开看看」/点「放」那行）已
+     * 摘（wei 2026-12-16 定）；卡上只剩正文＋按钮。 */
+    private View buildRecoCard(int ink, int faint,
+            int chipBg) {
+        final RecoCard.Card c = recoCardCandidate();
+        if (c == null) {
+            return null;
+        }
+        android.widget.LinearLayout box =
+                new android.widget.LinearLayout(app);
+        box.setOrientation(
+                android.widget.LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(chipBg);
+        bg.setCornerRadius(dp(12));
+        box.setBackground(bg);
+        box.setPadding(dp(12), dp(10), dp(12), dp(10));
+        android.widget.LinearLayout.LayoutParams lp =
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout
+                                .LayoutParams.MATCH_PARENT,
+                        android.widget.LinearLayout
+                                .LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        box.setLayoutParams(lp);
+        // v1279: 类别小标题「问答卡 · 推荐歌/推荐店/
+        // 补货推荐」已摘（卡上什么都不写）；与行程卡
+        // 同高（tripCardH，最小高度实现，内容超长时
+        // 自然长出、不断按钮）。
+        box.setMinimumHeight(tripCardH());
+        android.widget.TextView body =
+                new android.widget.TextView(app);
+        body.setText(c.text);
+        body.setTextSize(13.5f);
+        body.setTextColor(ink);
+        body.setLineSpacing(0, 1.3f);
+        body.setPadding(0, dp(5), 0, 0);
+        box.addView(body);
+        android.widget.LinearLayout row =
+                new android.widget.LinearLayout(app);
+        row.setOrientation(
+                android.widget.LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(8), 0, 0);
+        final boolean isSong = "song".equals(c.kind);
+        final boolean isApp = "app".equals(c.kind);
+        // v1288: navi 档按钮叫「导航」（高德直接导航）；
+        // video 档按钮叫「打开」（只打开视频 App）。
+        final boolean isNavi = "navi".equals(c.kind);
+        String[][] btns = {{isSong ? "play" : "open",
+                isSong ? "放" : (isNavi ? "导航"
+                        : (isApp || "video".equals(c.kind)
+                                ? "打开" : "打开看看"))},
+                {"dismiss", "不要"}};
+        for (int i = 0; i < btns.length; i++) {
+            final String act = btns[i][0];
+            android.widget.TextView b =
+                    new android.widget.TextView(app);
+            b.setText(btns[i][1]);
+            b.setTextSize(12.5f);
+            b.setGravity(Gravity.CENTER);
+            b.setPadding(dp(4), dp(7), dp(4), dp(7));
+            GradientDrawable bbg = new GradientDrawable();
+            bbg.setColor(i == 0
+                    ? Color.rgb(13, 159, 138)
+                    : Color.TRANSPARENT);
+            bbg.setCornerRadius(dp(999));
+            if (i > 0) {
+                bbg.setStroke(Math.max(1, dp(1) / 2),
+                        Color.argb(70, 122, 135, 148));
+            }
+            b.setBackground(bbg);
+            b.setTextColor(i == 0 ? Color.WHITE : ink);
+            if (i == 0) {
+                b.setTypeface(android.graphics
+                        .Typeface.DEFAULT_BOLD);
+            }
+            android.widget.LinearLayout.LayoutParams blp =
+                    new android.widget.LinearLayout
+                            .LayoutParams(0, android.widget
+                                    .LinearLayout
+                                    .LayoutParams
+                                    .WRAP_CONTENT, 1f);
+            if (i > 0) blp.leftMargin = dp(8);
+            b.setLayoutParams(blp);
+            b.setOnClickListener(
+                    new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    recoCardAnswer(c, act);
+                }
+            });
+            row.addView(b);
+        }
+        box.addView(row);
+        return box;
+    }
+
     /** v1207 心语 · 待办跟进提醒卡：仍在信息卡内，
-     * 不新增面板卡型；三出口 + 为什么这时候提醒。 */
+     * 不新增面板卡型；三出口 + 为什么这时候提醒。
+     * v1279: 类别小标题「心语 · 待办跟进」已摘（卡上
+     * 什么都不写）；与行程卡同高（tripCardH，最小高
+     * 度实现）。 */
     private View buildTodoReminderCard(int ink, int faint,
             int chipBg) {
         android.widget.LinearLayout box =
@@ -15752,13 +16275,10 @@ public class BubbleWindow {
                                 .WRAP_CONTENT);
         lp.topMargin = dp(10);
         box.setLayoutParams(lp);
-        android.widget.TextView title =
-                new android.widget.TextView(app);
-        title.setText("心语 · 待办跟进");
-        title.setTextSize(11);
-        title.setTextColor(Color.rgb(13, 159, 138));
-        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        box.addView(title);
+        // v1279: 类别小标题「心语 · 待办跟进」已摘（卡上
+        // 什么都不写）；与行程卡同高（tripCardH，最小高
+        // 度实现，内容超长时自然长出、不断按钮）。
+        box.setMinimumHeight(tripCardH());
         android.widget.TextView body =
                 new android.widget.TextView(app);
         body.setText(activeTodoText);
@@ -15809,12 +16329,14 @@ public class BubbleWindow {
                 public void onClick(View v) {
                     Intent i = new Intent(
                             MorningReceiver.ACTION_TODO_ACTION);
-                    // v1226: 显式组件——manifest 无此
-                    // action 的 filter，只 setPackage
-                    // 到不了 MorningReceiver。
+                    // v1278: 与 recoCardAnswer / panelAskAnswer
+                    // 同因——面板在 SystemUI 进程，
+                    // MorningReceiver 不导出，跨进程显式
+                    // 广播到不了它；改指导出的
+                    // PanelActionReceiver 转发。
                     i.setClassName("com.chenan.flymebobo",
                             "com.chenan.flymebobo"
-                                    + ".MorningReceiver");
+                                    + ".PanelActionReceiver");
                     i.putExtra("todoId", activeTodoId);
                     i.putExtra("act", act);
                     app.sendBroadcast(i);
@@ -21163,7 +21685,7 @@ public class BubbleWindow {
 
     // ===== v1211 通知重要度排序 + 标签底部一排 =====
     // 五档：突破名单 > @提及/连发 > 按人记事转正
-    // 关系 > 打标重要类 > 关键词；普通沉底不消失，
+    // 关系 > 打标重要（内容判，v1270） > 关键词；普通沉底不消失，
     // 同档按时间。钉住最前、降权最后、升权提前两
     // 档。只管面板排序，药丸闪顺序一字不动。非普
     // 通类目（音乐/下载/实况/导航/公交/来电）不
@@ -21172,13 +21694,63 @@ public class BubbleWindow {
             "紧急", "尽快", "马上", "截止", "逾期",
             "面试", "会议", "取件", "派送", "签收",
             "验证码", "到期"};
-    private static final java.util.HashSet<String>
-            IMP_IMPORTANT_TAGS =
-            new java.util.HashSet<>(
-                    java.util.Arrays.asList("risk",
-                            "work", "money", "bill",
-                            "ticket", "travel",
-                            "express", "health"));
+    // v1270（wei 定：重要度单独算，不靠标签）：
+    // 打标重要改读通知内容本身（标题+正文）——与
+    // 原来 8 类标签的语义一致（风险/工作/财务/
+    // 账单/票务/出行/快递/健康信号），标签被相关
+    // 度门筛掉也不丢重要度。IMP_IMPORTANT_TAGS
+    // 已撤（只在重要度两处用过）。
+    private static final String[] IMP_CONTENT_RISK = {
+            "诈骗", "钓鱼", "异常登录", "异地登录",
+            "账户异常", "被盗", "冻结", "风控",
+            "风险", "挂失", "盗刷", "泄露",
+            "封号", "可疑", "冒充"};
+    private static final String[] IMP_CONTENT_WORK = {
+            "会议", "审批", "排班", "面试", "招聘",
+            "入职", "加班", "考勤", "述职", "HR"};
+    private static final String[] IMP_CONTENT_MONEY = {
+            "到账", "扣款", "退款", "转账", "入账",
+            "提现", "扣费", "支付成功", "收款",
+            "余额变动", "余额不足"};
+    private static final String[] IMP_CONTENT_BILL = {
+            "还款", "缴费", "账单", "欠费", "逾期",
+            "截止", "续费", "待缴", "应还", "物业费"};
+    private static final String[] IMP_CONTENT_TICKET = {
+            "出票", "改签", "退票", "取票",
+            "已出票", "登机牌"};
+    private static final String[] IMP_CONTENT_TRAVEL = {
+            "晚点", "登机", "检票", "司机", "打车",
+            "航班", "延误", "起飞", "行程"};
+    private static final String[] IMP_CONTENT_EXPRESS = {
+            "快递", "包裹", "派送", "签收", "运单",
+            "取件", "揽收"};
+    private static final String[] IMP_CONTENT_HEALTH = {
+            "挂号", "就诊", "体检", "医保", "吃药",
+            "处方", "疫苗"};
+
+    private static boolean impContainsAny(String hay, String[] kws) {
+        if (hay == null) return false;
+        for (String k : kws) {
+            if (hay.contains(k)) return true;
+        }
+        return false;
+    }
+
+    /** v1270: 打标重要——从通知内容本身判（标题+
+     * 正文），不读标签集。 */
+    private boolean impContentImportant(NotifData d) {
+        if (d == null) return false;
+        String hay = (d.title == null ? "" : d.title)
+                + "\n" + (d.fullText() == null ? "" : d.fullText());
+        return impContainsAny(hay, IMP_CONTENT_RISK)
+                || impContainsAny(hay, IMP_CONTENT_WORK)
+                || impContainsAny(hay, IMP_CONTENT_MONEY)
+                || impContainsAny(hay, IMP_CONTENT_BILL)
+                || impContainsAny(hay, IMP_CONTENT_TICKET)
+                || impContainsAny(hay, IMP_CONTENT_TRAVEL)
+                || impContainsAny(hay, IMP_CONTENT_EXPRESS)
+                || impContainsAny(hay, IMP_CONTENT_HEALTH);
+    }
 
     private android.content.Context impAppCtx() {
         try {
@@ -21361,14 +21933,9 @@ public class BubbleWindow {
         } else if (impRelation(d) != null) {
             tier = 3;
         } else {
-            boolean impTag = false;
-            for (String tg : lightRowTagKeys(d)) {
-                if (IMP_IMPORTANT_TAGS.contains(tg)) {
-                    impTag = true;
-                    break;
-                }
-            }
-            if (impTag) {
+            // v1270: 打标重要改读内容，不读标签
+            // （标签被相关度门筛掉也不丢重要度）。
+            if (impContentImportant(d)) {
                 tier = 4;
             } else if (impKeyword(d) != null) {
                 tier = 5;
@@ -21385,7 +21952,8 @@ public class BubbleWindow {
     // 分级与重要度排序同一套，只取预览四类：
     // 1 突破名单（SceneExceptions 名单）/ 2 家人
     // （按人记事转正关系是家人）/ 3 @提及 /
-    // 4 打标重要（标签在 IMP_IMPORTANT_TAGS 里）；
+    // 4 打标重要（内容判：标题+正文含风险/工作/
+    // 财务/账单/票务/出行/快递/健康信号，v1270）；
     // 其余一律 0 普通——连发/关系非家人/关键词/
     // 钉住/升降权都不算重要（预览分级表只列四
     // 类；连发突破只管弹窗不排队，不管念）。
@@ -21418,10 +21986,9 @@ public class BubbleWindow {
                 && IMP_FAMILY_RELATIONS.contains(rel)) {
             return 2;
         }
-        for (String tg : lightRowTagKeys(d)) {
-            if (IMP_IMPORTANT_TAGS.contains(tg)) {
-                return 4;
-            }
+        // v1270: 打标重要改读内容，不读标签。
+        if (impContentImportant(d)) {
+            return 4;
         }
         return 0;
     }
@@ -29159,7 +29726,7 @@ public class BubbleWindow {
      * 解不出关键字段的杂项退回。 */
     /** v1246: 待办 + 询问合用分页——有待办（暂定/
      * 已进账）或有待回答的询问时才挂页，两样都没
-     * 有不留白页。 */
+     * 有不留白页。v1271: 有未答的推荐动作卡也挂页。 */
     private boolean hasPanelTodoAsk() {
         try {
             Context c = impAppCtx();
@@ -29169,6 +29736,11 @@ public class BubbleWindow {
             }
         } catch (Throwable ignored) {
         }
+        // v1271: 推荐动作卡先算（问答卡候选 30 秒
+        // 缓存，reco 同口径，不重复读两次）。
+        if (recoCardCandidate() != null) {
+            return true;
+        }
         return panelAskCandidate() != null;
     }
 
@@ -29177,23 +29749,65 @@ public class BubbleWindow {
      * 知分开一条一条列（暂定也挂，标“待确认”）；
      * 只露最多 1 条待办，多了点卡片进列表页；无
      * 待办无询问时本页不挂（见 hasPanelTodoAsk）。 */
+    /** v1279: 询问+待办页四张卡（推荐卡/原问答卡/
+     * 待办行/提醒卡）与行程卡（票面）统一的高度——
+     * 票面实测高按 buildTicketFace 的排版常数算：
+     * 电影票约 109dp（左存根 95dp、右主体 10+20+
+     * 7+15+7+22+5+15+10）、车/机票约 126dp（多一
+     * 行出发时间）；注释「卡高约 140dp」是含分页
+     * 小点行 14dp 的页高，不是卡高。取中值 120dp。
+     * 最小高度实现（setMinimumHeight）：内容正常
+     * 时四张卡都是 120dp；内容超长（如问答卡选项
+     * 超过 4 个）时那张自然长出一点、不断按钮。
+     * 预览的 124px 是预览比例，不直接抄。 */
+    private int tripCardH() {
+        return dp(120);
+    }
+
     private View buildPagerTodoAskPage() {
         android.widget.LinearLayout col =
                 new android.widget.LinearLayout(app);
         col.setOrientation(
                 android.widget.LinearLayout.VERTICAL);
         col.setPadding(dp(2), dp(2), dp(2), 0);
+        // v1271: 推荐动作卡与原问答卡是两张卡，不混
+        // 成一张——推荐卡在上、原问答卡在下、待办
+        // 行最后。
+        // v1277: 两张卡的底色与面板其它卡统一——标
+        // 准 chipBg（行程页 30481 行、信息卡 35211
+        // 行同口径：半透明）；天气背景开着时按
+        // 35211 行口径改白色微透。两张卡共用同一
+        // 个值。todayWxBgActive 在本次
+        // buildLightTodayCard 里已赋值（35082 行，
+        // 在 collectPagerPages / buildLightTodayZone
+        // 之前），读它与 ticketHalf 同口径。只改
+        // 底色、圆角、间距不动；v1279 起 faint 跟 ink
+        // 同值（字全白，预览最终版）。
+        int chipBg = todayWxBgActive
+                ? Color.argb(38, 255, 255, 255)
+                : (lpWhite() ? Color.argb(14, 0, 0, 0)
+                        : Color.argb(24, 255, 255, 255));
+        // v1279: 字全白（预览最终版）——深色全白、浅色
+        // 全深：小字（faint）改成跟 ink 同值，不再灰。
+        View reco = buildRecoCard(
+                lpWhite() ? Color.rgb(15, 23, 42)
+                        : Color.WHITE,
+                lpWhite() ? Color.rgb(15, 23, 42)
+                        : Color.WHITE,
+                chipBg);
+        if (reco != null) {
+            col.addView(reco);
+        }
         View ask = buildPanelAskCard(
                 lpWhite() ? Color.rgb(15, 23, 42)
                         : Color.WHITE,
-                lpWhite() ? Color.rgb(100, 116, 139)
-                        : Color.rgb(148, 163, 184),
-                lpWhite() ? Color.rgb(241, 245, 249)
-                        : Color.rgb(30, 41, 59));
+                lpWhite() ? Color.rgb(15, 23, 42)
+                        : Color.WHITE,
+                chipBg);
         if (ask != null) {
             col.addView(ask);
         }
-        View todo = buildPagerTodoRow();
+        View todo = buildPagerTodoRow(chipBg);
         if (todo != null) {
             col.addView(todo);
         }
@@ -29204,8 +29818,11 @@ public class BubbleWindow {
      * ACTION_TODO_ACTION act=done），暂定态有
      * “确认进账”钮（act=confirm）；点行身进 App
      * 记忆本待办列表（jumpTodo 转发）；多于 1 条
-     * 时尾行提示点开看全部。 */
-    private View buildPagerTodoRow() {
+     * 时尾行提示点开看全部。
+     * v1279: 行本身成卡——与行程卡同高（tripCardH）、
+     * 同底（chipBg，与页内另两张卡同一值）、同圆角；
+     * 尾行仍在卡外。 */
+    private View buildPagerTodoRow(int chipBg) {
         Context c = impAppCtx();
         final XinyuPeopleTodo.Todo t =
                 c == null ? null
@@ -29219,16 +29836,34 @@ public class BubbleWindow {
         row.setOrientation(
                 android.widget.LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(4), dp(8), dp(4), dp(8));
+        // v1279: 待办行也是一张卡——与行程卡同高
+        // （tripCardH）、同底（chipBg，与页内另两张
+        // 卡同一值）、同圆角；内边距与另两张卡一致。
+        row.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable rowBg = new GradientDrawable();
+        rowBg.setColor(chipBg);
+        rowBg.setCornerRadius(dp(12));
+        row.setBackground(rowBg);
+        row.setMinimumHeight(tripCardH());
+        row.setLayoutParams(
+                new android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout
+                                .LayoutParams.MATCH_PARENT,
+                        android.widget.LinearLayout
+                                .LayoutParams.WRAP_CONTENT));
         android.widget.TextView circle =
                 new android.widget.TextView(app);
         circle.setText("✓");
         circle.setTextSize(15);
         circle.setGravity(Gravity.CENTER);
-        circle.setTextColor(Color.rgb(13, 159, 138));
+        // v1279: 字全白（预览最终版）——✓ 与圆圈描
+        // 边改成 ink（深色白、浅色深），不再青绿。
+        circle.setTextColor(lpWhite()
+                ? Color.rgb(15, 23, 42) : Color.WHITE);
         GradientDrawable cg = new GradientDrawable();
         cg.setShape(GradientDrawable.OVAL);
-        cg.setStroke(dp(1), Color.rgb(13, 159, 138));
+        cg.setStroke(dp(1), lpWhite()
+                ? Color.rgb(15, 23, 42) : Color.WHITE);
         circle.setBackground(cg);
         int cs = dp(26);
         circle.setLayoutParams(
@@ -29262,9 +29897,9 @@ public class BubbleWindow {
                     new android.widget.TextView(app);
             m.setText(meta);
             m.setTextSize(12);
+            // v1279: 字全白——小字改成 ink，不再灰。
             m.setTextColor(lpWhite()
-                    ? Color.rgb(100, 116, 139)
-                    : Color.rgb(148, 163, 184));
+                    ? Color.rgb(15, 23, 42) : Color.WHITE);
             mid.addView(m);
         }
         row.addView(mid, new android.widget.LinearLayout
@@ -29293,8 +29928,10 @@ public class BubbleWindow {
             confirm.setTextSize(12.5f);
             confirm.setTypeface(
                     android.graphics.Typeface.DEFAULT_BOLD);
-            confirm.setTextColor(
-                    Color.rgb(13, 159, 138));
+            // v1279: 字全白——「确认进账」改成 ink，
+            // 不再青绿。
+            confirm.setTextColor(lpWhite()
+                    ? Color.rgb(15, 23, 42) : Color.WHITE);
             confirm.setPadding(dp(8), dp(4), dp(8),
                     dp(4));
             confirm.setOnClickListener(
@@ -29323,9 +29960,9 @@ public class BubbleWindow {
                 tail.setText("还有 " + more
                         + " 件待办 · 点开看全部");
                 tail.setTextSize(12);
+                // v1279: 字全白——尾行小字改成 ink。
                 tail.setTextColor(lpWhite()
-                        ? Color.rgb(100, 116, 139)
-                        : Color.rgb(148, 163, 184));
+                        ? Color.rgb(15, 23, 42) : Color.WHITE);
                 tail.setPadding(dp(4), dp(2), dp(4), 0);
                 tail.setOnClickListener(
                         new View.OnClickListener() {
@@ -29340,16 +29977,19 @@ public class BubbleWindow {
         return col;
     }
 
-    /** v1246: 面板待办动作——显式组件发给 App 的
-     * MorningReceiver（与 v1207 提醒卡同路子），
-     * App 侧处理完广播 TODO_CHANGED 回来重刷。 */
+    /** v1246: 面板待办动作——显式组件发给 App 侧
+     * 处理（与 v1207 提醒卡同路子）；v1278: 改指
+     * 导出的 PanelActionReceiver（面板在 SystemUI
+     * 进程，MorningReceiver 不导出，跨进程显式广
+     * 播到不了它）。App 侧处理完广播 TODO_CHANGED
+     * 回来重刷。 */
     private void sendTodoAction(String id, String act) {
         try {
             Intent i = new Intent(
                     MorningReceiver.ACTION_TODO_ACTION);
             i.setClassName("com.chenan.flymebobo",
                     "com.chenan.flymebobo"
-                            + ".MorningReceiver");
+                            + ".PanelActionReceiver");
             i.putExtra("todoId", id);
             i.putExtra("act", act);
             app.sendBroadcast(i);
@@ -29616,10 +30256,33 @@ public class BubbleWindow {
         // 占原来昨日总结卡片的位置）：有待确认/已
         // 进账的待办，或有待回答的询问，才挂页；
         // 两样都没有时不留白页。
-        if (hasPanelTodoAsk()) {
+        boolean addedTodoAsk = hasPanelTodoAsk();
+        if (addedTodoAsk) {
             list.add(new PagerSpec("todoask",
                     System.currentTimeMillis()));
         }
+        // v1276: todoask 页挂没挂上的原因一次打全
+        // （BubbleWindow 在 SystemUI 侧，FileLog
+        // 写在那边、导出日志读不到，走中继）：今日
+        // 心语开关、临时静默、场景压制三扇门 + 队
+        // 的读侧实况（RecoCard.diagQueue：镜像在不
+        // 在 / 能不能读 / 多长、镜像 seq、prefs seq、
+        // 队首 id、稳健读分类）+ 本进程缓存与答完
+        // 抑制。只加日志，不改门。
+        Context diagCtx = impAppCtx();
+        relayPanelLine("Light pager collect todoask="
+                + addedTodoAsk
+                + " why=aiTodayLine:"
+                + FeatureFlags.aiTodayLine
+                + " tempSil:"
+                + TempSilence.suppressionOn(app)
+                + " scene:"
+                + SceneStateFile.sceneSuppressed()
+                + " " + (diagCtx == null ? "ctx=null"
+                        : RecoCard.diagQueue(diagCtx))
+                + " recoCache:"
+                + (recoCache == null ? "null" : recoCache.id)
+                + " recoSuppressed:" + recoSuppressed);
         java.util.Collections.sort(list,
                 new java.util.Comparator<PagerSpec>() {
                     @Override
@@ -29688,6 +30351,13 @@ public class BubbleWindow {
         pager.setLayoutParams(zoneLp);
         pager.setPages(views, kinds, initial);
         FileLog.i("Light pager pages=" + kinds
+                + " initial=" + initial);
+        // v1275: hasPanelTodoAsk 的结果与分页页表
+        // 一起中继进导出日志（todoAsk 从本次 pages
+        // 里取，不重复算候选）；原 FileLog 行保留。
+        relayPanelLine("Light pager open todoAsk="
+                + kinds.contains("todoask")
+                + " pages=" + kinds
                 + " initial=" + initial);
         return pager;
     }
@@ -31343,9 +32013,13 @@ public class BubbleWindow {
             String weekday, String time, String seat,
             String verb) {
         String cd = ticketCountdown(ic, verb);
-        int amber = lpWhite()
-                ? Color.rgb(217, 147, 13)
-                : Color.rgb(255, 217, 138);
+        // v1279: 票面字色跟预览最终版——深色全白、
+        // 浅色全深：存根小字（typeTv）、日期词
+        // （dayTv）、时间小字（ftTv）、日期行
+        // （dTv）、箭头、倒计时（cdTv）原来是灰/
+        // 琥珀，改成 ink；票面结构、撕线、检票钮
+        // 不动。
+        int amber = ink;
         android.widget.LinearLayout box =
                 new android.widget.LinearLayout(app);
         box.setOrientation(
@@ -31412,7 +32086,7 @@ public class BubbleWindow {
                 new android.widget.TextView(app);
         typeTv.setText(typeWord);
         typeTv.setTextSize(11);
-        typeTv.setTextColor(faint);
+        typeTv.setTextColor(ink);
         android.widget.LinearLayout.LayoutParams typeLp =
                 new android.widget.LinearLayout.LayoutParams(
                         android.widget.LinearLayout
@@ -31522,7 +32196,7 @@ public class BubbleWindow {
                         new android.widget.TextView(app);
                 arrow.setText("→");
                 arrow.setTextSize(15);
-                arrow.setTextColor(faint);
+                arrow.setTextColor(ink);
                 arrow.setPadding(dp(6), dp(2), dp(6), 0);
                 routeRow.addView(arrow);
             }
@@ -31555,7 +32229,7 @@ public class BubbleWindow {
                         new android.widget.TextView(app);
                 ftTv.setText(time + " " + verb);
                 ftTv.setTextSize(11.5f);
-                ftTv.setTextColor(faint);
+                ftTv.setTextColor(ink);
                 ftTv.setSingleLine(true);
                 android.widget.LinearLayout.LayoutParams ftLp =
                         new android.widget.LinearLayout.LayoutParams(
@@ -31575,7 +32249,7 @@ public class BubbleWindow {
             dTv.setText(date + (weekday != null
                     ? " " + weekday : ""));
             dTv.setTextSize(12);
-            dTv.setTextColor(faint);
+            dTv.setTextColor(ink);
             dTv.setSingleLine(true);
             android.widget.LinearLayout.LayoutParams dLp =
                     new android.widget.LinearLayout.LayoutParams(
@@ -35121,7 +35795,10 @@ public class BubbleWindow {
             }
         }
         if (activeTodoId != null && activeTodoText != null) {
-            card.addView(buildTodoReminderCard(ink, faint, chipBg));
+            // v1279: 字全白（预览最终版）——提醒卡的
+            // 小字（why/detail）改传 ink，不再灰；只
+            // 动这张卡，信息卡其余字不动。
+            card.addView(buildTodoReminderCard(ink, ink, chipBg));
         }
         if (pagerZone != null) {
             // v745: 分页区落在今日一句之下（换位）：
@@ -36795,6 +37472,18 @@ public class BubbleWindow {
                                 android.text.TextUtils.join(
                                         ",", tags);
                         if (d.key != null) {
+                            // v1270: 纠正的标同步进相关
+                            // 度表（用户亲认，按 95 计），
+                            // 本地来源名分摘掉（纠正的标
+                            // 不算词表命中）。
+                            lightTagRel.remove(d.key);
+                            lightLocalTagSet.remove(d.key);
+                            java.util.HashMap<String, Integer> cr =
+                                    new java.util.HashMap<>();
+                            for (String tg : tags) {
+                                cr.put(tg, 95);
+                            }
+                            lightTagRel.put(d.key, cr);
                             lightAiTags.put(d.key, joined);
                             lightLocalTagKeys.remove(d.key);
                         }
@@ -39308,10 +39997,15 @@ public class BubbleWindow {
                 } else {
                     pi.send();
                 }
+                // v1280: 打开 App 就自动收面板（wei 定：
+                // 涉及打开 App 的都自动收）——成功分支
+                // 才收，失败不收。
+                dismissLightPanel();
                 return true;
             } catch (Throwable th) {
                 try {
                     pi.send();
+                    dismissLightPanel();
                     return true;
                 } catch (Throwable ignored) {
                     return false;
@@ -39341,10 +40035,15 @@ public class BubbleWindow {
             } else {
                 app.startActivity(intent);
             }
+            // v1280: 打开 App 就自动收面板（wei 定：
+            // 涉及打开 App 的都自动收）——成功分支
+            // 才收，失败不收。
+            dismissLightPanel();
             return true;
         } catch (Throwable th) {
             try {
                 app.startActivity(intent);
+                dismissLightPanel();
                 return true;
             } catch (Throwable ignored) {
                 return false;

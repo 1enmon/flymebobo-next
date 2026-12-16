@@ -52,14 +52,19 @@ public final class MemorySub {
             P_FAMILY, P_FRIEND, P_CLASSMATE, P_COWORKER,
             P_SERVICE, P_ONCE};
 
-    // ---- 习惯五档（常去归位置，不占习惯档） ----
+    // ---- 习惯六档（常去归位置，不占习惯档；
+    // v1285: 预览批准新加「常看」，不是 v1248
+    // 待裁定那四点——习惯小类只加一项，不动常去
+    // 归属、不动位置/日常/待办的争议划分） ----
     public static final String H_BUY = "常买";
     public static final String H_ORDER = "常点";
     public static final String H_LISTEN = "常听";
     public static final String H_PLAY = "常玩";
     public static final String H_APP = "常用APP";
+    public static final String H_WATCH = "常看";
     public static final String[] HABIT_SUBS = {
-            H_BUY, H_ORDER, H_LISTEN, H_PLAY, H_APP};
+            H_BUY, H_ORDER, H_LISTEN, H_PLAY, H_APP,
+            H_WATCH};
 
     // ---- 位置六档 ----
     public static final String L_HOME = "家";
@@ -116,6 +121,279 @@ public final class MemorySub {
             "银行卡", "微信", "支付宝", "现金"};
 
     private MemorySub() {
+    }
+
+    // ---- 喜好层：衣食住行娱乐五大类（v1285，
+    // 预览批准）。这只是记忆本上的「看法」，不
+    // 动七大类存储、不另开账本：一条记录只存一
+    // 处（七大类里原有的小类），喜好层按归属引
+    // 用它。wei 2026-12-16 08:30 纠正：「还能补
+    // 的」六项不是另加的补充功能/补充类——它们
+    // 本来就是衣食住行娱乐，按归属并进五大类：
+    // 身体与健康→住（居家作息/健康，睡点起床/
+    // 步数久坐/吃药喝水；饮食喝水那半引用食）；
+    // 天气季节适配→衣（穿衣跟天气）为主，行
+    // （出行）引用；宠物全周期→住（宠物用品/能
+    // 带宠物的住处）为主，食（宠物粮补货）/行引
+    // 用；手机数码→娱乐（常用设备/配件）为主，
+    // 住（家居家电）引用。
+    // v1286: 下面两项按批准预览「记忆本与心语
+    // 统一重设计预览」的细分表（wei 2026-12-16
+    // 08:56 认了 ok）改归属，取代上面
+    // 08:30 的口头映射：消费节奏→食（原住；补
+    // 货周期/发薪日仍归住，见住表）；学习与日常
+    // 状态→行（原娱乐；单说「学习」本身，如学
+    // 乐器/学东西，仍走娱乐口径，见 domainFor-
+    // Topic）。如 wei 要改回 08:30 映射，这两
+    // 处与 TASTE_FOOD/TRAVEL_SUBS 一起改回即
+    // 可。代码里不设「补充」类/层。 ----
+    public static final String T_CLOTH = "衣";
+    public static final String T_FOOD = "食";
+    public static final String T_HOME = "住";
+    public static final String T_TRAVEL = "行";
+    public static final String T_FUN = "娱乐";
+    public static final String[] TASTE_DOMAINS = {
+            T_CLOTH, T_FOOD, T_HOME, T_TRAVEL, T_FUN};
+
+    /** 七大类条目 → 喜好层大类（只读映射，存
+     * 储不动；归不进去的返回空——不猜）。 */
+    public static String tasteDomainOf(String group,
+            String sub, String text) {
+        String t = text == null ? "" : text;
+        if (G_HABITS.equals(group)) {
+            if (H_ORDER.equals(sub)) return T_FOOD;
+            if (H_LISTEN.equals(sub)
+                    || H_PLAY.equals(sub)
+                    || H_APP.equals(sub)
+                    || H_WATCH.equals(sub)) {
+                return T_FUN;
+            }
+            if (H_BUY.equals(sub)) {
+                return tasteDomainOfBuy(t);
+            }
+            return "";
+        }
+        if (G_PLACES.equals(group)) {
+            if (L_HOME.equals(sub)) return T_HOME;
+            if (L_WORK.equals(sub)
+                    || L_SHOP.equals(sub)
+                    || L_SERVICE.equals(sub)
+                    || L_LEISURE.equals(sub)) {
+                return T_TRAVEL;
+            }
+            return "";
+        }
+        if (G_DAILY.equals(group)) {
+            if (D_FOOD.equals(sub)) return T_FOOD;
+            if (D_TRIP.equals(sub)) return T_TRAVEL;
+            if (D_SLEEP.equals(sub)
+                    || D_HEALTH.equals(sub)) {
+                return T_HOME;
+            }
+            if (D_SPORT.equals(sub)) return T_FUN;
+            return "";
+        }
+        return "";
+    }
+
+    /** 常买按买的什么分家：外套→衣、食材→食、
+     * 抽纸→住；分不出的返回空，不硬归。 */
+    public static String tasteDomainOfBuy(String text) {
+        String t = text == null ? "" : text;
+        if (t.contains("外套") || t.contains("衣服")
+                || t.contains("裤") || t.contains("裙")
+                || t.contains("鞋") || t.contains("帽")
+                || t.contains("包") || t.contains("内衣")
+                || t.contains("袜子")) {
+            return T_CLOTH;
+        }
+        if (t.contains("食材") || t.contains("零食")
+                || t.contains("菜") || t.contains("水果")
+                || t.contains("牛奶") || t.contains("咖啡")
+                || t.contains("奶茶") || t.contains("茶")) {
+            return T_FOOD;
+        }
+        if (t.contains("抽纸") || t.contains("洗护")
+                || t.contains("清洁") || t.contains("纸巾")
+                || t.contains("洗衣") || t.contains("日用")) {
+            return T_HOME;
+        }
+        return "";
+    }
+
+    /** 「还能补的」六项 → 喜好层主归属（wei
+     * 2026-12-16 08:30 定：按归属并进五大类，
+     * 不另立补充类；跨域的只引用，不另存。
+     * v1286: 消费节奏与学习与日常状态两项按批
+     * 准预览细分表改归属（消费节奏→食，学习与
+     * 日常状态→行），取代 08:30 口头映射；补货
+     * /发薪仍归住，单说「学习」仍走娱乐。 */
+    public static String supplementDomainOf(
+            String item) {
+        String t = item == null ? "" : item;
+        if (t.contains("身体") || t.contains("健康")) {
+            return T_HOME;
+        }
+        if (t.contains("天气") || t.contains("季节")) {
+            return T_CLOTH;
+        }
+        if (t.contains("消费")) {
+            return T_FOOD;
+        }
+        if (t.contains("补货") || t.contains("发薪")) {
+            return T_HOME;
+        }
+        if (t.contains("宠物")) return T_HOME;
+        if (t.contains("日常状态")) {
+            return T_TRAVEL;
+        }
+        if (t.contains("手机") || t.contains("数码")) {
+            return T_FUN;
+        }
+        return "";
+    }
+
+    // ---- 自补小类（v1285，wei 2026-12-16 08:28
+    // 定「学会自己开类别、补充小类」，08:31 纠正：
+    // 大类就是衣食住行娱乐，固定五个；小类就自我
+    // 学习补充——系统只在五大类下面自己补充小类，
+    // 不自开新大类。早先「学会自己开类别」是指开
+    // 小类，不是开新大类。新内容一律归入五大类之
+    // 一，再在该大类下自我学习补充小类。例证：
+    // 「收藏」应是娱乐下的一个小类，不是新大类。
+    // 因此登记只按五大类：键 "taste:DOMAIN:小类"，
+    // domain 必须是五大类之一，否则拒绝登记。 ----
+    // v1286: 五大类内置小类改按批准预览
+    // 「记忆本与心语统一重设计预览」的细分表
+    // （wei 2026-12-16 08:56 认了 ok）：每类六
+    // 小项，「还能补的」六项按下表加粗归属并进
+    // 五大类。注意两处与 v1285 的 08:30 映射
+    // 不同（按下表为准，见 supplementDomainOf
+    // 注释）：消费节奏→食（原住）、学习与日常
+    // 状态→行（原娱乐）。
+    public static final String[] TASTE_CLOTH_SUBS = {
+            "常买品牌", "价位", "穿衣风格", "尺码身材",
+            "天气季节适配", "洗护偏好"};
+    public static final String[] TASTE_FOOD_SUBS = {
+            "常点店", "爱吃的菜与口味", "常买食材零食",
+            "菜系", "消费节奏", "健康饮食"};
+    public static final String[] TASTE_HOME_SUBS = {
+            "常住区域", "住宿价位与类型", "家居用品",
+            "补货周期", "宠物全周期", "身体与健康"};
+    public static final String[] TASTE_TRAVEL_SUBS = {
+            "常去的地方", "出行方式", "常走路线", "通勤时间",
+            "票务偏好", "学习与日常状态"};
+    public static final String[] TASTE_FUN_SUBS = {
+            "常听", "常玩", "常看", "常用 App",
+            "收藏", "手机数码"};
+
+    /** 五大类内置小类（预览细分表）。 */
+    public static String[] tasteSubsOf(String domain) {
+        if (T_CLOTH.equals(domain)) return TASTE_CLOTH_SUBS;
+        if (T_FOOD.equals(domain)) return TASTE_FOOD_SUBS;
+        if (T_HOME.equals(domain)) return TASTE_HOME_SUBS;
+        if (T_TRAVEL.equals(domain)) {
+            return TASTE_TRAVEL_SUBS;
+        }
+        if (T_FUN.equals(domain)) return TASTE_FUN_SUBS;
+        return new String[0];
+    }
+
+    private static final String PREFS_CUSTOM_SUBS =
+            "flymebobo_custom_subs";
+    private static final String KEY_CUSTOM_SUBS = "subs";
+
+    /** 在五大类之下登记一个自补小类；domain 不
+     * 是五大类之一、或与内置/已登记小类重复，返
+     * 回 false（不开新大类）。 */
+    public static boolean registerCustomSub(
+            Context ctx, String domain, String sub) {
+        if (ctx == null || domain == null || sub == null) {
+            return false;
+        }
+        domain = domain.trim();
+        sub = sub.trim();
+        if (domain.isEmpty() || sub.isEmpty()) {
+            return false;
+        }
+        boolean okDomain = false;
+        for (String d : TASTE_DOMAINS) {
+            if (d.equals(domain)) {
+                okDomain = true;
+                break;
+            }
+        }
+        if (!okDomain) return false;
+        for (String s : tasteSubsOf(domain)) {
+            if (s.equals(sub)) return false;
+        }
+        String cur = customSubsRaw(ctx);
+        String entry = "taste:" + domain + ":" + sub;
+        if ((";" + cur + ";").contains(";" + entry + ";")) {
+            return false;
+        }
+        try {
+            android.content.SharedPreferences p =
+                    ctx.getSharedPreferences(
+                            PREFS_CUSTOM_SUBS,
+                            Context.MODE_PRIVATE);
+            p.edit().putString(KEY_CUSTOM_SUBS,
+                    cur.isEmpty() ? entry
+                            : cur + ";" + entry).apply();
+            FileLog.i("MemorySub custom sub + " + entry);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 某大类下登记的自补小类（无登记返回空）。 */
+    public static String[] customSubsOf(Context ctx,
+            String domain) {
+        java.util.ArrayList<String> out =
+                new java.util.ArrayList<>();
+        String raw = customSubsRaw(ctx);
+        if (raw.isEmpty()) return new String[0];
+        for (String e : raw.split(";")) {
+            if (!e.startsWith("taste:")) continue;
+            String rest = e.substring(6);
+            int i = rest.indexOf(':');
+            if (i > 0 && rest.substring(0, i)
+                    .equals(domain)) {
+                out.add(rest.substring(i + 1));
+            }
+        }
+        return out.toArray(new String[0]);
+    }
+
+    /** 五大类内置小类 + 自补小类（展示/记忆本页
+     * 用；自补的只追加在所属大类下，绝不另立大
+     * 类）。 */
+    public static String[] subsOfTaste(Context ctx,
+            String domain) {
+        String[] base = tasteSubsOf(domain);
+        String[] custom = customSubsOf(ctx, domain);
+        if (custom.length == 0) return base;
+        String[] all = new String[base.length
+                + custom.length];
+        System.arraycopy(base, 0, all, 0, base.length);
+        System.arraycopy(custom, 0, all, base.length,
+                custom.length);
+        return all;
+    }
+
+    private static String customSubsRaw(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            android.content.SharedPreferences p =
+                    ctx.getSharedPreferences(
+                            PREFS_CUSTOM_SUBS,
+                            Context.MODE_PRIVATE);
+            String v = p.getString(KEY_CUSTOM_SUBS, "");
+            return v == null ? "" : v;
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     public static String[] subsOf(String group) {
@@ -272,9 +550,19 @@ public final class MemorySub {
         if (t.startsWith("常点")) return H_ORDER;
         if (t.startsWith("常听")) return H_LISTEN;
         if (t.startsWith("常玩")) return H_PLAY;
+        // v1288: 五域替老分类——裸「常用」也算常
+        // 用 APP（学习那头写「常用」+名字、不带
+        // APP；旧条目不认就进不了五域）。
         if (t.startsWith("常用APP")
                 || t.startsWith("常用 App")
-                || t.startsWith("常用app")) return H_APP;
+                || t.startsWith("常用app")
+                || t.startsWith("常用")) return H_APP;
+        // v1285: 常看新加（预览批准）。
+        if (t.startsWith("常看")) return H_WATCH;
+        if (t.contains("电影") || t.contains("电视剧")
+                || t.contains("追剧") || t.contains("看剧")) {
+            return H_WATCH;
+        }
         // 「常去」只记位置那边，不占习惯档。
         if (t.startsWith("常去")) return "";
         if (t.contains("外卖") || t.contains("点餐")) {
@@ -333,7 +621,12 @@ public final class MemorySub {
         }
         if (t.contains("吃药") || t.contains("体检")
                 || t.contains("喝水") || t.contains("看病")
-                || t.contains("挂号") || t.contains("复诊")) {
+                || t.contains("挂号") || t.contains("复诊")
+                // v1285: 身高体重、衣码鞋码记健康档
+                // （日常与身体；衣引用尺码，不另存）。
+                || t.contains("身高") || t.contains("体重")
+                || t.contains("衣码") || t.contains("鞋码")
+                || t.contains("尺码")) {
             return D_HEALTH;
         }
         if (t.contains("通勤") || t.contains("地铁")

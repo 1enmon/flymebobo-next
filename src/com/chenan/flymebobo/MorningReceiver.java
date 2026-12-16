@@ -103,6 +103,22 @@ public class MorningReceiver extends BroadcastReceiver {
     // （关系/标签/常去地/常点四类，PanelAsk 分发）。
     public static final String ACTION_PANEL_ASK_ACTION =
             "com.chenan.flymebobo.PANEL_ASK_ACTION";
+    // v1271: 推荐动作卡答复回 App 进程执行（放/
+    // 打开看看/不要三档，RecoCard 分发）。
+    public static final String ACTION_RECO_ACTION =
+            "com.chenan.flymebobo.RECO_ACTION";
+    // v1271: 诊断「问答卡打开 App（测试）」手动
+    // 测试（推荐歌·放/推荐店·打开看看/推荐东西·
+    // 打开看看/第二次直达四档）。v1273: 落点曾
+    // 改成直接把推荐卡上到面板（offerTest 直插，
+    // testfb 当场回上卡结果）；v1282: 直插撤掉，
+    // 改走真路——发 ACTION_SCENE_PREP 让 NS 按
+    // 正常心语流程生成、闪药丸、经正常 offer()
+    // 进队，成败由 NS 回 testfb；点卡上的「放」/
+    // 「打开看看」再验播放与打开搜。v1272 看门
+    // 狗早已撤掉。
+    public static final String ACTION_RECO_TEST =
+            "com.chenan.flymebobo.RECO_TEST";
     // v1189: 到家问候预生成（wei 定：问候语改
     // 心语现编、固定句退兜底）——判定引擎进入
     // 接近到家阶段（找家会话/证明态）或到家提
@@ -614,25 +630,9 @@ public class MorningReceiver extends BroadcastReceiver {
         // 必须排在 1249 之后（同 MainActivity.onCreate
         // 口径）。
         FeatureFlags.migrateVoiceSwitches1254(ctx);
-        if (ACTION_TODO_ACTION.equals(intent.getAction())) {
-            String id = intent.getStringExtra("todoId");
-            String act = intent.getStringExtra("act");
-            if ("done".equals(act)) {
-                XinyuPeopleTodo.done(ctx, id, "提醒卡上点的");
-            } else if ("snooze".equals(act)) {
-                XinyuPeopleTodo.snooze(ctx, id);
-            } else if ("reject".equals(act)) {
-                XinyuPeopleTodo.reject(ctx, id);
-            } else if ("confirm".equals(act)) {
-                // v1246: 面板待办卡上点“确认进账”——
-                // 暂定转正，与 App 里“对，盯着”同一
-                // 个 confirmTodo。
-                XinyuPeopleTodo.confirmTodo(ctx, id);
-            }
-            FileLog.i("XinyuTodo action=" + act);
-            notifyTodoChanged(ctx);
-            return;
-        }
+        // v1278: TODO_ACTION 分发搬进 handlePanelAction
+        // （与问答卡/推荐卡共用一条），onReceive 与
+        // PanelActionReceiver 都走它，这里不再内联。
         if (ACTION_RELATION_ACTION.equals(
                 intent.getAction())) {
             XinyuPeopleTodo.relationAskAnswer(ctx,
@@ -641,21 +641,16 @@ public class MorningReceiver extends BroadcastReceiver {
                     intent.getStringExtra("relation"));
             return;
         }
-        if (ACTION_PANEL_ASK_ACTION.equals(
+        // v1277: 面板动作两档（问答卡答复 / 推荐卡
+        // 答复）改走 handlePanelAction——同一应用
+        // 内直发与 PanelActionReceiver 转发共用
+        // 这一条分发，不再各写一份。
+        if (handlePanelAction(ctx, intent)) {
+            return;
+        }
+        if (ACTION_RECO_TEST.equals(
                 intent.getAction())) {
-            PanelAsk.Candidate c =
-                    new PanelAsk.Candidate();
-            c.id = intent.getStringExtra("id");
-            c.kind = intent.getStringExtra("kind");
-            c.name = intent.getStringExtra("name");
-            c.pkg = intent.getStringExtra("pkg");
-            c.word = intent.getStringExtra("word");
-            c.tagA = intent.getStringExtra("tagA");
-            c.tagB = intent.getStringExtra("tagB");
-            c.text = intent.getStringExtra("text");
-            PanelAsk.answer(ctx, c,
-                    intent.getStringExtra("act"),
-                    intent.getStringExtra("value"));
+            recoTest(ctx, intent);
             return;
         }
         if (Intent.ACTION_POWER_CONNECTED.equals(
@@ -7120,6 +7115,66 @@ public class MorningReceiver extends BroadcastReceiver {
         return true;
     }
 
+    /** v1271: sendScenePrep 的带推荐载荷版——补货
+     * 提醒的品名与渠道 App 随 prep 一起发到生成
+     * 侧挂推荐动作卡；不带载荷时与八参版完全一
+     * 致。 */
+    static boolean sendScenePrep(Context ctx,
+            SharedPreferences places, String scene,
+            String material, String matKind, String basis,
+            String dedupKey, String shopKey,
+            String recoName, String recoApp) {
+        long now = System.currentTimeMillis();
+        if (XinyuEnh.inQuietHours(ctx)) {
+            FileLog.i("Xinyu skip trigger=scene scene="
+                    + scene + " why=quiet-hours");
+            return false;
+        }
+        if (XinyuEnh.isTopicSilent(ctx,
+                XinyuEnh.topicOf(scene))) {
+            FileLog.i("Xinyu skip trigger=scene scene="
+                    + scene + " why=topic-silent");
+            return false;
+        }
+        int score = xinyuKindScore(places, scene);
+        if (score <= -3) {
+            FileLog.i("Xinyu skip trigger=scene scene="
+                    + scene + " why=learned-quiet basis"
+                    + " score=" + score
+                    + " (repeated dismissals)");
+            return false;
+        }
+        long throttle = score < 0
+                ? 70L * 60000L : 25L * 60000L;
+        long last = places.getLong("scenePrepAt_" + scene,
+                0);
+        if (now - last < throttle) {
+            return false;
+        }
+        places.edit().putLong("scenePrepAt_" + scene, now)
+                .apply();
+        Intent prep = new Intent(ACTION_SCENE_PREP);
+        prep.putExtra("scene", scene);
+        prep.putExtra("material", material);
+        prep.putExtra("matKind", matKind);
+        if (dedupKey != null) {
+            prep.putExtra(EXTRA_DEDUP_KEY, dedupKey);
+        }
+        if (shopKey != null) {
+            prep.putExtra(EXTRA_SHOP_KEY, shopKey);
+        }
+        if (recoName != null) {
+            prep.putExtra(EXTRA_RECO_NAME, recoName);
+        }
+        if (recoApp != null) {
+            prep.putExtra(EXTRA_RECO_APP, recoApp);
+        }
+        ctx.sendBroadcast(prep);
+        FileLog.i("Xinyu prep trigger=scene scene=" + scene
+                + " basis " + basis);
+        return true;
+    }
+
     // ================= v1260: 10 条新功能触发入口
     // （wei 2026-12-15 02:25 定做） =================
     // 10 条就是心语（不是 10 个独立功能）：触发只调
@@ -7149,9 +7204,29 @@ public class MorningReceiver extends BroadcastReceiver {
     /** v1260: 手动测试广播 extra。 */
     public static final String EXTRA_MANUAL_TEST =
             "manualTest";
+    /** v1282: 诊断真路测试广播 extra——这趟 prep
+     * 是诊断「问答卡打开 App（测试）」点的真路
+     * 测试（不是正常触发）：生成侧放行挂卡
+     * （maybeOfferRecoCard 经正常 offer() 进队）、
+     * 不写去重账，并把成败回 testfb。 */
+    public static final String EXTRA_RECO_REAL_TEST =
+            "recoRealTest";
+    /** v1282: 诊断真路测试的 testTag（随 prep 发
+     * 到 NS，生成完回 testfb 用；与 XposedEntry
+     * 收 ACTION_SCENE 时读的 "testTag" 同一串）。 */
+    public static final String EXTRA_TEST_TAG =
+            "testTag";
     /** v1260: 店标识广播 extra（⑦⑨ 按店去重）。 */
     public static final String EXTRA_SHOP_KEY =
             "shopKey";
+    /** v1271: 推荐品名广播 extra（补货提醒的品
+     * 名，随 ACTION_SCENE_PREP 发到生成侧挂卡）。 */
+    public static final String EXTRA_RECO_NAME =
+            "recoName";
+    /** v1271: 推荐渠道广播 extra（补货提醒上次
+     * 在哪买的、对应 App 包名，随 prep 发）。 */
+    public static final String EXTRA_RECO_APP =
+            "recoApp";
     /** v1260: 按条去重键广播 extra。 */
     public static final String EXTRA_DEDUP_KEY =
             "dedupKey";
@@ -7195,6 +7270,11 @@ public class MorningReceiver extends BroadcastReceiver {
         public String todoId = null;
         public String todoWhy = null;
         public String todoTitle = null;
+        // v1271: 推荐动作卡结构化载荷（补货提醒的
+        // 品名与上次购买渠道的 App 包名，随 prep
+        // 发到生成侧挂卡；别的场景不填）。
+        public String recoName = null;
+        public String recoApp = null;
     }
 
     private static TrigResult trigNo(String learned,
@@ -7362,6 +7442,418 @@ public class MorningReceiver extends BroadcastReceiver {
             return false;
         }
     }
+
+    // ================= v1277: 面板动作分发 ============
+    /** v1277: 面板动作两档的分发——原问答卡答复
+     * （PanelAsk）与推荐动作卡答复（放 / 打开看
+     * 看 / 不要）。根因：面板（BubbleWindow）跑
+     * 在 SystemUI 进程，MorningReceiver 在
+     * Manifest 里 exported=false，面板发来的显
+     * 式广播被系统静默丢掉（v1276 日志证实：点
+     * 两次「放」，recoAction 零行）；RECO_TEST
+     * 能通只因它是从同一应用的 MainActivity 发
+     * 的。修法：新建导出的 PanelActionReceiver
+     * （filter 只列这两个应用内自定义 action）
+     * 接住面板广播，转调这里；同一应用内直发
+     * 仍走 onReceive 同一条。MorningReceiver 本
+     * 身保持不导出（BOOT / 电源动作不暴露）。
+     * 返回 true = 已接住处理。 */
+    public static boolean handlePanelAction(Context ctx,
+            Intent intent) {
+        if (intent == null) return false;
+        if (ACTION_PANEL_ASK_ACTION.equals(
+                intent.getAction())) {
+            PanelAsk.Candidate c =
+                    new PanelAsk.Candidate();
+            c.id = intent.getStringExtra("id");
+            c.kind = intent.getStringExtra("kind");
+            c.name = intent.getStringExtra("name");
+            c.pkg = intent.getStringExtra("pkg");
+            c.word = intent.getStringExtra("word");
+            c.tagA = intent.getStringExtra("tagA");
+            c.tagB = intent.getStringExtra("tagB");
+            c.text = intent.getStringExtra("text");
+            PanelAsk.answer(ctx, c,
+                    intent.getStringExtra("act"),
+                    intent.getStringExtra("value"));
+            return true;
+        }
+        // v1271: 推荐动作卡答复（放/打开看看/不要）
+        // 与诊断「问答卡打开 App（测试）」手动测试。
+        if (ACTION_RECO_ACTION.equals(
+                intent.getAction())) {
+            recoAction(ctx, intent);
+            return true;
+        }
+        // v1278: 待办动作（提醒卡按钮 / 待办行圆圈
+        // 销账）——与问答卡/推荐卡同一根因，面板跨
+        // 进程发给不导出的 MorningReceiver 到不了
+        // （v1277 漏的第三档，wei 06:11 定接进来）；
+        // 原 onReceive 里那支内联分发搬到这里，
+        // onReceive 与 PanelActionReceiver 共用一条。
+        if (ACTION_TODO_ACTION.equals(
+                intent.getAction())) {
+            String id = intent.getStringExtra("todoId");
+            String act = intent.getStringExtra("act");
+            if ("done".equals(act)) {
+                XinyuPeopleTodo.done(ctx, id, "提醒卡上点的");
+            } else if ("snooze".equals(act)) {
+                XinyuPeopleTodo.snooze(ctx, id);
+            } else if ("reject".equals(act)) {
+                XinyuPeopleTodo.reject(ctx, id);
+            } else if ("confirm".equals(act)) {
+                // v1246: 面板待办卡上点“确认进账”——
+                // 暂定转正，与 App 里“对，盯着”同一
+                // 个 confirmTodo。
+                XinyuPeopleTodo.confirmTodo(ctx, id);
+            }
+            FileLog.i("XinyuTodo action=" + act);
+            notifyTodoChanged(ctx);
+            return true;
+        }
+        return false;
+    }
+
+    // ================= v1271: 推荐动作卡执行 ============
+    // 面板点「放」/「打开看看」/「不要」与诊断四行
+    // 手动测试共用这一套真执行入口（不只记日志）。
+
+    /** v1271: 面板推荐卡答复——act: play（拉音乐
+     * App 接着放）/ open（按两档打开）/ dismiss
+     * （不要）。三档都撤卡（答完消失）。 */
+    private static void recoAction(Context ctx,
+            Intent intent) {
+        try {
+            String id = intent.getStringExtra("id");
+            String act = intent.getStringExtra("act");
+            RecoCard.Card c = new RecoCard.Card();
+            c.id = id == null ? "" : id;
+            c.scene = intent.getStringExtra("scene");
+            c.kind = intent.getStringExtra("kind");
+            c.name = intent.getStringExtra("name");
+            c.pkg = intent.getStringExtra("pkg");
+            c.keyword = intent.getStringExtra("keyword");
+            c.text = intent.getStringExtra("text");
+            if (c.scene == null) c.scene = "";
+            if (c.kind == null) c.kind = "";
+            if (c.name == null) c.name = "";
+            if (c.pkg == null) c.pkg = "";
+            if (c.keyword == null) c.keyword = "";
+            RecoCard.remove(ctx, c.id);
+            if ("dismiss".equals(act)) {
+                FileLog.i("RecoCard answer id=" + c.id
+                        + " act=dismiss");
+                return;
+            }
+            if ("play".equals(act)) {
+                // v1290: 面板侧已走搜歌深链时这里只记账，
+                // 不再发 RECO_PLAY（不续队列按播放）。
+                boolean panelOpen = intent.getBooleanExtra(
+                        "panelOpen", false);
+                if (panelOpen) {
+                    FileLog.i("RecoCard answer id=" + c.id
+                            + " act=play panelOpen deepLink");
+                    return;
+                }
+                // v1290: 面板没走深链时这里也先试一次搜
+                // 歌深链（resolveOpen，song 档；搜得到
+                // 就直接打开搜索页、不发 RECO_PLAY；搜不
+                // 到回落到原有前台拉起＋等 Session 按播放）。
+                RecoCard.OpenPlan p =
+                        RecoCard.resolveOpen(ctx, c);
+                if (p != null && "search".equals(p.mode)
+                        && p.uri != null && !p.uri.isEmpty()) {
+                    boolean ok = openRecoPlan(ctx, p, c);
+                    FileLog.i("RecoCard answer id=" + c.id
+                            + " act=play deepLink mode=search"
+                            + " ok=" + ok + " " + p.detail);
+                    return;
+                }
+                // v1278: 面板侧已直接处理过（有 Session
+                // 直接按了播放）时这里只武装等 Session
+                // （tryRecoPlay 验包名，只放目标 App，
+                // 是面板直按的兜底）。
+                // v1284: 面板什么都没做成时改回前台拉
+                // 起 App（wei 2026-12-16 07:44 定「改
+                // 成前台唤醒播放吧」；后台播放已撤，
+                // NS 侧不再发播放键）。面板已拉起时
+                // 这里不再重复拉；面板没拉时这里补拉
+                // 一次，再发 RECO_PLAY 武装等 Session。
+                // 目标包是卡上的那家（pickMusicPkg 定
+                // 的），五家音乐 App 都走同一条路。
+                boolean panelDid = intent.getBooleanExtra(
+                        "panelPlay", false)
+                        || intent.getBooleanExtra(
+                                "panelLaunched", false);
+                String pkg = RecoCard.pickMusicPkg(ctx, c.pkg);
+                if (pkg == null) {
+                    FileLog.i("RecoCard play fail id="
+                            + c.id + " no music app");
+                    return;
+                }
+                boolean launched = panelDid;
+                if (!panelDid) {
+                    launched = launchAppPkg(ctx, pkg);
+                    FileLog.i("RecoPlay fgLaunch pkg="
+                            + pkg + " ok=" + launched
+                            + " via=app");
+                }
+                Intent play = new Intent(
+                        NotificationService.ACTION_RECO_PLAY);
+                play.putExtra("pkg", pkg);
+                play.putExtra("song", c.name);
+                ctx.sendBroadcast(play);
+                FileLog.i("RecoCard answer id=" + c.id
+                        + " act=play pkg=" + pkg
+                        + " song=" + c.name
+                        + " launched=" + launched
+                        + " panelDid=" + panelDid);
+                return;
+            }
+            if ("open".equals(act)) {
+                RecoCard.OpenPlan p =
+                        RecoCard.resolveOpen(ctx, c);
+                boolean panelOpen = intent.getBooleanExtra(
+                        "panelOpen", false);
+                boolean ok;
+                if (panelOpen) {
+                    // v1278: 面板侧已直接发了深链（走
+                    // 系统解析），这里只记账——直达档
+                    // 刷新一次用过的链接；搜索档无账
+                    // 可记。不再重复打开。
+                    ok = true;
+                    if ("direct".equals(p.mode)
+                            && c != null) {
+                        RecoCard.saveLink(ctx, c.name,
+                                c.kind, p.pkg, p.uri);
+                    }
+                    FileLog.i("RecoCard answer id=" + c.id
+                            + " act=open mode=" + p.mode
+                            + " ok=" + ok + " panelOpen "
+                            + p.detail);
+                } else {
+                    ok = openRecoPlan(ctx, p, c);
+                    FileLog.i("RecoCard answer id=" + c.id
+                            + " act=open mode=" + p.mode
+                            + " ok=" + ok + " " + p.detail);
+                }
+                return;
+            }
+            FileLog.i("RecoCard answer id=" + c.id
+                    + " act=" + act + " unknown");
+        } catch (Throwable t) {
+            FileLog.i("RecoCard action fail " + t);
+        }
+    }
+
+    /** v1271: 按打开方案真执行——direct/search 走
+     * ACTION_VIEW（打不开回落到只打开 App），
+     * launch 只打开 App；直达链用过一次就刷新
+     * 时间戳。返回是否成功发出。 */
+    private static boolean openRecoPlan(Context ctx,
+            RecoCard.OpenPlan p, RecoCard.Card c) {
+        try {
+            if (p == null || p.mode == null
+                    || p.mode.isEmpty()) {
+                return false;
+            }
+            if ("direct".equals(p.mode)
+                    || "search".equals(p.mode)) {
+                try {
+                    Intent it = new Intent(
+                            Intent.ACTION_VIEW,
+                            android.net.Uri.parse(p.uri));
+                    it.addFlags(Intent
+                            .FLAG_ACTIVITY_NEW_TASK);
+                    ctx.startActivity(it);
+                    if ("direct".equals(p.mode)
+                            && c != null) {
+                        RecoCard.saveLink(ctx, c.name,
+                                c.kind, p.pkg, p.uri);
+                    }
+                    return true;
+                } catch (Throwable t) {
+                    FileLog.i("RecoCard open uri fail "
+                            + p.mode + " " + t);
+                    if (p.pkg != null
+                            && !p.pkg.isEmpty()) {
+                        return launchAppPkg(ctx, p.pkg);
+                    }
+                    return false;
+                }
+            }
+            if ("launch".equals(p.mode)) {
+                return launchAppPkg(ctx, p.pkg);
+            }
+            return false;
+        } catch (Throwable t) {
+            FileLog.i("RecoCard open fail " + t);
+            return false;
+        }
+    }
+
+    /** v1271: 只打开 App（getLaunchIntentForPackage，
+     * 与 BubbleWindow 现有四处同口径）。 */
+    private static boolean launchAppPkg(Context ctx,
+            String pkg) {
+        try {
+            if (ctx == null || pkg == null
+                    || pkg.isEmpty()) {
+                return false;
+            }
+            Intent it = ctx.getPackageManager()
+                    .getLaunchIntentForPackage(pkg);
+            if (it == null) return false;
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(it);
+            return true;
+        } catch (Throwable t) {
+            FileLog.i("RecoCard launch fail pkg=" + pkg
+                    + " " + t);
+            return false;
+        }
+    }
+
+    /** v1271: 放歌用的音乐 App——卡上带的优先，
+     * 没有就上次放歌那家，再没有就已装的已知音
+     * 乐 App 第一家；都没有返回 null。 */
+    // v1278: pickMusicPkg 搬到 RecoCard（面板侧直接
+    // 放歌也要用，共用一份实现）。
+
+    /** v1271: 诊断「问答卡打开 App（测试）」手动
+     * 测试——点一下真执行、真打开、真放歌。规矩
+     * 同 v1260 触发检测：手动点按不计节流，安静
+     * 时段不拦手动测试，总开关与题材静默照常拦
+     * （解除拦截开着时题材静默也不拦）。结果回
+     * testfb（tag 由调用方给）。 */
+/** v1282: 诊断「问答卡打开 App（测试）」真路
+* 测试——不再直接插卡（v1273 的 offerTest 直
+* 插口已撤）。点下去只做门检查（总开关、题
+* 材静默、临时静默、场景压制、歌档须有认识
+* 的音乐 App），通过就发 ACTION_SCENE_PREP
+* 给 NS，让 NS 按正常心语流程真跑一遍：
+* AI 生成推荐句 → ACTION_SCENE 闪药丸（药丸
+* 走正常闪送链，testTag 随广播透传、语音漏
+* 斗按诊断测试口径放行）→ maybeOfferReco-
+* Card 经正常 offer() 进队（队尾、不插队首；
+* 卡 id 仍带 reco-test- 前缀，只为面板侧认
+* 手动测试卡、安静时段不拦显示）。成败由 NS
+* 生成完回 testfb（本方法不再当场报结果）。
+* 手动点按不计节流、不写去重账，安静时段
+* 不拦手动测试，总开关与题材静默照常拦
+* （与触发检测组同口径）。 */
+private static void recoTest(Context ctx,
+Intent intent) {
+String kind = intent.getStringExtra("kind");
+String testTag = intent.getStringExtra("testTag");
+boolean bypass = intent.getBooleanExtra(
+EXTRA_DIAG_BYPASS, false);
+boolean noDedup = intent.getBooleanExtra(
+EXTRA_DIAG_NODEDUP, false);
+if (kind == null) kind = "";
+if (testTag == null || testTag.isEmpty()) return;
+try {
+if (!xinyuGate(ctx)) {
+VoiceAnnouncer.reportTestResult(ctx,
+testTag, false,
+"没测成：心语总开关关着");
+return;
+}
+String scene = "song".equals(kind)? "listen"
+: "item".equals(kind)? "restock"
+: "shop-visit";
+if (!bypass && XinyuEnh.isTopicSilent(ctx,
+XinyuEnh.topicOf(scene))) {
+VoiceAnnouncer.reportTestResult(ctx,
+testTag, false,
+"没测成：题材静默（"
++ XinyuEnh.topicOf(scene) + "）");
+return;
+}
+// v1273: 面板侧同门（场景/临时静默照常
+// 管）——卡上去了面板也不露，不如当场
+// 说没测成；安静时段手动测试照常。
+if (TempSilence.suppressionOn(ctx)) {
+VoiceAnnouncer.reportTestResult(ctx,
+testTag, false,
+"没测成：临时静默开着");
+return;
+}
+if (SceneStateFile.sceneSuppressed()) {
+VoiceAnnouncer.reportTestResult(ctx,
+testTag, false,
+"没测成：场景模式压制中");
+return;
+}
+String material;
+String matKind = scene;
+String recoName = null;
+String recoApp = null;
+String shopKey = null;
+if ("song".equals(kind)) {
+String pkg = RecoCard.pickMusicPkg(ctx, null);
+if (pkg == null) {
+VoiceAnnouncer.reportTestResult(ctx,
+testTag, false,
+"没测成：手机上没装认识的"
++ "音乐 App");
+return;
+}
+material = ""
++ "常听推荐：推荐《退后》这首歌。";
+// v1282: 歌名兜底——AI 生成句里没取
+// 到《》时挂卡用这个名（见 NS 侧
+// maybeOfferRecoCard listen 分支）。
+recoName = "退后";
+} else if ("shop".equals(kind)
+|| "direct".equals(kind)) {
+material = ""
++ "常去的店推荐：老街砂锅米线。";
+shopKey = "老街砂锅米线";
+} else if ("item".equals(kind)) {
+material = ""
++ "补货提醒：抽纸快用完了。";
+recoName = "抽纸";
+recoApp = RecoCard.PKG_TAOBAO;
+} else {
+VoiceAnnouncer.reportTestResult(ctx, testTag,
+false, "没测成：未知的测试项 " + kind);
+return;
+}
+// v1282: 真路——发场景 prep 给 NS（与
+// fireNewTriggerManual 同形：手动测试，
+// 不计节流、不写去重账；另带 recoReal-
+// Test，生成侧才放行挂卡并回 testfb）。
+Intent prep = new Intent(ACTION_SCENE_PREP);
+prep.putExtra("scene", scene);
+prep.putExtra("material", material);
+prep.putExtra("matKind", matKind);
+prep.putExtra(EXTRA_MANUAL_TEST, true);
+prep.putExtra(EXTRA_DIAG_BYPASS, bypass);
+prep.putExtra(EXTRA_DIAG_NODEDUP, noDedup);
+prep.putExtra(EXTRA_RECO_REAL_TEST, true);
+prep.putExtra(EXTRA_TEST_TAG, testTag);
+if (shopKey!= null) {
+prep.putExtra(EXTRA_SHOP_KEY, shopKey);
+}
+if (recoName!= null) {
+prep.putExtra(EXTRA_RECO_NAME, recoName);
+}
+if (recoApp!= null) {
+prep.putExtra(EXTRA_RECO_APP, recoApp);
+}
+ctx.sendBroadcast(prep);
+FileLog.i("RecoTest real-flow fired kind=" + kind
++ " scene=" + scene + " tag=" + testTag);
+} catch (Throwable t) {
+FileLog.i("RecoTest fail kind=" + kind + " " + t);
+try {
+VoiceAnnouncer.reportTestResult(ctx,
+testTag, false, "没测成：异常 " + t);
+} catch (Throwable ignored) {
+}
+}
+}
 
     /** v1260: 去重判断（触发侧；生成侧 handleScene-
      * Prep 另有复核，手动测试不写账）。返回 null =
@@ -7855,6 +8347,13 @@ public class MorningReceiver extends BroadcastReceiver {
             r.matKind = "restock";
             r.basis = "elapsed=" + elapsedDays
                     + "d cycle=" + cycle + "d";
+            // v1271: 推荐动作卡载荷——品名（去「常
+            // 买：」与括号备注）与上次购买渠道的
+            // App（对不上渠道时空着，生成侧默认
+            // 走淘宝搜）。
+            r.recoName = text.replace("常买：", "")
+                    .replaceAll("（.*", "").trim();
+            r.recoApp = RecoCard.pkgForShopLabel(where);
             return r;
         }
         if (anyReady) {
@@ -8779,7 +9278,7 @@ public class MorningReceiver extends BroadcastReceiver {
         }
         return sendScenePrep(ctx, places, "restock",
                 r.material, r.matKind, r.basis,
-                r.dedupKey, null);
+                r.dedupKey, null, r.recoName, r.recoApp);
     }
 
     private static boolean scGoWork(Context ctx,

@@ -449,6 +449,22 @@ public class MainActivity extends Activity {
             TextView> trigResultViews =
             new java.util.HashMap<>();
     private boolean trigTestLoaded = false;
+    /** v1271: 「问答卡打开 App（测试）」折叠组
+     * （我的 › 诊断页，测试版才有，正式版整组不
+     * 渲染）——与触发检测组同处同风格：组头＋折
+     * 叠块，四行（推荐歌·放/推荐店·打开看看/
+     * 推荐东西·打开看看/链接记忆与第二次直达），
+     * 每行「立即测试」钮点一下走真路跑一遍
+     * （心语生成→药丸→面板上卡→点卡上按钮验
+     * 动作），成败由 NS 回 testfb 刷反馈行
+     * （v1282 真路测试，v1273 直插已撤）；
+     * 手动点按不计节流，安静时段不拦手动测试，
+     * 总开关与题材静默照常拦。 */
+    private LinearLayout recoTestFoldBlock;
+    private TextView recoTestChev;
+    private final boolean[] recoTestFoldOpen =
+            new boolean[]{false};
+    private TextView recoLinkSubView;
     /** v1124: 通用皮肤入口行右端的当前款名小字
      * （从通用皮肤页回来时在 onResume 刷新）。 */
     private android.widget.TextView commonSkinState;
@@ -1775,11 +1791,14 @@ public class MainActivity extends Activity {
         // 都兜底直接播动画，别把主页卡在不可见。
         scrollView.setAlpha(0f);
         try {
-            if (prefs.getBoolean(
-                    "aiRiskLaunchAgreed916", false)) {
-                maybeRequestStartupPermissions();
+            // v1285: 首次打开权限页在风险告知之前弹
+            // 一次（通知/位置/应用使用统计/媒体会
+            // 话/root 读取一次申请完整，含 root；详
+            // 见 FirstPermActivity）。弹过的不再弹。
+            if (!FirstPermActivity.isShown(this)) {
+                launchFirstPerm();
             } else {
-                launchRiskGate();
+                startColdStartChain();
             }
         } catch (Throwable t) {
             playEnterAnimation();
@@ -3097,6 +3116,35 @@ public class MainActivity extends Activity {
     // v916: 启动门风险告知已改整页式呈现（RiskGate-
     // Activity，wei 定：按 App 设计语言做，不用弹窗
     // 大白框）；原 showLaunchRiskDialog 弹窗版删除。
+
+    /** v1285: 拉起首次打开权限页（FirstPerm-
+     * Activity）；结果在 onActivityResult 的 9163
+     * 分支收：同意/暂不同意都继续走冷启动链（暂不
+     * 同意只是不学记忆点，基础功能照常用）。 */
+    private void launchFirstPerm() {
+        try {
+            startActivityForResult(new Intent(this,
+                    FirstPermActivity.class), 9163);
+        } catch (Throwable t) {
+            startColdStartChain();
+        }
+    }
+
+    /** v916 冷启动链（抽成方法供 9163 分支复用）：
+     * 风险告知首弹（仅本版新键未确认时）→ 统一权
+     * 限申请 → 入场动画进主页。 */
+    private void startColdStartChain() {
+        try {
+            if (prefs.getBoolean(
+                    "aiRiskLaunchAgreed916", false)) {
+                maybeRequestStartupPermissions();
+            } else {
+                launchRiskGate();
+            }
+        } catch (Throwable t) {
+            playEnterAnimation();
+        }
+    }
 
     /** v916: 拉起整页式风险告知（RiskGateActivity）；
      * 结果在 onActivityResult 的 9162 分支收：OK
@@ -12907,6 +12955,14 @@ public class MainActivity extends Activity {
             }
             return;
         }
+        if (requestCode == 9163) {
+            // v1285: 首次打开权限页的结果——同意/
+            // 暂不同意都继续走冷启动链（暂不同意只
+            // 是不学记忆点，基础功能照常用；页本身
+            // 已落盘 shown 标记，不再重复弹）。
+            startColdStartChain();
+            return;
+        }
         if (requestCode == REQ_PICK_PERSONA) {
             if (resultCode == RESULT_OK && data != null
                     && data.getData() != null) {
@@ -15105,6 +15161,17 @@ public class MainActivity extends Activity {
                 "我的 › 诊断 › 天气预报（测试）",
                 "天气预报 天气 报今天 报明天 预报",
                 "wxtest", "trigtest");
+        // v1271: 「问答卡打开 App（测试）」搜索落
+        // 点——我的 › 诊断（问答卡打开 App（测试）
+        // 组）。v1267 教训：测试组搜索注册须进
+        // RELEASE_FLAVOR 守卫，正式版不注册、不留
+        // 指到不存在的组的串。
+        if (!FeatureFlags.RELEASE_FLAVOR) {
+            addSearch("问答卡打开",
+                    "我的 › 诊断 › 问答卡打开 App（测试）",
+                    "问答卡 打开 App 测试 推荐歌 放 美团 淘宝 直达 链接",
+                    "recotest", "recotest");
+        }
         // v1252: 总览搜索常用补齐——「只念重要的」与
         // 「验证码播报」原在 buildReadChoicePage 登记，
         // 但 assemble 之后 buildSearchIndex 会清索引，
@@ -17433,6 +17500,11 @@ public class MainActivity extends Activity {
         if (trigTestFoldBlock != null) {
             sixAddAll("diag", trigTestFoldBlock);
         }
+        // v1271: 问答卡打开 App（测试）组行一并搬
+        // 进诊断页（release 味不建组，空）。
+        if (recoTestFoldBlock != null) {
+            sixAddAll("diag", recoTestFoldBlock);
+        }
         sixAddGoRow("diag", "功能测试",
                 "已跟功能走：声音页测发声、到家问候测判定",
                 "voice", "voicetest");
@@ -17446,6 +17518,7 @@ public class MainActivity extends Activity {
                 aiPersonaFoldBlock, aiSuperFoldBlock,
                 voiceFoldBlock, testFoldBlock,
                 voiceTestFoldBlock, trigTestFoldBlock,
+                recoTestFoldBlock,
                 cardAlphaBlock};
         for (View f : folds) {
             if (f != null) {
@@ -18769,6 +18842,27 @@ public class MainActivity extends Activity {
         secNoteLp.bottomMargin = dp(4);
         secNote.setLayoutParams(secNoteLp);
         card.addView(secNote);
+        // v1288: 学习与隐私搬进「我的 › 数据·安全·
+        // 关于 › 安全」——顶栏三分段全撤后，学习
+        // 与隐私只从这里进（直达 XinyuEnhActivity
+        // learn 页）。
+        card.addView(hairline());
+        LinearLayout learnRow = flatNavRow("学", "学习与隐私",
+                "它怎么学，你说了算");
+        learnRow.addView(flatChevron());
+        learnRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                android.content.Intent it =
+                        new android.content.Intent(
+                                MainActivity.this,
+                                XinyuEnhActivity.class);
+                it.putExtra("mode", "learn");
+                startActivity(it);
+            }
+        });
+        card.addView(learnRow);
+        searchTargets.put("learnprivacy", learnRow);
         refreshSecZoneState();
         card.addView(hairline());
         // 导出配置（本地文件，系统文件选择器存出）。
@@ -19383,6 +19477,58 @@ public class MainActivity extends Activity {
                     wxTestRow1262);
             trigTestFoldBlock.addView(wxTestRow1262);
             searchTargets.put("wxtest", wxTestRow1262);
+            // v1271: 「问答卡打开 App（测试）」折叠
+            // 组（wei 2026-12-16 03:00 补：诊断也要
+            // 做）——测试版才有，正式版整组不渲染
+            // （组名带「测试」、代码走 RELEASE_FLAVOR
+            // 守卫）。四行：推荐歌·放（上推荐歌卡
+            // 《退后》）、推荐店·打开看看（上推荐
+            // 店卡「老街砂锅米线」）、推荐东西·打
+            // 开看看（上推荐东西卡「抽纸」）、链接
+            // 记忆（已记链接条数＋第二次直达测试，
+            // 有链接走直达档、没有走搜索档）。每行
+            // 「立即测试」钮点一下走真路跑一遍
+            // （心语生成→药丸→面板上卡→点卡上按
+            // 钮验动作），成败由 NS 回 testfb
+            // （v1282 真路测试，v1273 直插已撤）；
+            // 手动点按不计节流，安静时段不拦手动
+            // 测试，总开关与题材静默照常拦（与触
+            // 发检测组同口径）。
+            card.addView(hairline());
+            TextView[] recoTestFoldChevOut =
+                    new TextView[1];
+            LinearLayout recoTestFoldHead =
+                    buildFoldGroupHead("问答卡打开 App（测试）",
+                            recoTestFoldChevOut,
+                            new View.OnClickListener() {
+                                @Override
+                                public void onClick(View v) {
+                                    setRecoTestFoldExpanded(
+                                            !recoTestFoldOpen[0]);
+                                }
+                            });
+            recoTestChev = recoTestFoldChevOut[0];
+            card.addView(recoTestFoldHead);
+            searchTargets.put("recotest",
+                    recoTestFoldHead);
+            recoTestFoldBlock = buildFoldGroupBlock();
+            card.addView(recoTestFoldBlock);
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "song", "推荐歌 · 放",
+                    "拉起音乐 App 播放《退后》（续上次队列）",
+                    "recotest_song"));
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "shop", "推荐店 · 打开看看",
+                    "打开美团并搜「老街砂锅米线」",
+                    "recotest_shop"));
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "item", "推荐东西 · 打开看看",
+                    "打开淘宝并搜「抽纸」",
+                    "recotest_item"));
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "direct", "链接记忆 · 第二次直达",
+                    recoLinkSub(),
+                    "recotest_direct"));
         }
         refreshManRegLines();
         refreshVerdictSnapLines();
@@ -19795,6 +19941,121 @@ public class MainActivity extends Activity {
                 trigTestLoaded = true;
             }
         }, "trigtest-refresh").start();
+    }
+
+    /** v1271: 链接记忆行副文案——记忆本里已记下
+     * 的 App 链接条数（直达档就靠这些链）。 */
+    private String recoLinkSub() {
+        try {
+            int n = RecoCard.linkCount(this);
+            return "记忆本里已记下 " + n + " 条 App 链接"
+                    + " · 点测试对已记的店直接打开店面页";
+        } catch (Throwable t) {
+            return "记忆本里已记下 0 条 App 链接";
+        }
+    }
+
+    /** v1271: 「问答卡打开 App（测试）」折叠组展
+     * 开/收起（与触发检测组同口径；展开即刷一次
+     * 链接记忆行的条数）。 */
+    private void setRecoTestFoldExpanded(boolean open) {
+        SettingsUi.foldPut(this, "fold_recotest", open);
+        recoTestFoldOpen[0] = open;
+        if (recoTestFoldBlock != null) {
+            recoTestFoldBlock.setVisibility(open
+                    ? View.VISIBLE : View.GONE);
+        }
+        setChevronExpanded(recoTestChev, open);
+        if (open && recoLinkSubView != null) {
+            recoLinkSubView.setText(recoLinkSub());
+        }
+    }
+
+    /** v1271: 问答卡打开 App 测试行——标题＋副文案
+     * ＋右侧「立即测试」钮＋反馈行（登记进
+     * voiceTestFbLines，结果广播回来刷这一行，
+     * 与天气预报行同口径）。v1282: 点钮即走真路
+     * 跑一遍（NS 真生成→药丸→面板上卡，点卡上
+     * 的「放」/「打开看看」再验播放与打开搜），
+     * 成败由 NS 回 testfb；手动点按不计节流，
+     * 安静时段不拦、总开关与题材静默照常拦
+     * （MR 侧 recoTest 复核）。 */
+    private View buildRecoTestRow(final String kind,
+            String title, String sub, final String tag) {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(10), 0, dp(2));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setLayoutParams(
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams
+                                .WRAP_CONTENT, 1f));
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(14.5f);
+        t.setTextColor(L_INK);
+        texts.addView(t);
+        TextView s = new TextView(this);
+        s.setText(sub);
+        s.setTextSize(12);
+        s.setTextColor(L_SUB);
+        texts.addView(s);
+        if ("direct".equals(kind)) {
+            recoLinkSubView = s;
+        }
+        row.addView(texts);
+        TextView btn = new TextView(this);
+        btn.setText("立即测试");
+        btn.setTextSize(13);
+        btn.setTextColor(Color.rgb(13, 159, 138));
+        btn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable
+                        .GradientDrawable();
+        bg.setColor(Color.TRANSPARENT);
+        bg.setStroke(dp(1), Color.rgb(13, 159, 138));
+        bg.setCornerRadius(dp(999));
+        btn.setBackground(bg);
+        btn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                TextView fb = voiceTestFbLines.get(tag);
+                if (fb != null) {
+                    fb.setText("已触发，等待结果…");
+                }
+                sendRecoTest(kind, tag);
+            }
+        });
+        row.addView(btn);
+        col.addView(row);
+        col.addView(voiceTestFbView(tag));
+        return col;
+    }
+
+    /** v1271: 诊断问答卡打开 App 手动测试——发
+     * ACTION_RECO_TEST 给 MR 真执行，带 testTag
+     * （结果回 testfb）与诊断测试开关 extra；
+     * 仿 sendWxForecastTest 同形。 */
+    private void sendRecoTest(String kind, String tag) {
+        try {
+            android.content.Intent it =
+                    new android.content.Intent(
+                            MorningReceiver.ACTION_RECO_TEST);
+            it.setClassName("com.chenan.flymebobo",
+                    "com.chenan.flymebobo"
+                            + ".MorningReceiver");
+            it.putExtra("kind", kind);
+            it.putExtra("testTag", tag);
+            putDiagTestExtras(it);
+            FileLog.i("RecoTest tap kind=" + kind
+                    + " tag=" + tag);
+            sendBroadcast(it);
+        } catch (Throwable ignored) {
+        }
     }
 
     /** v1260: 上次检测结果行文案——读独立测试键文

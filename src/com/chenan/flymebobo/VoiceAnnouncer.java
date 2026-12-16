@@ -8334,6 +8334,29 @@ public class VoiceAnnouncer {
         }
         log("Voice test-result tag=" + tag
                 + " ok=" + ok + " detail=" + detail);
+        // v1272: 结果先落 testfb 账本再发广播——
+        // MainActivity 在 onPause 会注销接收器，
+        // 结果若在页面不在前台时到，广播没人接
+        // 就丢了；落盘后 onResume 的
+        // refreshVoiceTestFbLines() 能回填，行
+        // 不再停在「等待结果…」。
+        try {
+            Context c0 = ctx != null ? ctx : appCtx;
+            if (c0 != null) {
+                c0.getSharedPreferences(
+                        "flymebobo_testfb",
+                        android.content.Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(tag + "_detail",
+                                detail == null ? "" : detail)
+                        .putBoolean(tag + "_ok", ok)
+                        .putLong(tag + "_at",
+                                System.currentTimeMillis())
+                        .apply();
+            }
+        } catch (Throwable t) {
+            log("Voice test-result persist fail " + t);
+        }
         try {
             Context c = ctx != null ? ctx : appCtx;
             if (c == null) {

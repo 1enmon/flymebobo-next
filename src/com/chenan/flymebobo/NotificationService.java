@@ -3,6 +3,7 @@ package com.chenan.flymebobo;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -18,6 +19,7 @@ import android.media.MediaMetadata;
 import android.media.Rating;
 import android.media.session.MediaController;
 import android.media.session.MediaSession;
+import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.os.Bundle;
 import android.os.Handler;
@@ -180,6 +182,10 @@ public class NotificationService extends NotificationListenerService {
     public static final String ACTION_INFO_CALENDAR = "com.chenan.flymebobo.INFO_CALENDAR";
     public static final String ACTION_INFO_CALENDAR_DELETE = "com.chenan.flymebobo.INFO_CALENDAR_DELETE";
     public static final String ACTION_MUSIC_CONTROL = "com.chenan.flymebobo.MUSIC_CONTROL";
+    // v1271: 推荐歌卡「放」——拉起音乐 App 后等
+    // MediaSession 出现再按播放（续队列）。MR 发
+    // 来，NS 侧武装待播。
+    public static final String ACTION_RECO_PLAY = "com.chenan.flymebobo.RECO_PLAY";
     public static final String ACTION_MUSIC_PROGRESS = "com.chenan.flymebobo.MUSIC_PROGRESS";
     public static final String ACTION_FEATURE_TOGGLE = "com.chenan.flymebobo.FEATURE_TOGGLE";
     public static final String ACTION_APP_RULES = "com.chenan.flymebobo.APP_RULES";
@@ -237,6 +243,24 @@ public class NotificationService extends NotificationListenerService {
     private MediaSession.Token musicToken;
     private String musicKey;
     private boolean musicListening;
+    // v1271: 推荐歌卡「放」的待播——前台拉起音
+    // 乐 App（v1284 起，后台播放已撤）后等它
+    // 的 MediaSession 出现再按播放；30 秒内没出
+    // 现就放弃（只记日志，不重试轰炸）。
+    private String recoPlayPkg;
+    private String recoPlaySong;
+    private long recoPlayUntil;
+    private android.os.Handler recoPlayHandler;
+    private Runnable recoPlayRunnable;
+    // v1277: 待播等 Session 的状态日志只打首轮（+
+    // controller 包名变了再打一行），不每秒刷屏。
+    private boolean recoPlayWaitLogged;
+    private boolean recoPlayAttachLogged;
+    private String recoPlayLastMismatch;
+    // v1284: 前台拉起补发态——5 秒仍不在前台时
+    // 补拉一次（只补一次），并记上次前台判定。
+    private boolean recoPlayFgRetrySent;
+    private boolean recoPlayFgSeen;
     private String lastLyricSent;
     private String currentMusicTitle;
     private String lastBroadcastTitle;
@@ -416,6 +440,22 @@ public class NotificationService extends NotificationListenerService {
             }
             if (NotificationService.ACTION_MUSIC_CONTROL.equals(intent.getAction())) {
                 NotificationService.this.handleMusicControl(intent.getStringExtra("command"), intent.getLongExtra("seek_position", -1L));
+            } else if (NotificationService.ACTION_RECO_PLAY.equals(intent.getAction())) {
+                // v1271: 推荐歌卡「放」——武装待播
+                // （等该 App 的 MediaSession 出现再
+                // 按播放）。v1273: 诊断测试不再走这
+                // 条后台路（测试的落点是面板上的卡，
+                // 不再等后台结果），testTag 随之撤掉。
+                // v1277: 接住即记一行——之前这里没
+                // 日志，广播丢了还是 Session 没来
+                // 分不出来。
+                FileLog.i("RecoPlay recv pkg="
+                        + intent.getStringExtra("pkg")
+                        + " song="
+                        + intent.getStringExtra("song"));
+                NotificationService.this.armRecoPlay(
+                        intent.getStringExtra("pkg"),
+                        intent.getStringExtra("song"));
             } else {
                 if (NotificationService.ACTION_DISMISS.equals(intent.getAction())) {
                     String stringExtra3 = intent.getStringExtra("key");
@@ -1158,6 +1198,9 @@ public class NotificationService extends NotificationListenerService {
         try {
             if (this.musicController == null) {
                 this.musicController = new MediaController(this, this.musicToken);
+                // v1271: session 刚接上——推荐歌卡
+                // 「放」的待播若在等这家，顺手按播放。
+                tryRecoPlay();
             }
             startMusicTick();
         } catch (Throwable th) {
@@ -2755,6 +2798,33 @@ public class NotificationService extends NotificationListenerService {
     }
 
     private void handleMusicControl(String str, long j) {
+        // v1280: "play" 且无控制器时——面板直按已先拉
+        // 起 App，这里再主动查一次它的 session（冷启
+        // 动无通知、无 token 时的兜底；目标包取最近放
+        // 歌的 App）。其余命令不动。
+        // v1284: 仍无控制器时改回前台拉起（wei
+        // 2026-12-16 07:44 定「改成前台唤醒播放吧」；
+        // v1281/v1283 的后台播放键已撤——dispatch 会
+        // 发给最后播过音的 App，可能唤醒视频 App）。
+        // 目标包是卡上的 / 最近放歌的那家（pickMusicPkg
+        // 定的那家），不是写死的某一家。
+        if ("play".equals(str)
+                && this.musicController == null) {
+            String lastPkg = "";
+            try {
+                recoPlayAttachLogged = false;
+                lastPkg = getSharedPreferences(
+                        "flymebobo_features", MODE_PRIVATE)
+                        .getString("lastMusicPkg", "");
+                attachMusicSessionFor(lastPkg);
+            } catch (Throwable ignored) {
+            }
+            if (this.musicController == null
+                    && lastPkg != null
+                    && !lastPkg.isEmpty()) {
+                launchRecoAppFg(lastPkg, "musicControl");
+            }
+        }
         if (str == null || this.musicController == null) {
             return;
         }
@@ -2770,6 +2840,13 @@ public class NotificationService extends NotificationListenerService {
                 } else {
                     transportControls.play();
                 }
+            } else if ("play".equals(str)) {
+                // v1278: 推荐歌卡面板侧直接放——Session
+                // 已在且是目标 App 时直接按播放；已在放
+                // 再按一次无害（transportControls.play
+                // 对播放中是空操作），不做 toggle（会误
+                // 暂停）。
+                transportControls.play();
             } else if ("pause".equals(str)) {
                 // v865: 音乐卡关机专用——只暂停、不切
                 // 换（toggle 在状态漂移时会误成播放）。
@@ -2791,6 +2868,418 @@ public class NotificationService extends NotificationListenerService {
             }
             broadcastMusicProgress();
         } catch (Throwable th2) {
+        }
+    }
+
+    /** v1271: 推荐歌卡「放」的待播——拉起音乐 App
+     * 后等它的 MediaSession 出现再按播放（续上次
+     * 队列；指定一首歌要看它在不在该 App 的队列/
+     * 最近播放里，找不到也只续队列，不谎称指定
+     * 歌一定能放）。已有同包 session 且没在放就
+     * 直接按；否则 1 秒一轮等 30 秒，超时放弃。
+     * testTag 有值时是诊断测试：成败都回 testfb。 */
+    /** v1280: 冷启动「放」无 Session 兜底（wei 2026-12-16
+     * 真机确认：点「放」只打开音乐 App、不播放）——
+     * musicToken 只从音乐通知里取，冷启动的 App 不发
+     * 音乐通知就没有 token，tryRecoPlay 会空转 30 秒
+     * 超时。主动向 MediaSessionManager 查当前活跃会
+     * 话（NS 本身就是 NotificationListenerService，
+     * 用自己的 ComponentName 调）：找到目标包的
+     * session 就取 token 再走 ensureMusicController；
+     * 查不到就是查不到，日志如实记、超时照旧报失败，
+     * 绝不谎报成功。只在 musicController 为空时调，
+     * 不碰已有控制器；查不到不改 token。 */
+    private void attachMusicSessionFor(String pkg) {
+        try {
+            if (pkg == null || pkg.isEmpty()) {
+                return;
+            }
+            android.media.session.MediaSessionManager msm =
+                    (android.media.session.MediaSessionManager)
+                            getSystemService(
+                                    android.content.Context
+                                            .MEDIA_SESSION_SERVICE);
+            if (msm == null) {
+                return;
+            }
+            java.util.List<android.media.session
+                    .MediaController> sessions = null;
+            try {
+                sessions = msm.getActiveSessions(
+                        new ComponentName(this,
+                                NotificationService.class));
+            } catch (Throwable t) {
+                FileLog.i("RecoPlay activeSessions fail " + t);
+                return;
+            }
+            int n = sessions == null ? 0 : sessions.size();
+            boolean first = !recoPlayAttachLogged;
+            if (first) {
+                recoPlayAttachLogged = true;
+                FileLog.i("RecoPlay activeSessions n=" + n
+                        + " want=" + pkg);
+            }
+            if (sessions == null) {
+                if (first) {
+                    FileLog.i("RecoPlay session none want="
+                            + pkg);
+                }
+                return;
+            }
+            for (android.media.session.MediaController c
+                    : sessions) {
+                if (c == null) {
+                    continue;
+                }
+                String curPkg = null;
+                try {
+                    curPkg = c.getPackageName();
+                } catch (Throwable ignored) {
+                }
+                if (!pkg.equals(curPkg)) {
+                    continue;
+                }
+                android.media.session.MediaSession.Token
+                        token = null;
+                try {
+                    token = c.getSessionToken();
+                } catch (Throwable ignored) {
+                }
+                if (token == null) {
+                    continue;
+                }
+                FileLog.i("RecoPlay session found pkg="
+                        + pkg);
+                this.musicToken = token;
+                // 通知键未知（不是从通知来的）：置空，
+                // 歌词跟随等要 key 的口径各自守空，下一
+                // 条媒体通知来了再配对。
+                this.musicKey = null;
+                // 只建控制器、不调 ensureMusicController：
+                // 后者会反调 tryRecoPlay，调用方正
+                // 在 tryRecoPlay 里（内外两层会重复按
+                // 播放、甚至把 recoPlayPkg 置空后又读
+                // 它）；外层 tryRecoPlay 建好后会接着
+                // 走包名校验、按播放。
+                try {
+                    if (this.musicController == null) {
+                        this.musicController =
+                                new MediaController(this,
+                                        this.musicToken);
+                    }
+                    startMusicTick();
+                } catch (Throwable ignored) {
+                }
+                return;
+            }
+            if (first) {
+                FileLog.i("RecoPlay session none want="
+                        + pkg);
+            }
+        } catch (Throwable t) {
+            FileLog.i("RecoPlay attach fail " + t);
+        }
+    }
+
+    /** v1284: 后台播放已撤（wei 2026-12-16
+     * 07:44 定「算了改成前台唤醒播放吧」）。
+     * v1281 的显式媒体按钮广播被 AMS
+     * 静默丢掉；v1283 的系统派发走共享路由，
+     * 只发给「最后播过音的 App」、不指名包；音乐
+     * 和视频都建 MediaSession，上次播的是
+     * 视频的话 PLAY 键会先到视频 App 那边去
+     * ——这就是 wei 担心的「会不会唤醒视频
+     * 的」，所以 dispatch 这条路整段删掉、不
+     * 留作兜底。本版唯一的起播路是前台
+     * 拉起：按卡上的包名（pickMusicPkg 定的那家，
+     * 五家认识的音乐 App 都走同一条路）直接
+     * 拉起，只能唤醒指定的音乐 App，唤不醒
+     * 视频。拉起后等 Session 出现再按播放（见
+     * armRecoPlay / tryRecoPlay）。「强行停止」过的 App
+     * 收不到任何唤醒，那档只能他手动打开
+     * 一次；从最近任务划掉不算强停。 */
+    private boolean launchRecoAppFg(String pkg, String via) {
+        if (pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        boolean ok = false;
+        try {
+            android.content.Intent it = getPackageManager()
+                    .getLaunchIntentForPackage(pkg);
+            if (it != null) {
+                it.addFlags(android.content.Intent
+                        .FLAG_ACTIVITY_NEW_TASK);
+                startActivity(it);
+                ok = true;
+            }
+        } catch (Throwable t) {
+            FileLog.i("RecoPlay fgLaunch fail pkg="
+                    + pkg + " via=" + via + " " + t);
+        }
+        FileLog.i("RecoPlay fgLaunch pkg=" + pkg
+                + " ok=" + ok + " via=" + via);
+        return ok;
+    }
+
+    /** v1284: 目标包是否在前台（它的
+     * Activity 是否在屏幕上）。拉起发出
+     * 去不代表 App 真到了前台，用这个校
+     * 验，日志如实记。 */
+    private boolean isPkgForeground(String pkg) {
+        if (pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        try {
+            android.app.ActivityManager am =
+                    (android.app.ActivityManager)
+                            getSystemService(
+                                    android.content.Context
+                                            .ACTIVITY_SERVICE);
+            if (am == null) return false;
+            java.util.List<android.app.ActivityManager
+                    .RunningAppProcessInfo> ps =
+                    am.getRunningAppProcesses();
+            if (ps == null) return false;
+            for (android.app.ActivityManager
+                    .RunningAppProcessInfo p : ps) {
+                if (pkg.equals(p.processName)
+                        && p.importance
+                        == android.app.ActivityManager
+                        .RunningAppProcessInfo
+                        .IMPORTANCE_FOREGROUND) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private void armRecoPlay(String pkg, String song) {
+        try {
+            if (pkg == null || pkg.isEmpty()) {
+                FileLog.i("RecoPlay skip: no pkg");
+                return;
+            }
+            this.recoPlayPkg = pkg;
+            this.recoPlaySong = song == null ? "" : song;
+            this.recoPlayUntil = System.currentTimeMillis()
+                    + 30000L;
+            this.recoPlayWaitLogged = false;
+            this.recoPlayAttachLogged = false;
+            this.recoPlayLastMismatch = null;
+            this.recoPlayFgRetrySent = false;
+            this.recoPlayFgSeen = false;
+            FileLog.i("RecoPlay armed pkg=" + pkg
+                    + " song=" + this.recoPlaySong);
+            if (tryRecoPlay()) {
+                return;
+            }
+            // v1284: 首轮无可用 Session——前台拉起
+            // 目标 App（面板/App 侧正常已拉过，这里
+            // 是 NS 侧的兜底补拉；后台播放已撤，不再
+            // 发任何播放键），再进 30 秒轮询等它的
+            // Session 出现；5 秒仍不在前台补拉一次
+            // 见轮询。目标包是卡上的那家，不写死。
+            launchRecoAppFg(pkg, "ns-arm");
+            boolean fg = isPkgForeground(pkg);
+            if (fg) {
+                this.recoPlayFgSeen = true;
+            }
+            FileLog.i("RecoPlay fgCheck pkg=" + pkg
+                    + " fg=" + fg + " afterMs=0");
+            ensureRecoPlayPoll();
+        } catch (Throwable t) {
+            FileLog.i("RecoPlay arm fail " + t);
+        }
+    }
+
+    /** v1272: 待播轮询排期：1 秒一轮，直到
+     * tryRecoPlay 成或到截止时间。v1284: 30 秒；
+     * 5 秒仍不在前台补拉一次（只补一次），超时
+     * 如实报（App 已打开但没出播放状态 / App
+     * 没能打开到前台），不静默失败。 */
+    private void ensureRecoPlayPoll() {
+        if (this.recoPlayHandler == null) {
+            this.recoPlayHandler = new android.os
+                    .Handler(android.os.Looper
+                            .getMainLooper());
+        }
+        if (this.recoPlayRunnable == null) {
+            this.recoPlayRunnable = new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        if (!tryRecoPlay()
+                                && System
+                                        .currentTimeMillis()
+                                        < recoPlayUntil) {
+                            // v1284: 5 秒仍无 Session——
+                            // 先验前台：App 到前台了只
+                            // 是 Session 还没来，就继续
+                            // 等；App 还不在前台，补拉
+                            // 一次（只补一次；冷启动建
+                            // 进程慢、或首轮拉起被系统
+                            // 拦住时兜底）。
+                            if (!recoPlayFgRetrySent
+                                    && System.currentTimeMillis()
+                                            - (recoPlayUntil
+                                            - 30000L)
+                                            >= 5000L) {
+                                recoPlayFgRetrySent = true;
+                                boolean fg =
+                                        isPkgForeground(
+                                                recoPlayPkg);
+                                if (fg) {
+                                    recoPlayFgSeen = true;
+                                }
+                                FileLog.i("RecoPlay fgCheck"
+                                        + " pkg="
+                                        + recoPlayPkg
+                                        + " fg=" + fg
+                                        + " afterMs=5000");
+                                if (!fg) {
+                                    launchRecoAppFg(
+                                            recoPlayPkg,
+                                            "ns-retry");
+                                }
+                            }
+                            if (recoPlayHandler != null) {
+                                recoPlayHandler
+                                        .postDelayed(
+                                                recoPlayRunnable,
+                                                1000L);
+                            }
+                        } else if (recoPlayPkg != null) {
+                            boolean fg =
+                                    isPkgForeground(
+                                            recoPlayPkg);
+                            if (fg) {
+                                recoPlayFgSeen = true;
+                            }
+                            FileLog.i("RecoPlay timeout"
+                                    + " pkg="
+                                    + recoPlayPkg
+                                    + " fg=" + fg);
+                            reportRecoPlayResult(false,
+                                    fg
+                                    ? "没放成：App 已打开"
+                                    + "但 30 秒内没出播放状态"
+                                    + "（可手动按播放）"
+                                    : "没放成：App 没能打开"
+                                    + "到前台，30 秒内没等到"
+                                    + RecoCard
+                                            .appDisplayName(
+                                                    recoPlayPkg)
+                                    + "的播放状态");
+                            recoPlayPkg = null;
+                            recoPlaySong = "";
+                        }
+                    } catch (Throwable t) {
+                        FileLog.i("RecoPlay poll fail "
+                                + t);
+                    }
+                }
+            };
+        }
+        this.recoPlayHandler.postDelayed(
+                this.recoPlayRunnable, 1000L);
+    }
+
+    /** v1271: 待播轮询——同包 session 在且没在放
+     * 就按播放；已在放也算成（不用再按）。返回
+     * true = 已成或已在放，待播结束。 */
+    private boolean tryRecoPlay() {
+        try {
+            if (recoPlayPkg == null) return true;
+            if (musicController == null) {
+                // v1280: 冷启动无 Session——主动查一次活
+                // 跃会话再判（查不到就照旧等 30 秒超时）。
+                attachMusicSessionFor(recoPlayPkg);
+            }
+            if (musicController == null) {
+                // v1277: 等 Session 首轮记一行（之
+                // 后不再刷屏）——冷启动拉起的音乐 App
+                // 没发媒体通知就没有 Session，30 秒
+                // 轮询会在这里空转到超时。
+                if (!recoPlayWaitLogged) {
+                    recoPlayWaitLogged = true;
+                    FileLog.i("RecoPlay wait controller="
+                            + "null want=" + recoPlayPkg
+                            + " song=" + recoPlaySong);
+                }
+                return false;
+            }
+            String cur = null;
+            try {
+                cur = musicController.getPackageName();
+            } catch (Throwable ignored) {
+            }
+            if (!recoPlayPkg.equals(cur)) {
+                // v1277: 包名不匹配也记一行（同一
+                // 个错包只记一次，换了包再记）。
+                String curKey =
+                        cur == null ? "null" : cur;
+                if (!curKey.equals(
+                        recoPlayLastMismatch)) {
+                    recoPlayLastMismatch = curKey;
+                    FileLog.i("RecoPlay wait controller="
+                            + curKey + " want="
+                            + recoPlayPkg
+                            + " song=" + recoPlaySong);
+                }
+                return false;
+            }
+            android.media.session.PlaybackState st =
+                    musicController.getPlaybackState();
+            if (st != null && st.getState()
+                    == android.media.session
+                            .PlaybackState.STATE_PLAYING) {
+                FileLog.i("RecoPlay already playing pkg="
+                        + recoPlayPkg);
+                reportRecoPlayResult(true,
+                        "已在放："
+                        + (recoPlaySong.isEmpty()
+                                ? "音乐 App 已在播放"
+                                : "正在放「" + recoPlaySong
+                                        + "」（续队列）"));
+                recoPlayPkg = null;
+                recoPlaySong = "";
+                return true;
+            }
+            android.media.session.MediaController
+                    .TransportControls tc = musicController
+                            .getTransportControls();
+            if (tc == null) return false;
+            tc.play();
+            FileLog.i("RecoPlay pressed play pkg="
+                    + recoPlayPkg + " song=" + recoPlaySong);
+            reportRecoPlayResult(true,
+                    "已拉起"
+                    + RecoCard.appDisplayName(recoPlayPkg)
+                    + "并按播放"
+                    + (recoPlaySong.isEmpty() ? ""
+                            : "「" + recoPlaySong + "」")
+                    + "（续上次队列）");
+            recoPlayPkg = null;
+            recoPlaySong = "";
+            return true;
+        } catch (Throwable t) {
+            FileLog.i("RecoPlay try fail " + t);
+            return false;
+        }
+    }
+
+    /** v1273: 待播结果只记日志——诊断测试不再
+     * 走后台路（落点是面板上的卡），没人再等
+     * 这个结果回 testfb。 */
+    private void reportRecoPlayResult(boolean ok,
+            String detail) {
+        try {
+            FileLog.i("RecoPlay result ok=" + ok
+                    + " " + detail);
+        } catch (Throwable t) {
+            FileLog.i("RecoPlay report fail " + t);
         }
     }
 
@@ -3178,6 +3667,40 @@ public class NotificationService extends NotificationListenerService {
             FileLog.i("Xinyu1254 prompt defaults migrated:"
                     + " cleared " + xinyu1254PromptCleared);
         }
+        // v1280: 读全素材 + 推荐写明具体名字——12 份提示词
+        // 存量旧默认清键、让新默认生效；必须排在
+        // migrateXinyu1254Defaults 之后。
+        int xinyu1280PromptCleared =
+                AiPrompts.migrateXinyu1280Defaults(this);
+        if (xinyu1280PromptCleared > 0) {
+            FileLog.i("Xinyu1280 prompt defaults migrated:"
+                    + " cleared " + xinyu1280PromptCleared);
+        }
+        // v1285: 喜好学习 + 常看 + 五大类固定——三份
+        // 提示词存量旧默认清键、让新默认生效；必须
+        // 排在 migrateXinyu1280Defaults 之后。
+        int xinyu1285PromptCleared =
+                AiPrompts.migrateXinyu1285Defaults(this);
+        if (xinyu1285PromptCleared > 0) {
+            FileLog.i("Xinyu1285 prompt defaults migrated:"
+                    + " cleared " + xinyu1285PromptCleared);
+        }
+        // v1286: 记忆本与心语统一口径——三份提示词
+        // 存量旧默认清键、让新默认生效；必须排在
+        // migrateXinyu1285Defaults 之后。
+        int xinyu1286PromptCleared =
+                AiPrompts.migrateXinyu1286Defaults(this);
+        if (xinyu1286PromptCleared > 0) {
+            FileLog.i("Xinyu1286 prompt defaults migrated:"
+                    + " cleared " + xinyu1286PromptCleared);
+        }
+        // v1285: 自我补充每天一次（读 usage_facts
+        // 学常用 App + 30 天退场；日期标记防重复
+        // 跑；开关关着不跑）。
+        try {
+            SelfSupplement.maybeDailyScan(this);
+        } catch (Throwable ignored) {
+        }
         // v990(P5): 下载判定规则线上层（延迟 + 每日
         // 至多一次的纯 GET 拉取，失败静默用现行规则）。
         maybeFetchDownloadRules();
@@ -3193,6 +3716,7 @@ public class NotificationService extends NotificationListenerService {
             IntentFilter intentFilter = new IntentFilter();
             intentFilter.addAction(ACTION_DISMISS);
             intentFilter.addAction(ACTION_MUSIC_CONTROL);
+            intentFilter.addAction(ACTION_RECO_PLAY);
             intentFilter.addAction(ACTION_SET_APP_RULE);
             intentFilter.addAction(ACTION_TAG_CORRECT);
             intentFilter.addAction(ACTION_SET_LIGHT_DOT_POS);
@@ -3208,6 +3732,7 @@ public class NotificationService extends NotificationListenerService {
                 IntentFilter intentFilter2 = new IntentFilter();
                 intentFilter2.addAction(ACTION_DISMISS);
                 intentFilter2.addAction(ACTION_MUSIC_CONTROL);
+                intentFilter2.addAction(ACTION_RECO_PLAY);
                 intentFilter2.addAction(ACTION_SET_APP_RULE);
                 intentFilter2.addAction(ACTION_TAG_CORRECT);
                 intentFilter2.addAction(ACTION_SET_LIGHT_DOT_POS);
@@ -4957,6 +5482,86 @@ return null;
 * 已被别的开口占满）；AI 回空/失败一律沉默
 * （记 declined + skip 分因），绝不回落模板
 * 句；生成成功才落预算账。 */
+    /** v1280: 场景心语读全素材（wei 2026-12-16 定）——
+     * 场景自己的素材之外，另拼一份全貌素材：天气
+     * （weather_live.txt，回家问候同款解析）＋记
+     * 忆本全文（今日闲话同款
+     * promptTextForXinyu(CHAT)，只认已转正条目）
+     * ＋联网新鲜事（今日闲话同款 webOn 门＋
+     * fetchTodayFreshNews）。日程与通知摘要在 NS
+     * 侧没有现成取数口（行程卡在 SystemUI 内存
+     * 里、通知摘要是面板的 lightAiSummary），不
+     * 新造一套——各场景 material 自带的日程片段
+     * （出门/通勤/睡前等）照常在；关系素材已在
+     * handleScenePrep 里另拼 relMat，不重复。
+     * 全空就回空串，不改场景素材。 */
+    private String sceneFullMaterial() {
+        try {
+            StringBuilder full = new StringBuilder();
+            try {
+                java.io.File wf = new java.io.File(
+                        SettingsStore.DIR_PUBLIC
+                                + "/weather_live.txt");
+                if (wf.exists()) {
+                    String raw = new String(
+                            java.nio.file.Files.readAllBytes(
+                                    wf.toPath()), "UTF-8");
+                    String[] f = raw.split("\u0001");
+                    long now = System.currentTimeMillis();
+                    long wxAt = 0;
+                    try {
+                        wxAt = Long.parseLong(f[6].trim());
+                    } catch (Throwable ignored) {
+                    }
+                    if (f.length > 6 && wxAt > 0
+                            && now - wxAt < 3L * 3600000L
+                            && !f[1].trim().isEmpty()) {
+                        StringBuilder wx = new StringBuilder();
+                        wx.append("今天天气")
+                                .append(f[1].trim());
+                        if (!f[5].trim().isEmpty()) {
+                            wx.append("，现在")
+                                    .append(f[5].trim())
+                                    .append("度");
+                        }
+                        appendTodayPart(full, "天气",
+                                wx.toString());
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                android.content.SharedPreferences feats =
+                        getSharedPreferences(
+                                "flymebobo_features",
+                                android.content.Context
+                                        .MODE_PRIVATE);
+                if (feats.getBoolean("aiMemory", true)) {
+                    appendTodayPart(full, "你的记忆本",
+                            XinyuEnh.promptTextForXinyu(this,
+                                    AiMemory.load(this),
+                                    XinyuCls.CHAT));
+                }
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (XinyuEnh.webOn(this)) {
+                    appendTodayPart(full, "最近的新鲜事",
+                            fetchTodayFreshNews());
+                }
+            } catch (Throwable ignored) {
+            }
+            if (full.length() == 0) {
+                return "";
+            }
+            return "\n【全貌素材：读一遍、有全貌就好，"
+                    + "不是每样都得写进话里】\n"
+                    + full.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
 private void handleScenePrep(
 android.content.Intent intent) {
 String scene = intent.getStringExtra("scene");
@@ -4987,6 +5592,13 @@ boolean diagBypass = intent.getBooleanExtra(
 MorningReceiver.EXTRA_DIAG_BYPASS, false);
 boolean diagNoDedup = intent.getBooleanExtra(
 MorningReceiver.EXTRA_DIAG_NODEDUP, false);
+// v1282: 诊断真路测试（recoTest 发来的 prep）——
+// 生成侧放行挂卡（manualTest 照常不写去重账），
+// 成败回 testfb。
+boolean recoRealTest = intent.getBooleanExtra(
+MorningReceiver.EXTRA_RECO_REAL_TEST, false);
+String recoTestTag = intent.getStringExtra(
+MorningReceiver.EXTRA_TEST_TAG);
 String shopKey = intent.getStringExtra(
 MorningReceiver.EXTRA_SHOP_KEY);
 String dedupKey = intent.getStringExtra(
@@ -5002,6 +5614,11 @@ if (!"todo".equals(scene)
 XinyuEnh.topicOf(scene))) {
 FileLog.i("Xinyu skip trigger=scene scene="
 + scene + " why=topic-silent");
+if (recoRealTest) {
+reportRecoRealTest(recoTestTag, false,
+"没测成：题材静默（"
++ XinyuEnh.topicOf(scene) + "）");
+}
 return;
 }
 // v1248: 心语九小类 AI 开关——场景心语关了不生成
@@ -5017,6 +5634,10 @@ String sceneCls = "todo".equals(scene)
 if (!XinyuCls.aiOn(this, sceneCls)) {
 FileLog.i("Xinyu skip trigger=scene scene="
 + scene + " why=aiCls-off");
+if (recoRealTest) {
+reportRecoRealTest(recoTestTag, false,
+"没测成：场景心语 AI 开关关着");
+}
 return;
 }
 // v1254: 同素材去重（触发侧记「已说」账，生成
@@ -5071,6 +5692,11 @@ places.getString("sceneFiredKey_shop-arrive_"
 + shopKey, ""))) {
 FileLog.i("Xinyu skip trigger=scene scene="
 + scene + " why=dedup-shop-arrive-shop");
+if (recoRealTest) {
+reportRecoRealTest(recoTestTag, false,
+"没测成：去重拦下（今天已推过这家店；"
++ "开「关闭去重（测试）」再测）");
+}
 return;
 }
 if (shopKey != null && todayDay.equals(
@@ -5078,6 +5704,11 @@ places.getString("sceneFiredKey_shop-visit_"
 + shopKey, ""))) {
 FileLog.i("Xinyu skip trigger=scene scene="
 + scene + " why=dedup-shop-visit-shop");
+if (recoRealTest) {
+reportRecoRealTest(recoTestTag, false,
+"没测成：去重拦下（今天已推过这家店；"
++ "开「关闭去重（测试）」再测）");
+}
 return;
 }
 if (shopKey == null && todayDay.equals(
@@ -5104,6 +5735,11 @@ places.edit().putLong(
 System.currentTimeMillis()).apply();
 FileLog.i("Xinyu skip trigger=scene scene="
 + scene + " why=no-channel");
+if (recoRealTest) {
+reportRecoRealTest(recoTestTag, false,
+"没测成：没有可用通道（心语 Key 未配且"
++ "免费档不可用）");
+}
 return;
 }
 String name = morningPersonaName();
@@ -5150,6 +5786,7 @@ AiPrompts.WX_ADVICE_DEFAULT))
 : "")
 + "\n\n"
 + (material == null? "": material)
++ sceneFullMaterial()
 + ("todo".equals(scene)
 ? "\n这是待办跟进提醒：自然说清办什么、为什么这时候提、截止什么时候；不要编完成状态。"
 : "")
@@ -5170,6 +5807,11 @@ FileLog.i("Xinyu skip trigger=scene scene="
 + scene + " why="
 + (r == null? "ai-fail"
 : "ai-silent"));
+if (recoRealTest) {
+reportRecoRealTest(recoTestTag, false,
+"没测成：AI 生成失败（"
++ (r == null? "ai-fail" : "ai-silent") + "）");
+}
 return;
 }
 android.content.Intent out =
@@ -5187,7 +5829,46 @@ intent.getStringExtra("todoId"));
 out.putExtra("todoWhy",
 intent.getStringExtra("todoWhy"));
 }
+// v1282: 诊断真路测试——testTag 与解除拦截随
+// ACTION_SCENE 透传到 SystemUI（XposedEntry
+// 收下置位：30 秒同文去重跳过、语音漏斗临时
+// 静默门放行；生产路不带这两 extra，行为不
+// 变）。
+if (recoRealTest) {
+if (recoTestTag != null) {
+out.putExtra("testTag", recoTestTag);
+}
+out.putExtra(MorningReceiver.EXTRA_DIAG_BYPASS,
+diagBypass);
+}
 sendBroadcast(out);
+// v1271: 推荐动作卡——心语开口问推荐（歌/店/
+// 东西）时面板上留一张带动作的问答卡（点「放」
+// 拉起音乐 App 接着放，点「打开看看」打开 App
+// 并自动搜出那个东西）。手动测试不留卡（诊断
+// 行直接测动作本身）。
+// v1282: 诊断真路测试例外——recoRealTest 时经
+// 正常 offer() 挂卡（队尾、不插队首），生成完
+// 回 testfb（见 reportRecoRealTestResult）。
+RecoCard.Card offeredReco = maybeOfferRecoCard(scene, material, shopKey,
+        dedupKey, t, manualTest,
+        intent.getStringExtra(
+                MorningReceiver.EXTRA_RECO_NAME),
+        intent.getStringExtra(
+                MorningReceiver.EXTRA_RECO_APP),
+        recoRealTest);
+// v1286: 提到就上面板——这句没拿到推荐卡、
+// 但提到了某个具体的名字（歌/店/东西/
+// 游戏/App），也上一张卡（能点开/放），
+// 不用等正式推荐。
+if (offeredReco == null) {
+    maybeOfferMentionCard(t, manualTest,
+            recoRealTest);
+}
+if (recoRealTest) {
+reportRecoRealTestResult(recoTestTag,
+offeredReco, scene, t);
+}
 xinyuCountFire(places);
 // v1254: 同素材去重落账（只在生成成功后记）：
 // sceneFiredAt_<scene> 毫秒时间戳（⑧ 久坐与
@@ -5306,6 +5987,616 @@ it.putExtra("greetAt", greetAt);
 sendBroadcast(it);
 } catch (Throwable ignored) {
 }
+}
+
+    /** v1282: 诊断真路测试回执（只在 recoRealTest
+     * 时发；生产路与触发检测路 tag 为空，不发）。 */
+    private void reportRecoRealTest(String tag,
+            boolean ok, String detail) {
+        if (tag == null || tag.isEmpty()) return;
+        try {
+            VoiceAnnouncer.reportTestResult(this, tag,
+                    ok, detail);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1282: 诊断真路测试最终回执——生成完核验
+     * 卡进队没有，再回 testfb（药丸已闪送在先，
+     * 回执只报卡这一步的实情，不谎报药丸）。 */
+    private void reportRecoRealTestResult(String tag,
+            RecoCard.Card offered, String scene,
+            String text) {
+        if (tag == null || tag.isEmpty()) return;
+        try {
+            if (offered == null) {
+                reportRecoRealTest(tag, false,
+                        "没挂卡：心语已生成并闪送，但"
+                        + "推荐卡没挂上（歌名/店名没取"
+                        + "到，见日志 RecoCard skip）");
+                return;
+            }
+            if (!RecoCard.containsId(this, offered.id)) {
+                reportRecoRealTest(tag, false,
+                        "没进队：心语已生成并闪送，但"
+                        + "卡没进推荐队（见日志 "
+                        + "RecoCard offer）");
+                return;
+            }
+            String label;
+            if ("song".equals(offered.kind)) {
+                label = "推荐歌《" + offered.name + "》";
+            } else if ("item".equals(offered.kind)) {
+                label = "推荐东西「" + offered.name + "」";
+            } else {
+                label = "推荐店「" + offered.name + "」";
+                org.json.JSONObject link =
+                        RecoCard.findLink(this, "shop",
+                                offered.name, offered.pkg);
+                label = label + (link == null
+                        ? "（搜索档，记忆里还没链接）"
+                        : "（直达档，记忆里有这家链接）");
+            }
+            String say = text == null ? "" : text;
+            if (say.length() > 30) {
+                say = say.substring(0, 30) + "…";
+            }
+            reportRecoRealTest(tag, true,
+                    "真路已跑：" + label
+                    + "｜心语已生成并闪送（药丸走正常"
+                    + "通道）｜卡已进队（正常路径，非"
+                    + "直插）｜心语说：「" + say
+                    + "」｜请开面板看卡，点「放」/"
+                    + "「打开看看」验动作");
+            FileLog.i("RecoTest real-flow done kind="
+                    + offered.kind + " name="
+                    + offered.name + " id=" + offered.id);
+        } catch (Throwable t) {
+            FileLog.i("RecoTest real-flow report fail " + t);
+        }
+    }
+
+/** v1271: 推荐动作卡进队（只在 listen/restock/
+ * shop-arrive/shop-visit 四条推荐场景上挂卡，
+ * 其余提醒只出声不挂卡）。歌名从心语说的那句
+ * 里取《》、取不到取素材里第一个《》、再没有
+ * 就不挂卡（不编造歌名）；店名用 shopKey；补
+ * 货品名与渠道由触发侧随 prep 一起发来。
+ * v1282: 返回挂上的卡（没挂上回 null，供诊断
+ * 真路测试核验进队）；recoRealTest=true 时手
+ * 动测试也挂卡（经正常 offer() 进队尾；卡 id
+ * 带 reco-test- 前缀，只为面板侧认手动测试卡、
+ * 安静时段不拦显示），其余手动测试仍不挂卡；
+ * listen 分支歌名取不到时用触发侧随 prep 发来
+ * 的 recoName 兜底（诊断测试带「退后」，生产
+ * 路不带、不影响）。 */
+private RecoCard.Card maybeOfferRecoCard(String scene,
+String material, String shopKey,
+String dedupKey, String text,
+boolean manualTest, String recoName,
+String recoApp, boolean recoRealTest) {
+try {
+if ((manualTest && !recoRealTest) || text == null
+|| text.isEmpty()) {
+return null;
+}
+RecoCard.Card c = new RecoCard.Card();
+c.scene = scene == null ? "" : scene;
+c.text = text;
+c.createdAt = System.currentTimeMillis();
+// v1282: 诊断真路测试卡 id 带 reco-test- 前缀
+// （面板侧凭此前缀认手动测试卡，安静时段不拦
+// 显示；进队仍走正常 offer()，不插队首）。
+c.id = recoRealTest
+? RecoCard.TEST_ID_PREFIX + c.scene + "-"
++ c.createdAt
+: "reco-" + c.scene + "-"
++ c.createdAt;
+if ("listen".equals(scene)) {
+c.kind = "song";
+String name = RecoCard.parseSongName(text);
+if (name.isEmpty()) {
+name = RecoCard.parseSongName(material);
+}
+// v1282: 仍取不到时用 recoName 兜底（诊断测
+// 试带「退后」；生产路不带这 extra，不影响）。
+if (name.isEmpty() && recoName != null
+&& !recoName.isEmpty()) {
+name = recoName;
+FileLog.i("RecoCard listen fallback recoName="
++ name);
+}
+if (name.isEmpty()) {
+FileLog.i("RecoCard skip listen:"
++ " no song parsed");
+return null;
+}
+c.name = name;
+c.keyword = name;
+String pkg = "";
+try {
+if (musicController != null) {
+pkg = musicController
+.getPackageName();
+}
+} catch (Throwable ignored) {
+}
+if (pkg == null || pkg.isEmpty()) {
+pkg = getSharedPreferences(
+"flymebobo_features",
+MODE_PRIVATE).getString(
+"lastMusicPkg", "");
+}
+c.pkg = pkg == null ? "" : pkg;
+} else if ("restock".equals(scene)) {
+c.kind = "item";
+String name = recoName != null
+&& !recoName.isEmpty() ? recoName
+: (dedupKey == null ? ""
+: dedupKey);
+if (name.isEmpty()) {
+FileLog.i("RecoCard skip restock:"
++ " no item name");
+return null;
+}
+c.name = name;
+c.keyword = name;
+// 渠道不明默认走淘宝搜（自定口径，
+// 见交付说明，等 wei 纠）。
+c.pkg = recoApp != null
+&& !recoApp.isEmpty() ? recoApp
+: RecoCard.PKG_TAOBAO;
+} else if ("shop-arrive".equals(scene)
+|| "shop-visit".equals(scene)) {
+// v1288: 附近推荐算导航——到店提醒（shop-visit，
+// 常去的店在附近）上面板直接导航（高德 keywordNavi），
+// 不走美团搜；已到店（shop-arrive）人已在店里，
+// 导航无意义，仍走美团搜（看菜单/下单）。
+if ("shop-visit".equals(scene)) {
+c.kind = "navi";
+} else {
+c.kind = "shop";
+}
+if (shopKey == null || shopKey.isEmpty()) {
+FileLog.i("RecoCard skip shop:"
++ " no shopKey");
+return null;
+}
+c.name = shopKey;
+c.keyword = shopKey;
+c.pkg = "navi".equals(c.kind)
+? RecoCard.PKG_AMAP : RecoCard.PKG_MEITUAN;
+} else {
+return null;
+}
+RecoCard.offer(this, c);
+return c;
+} catch (Throwable t) {
+FileLog.i("RecoCard offer fail " + t);
+return null;
+}
+}
+
+// v1288: 看什么——「看/观看/追/看个《…》」里的
+// 《…》是剧/视频（parseSongName 会把任何《》都当
+// 歌，先认剧）。返回剧名，没有返回空。
+private String parseShowName(String text) {
+if (text == null || text.isEmpty()) return null;
+try {
+java.util.regex.Matcher m =
+java.util.regex.Pattern.compile(
+"(看|观看|追|看个|看看)\\s*《([^》]{2,30})》")
+.matcher(text);
+if (m.find()) {
+String s = m.group(2);
+if (s != null) s = s.trim();
+return (s == null || s.isEmpty()) ? null : s;
+}
+} catch (Throwable ignored) {
+}
+return null;
+}
+
+// v1286: 提到就上面板（wei 2026-12-16 07:21 定：
+// 心语/闲话里提到某个具体的 App/游戏/店/东西，
+// 就上面板出一张卡，能点开/放，不用等正式推
+// 荐）。只在场景心语与今日闲话两条生成路后跑；
+// 已拿到推荐卡的那句不再重复上卡。名字只认记
+// 忆本里已转正的习惯条目（常听/常点/常玩/常买
+// /常用 App；常看没有可靠的打开目标、不上卡），
+// 条目必须以对应「常…」开头才拆名字，不猜；同
+// 一个名字一天只上一张；停推的条目跳过；打不开
+// 的 App（没装/认不出包名）不上卡。
+// v1288（wei 2026-12-16 17:44–17:45 定）：场景心
+// 语提到去听什么/玩什么/看什么都算询问、必须上
+// 面板；附近推荐算导航、上面板打开直接导航。
+// 听/玩/看不再只认记忆本已转正条目——没记进记
+// 忆本的名字也认（装了的 App 按启动器显示名对
+// 上就上卡；《…》看前面的动词分歌还是剧）。
+private RecoCard.Card maybeOfferMentionCard(String text,
+boolean manualTest, boolean recoRealTest) {
+try {
+if ((manualTest && !recoRealTest) || text == null
+|| text.isEmpty()) {
+return null;
+}
+// v1288: 看什么——「看/观看/追/看个《…》」是剧/
+// 视频，不是歌。先认剧（parseShowName 只认看字
+// 打头的《》），找到就上 video 卡（只打开视频
+// App，搜剧深链没核实过不编）。
+String show = parseShowName(text);
+if (show != null && !show.isEmpty()) {
+if (mentionStopped(show)) {
+FileLog.i("RecoCard mention skip stopped"
++ " show=" + show);
+return null;
+}
+if (mentionCardedToday(show)) return null;
+String vpkg = RecoCard.videoAppPkg(this);
+if (vpkg == null || vpkg.isEmpty()) {
+FileLog.i("RecoCard mention skip no video app"
++ " show=" + show);
+} else {
+RecoCard.Card c = new RecoCard.Card();
+c.scene = "mention";
+c.kind = "video";
+c.text = text;
+c.createdAt = System.currentTimeMillis();
+c.id = "reco-mention-"
++ mentionNorm(show) + "-"
++ c.createdAt;
+c.name = show;
+c.keyword = show;
+c.pkg = vpkg;
+RecoCard.offer(this, c);
+markMentionCarded(show);
+FileLog.i("RecoCard mention video=" + show);
+return c;
+}
+}
+// 歌名：《…》优先（parseSongName 已核实过）。
+String song = RecoCard.parseSongName(text);
+if (song != null && !song.isEmpty()) {
+if (mentionStopped(song)) {
+FileLog.i("RecoCard mention skip stopped"
++ " song=" + song);
+return null;
+}
+if (mentionCardedToday(song)) return null;
+RecoCard.Card c = new RecoCard.Card();
+c.scene = "mention";
+c.kind = "song";
+c.text = text;
+c.createdAt = System.currentTimeMillis();
+c.id = "reco-mention-"
++ mentionNorm(song) + "-"
++ c.createdAt;
+c.name = song;
+c.keyword = song;
+c.pkg = mentionMusicPkg();
+RecoCard.offer(this, c);
+markMentionCarded(song);
+FileLog.i("RecoCard mention song=" + song);
+return c;
+}
+// 记忆本习惯条目里拆名字。
+org.json.JSONObject mem = AiMemory.load(this);
+org.json.JSONArray habits = mem == null ? null
+: mem.optJSONArray("habits");
+if (habits == null) return null;
+for (int i = 0; i < habits.length(); i++) {
+org.json.JSONObject e = habits.optJSONObject(i);
+if (e == null) continue;
+String entry = e.optString("text", "");
+if (entry == null || entry.isEmpty()) continue;
+if (XinyuEnh.isTentative(this, "habits",
+entry)) {
+continue;
+}
+if (SelfSupplement.isStopped(this, entry)) {
+continue;
+}
+String sub = MemorySub.subOfText("habits",
+entry);
+String prefix = null;
+String kind = null;
+if (MemorySub.H_LISTEN.equals(sub)) {
+prefix = "常听";
+kind = "song";
+} else if (MemorySub.H_ORDER.equals(sub)) {
+prefix = "常点";
+kind = "shop";
+} else if (MemorySub.H_PLAY.equals(sub)) {
+prefix = "常玩";
+kind = "app";
+} else if (MemorySub.H_BUY.equals(sub)) {
+prefix = "常买";
+kind = "item";
+} else if (MemorySub.H_APP.equals(sub)) {
+prefix = "常用";
+kind = "app";
+} else {
+continue;
+}
+if (!entry.startsWith(prefix)) continue;
+String rest = entry.substring(
+prefix.length()).trim();
+// v1288: 五域替老分类——「常用APP/常用
+// App」写法残留的 APP 别进名字（否则
+// 「APP金铲铲之战」对不上心语里的
+// 「金铲铲之战」）。
+if (MemorySub.H_APP.equals(sub)) {
+String rl = rest.toLowerCase(
+java.util.Locale.US);
+if (rl.startsWith("app")) {
+rest = rest.substring(3).trim();
+}
+}
+String[] names = rest.split(
+"[、，,和与及/；;\\s]+");
+for (String name : names) {
+name = name.trim();
+if (name.length() < 2) continue;
+if (!text.contains(name)) continue;
+if (mentionStopped(name)) continue;
+if (mentionCardedToday(name)) continue;
+RecoCard.Card c = new RecoCard.Card();
+c.scene = "mention";
+c.kind = kind;
+c.text = text;
+c.createdAt = System.currentTimeMillis();
+c.id = "reco-mention-"
++ mentionNorm(name) + "-"
++ c.createdAt;
+c.name = name;
+c.keyword = name;
+if ("song".equals(kind)) {
+c.pkg = mentionMusicPkg();
+} else if ("shop".equals(kind)) {
+c.pkg = RecoCard.PKG_MEITUAN;
+} else if ("item".equals(kind)) {
+c.pkg = RecoCard.PKG_TAOBAO;
+} else {
+String pkg = RecoCard.pkgForAppLabel(
+this, name);
+if (pkg == null || pkg.isEmpty()) {
+FileLog.i("RecoCard mention skip"
++ " no pkg app=" + name);
+continue;
+}
+c.pkg = pkg;
+}
+RecoCard.offer(this, c);
+markMentionCarded(name);
+FileLog.i("RecoCard mention kind=" + kind
++ " name=" + name);
+return c;
+}
+}
+// v1288: 玩什么——没记进记忆本的游戏/App 也认：
+// 按已装 App 的启动器显示名逐个对心语文本，
+// 对上（最长的那个）就上卡（只打开，不搜）。
+RecoCard.Card appCard = mentionAppFallback(text);
+if (appCard != null) return appCard;
+// v1288: 附近推荐算导航——心语里提到记忆本里
+// 常去的地方/店，就上 navi 卡（高德 keywordNavi
+// 直接导航，不走美团搜）。
+RecoCard.Card naviCard = mentionNaviFallback(text);
+if (naviCard != null) return naviCard;
+} catch (Throwable t) {
+FileLog.i("RecoCard mention fail " + t);
+}
+return null;
+}
+
+// v1288: 玩什么兜底——心语文本里找已装 App 的启动
+// 器显示名（最长的那个），对上就上 app 卡（只打
+// 开，不搜）。系统工具类不进；本 App 自己不进。
+private RecoCard.Card mentionAppFallback(String text) {
+if (text == null || text.isEmpty()) return null;
+String[] deny = {"设置", "时钟", "日历", "相机", "图库",
+"文件", "计算器", "天气", "电话", "短信", "联系人",
+"浏览器", "应用商店", "文件管理", "录音", "指南针"};
+String bestLabel = null;
+String bestPkg = null;
+try {
+android.content.pm.PackageManager pm =
+getPackageManager();
+android.content.Intent li =
+new android.content.Intent(
+android.content.Intent.ACTION_MAIN);
+li.addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+java.util.List<android.content.pm.ResolveInfo> rs =
+pm.queryIntentActivities(li, 0);
+String selfPkg = getPackageName();
+String hay = text.replace(" ", "")
+.replace("　", "");
+for (android.content.pm.ResolveInfo r : rs) {
+if (r == null || r.activityInfo == null) continue;
+if (selfPkg != null && selfPkg.equals(
+r.activityInfo.packageName)) continue;
+String label = "";
+try {
+CharSequence cs = r.loadLabel(pm);
+label = cs == null ? "" : cs.toString();
+} catch (Throwable ignored) {
+}
+label = label.replace(" ", "")
+.replace("　", "").trim();
+if (label.length() < 2) continue;
+boolean denied = false;
+for (String d : deny) {
+if (d.equals(label)) { denied = true; break; }
+}
+if (denied) continue;
+if (!hay.contains(label)) continue;
+if (mentionStopped(label)) continue;
+if (mentionCardedToday(label)) continue;
+if (bestLabel == null
+|| label.length() > bestLabel.length()) {
+bestLabel = label;
+bestPkg = r.activityInfo.packageName;
+}
+}
+} catch (Throwable ignored) {
+}
+if (bestLabel == null || bestPkg == null
+|| bestPkg.isEmpty()) return null;
+RecoCard.Card c = new RecoCard.Card();
+c.scene = "mention";
+c.kind = "app";
+c.text = text;
+c.createdAt = System.currentTimeMillis();
+c.id = "reco-mention-"
++ mentionNorm(bestLabel) + "-"
++ c.createdAt;
+c.name = bestLabel;
+c.keyword = bestLabel;
+c.pkg = bestPkg;
+RecoCard.offer(this, c);
+markMentionCarded(bestLabel);
+FileLog.i("RecoCard mention appFallback=" + bestLabel);
+return c;
+}
+
+// v1288: 附近推荐兜底——心语文本里找记忆本位置
+// （常去的地方/店）里的店名，对上就上 navi 卡
+// （高德 keywordNavi 直接导航）。停推的跳过；
+// 暂定的也认（导航去真地方，宁可多认）。
+private RecoCard.Card mentionNaviFallback(String text) {
+if (text == null || text.isEmpty()) return null;
+try {
+org.json.JSONObject mem = AiMemory.load(this);
+org.json.JSONArray places = mem == null ? null
+: mem.optJSONArray("places");
+if (places == null) return null;
+String bestName = null;
+for (int i = 0; i < places.length(); i++) {
+org.json.JSONObject e = places.optJSONObject(i);
+if (e == null) continue;
+String entry = e.optString("text", "");
+if (entry == null || entry.isEmpty()) continue;
+if (SelfSupplement.isStopped(this, entry)) continue;
+String name = entry;
+int dot = entry.indexOf("·");
+if (dot >= 0 && dot + 1 < entry.length()) {
+name = entry.substring(dot + 1).trim();
+}
+String[] names = name.split(
+"[、，,和与及/；;\\s]+");
+for (String n : names) {
+n = n.trim();
+if (n.length() < 2) continue;
+if (!text.contains(n)) continue;
+if (mentionStopped(n)) continue;
+if (mentionCardedToday(n)) continue;
+if (bestName == null
+|| n.length() > bestName.length()) {
+bestName = n;
+}
+}
+}
+if (bestName == null) return null;
+RecoCard.Card c = new RecoCard.Card();
+c.scene = "mention";
+c.kind = "navi";
+c.text = text;
+c.createdAt = System.currentTimeMillis();
+c.id = "reco-mention-"
++ mentionNorm(bestName) + "-"
++ c.createdAt;
+c.name = bestName;
+c.keyword = bestName;
+c.pkg = RecoCard.PKG_AMAP;
+RecoCard.offer(this, c);
+markMentionCarded(bestName);
+FileLog.i("RecoCard mention navi=" + bestName);
+return c;
+} catch (Throwable t) {
+FileLog.i("RecoCard mention navi fail " + t);
+}
+return null;
+}
+
+private String mentionMusicPkg() {
+String pkg = "";
+try {
+if (musicController != null) {
+pkg = musicController.getPackageName();
+}
+} catch (Throwable ignored) {
+}
+if (pkg == null || pkg.isEmpty()) {
+try {
+pkg = getSharedPreferences(
+"flymebobo_features",
+MODE_PRIVATE).getString(
+"lastMusicPkg", "");
+} catch (Throwable ignored) {
+}
+}
+return pkg == null ? "" : pkg;
+}
+
+private static String mentionNorm(String s) {
+if (s == null) return "";
+return s.replace("《", "").replace("》", "")
+.replace("「", "").replace("」", "")
+.replace(" ", "").replace("　", "")
+.toLowerCase(java.util.Locale.US).trim();
+}
+
+private boolean mentionCardedToday(String name) {
+try {
+String today = new java.text.SimpleDateFormat(
+"yyyy-MM-dd", java.util.Locale.US)
+.format(new java.util.Date());
+return today.equals(getSharedPreferences(
+"flymebobo_mention",
+MODE_PRIVATE).getString(
+"day_" + mentionNorm(name), ""));
+} catch (Throwable t) {
+return false;
+}
+}
+
+private void markMentionCarded(String name) {
+try {
+String today = new java.text.SimpleDateFormat(
+"yyyy-MM-dd", java.util.Locale.US)
+.format(new java.util.Date());
+getSharedPreferences("flymebobo_mention",
+MODE_PRIVATE).edit().putString(
+"day_" + mentionNorm(name),
+today).apply();
+} catch (Throwable ignored) {
+}
+}
+
+/** 该名字是不是在一条已停推的习惯条目里。 */
+private boolean mentionStopped(String name) {
+try {
+org.json.JSONObject mem = AiMemory.load(this);
+org.json.JSONArray habits = mem == null ? null
+: mem.optJSONArray("habits");
+if (habits == null) return false;
+for (int i = 0; i < habits.length(); i++) {
+org.json.JSONObject e =
+habits.optJSONObject(i);
+if (e == null) continue;
+String entry = e.optString("text", "");
+if (entry == null || entry.isEmpty()) {
+continue;
+}
+if (entry.contains(name)
+&& SelfSupplement.isStopped(this,
+entry)) {
+return true;
+}
+}
+} catch (Throwable ignored) {
+}
+return false;
 }
 
 private void handleHomeGreetPrep(
@@ -7341,6 +8632,11 @@ aiFastOverride.remove();
                         "flymebobo_places",
                         android.content.Context
                                 .MODE_PRIVATE));
+                // v1286: 提到就上面板（闲话线；测试
+                // tag 不上卡）。
+                if (todayTestTag == null) {
+                    maybeOfferMentionCard(t, false, false);
+                }
                 // v1202: 历史 + 真素材落盘。
                 try {
                     org.json.JSONObject mats =
@@ -9787,9 +11083,9 @@ aiFastOverride.remove();
         final String itemsText = items.toString();
         final int itemCount = keys.size();
         // v1031: 打标线程的食量与摘要分开走——发送
-        // 方另附 tagsBlob（只含没被本地词表命中的
-        // 条目，同为 4 段格式）；附了且为空 = 这轮
-        // 全部本地命中，打标线程整条跳过。没附
+        // 方另附 tagsBlob（v1270 全量：每条都过一遍
+        // AI 补充，同为 4 段格式）；附了且为空 = 这轮
+        // 没有可打标条目，打标线程整条跳过。没附
         // （旧发送方）才回落用 blob 全量。
         final java.util.List<String> tKeys =
                 new java.util.ArrayList<>();
@@ -9862,9 +11158,13 @@ aiFastOverride.remove();
                             + tKeys.size()
                             + "条通知，逐条打标后只输出一个 JSON 对象，不要解释。\n"
                             + tItemsText
-                            + "输出格式：{\"tags\":[{\"i\":序号,\"tags\":[\""
+                            + "输出格式：{\"tags\":[{\"i\":序号,\"tags\":[{\"t\":\""
                             + tagEnum
-                            + "\"],\"conf\":0到100的整数}]}。"
+                            + "\",\"rel\":0到100的整数}]}]}。"
+                            + "rel 是这枚标签与这条通知内容的相关度"
+                            + "（0到100 的整数）；只列出相关度大于 80 的，"
+                            + "按相关度降序；枚数不限，有几个列几个；"
+                            + "哪类都不沾给 [{\"t\":\"normal\",\"rel\":100}]。"
                             + "多标签铁规（wei 定，交给 AI 辨别）：一条通知"
                             + "可同时涉及多类就同时给多枚、并列显示，"
                             + "如社交+风险给 [\"social\",\"risk\"]、"
@@ -9873,8 +11173,6 @@ aiFastOverride.remove();
                             + "有几个挂几个、不设枚数上限、按相关度降序，不要单选截断；"
                             + "只沾一类才一枚，哪类都不沾给 [\"normal\"]。"
                             + "下面定义段若写只能选一个，以本段多标签为准。"
-                            + "conf 是你对这组标签的"
-                            + "把握（百分数），拿不准就如实给低分，不要虚高。"
                             + AiPrompts.get(
                                     NotificationService.this,
                                     AiPrompts.KEY_TAGS,
@@ -9927,32 +11225,45 @@ aiFastOverride.remove();
                                 int idx = t.optInt("i", -1);
                                 // v1220 多标签解析：tags 数组优先，
                                 // 兼容旧 tag 单值/逗号串（存量自定义
-                                // 提示词）；缺 conf 按旧口径放行。
-                                // v1269（wei 定：AI 那边不要可信
-                                // 度，可信度是真对本地的）：
-                                // conf 只记日志、不作门——AI 返回
-                                // 的标不管 conf 多少都照常出标；
-                                // 沉淀也无条件调 learnMulti，信不
+                                // 提示词）；v1270 每枚标签带相关度 rel
+                                // （标签与通知内容的贴合程度，0到100），
+                                // 缺 rel 按 100 算，不丢标。可信度仍只
+                                // 归本地——AI 这边不回 conf、不设可信
+                                // 度门；沉淀无条件调 learnMulti，信不
                                 // 信由本地机制定（CONFIRM_MIN=2
                                 // 转正、matchMulti 准确度门）。
-                                int conf = t.optInt("conf", 100);
                                 java.util.List<String> tagList =
+                                        new java.util.ArrayList<>();
+                                java.util.List<Integer> relList =
                                         new java.util.ArrayList<>();
                                 org.json.JSONArray ta =
                                         t.optJSONArray("tags");
                                 if (ta != null) {
                                     for (int q = 0; q < ta.length(); q++) {
-                                        tagList.add(ta.optString(q, ""));
+                                        Object el = ta.opt(q);
+                                        if (el instanceof org.json.JSONObject) {
+                                            org.json.JSONObject o =
+                                                    (org.json.JSONObject) el;
+                                            tagList.add(o.optString("t", ""));
+                                            relList.add(o.optInt("rel", 100));
+                                        } else {
+                                            // 老格式只有 tag 串，缺 rel 按 100。
+                                            tagList.add(ta.optString(q, ""));
+                                            relList.add(100);
+                                        }
                                     }
                                 } else {
                                     for (String s : t.optString("tag",
                                             "none").split(",")) {
                                         tagList.add(s.trim());
+                                        relList.add(100);
                                     }
                                 }
-                                java.util.LinkedHashSet<String> clean =
-                                        new java.util.LinkedHashSet<>();
-                                for (String one : tagList) {
+                                java.util.LinkedHashMap<String, Integer> relMap =
+                                        new java.util.LinkedHashMap<>();
+                                for (int q = 0; q < tagList.size(); q++) {
+                                    String one = tagList.get(q);
+                                    int rel = relList.get(q);
                                     String m = LearnedTags
                                             .mapLegacyTag(one);
                                     if (!isKnownAiTag(m)) m = "normal";
@@ -9963,21 +11274,54 @@ aiFastOverride.remove();
                                                 tTexts.get(idx), m);
                                     }
                                     if (tagsOff.contains(m)) m = "normal";
-                                    // 判定不设枚数上限：AI 返回
-                                    // 几枚全量落标（去重/验表内
-                                    // 后），显示层折 +N 只是呈现。
-                                    clean.add(m);
+                                    // v1270: 相关度大于 80 才要；
+                                    // 枚数不设上限（有几个算几个，
+                                    // 按相关度降序，三枚上限不要）。
+                                    // normal 是兜底，不受 80 门限。
+                                    if (rel <= 80 && !"normal".equals(m)) {
+                                        continue;
+                                    }
+                                    Integer cur = relMap.get(m);
+                                    if (cur == null || rel > cur) {
+                                        relMap.put(m, rel);
+                                    }
+                                }
+                                java.util.ArrayList<java.util.Map.Entry<String, Integer>> sorted =
+                                        new java.util.ArrayList<>(relMap.entrySet());
+                                java.util.Collections.sort(sorted,
+                                        new java.util.Comparator<java.util.Map.Entry<String, Integer>>() {
+                                            @Override
+                                            public int compare(java.util.Map.Entry<String, Integer> a,
+                                                    java.util.Map.Entry<String, Integer> b) {
+                                                int c = b.getValue().compareTo(a.getValue());
+                                                return c != 0 ? c : a.getKey().compareTo(b.getKey());
+                                            }
+                                        });
+                                java.util.LinkedHashSet<String> clean =
+                                        new java.util.LinkedHashSet<>();
+                                for (java.util.Map.Entry<String, Integer> e : sorted) {
+                                    clean.add(e.getKey());
                                 }
                                 if (clean.size() > 1) {
                                     clean.remove("normal");
                                 }
-                                if (clean.isEmpty()) clean.add("normal");
-                                // v1269: conf 只记、不拦（wei 定：
-                                // AI 那边不要可信度门）。
-                                FileLog.i("Light ai tags conf="
-                                        + conf);
-                                String tag = android.text.TextUtils.join(
-                                        ",", clean);
+                                StringBuilder tagSb = new StringBuilder();
+                                for (java.util.Map.Entry<String, Integer> e : sorted) {
+                                    if (!clean.contains(e.getKey())) continue;
+                                    if (tagSb.length() > 0) tagSb.append(",");
+                                    tagSb.append(e.getKey()).append(":").append(e.getValue());
+                                }
+                                String tag;
+                                if (tagSb.length() == 0) {
+                                    // 全被相关度门筛掉 → 兜底 normal。
+                                    clean.add("normal");
+                                    tag = "normal:100";
+                                } else {
+                                    tag = tagSb.toString();
+                                }
+                                // v1270: rel 只记日志（>80 的门
+                                // 在上面已过滤；可信度仍只归本地）。
+                                FileLog.i("Light ai tags rel=" + tag);
                                 if (idx >= 0
                                         && idx < tKeys.size()) {
                                     tagsBlob.append(
@@ -13597,6 +14941,20 @@ aiFastOverride.remove();
                             }
                             this.musicToken = token2;
                             this.musicKey = statusBarNotification.getKey();
+                            // v1271: 记下最近放歌的 App——
+                            // 推荐歌卡「放」时没 session 就
+                            // 拉这家（与当前音乐卡同口径）。
+                            try {
+                                getSharedPreferences(
+                                        "flymebobo_features",
+                                        MODE_PRIVATE).edit()
+                                        .putString(
+                                                "lastMusicPkg",
+                                                statusBarNotification
+                                                        .getPackageName())
+                                        .apply();
+                            } catch (Throwable ignored) {
+                            }
                             ensureMusicController();
                             if (this.musicListening) {
                                 setupMusicListener();

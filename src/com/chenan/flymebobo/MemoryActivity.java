@@ -432,6 +432,14 @@ public class MemoryActivity extends Activity {
             buildGroupCard(SHORT_LABELS[g],
                     AiMemory.KEYS[g]);
         }
+        // v1286: 页底喜好层卡已撤——v1285 的卡加
+        // 在这个页（MemoryActivity）上，但用户实
+        // 际打开的记忆本是 XinyuEnhActivity，卡
+        // 在死页上、用户看不到（wei 2026-12-16
+        // 报「记忆本里面怎么感觉没有变化」的根
+        // 因）。喜好内容改成 XinyuEnhActivity 记
+        // 忆本里的「我的喜好」页签（账本后边），
+        // 这里不留第二份。
         if (totalCount() > 0) {
             buildClearButton();
         }
@@ -1491,18 +1499,6 @@ public class MemoryActivity extends Activity {
         body.addView(card);
     }
 
-    /** v1086: 位置组里的「家」行 + 「将当前位置
-     * 设为家」按钮。家的真账在 flymebobo_places
-     * 台账（学习管线写、到家破例读），ai_memory
-     * 的 places 组只是 AI 写的文字条目——这里直
-     * 接读台账显示，与破例判定同源。手动设的家
-     * （homeManualKey 与 homeKey 对得上）带
-     * 「手动设定」标，并显示记下的 WiFi 名（到
-     * 家判定先看它）；v1140 起学家永不改判定身
-     * 份，学习成果落独立键 learnedHomeKey/
-     * learnedHomeText，只在它与判定家不是同一
-     * 点时在本行下方以「自动学习」辅助行展示，
-     * 不冒充、不覆盖手动条目。 */
     private void buildHomeSection(LinearLayout box) {
         SharedPreferences p = getSharedPreferences(
                 "flymebobo_places", MODE_PRIVATE);
