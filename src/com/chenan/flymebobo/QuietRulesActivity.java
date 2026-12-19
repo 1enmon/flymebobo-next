@@ -391,7 +391,6 @@ public class QuietRulesActivity extends Activity {
         buildSceneCard();
         int listStart = rootBox.getChildCount();
         buildListSection();
-        buildFoot();
         // v1235: 按 section 藏另一半（构建与接线原样，
         // 只显隐；开关同键，设置页场景行与本页一致）
         if ("rules".equals(section1235)) {
@@ -528,15 +527,6 @@ public class QuietRulesActivity extends Activity {
         sceneSegRows.put(SceneExceptions.KEY_DEFAULT, sceneRow);
         card.addView(sceneRow);
         rootBox.addView(card);
-        TextView note = new TextView(this);
-        note.setText("原来这一行的「平时」档在静默规则卡首、"
-                + "「场景里」档在名单展开区首行，是被拆开的两"
-                + "半；合并后归到同一张卡里，一眼看全。");
-        note.setTextSize(11.5f);
-        note.setTextColor(FAINT);
-        note.setLineSpacing(0, 1.6f);
-        note.setPadding(dp(4), 0, dp(4), dp(14));
-        rootBox.addView(note);
     }
 
     // ================= 场景卡 =================
@@ -566,12 +556,6 @@ public class QuietRulesActivity extends Activity {
         t.setTextColor(INK);
         t.setTypeface(t.getTypeface(), Typeface.BOLD);
         texts.addView(t);
-        TextView s = new TextView(this);
-        s.setText("游戏、影视、免打扰，三个模式都在这张卡里");
-        s.setTextSize(12.5f);
-        s.setTextColor(SUB);
-        s.setPadding(0, dp(2), 0, 0);
-        texts.addView(s);
         bar.addView(texts);
         // v1203: 卡头右侧状态摘要（真实开关态，
         // refreshSceneState 维护）。
@@ -659,7 +643,7 @@ public class QuietRulesActivity extends Activity {
         // ---- 主卡内尾行：场景中隐藏呼吸灯 ----
         sceneBlock.addView(hairline());
         sceneHideRow = new SwitchRow("场景中隐藏呼吸灯",
-                "进游戏、视频全屏时，把呼吸灯也藏起来",
+                null,
                 isOn("sceneHideDot", false));
         sceneHideRow.row.setOnClickListener(
                 new View.OnClickListener() {
@@ -1188,23 +1172,6 @@ public class QuietRulesActivity extends Activity {
         }
     }
 
-    private void buildFoot() {
-        TextView foot = new TextView(this);
-        foot.setText("判定顺序：先看应用名单（永不弹一票否决）"
-                + "→ 再看场景（不在突破名单就排队）→ 最后免打"
-                + "扰模式（开启时一律排队、到点补弹）。口径：永"
-                + "不弹 = 通知不进气泡（通知栏照常）· 收纳 = "
-                + "不弹胶囊、自动收进面板 · 跟随 = 按「全部应"
-                + "用」默认行走。翻面规则不变：「全部应用」设"
-                + "成收纳，单个应用的中间档变「弹出」；设成永"
-                + "不弹，第三档变「弹出」——点它可让这个应用"
-                + "照常弹。所有改动即时保存生效，不用重启。");
-        foot.setTextSize(12);
-        foot.setTextColor(FAINT);
-        foot.setLineSpacing(0, 1.7f);
-        foot.setPadding(dp(6), dp(4), dp(6), 0);
-        rootBox.addView(foot);
-    }
 
     // ================= 名单数据与行 =================
 

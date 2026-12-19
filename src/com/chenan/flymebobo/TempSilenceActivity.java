@@ -164,25 +164,6 @@ public class TempSilenceActivity extends Activity {
         root.addView(SettingsUi.header(this, "免打扰模式",
                 "开会、午睡时用 · 到点自动恢复"));
 
-        // v1203: 说明入白卡副文（白卡 r20 无描边）。
-        LinearLayout explainCard = new LinearLayout(this);
-        explainCard.setOrientation(LinearLayout.VERTICAL);
-        explainCard.setBackground(SettingsUi.cardBg(this));
-        explainCard.setPadding(dp(14), dp(12), dp(14),
-                dp(12));
-        LinearLayout.LayoutParams exLp = lp();
-        exLp.topMargin = dp(12);
-        explainCard.setLayoutParams(exLp);
-        TextView explain = SettingsUi.tv(this,
-                "开启后普通通知先排队、不弹气泡，恢复时按"
-                        + "顺序补弹；音乐、下载、实况不受影响。与系统勿扰"
-                        + "双向联动：开静默时同步打开勿扰，勿扰被打开时"
-                        + "气泡也自动排队；静默期间手动关掉勿扰，算提前"
-                        + "取消。",
-                12.5f, SUB, false);
-        explain.setLineSpacing(0, 1.5f);
-        explainCard.addView(explain);
-        root.addView(explainCard);
 
         // ---- status / action card ----
         // v1203: 状态卡白卡 r20（靛蓝卡退场）。

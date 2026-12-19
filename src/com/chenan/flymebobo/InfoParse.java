@@ -55,6 +55,27 @@ public class InfoParse {
         return m.find() ? m.group(1) : null;
     }
 
+    /** v1304: 逐字找回——AI 返回的码/号必须在原文里
+     * 逐字出现（归一化后）才作数，防模型编造。与验
+     * 证码兜底（v1096）同一套归一化：去非字母数字、
+     * 小写。码/号都是字母数字（含横杠分隔的取件码，
+     * 横杠归一化时去掉），纯中文值归一化后为空、
+     * 恒返回 false。 */
+    public static boolean verbatimContains(String text,
+            String value) {
+        if (text == null || value == null) {
+            return false;
+        }
+        String nv = value.replaceAll("[^A-Za-z0-9]", "")
+                .toLowerCase(java.util.Locale.ROOT);
+        if (nv.isEmpty()) {
+            return false;
+        }
+        String nt = text.replaceAll("[^A-Za-z0-9]", "")
+                .toLowerCase(java.util.Locale.ROOT);
+        return nt.contains(nv);
+    }
+
     /** v791: 席别词表（座位串禁带；与 tryTrain 的
      * seatClass 提取表同源，补「软座」）。 */
     private static final String[] SEAT_CLASS_WORDS = {
@@ -1525,6 +1546,21 @@ public class InfoParse {
                 || s.contains("派送") || s.contains("签收"))) {
             return null;
         }
+        // v1303: 取件码先抽——码和单号可能在同一条短信里，
+        // 也可能只有取件码、没有单号（菜鸟驿站「凭 14-3-9952
+        // 取件」）。取件码优先，验证码不算。
+        String pickupCode = null;
+        String pickupLabel = null;
+        try {
+            String[] found = BubbleWindow.extractCode("", s);
+            if (found != null && found.length >= 2
+                    && found[0] != null && !found[0].isEmpty()
+                    && isPickupCodeLabel(found[1])) {
+                pickupCode = found[0];
+                pickupLabel = found[1];
+            }
+        } catch (Throwable ignored) {
+        }
         // 带字母前缀的先认（公司可定）；纯数字单号两端
         // 加数字边界守卫，防截进更长的数字串里。
         String no = find(s,
@@ -1536,49 +1572,90 @@ public class InfoParse {
             // aiCardPlausible / aiImagePlausible 的
             // \d{12,18} 对齐）——韵达 15 位单号
             // 321519977673818 要能认出。
-            no = find(s, "(?<!\\d)(\\d{12,18})(?!\\d)");
+            // v1303: 106 开头的短信网关号不认作单号
+            // （106xx 是短信平台号段，正经快递单号不
+            // 会以 106 开头；发件方号码在标题里，会被
+            // 这路误认——2026-12-17 菜鸟驿站短信实证，
+            // 106890441112725 是发件方号码不是单号）。
+            no = find(s, "(?<!\\d)(?!106)(\\d{12,18})(?!\\d)");
         }
-        if (no == null) {
+        if (no == null && pickupCode == null) {
             return null;
         }
         String company = "快递";
-        if (no.startsWith("SF")) {
-            company = "顺丰速运";
-        } else if (no.startsWith("YT")) {
-            company = "圆通速递";
-        } else if (no.startsWith("ZTO") || no.startsWith("YTO")) {
-            company = "中通快递";
-        } else if (no.startsWith("JT")) {
-            company = "极兔速递";
-        } else if (no.startsWith("JD")) {
-            company = "京东物流";
-        } else if (no.startsWith("EMS")) {
-            company = "邮政 EMS";
-        } else if (s.contains("顺丰")) {
-            company = "顺丰速运";
-        } else if (s.contains("圆通")) {
-            company = "圆通速递";
-        } else if (s.contains("中通")) {
-            company = "中通快递";
-        } else if (s.contains("韵达")) {
-            company = "韵达快递";
-        } else if (s.contains("申通")) {
-            company = "申通快递";
-        } else if (s.contains("极兔")) {
-            company = "极兔速递";
-        } else if (s.contains("京东")) {
-            company = "京东物流";
-        } else if (s.contains("邮政")) {
-            company = "邮政快递";
+        if (no != null) {
+            if (no.startsWith("SF")) {
+                company = "顺丰速运";
+            } else if (no.startsWith("YT")) {
+                company = "圆通速递";
+            } else if (no.startsWith("ZTO") || no.startsWith("YTO")) {
+                company = "中通快递";
+            } else if (no.startsWith("JT")) {
+                company = "极兔速递";
+            } else if (no.startsWith("JD")) {
+                company = "京东物流";
+            } else if (no.startsWith("EMS")) {
+                company = "邮政 EMS";
+            }
+        }
+        if ("快递".equals(company)) {
+            // 前缀没定下公司时，按正文关键词定。
+            if (s.contains("顺丰")) {
+                company = "顺丰速运";
+            } else if (s.contains("圆通")) {
+                company = "圆通速递";
+            } else if (s.contains("中通")) {
+                company = "中通快递";
+            } else if (s.contains("韵达")) {
+                company = "韵达快递";
+            } else if (s.contains("申通")) {
+                company = "申通快递";
+            } else if (s.contains("极兔")) {
+                company = "极兔速递";
+            } else if (s.contains("京东")) {
+                company = "京东物流";
+            } else if (s.contains("邮政")) {
+                company = "邮政快递";
+            }
         }
         Card c = base("courier", pkg, when);
-        c.title = company + " · 单号 " + no;
+        if (no != null) {
+            c.title = company + " · 单号 " + no;
+            c.copyText = no;
+            c.id = "courier:" + no;
+            c.fp = c.id;
+        } else {
+            // v1303: 只有取件码、没有单号——卡上写取件码，
+            // 不写单号；id/fp 用取件码＋正文指纹拼，别让
+            // 两条取件短信并成一张卡；copyText 放取件码，
+            // 不放发件方号码。
+            c.title = company + " · " + pickupLabel + " "
+                    + pickupCode;
+            c.copyText = pickupCode;
+            c.id = "courier:code:" + pickupCode + "|"
+                    + Integer.toHexString(s.hashCode());
+            c.fp = c.id;
+        }
         c.sub = s.length() > 60 ? s.substring(0, 60) + "…" : s;
         c.extra = "";
-        c.copyText = no;
-        c.id = "courier:" + no;
-        c.fp = c.id;
+        if (pickupCode != null) {
+            c.code = pickupCode;
+            c.codeLabel = pickupLabel;
+        }
         return c;
+    }
+
+    /** v1303: 取件类关键词（与 BubbleWindow.PICKUP_KEYWORDS
+     * 同义）——extractCode 也会返回验证码关键词，那种不
+     * 能填进 courier 卡的 code。 */
+    private static boolean isPickupCodeLabel(String label) {
+        if (label == null) {
+            return false;
+        }
+        return label.equals("取货码") || label.equals("取件码")
+                || label.equals("提货码") || label.equals("取餐码")
+                || label.equals("自提码") || label.equals("寄存码")
+                || label.equals("领取码");
     }
 
     // ---------- 账单 ----------

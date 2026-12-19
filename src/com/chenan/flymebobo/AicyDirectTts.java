@@ -459,6 +459,15 @@ public class AicyDirectTts {
     private static boolean sPinOk;
     private static String sPinDeviceDesc = "";
 
+    /** v1309: 真开口钩子——VoiceAnnouncer 在
+     *  deliverDirect 里按条目置位（闭包带 node/
+     *  len）、调完清掉；首个音频块建轨 play() 后
+     *  立刻回调，行标时间就是语音真正开口那一
+     *  刻（Voice play 回执是 drainTrack 等播完
+     *  后才打的，量出来的是音频长度、不是延迟）。
+     *  钩子抛错绝不许断播放。 */
+    static volatile Runnable sPlayStartHook;
+
     /** v1177: 设备描述（type 名/产品名/#id），
      *  回执用——「声音到底钉到哪、最后从哪
      *  出」要能一眼认出设备。 */
@@ -928,6 +937,17 @@ public class AicyDirectTts {
                         return r;
                     }
                     track.play();
+                    // v1309: 真开口——首块建轨即
+                    // 播，钩子行标时间就是开口时
+                    // 刻（在 Voice play 回执之前，
+                    // 那行是播完才打的）。
+                    Runnable hook = sPlayStartHook;
+                    if (hook != null) {
+                        try {
+                            hook.run();
+                        } catch (Throwable ignored) {
+                        }
+                    }
                     // v1177: 装表回填——钉制三件
                     // （试没试/成没成/钉的哪台设
                     // 备）+ 焦点结果，收尾采样在

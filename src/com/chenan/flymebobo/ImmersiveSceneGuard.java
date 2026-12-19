@@ -891,6 +891,15 @@ public class ImmersiveSceneGuard {
             pickedTrackPkg = lastPickedPkg;
             pickedSinceUptime =
                     android.os.SystemClock.uptimeMillis();
+            // v1331: 前台包变化 → 打开时探（SceneRelay
+            // 触发）。TaskStackListener 在 Flyme 的
+            // SystemUI 上注册不上（缺 MANAGE_ACTIVITY_
+            // STACKS，v1324 起一次没活过）；这路借
+            // refresh 每 800ms 的取顶扫描，包名变化才
+            // 发一次，10 秒同包去重在 fireProbe 里，
+            // 与钩共用同一入口、同一份去重。探针重活
+            // 在 App 进程后台线程跑，这里只发广播。
+            OpenProbeHook.fireProbe(app, lastPickedPkg);
         }
         // v1192: 本轮取顶扫描结果按签名去重中继 (形
         // 态变化必达, 见 relayScanIfChanged)——放在

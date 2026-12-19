@@ -78,7 +78,7 @@ public class LanSyncActivity extends Activity {
         applyEdgeToEdge();
         getWindow().setBackgroundDrawable(
                 new ColorDrawable(PAGE_BG));
-        setTitle("面板同步");
+        setTitle("局域网同步与共享");
 
         ScrollView root = new ScrollView(this);
         // v1201: 状态栏 inset 挂 ScrollView 本体
@@ -129,7 +129,7 @@ public class LanSyncActivity extends Activity {
         // v1203: 页头按 SettingsUi.header 重排
         // （36 白返回钮 + 标题列，副文进标题列）。
         LinearLayout row = SettingsUi.header(this,
-                "面板同步",
+                "局域网同步与共享",
                 "同一 WiFi 下，与其他设备互通普通通知");
         row.setPadding(0, 0, 0, dp(14));
         box.addView(row);
@@ -243,11 +243,7 @@ public class LanSyncActivity extends Activity {
                 ? "只发送"
                 : d == LanSync.DIR_RECV_ONLY
                         ? "只接收" : "双向");
-        dirDesc.setText(d == LanSync.DIR_SEND_ONLY
-                ? "只把本机通知发给对方，不收对方的"
-                : d == LanSync.DIR_RECV_ONLY
-                        ? "只收对方的通知进面板，本机的不发出去"
-                        : "本机与对方的通知互相同步");
+        dirDesc.setVisibility(View.GONE);
     }
 
     private void pickDirection() {
@@ -257,8 +253,7 @@ public class LanSyncActivity extends Activity {
         // 1 只发送 / 2 只接收（行为不变）。
         final String[] labels = {"双向", "只发送",
                 "只接收"};
-        final String[] subs = {"互相同步",
-                "本机 → 对方", "对方 → 本机"};
+        final String[] subs = {null, null, null};
         int cur = LanSync.direction(this);
         if (cur < 0 || cur > 2) {
             cur = 0;
@@ -711,7 +706,6 @@ public class LanSyncActivity extends Activity {
                 "· 只同步普通通知，信息卡与音乐不同步",
                 "· 同步来的通知只能看与清，不跨设备打开",
                 "· 任一台上标已读、清除或收纳，其他台跟着变",
-                "· 同步方向设为单向时，只按所选方向传播",
                 "· 断网期间的动作会先记下，重连后自动补齐",
         };
         for (String s : lines) {

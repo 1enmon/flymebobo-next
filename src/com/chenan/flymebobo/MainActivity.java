@@ -130,8 +130,8 @@ public class MainActivity extends Activity {
             // 不占顶层行、也不被任何顶层卡按 parent 自动收
             // 编（同 v530 sceneMode 记 "quiet" 的口径）。
             // 行标题按预览定版改「轻气泡」。
-            new Feature("notif", "轻气泡", "关掉后通知恢复系统原生样子",
-                    "开着：普通通知静默收进轻气泡面板，呼吸灯提示，点开面板看全文。\n关掉：通知按系统原样显示。",
+            new Feature("notif", "轻气泡", null,
+                    null,
                     Color.rgb(59, 130, 246), "泡", true, "common"),
             // v654: 保留原通知——通用开关（wei 定：两边
             // 通用、移到外面），挂在「通知气泡」卡里
@@ -142,8 +142,8 @@ public class MainActivity extends Activity {
             // 就不藏）。实现：NS 末尾撤原通知时跳过 +
             // NotifCollectionHook 轻气泡吞音乐/下载时跳过。
             new Feature("keepOriginal", "保留原通知",
-                    "收纳的同时，原通知也留在通知栏",
-                    "默认关：通知被气泡/收纳接管后，原通知从通知栏撤掉，只剩我们这边。\n开着：两边都有——气泡照常弹、面板照常收，原通知也在通知栏留一份，两边都能点开。\n轻气泡下音乐、下载的原通知也照此留（音乐、下载的原通知本来就不藏）。",
+                    null,
+                    null,
                     Color.rgb(59, 130, 246), "留", false, "notif"),
             // v546: 长按菜单——长按普通胶囊约 0.4 秒出菜单，
             // 核心是快捷回复（通知自带 RemoteInput 才有）；
@@ -151,28 +151,28 @@ public class MainActivity extends Activity {
             // v549 注：v546 当时只加了字段/联动/搜索索引，漏了
             // 这三条 Feature 条目，设置里根本没这两行（dex 里
             // 只有搜索字符串）——v549 一并补上，行才真的出来。
-            new Feature("longPressMenu", "长按菜单", "长按通知出菜单，能直接回复",
-                    "开着（默认）：长按面板里的通知约 0.4 秒弹出菜单。\n通知自带回复动作的（短信、Telegram 等）能直接在菜单里回复；微信/QQ 不支持的，第一项换成「打开应用回复」，不放死按钮。\n固定有：稍后提醒（10 分钟后重新提醒）、放入时光机（时光机开着才有）、这个应用不再弹。\n关掉后长按无反应。",
+            new Feature("longPressMenu", "长按菜单", null,
+                    null,
                     Color.rgb(59, 130, 246), "按", true, "notif"),
-            new Feature("dl", "下载与安装", "下载进度实时显示",
-                    "下载进度在收纳面板的下载卡里实时显示：已下/总量、速度和剩余时间。\n下载完成显示“下载完成”。",
+            new Feature("dl", "下载与安装", null,
+                    null,
                     Color.rgb(245, 158, 11), "下"),
             // v989(P4): 韧性三开关挂本卡（与下载链重设计
             // 同批落地）。默认全开，关掉各自回到无此兜底
             // 的老行为，不影响其他功能。
-            new Feature("wdRescue", "看门狗自救", "通知服务卡死时自动重绑、重启恢复",
+            new Feature("wdRescue", "看门狗自救", null,
                     "开着（默认）：通知服务主线程卡死约 18 秒，看门狗先请求系统重绑监听；约 45 秒仍不恢复，就重启本进程、让系统在新进程里重新绑定。\n关掉：只记录卡死报告，不自救（2026-12-03 晚那种一卡整晚、横幅照弹就是没自救的样子）。",
                     Color.rgb(245, 158, 11), "救", true, "dl"),
-            new Feature("nsFallbackCancel", "拦截兜底撤除", "通知服务卡死期间，钩子侧代撤原通知",
+            new Feature("nsFallbackCancel", "拦截兜底撤除", null,
                     "开着（默认）：通知服务卡死被看门狗证实（持续约 20 秒以上）期间，本应被撤掉的原通知由通知栏钩子侧直接代撤，横幅不漏出来；服务一恢复就自动停用。\n关掉：卡死期间原通知可能弹横幅，直到服务恢复。",
                     Color.rgb(245, 158, 11), "兜", true, "dl"),
-            new Feature("pillLoopGuard", "药丸续闪守卫", "「一直显示」的药丸挂太久或源通知已消失时自动停",
+            new Feature("pillLoopGuard", "药丸续闪守卫", null,
                     "开着（默认）：气泡显示设为「一直显示」时，续闪的药丸若超过 10 分钟没有新通知刷新、或它的源通知已不在收纳里，自动停闪。\n关掉：续闪只靠打开面板、处理通知来停。",
                     Color.rgb(245, 158, 11), "守", true, "dl"),
             // v527: 验证取件码卡改名「验证码与隐私」（wei 定）：
             // 码本身（自动复制/取件钉住）+ 敏感打码同卡分区。
-            new Feature("code", "验证码与隐私", "验证码、取件码和隐私打码",
-                    "识别出验证码自动复制到剪贴板，取件码收进面板并置顶。\n只显示大字码、不带标题；智能柜的柜号一起显示，中英文都认。",
+            new Feature("code", "验证码与隐私", null,
+                    null,
                     Color.rgb(34, 197, 94), "码"),
             // v540: 自动复制验证码开关（wei 要求）——v244 起
             // 验证码一直是无条件自动复制，这次给个开关。默认
@@ -180,7 +180,7 @@ public class MainActivity extends Activity {
             // 排在「敏感打码」分区标题之前（码本身那一区）。
             // 「验证码与隐私」总开关（code）关时此行置灰
             // （refreshCodeLinkage）。
-            new Feature("autoCopyCode", "自动复制验证码", "验证码一到就复制到剪贴板",
+            new Feature("autoCopyCode", "自动复制验证码", null,
                     "开着（默认）：识别出验证码的同时把码复制到剪贴板，切过去直接粘贴。\n关掉：验证码只显示、不复制，剪贴板保持原样。\n取件码本来就不自动复制，不受这个开关管。",
                     Color.rgb(34, 197, 94), "复", true, "code"),
             // v524: 敏感打码——嵌进“验证取件码”卡片里。总开关 +
@@ -188,21 +188,21 @@ public class MainActivity extends Activity {
             // 开关”）。开着时锁屏/录屏/投屏状态下验证码、取件码
             // 只显示应用名 +「验证码 ••••••」，不露码；状态解除
             // 自动恢复全文。自动复制不受影响（剪贴板还是真码）。
-            new Feature("mask", "敏感打码", "敏感场景下藏起内容",
-                    "打码时验证码、取件码只显示应用名和「验证码 ••••••」，\n状态解除自动恢复全文。\n自动复制不受影响，剪贴板里还是真码。",
+            new Feature("mask", "敏感打码", null,
+                    null,
                     Color.rgb(244, 63, 94), "隐", true, "code"),
-            new Feature("maskLock", "锁屏时", "手机锁屏时打码",
-                    "锁屏时验证码/取件码打码，\n解锁后自动恢复全文。\n关掉后锁屏也显示真码。",
+            new Feature("maskLock", "锁屏时", null,
+                    null,
                     Color.rgb(244, 63, 94), "锁", true, "code"),
-            new Feature("maskRecord", "录屏、投屏时", "录屏或投屏时打码",
-                    "录屏或投屏时验证码/取件码打码，\n停录/停投后自动恢复全文。\n关掉后录屏投屏也显示真码。",
+            new Feature("maskRecord", "录屏、投屏时", null,
+                    null,
                     Color.rgb(244, 63, 94), "录", true, "code"),
             // v526: 普通应用也打码——同样嵌进“验证取件码”卡片，
             // 排在三个打码开关之后。默认关（用户 2026-11-26
             // 定）：开着时敏感场景下普通应用通知也隐藏内容，
             // 只显示应用名 +「内容已隐藏」；验证码/取件码不受
             // 它管，音乐/下载/实况/导航/来电也不受影响。
-            new Feature("maskApps", "普通应用也打码", "普通通知也只显示应用名和「内容已隐藏」",
+            new Feature("maskApps", "普通应用也打码", null,
                     "开着时，锁屏/录屏/投屏状态下普通应用的通知也隐藏内容，只显示应用名 +「内容已隐藏」。\n默认开（v845 按 wei 导出配置）；关着只打码验证码/取件码。\n音乐、下载、实况、导航、来电不受影响。",
                     Color.rgb(244, 63, 94), "普", true, "code"),
             // v530: 场景模式总开关（wei 定）——场景识别一直常开，
@@ -211,7 +211,7 @@ public class MainActivity extends Activity {
             // 手工挂），parent 记 "quiet" 只为不占顶层行、也不被
             // 任何顶层卡按 parent 自动收编。备份走功能开关的
             // f. 前缀（f.sceneMode），SettingsStore 通用落盘。
-            new Feature("sceneMode", "场景模式", "游戏、视频全屏时，通知先排队",
+            new Feature("sceneMode", "场景模式", null,
                     "开着（默认）：进游戏、看视频全屏时，普通通知先排队，\n退出场景再统一收进面板；名单里设了「突破」的应用立即收纳。\n关掉：全屏里通知也照常收纳，场景例外同时失效。",
                     Color.rgb(99, 102, 241), "景", true, "quiet"),
             // v998: 场景中隐藏呼吸灯（wei 定）——独立开关，
@@ -219,8 +219,8 @@ public class MainActivity extends Activity {
             // 里、紧贴场景模式行下方（buildQuietRulesCard
             // 手工挂），parent 同记 "quiet"，颜色同卡
             // QUIET_INDIGO，备份走 f. 前缀通用落盘。
-            new Feature("sceneHideDot", "场景中隐藏呼吸灯", "进游戏、视频全屏时，把呼吸灯也藏起来",
-                    "关掉（默认）：进游戏、看视频全屏时，呼吸灯照常显示，场景不碰它。\n开着：进全屏场景时把呼吸灯藏起来（小签、细边都藏，光晕一起收），\n退出场景后按平时的规则该出才出。\n只管呼吸灯：呼出带、音乐灯和消息排队都不归它管。",
+            new Feature("sceneHideDot", "场景中隐藏呼吸灯", null,
+                    null,
                     Color.rgb(99, 102, 241), "藏", false, "quiet"),
             // v555: 安静规则两件套（wei 定：整合进安静规则卡、
             // 应用名单下方，不另开卡片）——连发突破 / @我突破。
@@ -229,21 +229,21 @@ public class MainActivity extends Activity {
             new Feature("burstBreak", "连发突破", "同一人连发 3 条，第 3 条突破排队",
                     "开着（默认）：同一个人（同一会话）5 分钟内连发消息，\n到第 3 条时如果正赶上场景/静默排队，就立即收纳并闪一下，\n前面排队的也一并收进面板。连发多半是真有急事。\n关掉：连发也照常排队。",
                     Color.rgb(99, 102, 241), "连", true, "quiet"),
-            new Feature("mentionBreak", "@我突破", "群聊里被 @ 时突破排队",
-                    "开着（默认）：群聊消息里带「@我」「有人@我」这类字样，\n赶上场景/静默排队时立即收纳并闪一下；普通群消息照旧排队。\n关掉：被 @ 也照常排队。",
+            new Feature("mentionBreak", "@我突破", null,
+                    null,
                     Color.rgb(99, 102, 241), "@", true, "quiet"),
             // v527: miniwindow 是「点卡片打开 App」的单选
             // （小窗/全屏），轻气泡卡里用示意图卡呈现，
             // parent "openway" 只为不占顶层行，标志位不变。
-            new Feature("miniwindow", "点卡片打开 App", "点展开的卡片时，用哪种方式打开",
-                    "点展开的卡片打开对应 App：小窗不离开当前界面，全屏直接跳过去。",
+            new Feature("miniwindow", "点卡片打开 App", null,
+                    null,
                     Color.rgb(14, 165, 233), "窗", true, "openway"),
             // v532: 视频App开关——轻气泡卡的音乐卡片一节里。视频
             // App 的播放器通知带着和音乐一样的信号（媒体会话），
             // 一直也会被收成音乐胶囊；这个开关管收不收。默认开
             // （与现状一致）。关掉后视频 App 播放按普通通知走，
             // 正经音乐 App 不受影响。
-            new Feature("musicVideo", "视频App", "B站等视频App播放时，也进音乐卡片",
+            new Feature("musicVideo", "视频App", null,
                     "开着：B站、抖音、腾讯视频这些\n视频 App 播放时，播放器通知也收进音乐卡片。\n关掉后（默认，v845 按 wei 导出配置）：视频 App 的播放不再进音乐卡片，\n按普通通知走；正经音乐 App 不受影响。",
                     Color.rgb(219, 39, 119), "视", false, "music"),
             // v478: 反方向的钟——轻气泡卡的音乐卡片一节里。音乐跑马灯：
@@ -253,14 +253,14 @@ public class MainActivity extends Activity {
             // 默认关（用户 2026-11-23 “默认关闭”）。副标题（介绍）
             // 用户 2026-11-23 “把这个介绍去了”——只留名字，不写介绍。
             new Feature("musicLed", "反方向的钟", null,
-                    "开着时放音乐，屏幕边缘一圈 LED 灯珠亮起来，\n像 00 年代老按键机机身上的跑马灯：\n灯珠密密嵌满一圈，追逐、齐闪、交替、\n随机闪几个花样轮着来。\n音乐停了灯就灭。默认关。",
+                    null,
                     Color.rgb(219, 39, 119), "钟", false, "music"),
             // v865: 音乐卡光幕（wei 定，预览定版）——音乐
             // 卡换成悬浮光幕的样子：没有底座、没有背景板，
             // 封面、歌名、歌词、进度都以光的形态浮在面板
             // 上，按钮是无外框的光字形。默认开；关掉回现
             // 行音乐卡。挂在音乐卡片一节里、随总开关置灰。
-            new Feature("lightMusicScreen", "音乐卡光幕", "音乐卡换成悬浮光幕的样子",
+            new Feature("lightMusicScreen", "音乐卡光幕", null,
                     "开着（默认）：面板里的音乐卡是一块悬浮的光幕——\n封面带着光环缓缓转，歌名歌词是光字，\n进度是一条光轨，按钮没有外框。\n右上角电源键和左滑都能关机（暂停音乐 +\n黑白电视关机动画）。\n关掉：音乐卡回现在的样子。",
                     Color.rgb(219, 39, 119), "幕", true, "music"),
             // v886: 「隐藏通知栏音乐卡」已按 wei 令整项
@@ -274,11 +274,11 @@ public class MainActivity extends Activity {
             // /光幕卡一样。挂音乐卡片一节、随总开关置灰。
             // v891: 第三个开关「飘歌词」已按 wei 令整项
             // 删除，勿再加回。
-            new Feature("musicFloatCard", "飘音符 · 音乐卡", "音符只在音乐卡周围飘",
-                    "开着：面板打开、音乐在播时，音符在音乐卡周围\n轻轻飘，只在卡片空当里露面，不挡字。\n关掉（默认）：不飘。",
+            new Feature("musicFloatCard", "飘音符 · 音乐卡", null,
+                    null,
                     Color.rgb(219, 39, 119), "飘", false, "music"),
-            new Feature("musicFloatAll", "飘音符 · 全卡", "音符在整个面板里飘",
-                    "开着（默认）：面板打开、音乐在播时，音符在整个面板里\n轻轻飘，只在卡片空当里露面，不挡字。\n与「飘音符 · 音乐卡」同开时，以全卡范围为准。\n关掉：不飘。",
+            new Feature("musicFloatAll", "飘音符 · 全卡", null,
+                    null,
                     Color.rgb(219, 39, 119), "飘", true, "music"),
             // v886: 飘音符 · 歌词（wei 定，默认关）——
             // 词跟随开着、歌词在屏幕边缘亮着时，小音符
@@ -288,8 +288,8 @@ public class MainActivity extends Activity {
             // 一节（歌词邻座）、随音乐总开关置灰。
             // v891: 名称按 wei 令与上面两行统一成「飘音
             // 符 · 歌词」，本行文案不写「药丸」二字。
-            new Feature("lyricPillFloat", "飘音符 · 歌词", "歌词亮着时小音符在旁边飘",
-                    "开着：开着词跟随、歌词在边缘亮着时，\n小音符在旁边轻轻飘。\n暂停时音符冻在原地不消失，音乐结束才淡出。\n关掉（默认）：不飘。",
+            new Feature("lyricPillFloat", "飘音符 · 歌词", null,
+                    null,
                     Color.rgb(219, 39, 119), "符", false, "music"),
             // v969: 歌词渐变流转（wei 点名，默认关）——
             // 词跟随歌词药丸的文字改吃六色渐变流转着
@@ -297,8 +297,8 @@ public class MainActivity extends Activity {
             // 灯同周期起伏。只染歌词药丸文字，面板/光
             // 幕卡的歌词行不动。挂音乐卡片一节（歌词
             // 邻座）、随音乐总开关置灰。
-            new Feature("lyricFlow", "歌词渐变流转", "歌词药丸文字彩色渐变流动，还跟呼吸一起明暗",
-                    "开着：开着词跟随、歌词在边缘亮着时，\n歌词文字是六色渐变、缓缓流动，\n明暗跟呼吸灯同一个节奏起伏。\n关掉（默认）：歌词照旧白色单色。",
+            new Feature("lyricFlow", "歌词渐变流转", null,
+                    null,
                     Color.rgb(219, 39, 119), "彩", false, "music"),
             // v970: 歌词胶囊流光边框（wei 点名，默认关）
             // ——词跟随歌词药丸的边框改吃六色渐变流光
@@ -307,7 +307,7 @@ public class MainActivity extends Activity {
             // lyricFlow 互相独立、可单独开也可同开。
             // 挂音乐卡片一节（歌词渐变流转邻座）、随
             // 音乐总开关置灰。
-            new Feature("lyricBorderFlow", "歌词胶囊流光边框", "歌词药丸边框彩色流光流动，还跟呼吸一起明暗",
+            new Feature("lyricBorderFlow", "歌词胶囊流光边框", null,
                     "开着：开着词跟随、歌词在边缘亮着时，\n歌词药丸的边框是六色渐变、缓缓流动，\n明暗跟呼吸灯同一个节奏起伏。\n关掉（默认）：边框照旧。\n跟「歌词渐变流转」各管各的，可以只开一个。",
                     Color.rgb(219, 39, 119), "框", false, "music"),
             // v633: 网络歌词兜底的开关已按 wei 定隐藏
@@ -381,9 +381,26 @@ public class MainActivity extends Activity {
     // v1073: 节日皮肤提示行（皮肤在场才建；随首
     // 页撤销迁到设置总览卡下方，点按进皮肤页）。
     private View festHintRow;
-    /** v1081: 面板同步入口行右端的开关状态小字
-     * （从同步页回来时在 onResume 刷新）。 */
-    private android.widget.TextView lanSyncState;
+    /** v1314：合并页第二组「配置共享」的动态行引用（主设备
+     * 右端值、同步口令右端值、通知镜像开关本体，见
+     * refreshShareRows / refreshSyncLinkage）。 */
+    private View lanMirrorSwitch;
+    private TextView sharePrimaryValue;
+    private TextView sharePassValue;
+    /** v1307：多端同步两页的动态行引用（总开关
+     * 副文案、内容计数、上次同步、设备行、另一
+     * 边同步行，见 refreshSyncLinkage）。 */
+    private TextView lanMasterSub;
+    private TextView lanContentCount;
+    private TextView lanSyncStatus;
+    private TextView lanSyncNowBtn;
+    private TextView lanTabletSub;
+    private TextView lanTabletPill;
+    private TextView lanSelfPill;
+    private TextView lanSelfSub;
+    private View lanTabletRow;
+    private View[] lanContentSwitches = new View[4];
+    private View lanContentRows;
     /** v1167: 「数据与关于 › 到家判定测试」里
      * 的手动登记只读行（家/工作各一，页面打开
      * 与回前台时刷新，见 refreshManRegLines）。 */
@@ -831,6 +848,19 @@ public class MainActivity extends Activity {
     private TextView reviewDailyNote1257;
     private final boolean[] reviewWeeklyOpen1257 =
             new boolean[]{false};
+    // v1320: 主页心语反馈卡（wei 2026-12-19 00:13 定，照预览
+    // xin-yu-fan-kui-qia-yu-lan）——周结卡下面、总览卡上面
+    // 一张卡，问最新一条没评过的心语；面板版不要。
+    private LinearLayout fbCard1320;
+    private TextView fbText1320;
+    private TextView fbMeta1320;
+    private TextView fbRemain1320;
+    private TextView fbProg1320;
+    private long fbTs1320;
+    private String fbTopic1320;
+    private static final int FB_STOP_AFTER_1320 = 3;
+    private static final int FB_TEAL_D_1320 =
+            Color.rgb(8, 122, 104);
     private final boolean[] reviewDailyOpen1257 =
             new boolean[]{false};
     // v1262: 睡点行视图（副文案/徽标/清除钮随值刷新）。
@@ -1460,6 +1490,10 @@ public class MainActivity extends Activity {
         // 在 APP 首页、不上面板。
         reviewCard1257 = buildReviewCard1257();
         settingsRoot.addView(reviewCard1257);
+        // v1320: 主页心语反馈卡——周结卡下面、总览卡上面。
+        fbCard1320 = buildFeedbackCard1320();
+        settingsRoot.addView(fbCard1320);
+        refreshFeedbackCard1320();
         sixOverviewCard = buildOverviewCard();
         settingsRoot.addView(sixOverviewCard);
         if (FestSkin.current() != null) {
@@ -1602,19 +1636,19 @@ public class MainActivity extends Activity {
         // 入口）。折叠键沿用旧组键（panel 组键退役）。
         LinearLayout grpCommon = buildSettingsGroup(list,
                 "common", "总览与常用",
-                "通知气泡 · 保留原通知 · 三入口", true,
+                "", true,
                 Color.rgb(13, 159, 138));
         sixCommonCard = buildCommonCard();
         grpCommon.addView(sixCommonCard);
         LinearLayout grpQuiet = buildSettingsGroup(list,
                 "quiet", "通知与静默",
-                "收纳 · 安静 · 场景 · 免打扰", false,
+                "", false,
                 Color.rgb(91, 127, 166));
         sixQuietCard = buildQuietRulesEntryCard();
         grpQuiet.addView(sixQuietCard);
         LinearLayout grpLook = buildSettingsGroup(list,
                 "look", "外观与面板",
-                "皮肤 · 呼吸灯 · 面板 · 卡片", false,
+                "", false,
                 Color.rgb(199, 116, 20));
         lightCardView = buildLightCard();
         grpLook.addView(lightCardView);
@@ -1622,19 +1656,19 @@ public class MainActivity extends Activity {
         grpLook.addView(panelCardView);
         LinearLayout grpRemind = buildSettingsGroup(list,
                 "remind", "提醒与播报",
-                "播报出口 · 提醒 · 专项", false,
+                "", false,
                 Color.rgb(192, 80, 110));
         remindCardView = buildRemindCard();
         grpRemind.addView(remindCardView);
         LinearLayout grpAi = buildSettingsGroup(list,
                 "ai", "AI 管家",
-                "心语 · 通道组 · 提示词", false,
+                "", false,
                 Color.rgb(13, 159, 138));
         aiCardView = buildAiCard();
         grpAi.addView(aiCardView);
         LinearLayout grpData = buildSettingsGroup(list,
                 "data", "数据·安全·关于",
-                "安全 · 共享 · 耗电 · 版本", false,
+                "", false,
                 Color.rgb(104, 120, 138));
         sixDataCard = buildDataCard();
         grpData.addView(sixDataCard);
@@ -2084,7 +2118,7 @@ public class MainActivity extends Activity {
             }
             overviewChannelRows.addView(
                     overviewChannelRow("各功能选路",
-                            "选免费走免费，选付费走付费",
+                            null,
                             0));
         } catch (Throwable ignored) {
         }
@@ -2357,6 +2391,365 @@ public class MainActivity extends Activity {
                 ? "收起 ›" : "看全文 ›");
         reviewWeeklyBody1257.setMaxLines(reviewWeeklyOpen1257[0]
                 ? Integer.MAX_VALUE : 2);
+    }
+
+    /** v1320: 主页心语反馈卡（wei 2026-12-19 00:13 定，照预览
+     * xin-yu-fan-kui-qia-yu-lan）——周结卡下面、总览卡上面一
+     * 张卡：最新一条没评过的心语原文 + 「这条心语怎么样？」
+     * + 有用 / 没用 / 别再提这类三个按钮。点一个按钮记一次
+     * 反馈（与反馈学习页同效），换下一条；没的可评卡收起
+     * 来；同一题材评满 3 次停问；点「别再提这类」那类不
+     * 再出卡。面板版不要（wei 00:12「算了」撤掉）。 */
+    private LinearLayout buildFeedbackCard1320() {
+        LinearLayout card = sixCard();
+        LinearLayout.LayoutParams clp =
+                (LinearLayout.LayoutParams) card.getLayoutParams();
+        clp.topMargin = dp(12);
+        clp.bottomMargin = 0;
+        card.setLayoutParams(clp);
+        // 头行：左「心语」+ 右「还有 N 条没评」。
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(sixText("心语", 13, PILL_TEAL, true));
+        View spacer = new View(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(spacer);
+        fbRemain1320 = new TextView(this);
+        fbRemain1320.setTextSize(12);
+        fbRemain1320.setTextColor(FB_TEAL_D_1320);
+        fbRemain1320.setTypeface(
+                android.graphics.Typeface.DEFAULT,
+                android.graphics.Typeface.BOLD);
+        GradientDrawable rb = new GradientDrawable();
+        rb.setColor(PILL_TEAL_BG);
+        rb.setCornerRadius(dp(999));
+        fbRemain1320.setBackground(rb);
+        fbRemain1320.setPadding(dp(10), dp(3), dp(10), dp(3));
+        head.addView(fbRemain1320);
+        card.addView(head);
+        // 原文。
+        fbText1320 = new TextView(this);
+        fbText1320.setTextSize(17);
+        fbText1320.setTextColor(L_INK);
+        fbText1320.setTypeface(
+                android.graphics.Typeface.DEFAULT,
+                android.graphics.Typeface.BOLD);
+        fbText1320.setLineSpacing(0, 1.65f);
+        LinearLayout.LayoutParams tlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = dp(9);
+        fbText1320.setLayoutParams(tlp);
+        card.addView(fbText1320);
+        // 时间 · 题材 · 话题。
+        fbMeta1320 = new TextView(this);
+        fbMeta1320.setTextSize(12.5f);
+        fbMeta1320.setTextColor(L_SUB);
+        LinearLayout.LayoutParams mlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = dp(7);
+        fbMeta1320.setLayoutParams(mlp);
+        card.addView(fbMeta1320);
+        // 分隔线 + 提问。
+        View line = hairline();
+        LinearLayout.LayoutParams llp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, 1);
+        llp.topMargin = dp(13);
+        line.setLayoutParams(llp);
+        card.addView(line);
+        TextView ask = new TextView(this);
+        ask.setText("这条心语怎么样？");
+        ask.setTextSize(14.5f);
+        ask.setTextColor(L_SUB);
+        LinearLayout.LayoutParams alp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        alp.topMargin = dp(12);
+        ask.setLayoutParams(alp);
+        card.addView(ask);
+        // 三个按钮：有用（青绿描边 pill）/ 没用 /
+        // 别再提这类（灰字），照反馈学习页的样子。
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(8);
+        row.setLayoutParams(rlp);
+        TextView bGood = fbBtn1320("有用", "good",
+                1.05f, true);
+        TextView bBad = fbBtn1320("没用", "bad",
+                0.85f, false);
+        TextView bNever = fbBtn1320("别再提这类", "silence",
+                1.3f, false);
+        ((LinearLayout.LayoutParams) bBad.getLayoutParams())
+                .leftMargin = dp(6);
+        ((LinearLayout.LayoutParams) bNever.getLayoutParams())
+                .leftMargin = dp(6);
+        row.addView(bGood);
+        row.addView(bBad);
+        row.addView(bNever);
+        card.addView(row);
+        // 进度：已评 N / 3 次。
+        fbProg1320 = new TextView(this);
+        fbProg1320.setTextSize(12.5f);
+        fbProg1320.setTextColor(L_SUB);
+        LinearLayout.LayoutParams plp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = dp(9);
+        fbProg1320.setLayoutParams(plp);
+        card.addView(fbProg1320);
+        return card;
+    }
+
+    /** v1320: 反馈卡上的一个按钮——有用是青绿描边 pill，
+     * 另外两个是灰字；点按记反馈（onFbRate1320）。 */
+    private TextView fbBtn1320(final String label,
+            final String kind, float weight,
+            boolean primary) {
+        TextView b = new TextView(this);
+        b.setText(label);
+        b.setTextSize(15.5f);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(8), dp(9), dp(8), dp(9));
+        GradientDrawable bg = new GradientDrawable();
+        if (primary) {
+            bg.setColor(PILL_TEAL_BG);
+            bg.setCornerRadius(dp(999));
+            bg.setStroke(Math.max(1, dp(1)), PILL_TEAL);
+            b.setTextColor(FB_TEAL_D_1320);
+            b.setTypeface(android.graphics.Typeface.DEFAULT,
+                    android.graphics.Typeface.BOLD);
+        } else {
+            bg.setColor(Color.TRANSPARENT);
+            bg.setCornerRadius(dp(999));
+            b.setTextColor(L_SUB);
+        }
+        b.setBackground(bg);
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        weight);
+        b.setLayoutParams(lp);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onFbRate1320(kind);
+            }
+        });
+        return b;
+    }
+
+    /** v1320: 刷新反馈卡——挑最新一条还没评过的心语
+     * （feedback 为空），跳过已静默的题材和已评满 3 次
+     * 的题材；没有可问的就把卡收起来（GONE，不占位）。 */
+    private void refreshFeedbackCard1320() {
+        if (fbCard1320 == null) {
+            return;
+        }
+        try {
+            org.json.JSONArray h = XinyuEnh.history(this);
+            org.json.JSONObject pick = pickFeedback1320(h);
+            if (pick == null) {
+                fbCard1320.setVisibility(View.GONE);
+                fbTs1320 = 0;
+                fbTopic1320 = null;
+                FileLog.i("XinyuFbCard1320 hide: no askable");
+                return;
+            }
+            fbTs1320 = pick.optLong("ts");
+            fbTopic1320 = pick.optString("topic");
+            fbText1320.setText(pick.optString("text"));
+            fbMeta1320.setText(fmtTime1320(fbTs1320)
+                    + " · 题材 · " + fbTopic1320);
+            int remain = remainingAskable1320(h);
+            fbRemain1320.setText("还有 " + remain + " 条没评");
+            int done = ratedCount1320(fbTopic1320);
+            String prog = "「" + fbTopic1320 + "」已评 "
+                    + done + " / " + FB_STOP_AFTER_1320
+                    + " 次，评满就不再问这类";
+            android.text.SpannableString ss =
+                    new android.text.SpannableString(prog);
+            int s0 = prog.indexOf("已评 ")
+                    + "已评 ".length();
+            int s1 = s0 + String.valueOf(done).length()
+                    + 3 + String.valueOf(
+                            FB_STOP_AFTER_1320).length();
+            ss.setSpan(new android.text.style
+                    .ForegroundColorSpan(FB_TEAL_D_1320),
+                    s0, s1,
+                    android.text.Spanned
+                            .SPAN_EXCLUSIVE_EXCLUSIVE);
+            ss.setSpan(new android.text.style.StyleSpan(
+                    android.graphics.Typeface.BOLD),
+                    s0, s1,
+                    android.text.Spanned
+                            .SPAN_EXCLUSIVE_EXCLUSIVE);
+            fbProg1320.setText(ss);
+            fbCard1320.setVisibility(View.VISIBLE);
+            FileLog.i("XinyuFbCard1320 show topic="
+                    + fbTopic1320 + " ts=" + fbTs1320
+                    + " remain=" + remain
+                    + " rated=" + done);
+        } catch (Throwable t) {
+            fbCard1320.setVisibility(View.GONE);
+            FileLog.i("XinyuFbCard1320 refresh err: " + t);
+        }
+    }
+
+    /** v1320: 从新到旧挑第一条可问的心语——没评过、
+     * 题材没静默、该题材还没评满 3 次。 */
+    private org.json.JSONObject pickFeedback1320(
+            org.json.JSONArray h) {
+        if (h == null) {
+            return null;
+        }
+        for (int i = h.length() - 1; i >= 0; i--) {
+            org.json.JSONObject o = h.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            if (!o.optString("feedback").isEmpty()) {
+                continue;
+            }
+            String topic = o.optString("topic");
+            if (topic.isEmpty()) {
+                continue;
+            }
+            if (XinyuEnh.isTopicSilent(this, topic)) {
+                continue;
+            }
+            if (ratedCount1320(topic) >= FB_STOP_AFTER_1320) {
+                continue;
+            }
+            return o;
+        }
+        return null;
+    }
+
+    /** v1320: 该题材已评次数（有用 + 没用；反馈学习页
+     * 里评的也算——学够了就不再问，不分从哪张卡评的）。 */
+    private int ratedCount1320(String topic) {
+        if (topic == null || topic.isEmpty()) {
+            return 0;
+        }
+        org.json.JSONObject o =
+                XinyuEnh.fbStats(this).optJSONObject(topic);
+        if (o == null) {
+            return 0;
+        }
+        return o.optInt("good", 0) + o.optInt("bad", 0);
+    }
+
+    /** v1320: 还能问几条——按题材封顶（每题材最多再问
+     * 3 - 已评次），与预览口径一致。 */
+    private int remainingAskable1320(org.json.JSONArray h) {
+        if (h == null) {
+            return 0;
+        }
+        java.util.Map<String, Integer> per =
+                new java.util.HashMap<String, Integer>();
+        for (int i = 0; i < h.length(); i++) {
+            org.json.JSONObject o = h.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            if (!o.optString("feedback").isEmpty()) {
+                continue;
+            }
+            String topic = o.optString("topic");
+            if (topic.isEmpty()) {
+                continue;
+            }
+            if (XinyuEnh.isTopicSilent(this, topic)) {
+                continue;
+            }
+            if (ratedCount1320(topic) >= FB_STOP_AFTER_1320) {
+                continue;
+            }
+            Integer c = per.get(topic);
+            per.put(topic, c == null ? 1 : c + 1);
+        }
+        int total = 0;
+        for (java.util.Map.Entry<String, Integer> e
+                : per.entrySet()) {
+            total += Math.min(e.getValue(),
+                    FB_STOP_AFTER_1320
+                            - ratedCount1320(e.getKey()));
+        }
+        return total;
+    }
+
+    /** v1320: 卡上点一个按钮——与反馈学习页同效
+     * （有用/没用记 fbStats、别再提这类进静默名单，
+     * 历史条目标反馈），然后换下一条。 */
+    private void onFbRate1320(String kind) {
+        if (fbTs1320 <= 0 || fbTopic1320 == null
+                || fbTopic1320.isEmpty()) {
+            return;
+        }
+        try {
+            if ("silence".equals(kind)) {
+                XinyuEnh.silenceTopic(this, fbTopic1320);
+                Toast.makeText(this, "记下了，这类不再问",
+                        Toast.LENGTH_SHORT).show();
+            } else {
+                XinyuEnh.noteFeedback(this, fbTopic1320,
+                        "good".equals(kind));
+                Toast.makeText(this,
+                        "已记下："
+                                + ("good".equals(kind)
+                                        ? "有用" : "没用"),
+                        Toast.LENGTH_SHORT).show();
+            }
+            XinyuEnh.markHistoryFeedback(this, fbTs1320,
+                    kind);
+            FileLog.i("XinyuFbCard1320 rated topic="
+                    + fbTopic1320 + " kind=" + kind
+                    + " ts=" + fbTs1320);
+        } catch (Throwable ignored) {
+        }
+        refreshFeedbackCard1320();
+    }
+
+    /** v1320: 心语时间格式（照 XinyuEnhActivity.fmtTime
+     * 口径：今天/昨天 HH:mm，其余 M月d日 HH:mm）。 */
+    private String fmtTime1320(long ts) {
+        if (ts <= 0) {
+            return "";
+        }
+        long now = System.currentTimeMillis();
+        java.text.SimpleDateFormat hm =
+                new java.text.SimpleDateFormat("HH:mm",
+                        java.util.Locale.CHINA);
+        String day = new java.text.SimpleDateFormat(
+                "yyyy-MM-dd", java.util.Locale.US)
+                .format(new java.util.Date(ts));
+        String today = new java.text.SimpleDateFormat(
+                "yyyy-MM-dd", java.util.Locale.US)
+                .format(new java.util.Date(now));
+        String yday = new java.text.SimpleDateFormat(
+                "yyyy-MM-dd", java.util.Locale.US)
+                .format(new java.util.Date(now - 86400000L));
+        if (day.equals(today)) {
+            return "今天 " + hm.format(new java.util.Date(ts));
+        }
+        if (day.equals(yday)) {
+            return "昨天 " + hm.format(new java.util.Date(ts));
+        }
+        return new java.text.SimpleDateFormat("M月d日 HH:mm",
+                java.util.Locale.CHINA)
+                .format(new java.util.Date(ts));
     }
 
     private LinearLayout buildOverviewCard() {
@@ -3027,13 +3420,14 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         refreshQuietSilence();
-        // v1081: 从同步页回来刷新入口行开关状态。
-        if (lanSyncState != null) {
-            try {
-                lanSyncState.setText(lanSyncOn()
-                        ? "已开启" : "已关闭");
-            } catch (Throwable ignored) {
-            }
+        // v1314：原 v1081 入口行状态刷新随那行一并摘除（行已并进
+        // 合并页第二组，状态由 refreshSyncLinkage 统一刷）。
+        // v1307：回前台刷新多端同步联动 + 静默同步
+        // （开着且距上次超 30 分钟才跑）。
+        refreshSyncLinkage();
+        try {
+            MultiSync.maybeAutoSync(this);
+        } catch (Throwable ignored) {
         }
         // v1167: 从记忆本登记回来刷新登记只读行。
         refreshManRegLines();
@@ -3111,6 +3505,9 @@ public class MainActivity extends Activity {
         }
         // v594: 收纳/时光机两页已撤，镜像广播不再订阅
         // （v572 的注册块停用）。
+        // v1291: 剪切板学习＋识别——回前台读一次剪切
+        // 板（前台读才合法，后台读不到；无障碍不要）。
+        ClipboardLearn.maybeLearnFromClipboard(this);
     }
 
     // v916: 启动门风险告知已改整页式呈现（RiskGate-
@@ -4164,7 +4561,7 @@ public class MainActivity extends Activity {
         LinearLayout card = flatCard();
         card.setPadding(dp(15), dp(2), dp(15), dp(2));
         LinearLayout row = flatNavRow("月", "静默规则",
-                "应用规则·临时静默·场景例外");
+                null);
         TextView quietStatus = new TextView(this);
         int ruleCount = 0;
         try {
@@ -4811,12 +5208,15 @@ public class MainActivity extends Activity {
         t.setTypeface(t.getTypeface(),
                 android.graphics.Typeface.BOLD);
         col.addView(t);
-        TextView s2 = new TextView(this);
-        s2.setText(sub);
-        s2.setTextSize(12.5f);
-        s2.setTextColor(L_SUB);
-        s2.setPadding(0, dp(2), dp(10), 0);
-        col.addView(s2);
+        // A-1321: 副文案已删的行不建副文案行。
+        if (sub != null && !sub.isEmpty()) {
+            TextView s2 = new TextView(this);
+            s2.setText(sub);
+            s2.setTextSize(12.5f);
+            s2.setTextColor(L_SUB);
+            s2.setPadding(0, dp(2), dp(10), 0);
+            col.addView(s2);
+        }
         row.addView(col, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (badge != null && !badge.isEmpty()) {
@@ -5018,12 +5418,15 @@ public class MainActivity extends Activity {
         t.setTypeface(t.getTypeface(),
                 android.graphics.Typeface.BOLD);
         card.addView(t);
-        TextView s2 = new TextView(this);
-        s2.setText(sub);
-        s2.setTextSize(12);
-        s2.setTextColor(L_SUB);
-        s2.setPadding(0, dp(2), 0, dp(2));
-        card.addView(s2);
+        // A-1321: 副文案已删的卡不建副文案行。
+        if (sub != null && !sub.isEmpty()) {
+            TextView s2 = new TextView(this);
+            s2.setText(sub);
+            s2.setTextSize(12);
+            s2.setTextColor(L_SUB);
+            s2.setPadding(0, dp(2), 0, dp(2));
+            card.addView(s2);
+        }
         return card;
     }
 
@@ -5863,8 +6266,7 @@ public class MainActivity extends Activity {
         block.addView(hairline());
         View borrowAlertRow = buildSubSwitch(new Feature(
                 "borrowAlert", "借道异常主动提醒",
-                "证快过期、借道断开或连续失败时，呼吸灯"
-                        + "闪一轮、面板里留一行告知",
+                null,
                 "", Color.rgb(37, 99, 235), "醒", true,
                 null));
         block.addView(borrowAlertRow);
@@ -6942,7 +7344,7 @@ public class MainActivity extends Activity {
         // 通道组一处展示，预览口径）。
         TextView[] aiChevOut = new TextView[1];
         LinearLayout head = flatCardHead("Ai",
-                "摘要、打标、记忆本，都归这一张卡",
+                null,
                 null, aiChevOut);
         card.addView(head);
         // v839: 卡头通道标换青绿——flatCardHead 与外观
@@ -7208,7 +7610,7 @@ public class MainActivity extends Activity {
         // v721: wei 定——摘要/打标快速模式默认开。
         View aiSumFastRow = buildSubSwitch(new Feature(
                 "aiSummaryFast", "摘要快速模式",
-                "关掉思考过程，摘要出得更快",
+                null,
                 "", Color.rgb(37, 99, 235), "速", true,
                 null));
         lightAiSubViews.put("aiSummaryFast", aiSumFastRow);
@@ -7259,7 +7661,7 @@ public class MainActivity extends Activity {
         // 更安静」；整行随下文搬去通知 › 场景与免打扰。
         View aiSceneFollowRow = buildSubSwitch(new Feature(
                 "aiFlashSceneFollow", "场景中心语不闪",
-                "进场景后心语药丸不闪，开着更安静",
+                null,
                 "", Color.rgb(37, 99, 235), "景", true,
                 null));
         lightAiSubViews.put("aiFlashSceneFollow",
@@ -7302,13 +7704,13 @@ public class MainActivity extends Activity {
         // lightAiSubViews，AI 总开关关了手动记家/
         // 记公司照样能点。
         View corrRow = buildMemEntryRow("矫正记录",
-                "学错改过什么、为什么改，学错的不再学回",
+                null,
                 "", "corrections", XinyuEnhActivity.class);
         xinyuPart.addView(corrRow);
         lightAiSubViews.put("xinyuCorrections", corrRow);
         View todoSwitchRow = buildSubSwitch(new Feature(
                 "aiTodo", "待办提取",
-                "从通知和心语素材里摘有时间、有动作的事，记进记忆本盯着",
+                null,
                 "", Color.rgb(37, 99, 235), "办", true,
                 null));
         lightAiSubViews.put("aiTodo", todoSwitchRow);
@@ -7323,7 +7725,7 @@ public class MainActivity extends Activity {
                 enhTimingRow);
         View enhMatRow = buildMemEntryRow(
                 "素材与联网",
-                "联网新鲜事开关 / 面板问答卡",
+                null,
                 "", "material",
                 XinyuEnhActivity.class);
         xinyuPart.addView(enhMatRow);
@@ -7331,7 +7733,7 @@ public class MainActivity extends Activity {
                 enhMatRow);
         View enhFbRow = buildMemEntryRow(
                 "反馈与静默题材",
-                "有用没用记录 / 静默名单恢复",
+                null,
                 "", "feedback",
                 XinyuEnhActivity.class);
         xinyuPart.addView(enhFbRow);
@@ -7347,7 +7749,7 @@ public class MainActivity extends Activity {
         // lightAiSubViews 登记走 refreshAiLinkage。
         View aiLockSummaryRow = buildSubSwitch(new Feature(
                 "lockSummary", "锁屏摘要",
-                "锁屏时也生成摘要，解锁在面板里看",
+                null,
                 "", Color.rgb(37, 99, 235), "锁", false,
                 null));
         lightAiSubViews.put("lockSummary",
@@ -7396,14 +7798,14 @@ public class MainActivity extends Activity {
         lightAiSubViews.put("aiPrompts", promptsBtn);
         View aiTagRow = buildSubSwitch(new Feature(
                 "aiTags", "语义打标",
-                "给收纳通知打疑似诈骗 / 促销 / 重要标签",
+                null,
                 "", Color.rgb(37, 99, 235), "标", true, null));
         lightAiSubViews.put("aiTags", aiTagRow);
         aiTagFoldBlock.addView(aiTagRow);
         aiTagFoldBlock.addView(hairline());
         View aiTagFastRow = buildSubSwitch(new Feature(
                 "aiTagsFast", "打标快速模式",
-                "关掉思考过程，打标出得更快",
+                null,
                 "", Color.rgb(37, 99, 235), "速", true,
                 null));
         lightAiSubViews.put("aiTagsFast", aiTagFastRow);
@@ -7848,7 +8250,7 @@ public class MainActivity extends Activity {
         // 取代（组头已登记整卡置灰），节题本体删除。
         View digestAiRow = buildSubSwitch(new Feature(
                 "digestAi", "昨日回顾用 AI 写",
-                "让 AI 读昨天的通知，像朋友一样写成一段回顾",
+                null,
                 "", Color.rgb(37, 99, 235), "顾", true,
                 null));
         lightAiSubViews.put("digestAi", digestAiRow);
@@ -7871,20 +8273,20 @@ public class MainActivity extends Activity {
         // （旧查看记忆本与记忆本看得见合一）；本组只剩
         // 提示词三行，旧提示词一项不丢。
         LinearLayout promptPart = buildMemSectionCard(
-                "提示词", "摘要 / 心语 / 干活提示词，在一页里改");
+                "提示词", null);
         View promptSummaryRow = buildMemEntryRow(
-                "摘要提示词", "通知转告的说法",
+                "摘要提示词", null,
                 "", "summary",
                 PromptSettingsActivity.class);
         promptPart.addView(promptSummaryRow);
         View promptXinyuRow = buildMemEntryRow(
-                "心语提示词", "主词与各场景简报",
+                "心语提示词", null,
                 "", "xinyu",
                 PromptSettingsActivity.class);
         promptPart.addView(promptXinyuRow);
         View promptWorkRow = buildMemEntryRow(
                 "打标 / 核对等干活提示词",
-                "打标、信息核对、记忆更新、待办提取等",
+                null,
                 "", "work",
                 PromptSettingsActivity.class);
         promptPart.addView(promptWorkRow);
@@ -7905,7 +8307,7 @@ public class MainActivity extends Activity {
         // 灰联动随行删除。
         View weeklyRow = buildSubSwitch(new Feature(
                 "aiWeekly", "每周回顾",
-                "周结里附一段上周小结，AI 像朋友一样写",
+                null,
                 "", Color.rgb(37, 99, 235), "周", true,
                 null));
         lightAiSubViews.put("aiWeekly", weeklyRow);
@@ -8054,47 +8456,6 @@ public class MainActivity extends Activity {
         aiRiskLineLp.topMargin = dp(4);
         aiRiskLine.setLayoutParams(aiRiskLineLp);
         aiSysBody.addView(aiRiskLine);
-        // v908: 「风险说明」点开显示全文（v727 定稿两句
-        // 合并，一字不改），默认收起。
-        final TextView aiRiskFull = new TextView(this);
-        aiRiskFull.setText("借用 Aicy 遗留免费通道，不涉及收费项目。本通道为借用通道，分析结果可能不准确，仅供参考。");
-        aiRiskFull.setTextSize(12.5f);
-        aiRiskFull.setTextColor(L_SUB);
-        LinearLayout.LayoutParams aiRiskFullLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        aiRiskFullLp.topMargin = dp(4);
-        aiRiskFull.setLayoutParams(aiRiskFullLp);
-        aiRiskFull.setVisibility(View.GONE);
-        aiSysBody.addView(aiRiskFull);
-        LinearLayout aiSysFoot = new LinearLayout(this);
-        aiSysFoot.setOrientation(LinearLayout.HORIZONTAL);
-        aiSysFoot.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams aiSysFootLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        aiSysFootLp.topMargin = dp(8);
-        aiSysFoot.setLayoutParams(aiSysFootLp);
-        TextView aiRiskToggle = new TextView(this);
-        aiRiskToggle.setText("风险说明");
-        aiRiskToggle.setTextSize(13);
-        aiRiskToggle.setTextColor(PILL_TEAL);
-        aiRiskToggle.setPadding(dp(4), dp(4), dp(8), dp(4));
-        aiRiskToggle.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        aiRiskFull.setVisibility(
-                                aiRiskFull.getVisibility()
-                                        == View.VISIBLE
-                                        ? View.GONE
-                                        : View.VISIBLE);
-                    }
-                });
-        aiSysFoot.addView(aiRiskToggle);
-        aiSysBody.addView(aiSysFoot);
         // v908: 系统 AI 卡整卡置灰（卡内子件不单独登记，
         // 防双重压暗；同 v873 整卡口径）。v1239: 本卡被
         // MultiApiUi.build 重挂进通道区根视图，登记改
@@ -8622,7 +8983,7 @@ public class MainActivity extends Activity {
         aiChannelFoldBlock.addView(hairline());
         View aiSrcTagRowV = buildSubSwitch(new Feature(
                 "aiSrcTag", "来源标签",
-                "摘要、心语和识别时标明用的是免费还是付费通道",
+                null,
                 "", Color.rgb(37, 99, 235), "标", true, null));
         aiSrcTagRow = aiSrcTagRowV;
         lightAiSubViews.put("aiSrcTag", aiSrcTagRowV);
@@ -8794,14 +9155,14 @@ public class MainActivity extends Activity {
         aiManualFoldBlock.addView(hairline());
         manualTextFastRow = buildSubSwitch(new Feature(
                 "manualTextFast", "文字识别快速思考",
-                "开着关掉思考过程，文字识别出得更快",
+                null,
                 "", Color.rgb(37, 99, 235), "速", true,
                 null));
         aiManualFoldBlock.addView(manualTextFastRow);
         aiManualFoldBlock.addView(hairline());
         manualImageRow = buildSubSwitch(new Feature(
                 "manualRecognizeImage", "图片识别",
-                "识屏圈选图片后，点菜单里的识图键认图中的票和码",
+                null,
                 "", Color.rgb(37, 99, 235), "图", true,
                 null));
         lightAiSubViews.put("manualRecognizeImage",
@@ -8810,7 +9171,7 @@ public class MainActivity extends Activity {
         aiManualFoldBlock.addView(hairline());
         manualImageFastRow = buildSubSwitch(new Feature(
                 "manualImageFast", "图片识别快速思考",
-                "开着关掉思考过程，图片识别出得更快",
+                null,
                 "", Color.rgb(37, 99, 235), "速", true,
                 null));
         aiManualFoldBlock.addView(manualImageFastRow);
@@ -9532,17 +9893,6 @@ public class MainActivity extends Activity {
         pillShowLabel.setTextSize(14);
         pillShowLabel.setTextColor(L_INK);
         pillShowBox.addView(pillShowLabel);
-        TextView pillShowSub = new TextView(this);
-        pillShowSub.setText("新通知的药丸在边缘怎么闪");
-        pillShowSub.setTextSize(12);
-        pillShowSub.setTextColor(L_SUB);
-        LinearLayout.LayoutParams psSubLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        psSubLp.topMargin = dp(2);
-        pillShowSub.setLayoutParams(psSubLp);
-        pillShowBox.addView(pillShowSub);
         LinearLayout pillShowRow = new LinearLayout(this);
         pillShowRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams psRowLp =
@@ -9644,7 +9994,7 @@ public class MainActivity extends Activity {
         // lightTabGlow，默认开）。
         lightTabGlowRow = buildSubSwitch(new Feature(
                 "lightTabGlow", "呼吸灯光效",
-                "小签边缘的径向光晕，关了只剩签本体",
+                null,
                 "", Color.rgb(37, 99, 235), "晕", true,
                 null));
         dotFoldBlock.addView(lightTabGlowRow);
@@ -9789,17 +10139,6 @@ public class MainActivity extends Activity {
         badgeStyleLabel.setTextSize(14);
         badgeStyleLabel.setTextColor(L_INK);
         badgeStyleBox.addView(badgeStyleLabel);
-        TextView badgeStyleSub = new TextView(this);
-        badgeStyleSub.setText("呼吸灯上未读角标的样子");
-        badgeStyleSub.setTextSize(12);
-        badgeStyleSub.setTextColor(L_SUB);
-        LinearLayout.LayoutParams bsSubLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        bsSubLp.topMargin = dp(2);
-        badgeStyleSub.setLayoutParams(bsSubLp);
-        badgeStyleBox.addView(badgeStyleSub);
         LinearLayout badgeStyleRow = new LinearLayout(this);
         badgeStyleRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams bsRowLp =
@@ -9884,7 +10223,7 @@ public class MainActivity extends Activity {
         // v1124「切通用即退出」）。
         final LinearLayout commonSkinRow = flatNavRow(
                 "皮肤",
-                "通用皮肤、节日皮肤、节气皮肤都在这一页");
+                null);
         commonSkinState = new android.widget.TextView(
                 this);
         commonSkinState.setText(skinStateText());
@@ -10002,7 +10341,7 @@ public class MainActivity extends Activity {
         panelHeadStatus.setText(isOn("infoCards")
                 ? "显示" : "已关");
         LinearLayout head = flatCardHead("面板卡片",
-                "信息卡片、信息卡、音乐卡片都在这一张卡里",
+                null,
                 panelHeadStatus, panelChevOut);
         card.addView(head);
         final TextView chev = panelChevOut[0];
@@ -10107,7 +10446,7 @@ public class MainActivity extends Activity {
         lightInfoSubViews.clear();
         View infoRemindRow = buildSubSwitch(new Feature(
                 "infoRemind", "票类自动提醒",
-                "认出发车 / 起飞时间后，提前发一条提醒通知",
+                null,
                 "", Color.rgb(22, 163, 74), "醒", true,
                 null));
         lightInfoSubViews.put("infoRemind", infoRemindRow);
@@ -10149,7 +10488,7 @@ public class MainActivity extends Activity {
         infoFoldBlock.addView(hairline());
         infoWxBgRow = buildSubSwitch(new Feature(
                 "infoWxBg", "实时天气背景",
-                "信息卡整个框铺实时天气背景，晴雨雪与昼夜自动变，带轻动画",
+                null,
                 "", Color.rgb(2, 132, 199), "景", true,
                 null));
         infoFoldBlock.addView(infoWxBgRow);
@@ -10249,7 +10588,7 @@ public class MainActivity extends Activity {
         // 它是置灰联动的源头，自己恒可拨。
         View musicMasterSwitch = buildSubSwitch(new Feature(
                 "lightMusicCard", "音乐总开关",
-                "开了就在收纳面板里显示，没开不显示",
+                null,
                 "", Color.rgb(219, 39, 119), "音", true, null));
         musicMasterSwitchView = musicMasterSwitch;
         musicSubBlock.addView(musicMasterSwitch);
@@ -15112,6 +15451,11 @@ public class MainActivity extends Activity {
                 "导出 备份 配置 文件 保存 迁移", "exportcfg", null);
         addSearch("导入配置", "数据与关于 › 导入配置",
                 "导入 恢复 配置 文件 还原 迁移", "importcfg", null);
+        // v1318: 关于记忆本 / 清空记忆本（数据与关于）。
+        addSearch("关于记忆本", "数据与关于",
+                "记忆本 口径 条目 过期 淘汰", "aboutmemory", null);
+        addSearch("清空记忆本", "数据与关于",
+                "记忆本 清空 删除 全部删掉", "clearmemory", null);
         // v1163: 面板同步的方向限定（子页面行，
         // LanSyncActivity 总开关同卡）。
         addSearch("同步方向", "数据与关于 › 面板同步 › 同步方向",
@@ -15548,12 +15892,12 @@ public class MainActivity extends Activity {
             new java.util.HashMap<>();
 
     private static final String[][] SIX_CATS = {
-            {"home", "总览", "现在怎么样"},
-            {"notif", "通知", "谁能打扰我"},
-            {"look", "外观", "长什么样"},
-            {"voice", "声音", "什么时候出声"},
-            {"ai", "管家", "它记住了什么"},
-            {"me", "我的", "安全与数据"},
+            {"home", "总览", ""},
+            {"notif", "通知", ""},
+            {"look", "外观", ""},
+            {"voice", "声音", ""},
+            {"ai", "管家", ""},
+            {"me", "我的", ""},
     };
     private static final int[] SIX_CAT_COLORS = {
             Color.rgb(13, 159, 138), Color.rgb(59, 130, 246),
@@ -15737,16 +16081,19 @@ public class MainActivity extends Activity {
         tlp.bottomMargin = dp(2);
         t.setLayoutParams(tlp);
         head.addView(t);
-        TextView s = sixText(sub, 13, L_SUB, false);
-        LinearLayout.LayoutParams slp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.leftMargin = dp(2);
-        // v1236: 子页顶部收窄——副标题下边距 14→8。
-        slp.bottomMargin = dp(8);
-        s.setLayoutParams(slp);
-        head.addView(s);
+        // A-1321: 副标题已删的页不建副标题行。
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = sixText(sub, 13, L_SUB, false);
+            LinearLayout.LayoutParams slp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.leftMargin = dp(2);
+            // v1236: 子页顶部收窄——副标题下边距 14→8。
+            slp.bottomMargin = dp(8);
+            s.setLayoutParams(slp);
+            head.addView(s);
+        }
         return head;
     }
 
@@ -16237,6 +16584,18 @@ public class MainActivity extends Activity {
         // v1239: 进子页即按总开关刷一遍 AI 行置灰（防
         // 动态重建的行漏灰；主灰在前、从属联动在后）。
         refreshAiGreyAll();
+        // v1307：进同步子页即刷多端同步联动（副文案/
+        // 计数/置灰/设备行/状态）；开着且距上次超
+        // 60 秒，进页先静默拉一次。
+        if ("lansync".equals(item)) {
+            refreshSyncLinkage();
+            if (isOn("lanDataSync")
+                    && System.currentTimeMillis()
+                            - MultiSync.lastSyncAt()
+                            > 60000) {
+                MultiSync.syncNow(this, null);
+            }
+        }
     }
 
     @Override
@@ -16342,6 +16701,8 @@ public class MainActivity extends Activity {
         refreshOverviewChannelStatus();
         // v1257: 回首页时重读每周回顾（回顾信息卡）。
         refreshReviewCard1257();
+        // v1320: 回首页时刷新心语反馈卡（换下一条/收起）。
+        refreshFeedbackCard1320();
         refreshVerdictSnapLines();
         if (sixSecVal != null) {
             boolean sec = isOn("safetyMaster");
@@ -16466,51 +16827,51 @@ public class MainActivity extends Activity {
                 // 播报选择 + 验证码播报挪到声音 › 念什么；
                 // v1257: 信息核对归通知，插在收纳规则后）
                 {{"notif", "bubble", "通知气泡",
-                        "总开关与通知怎么露面"},
+                        null},
                  {"notif", "rules", "收纳规则",
-                        "每个应用弹出 / 收纳 / 永不弹"},
+                        null},
                  {"notif", "infocheck", "信息核对",
-                        "票和日程自动安排"},
+                        null},
                  {"notif", "scene", "场景与免打扰",
-                        "专注时谁能突破"},
+                        null},
                  {"notif", "impsort", "重要度排序",
-                        "要紧的靠前，普通的沉底"},
+                        null},
                  {"notif", "code", "验证码与隐私",
-                        "码怎么露、内容怎么打码"},
+                        null},
                  {"notif", "download", "下载与安装",
-                        "下载进度实时显示"},
+                        null},
                  {"notif", "recall", "时光机",
-                        "处理过的通知都在这回看"}},
+                        null}},
                 // 外观 8
                 {{"look", "skin", "皮肤",
-                        "通用 / 节日 / 节气皮肤"},
+                        null},
                  {"look", "dot", "呼吸灯",
-                        "形态、颜色、光效、角标"},
+                        null},
                  {"look", "pill", "气泡药丸",
-                        "新通知在边缘怎么闪"},
+                        null},
                  {"look", "panel", "面板",
-                        "大小、圆角、透明度"},
+                        null},
                  {"look", "infocard", "信息卡",
-                        "天气与日程那张卡"},
+                        null},
                  {"look", "musiccard", "音乐卡",
-                        "播放时那张卡"},
+                        null},
                  {"look", "notifcard", "通知卡",
-                        "面板里的通知长什么样"},
+                        null},
                  {"look", "taglook", "标签外观",
-                        "标放哪、长什么样"}},
+                        null}},
                 // 声音 6
                 {{"voice", "outlet", "播报出口",
-                        "从哪出声、什么时候不出声"},
+                        null},
                  {"voice", "speakwhat", "念什么",
-                        "哪些事值得出声"},
+                        null},
                  {"voice", "morning", "提醒与回顾",
-                        "昨日回顾、消息提醒"},
+                        null},
                  {"voice", "homehello", "到家问候",
-                        "到家那句现编的话"},
+                        null},
                  {"voice", "voice", "音色与语速",
-                        "谁的声音、念多快"},
+                        null},
                  {"voice", "voicetest", "发声测试",
-                        "每条出声通道挨个验"},
+                        null},
                  {"voice", "timedremind", "到时提醒",
                         "到点说一句 · 固定句档"}},
                 // 管家 8（v1250: 摘要与打标各独立一类，
@@ -16521,31 +16882,35 @@ public class MainActivity extends Activity {
                 {{"ai", "xinyu", "心语",
                         "想到什么就说什么"},
                  {"ai", "memory", "记忆本",
-                        "它记住的事"},
+                        null},
                  {"ai", "summary", "摘要",
-                        "收纳里的通知怎么总结"},
+                        null},
                  {"ai", "tagging", "打标",
-                        "给通知贴什么标签"},
+                        null},
                  {"ai", "manual", "手动识别",
-                        "选中文字 / 分享图片识别"},
+                        null},
                  {"ai", "channel", "通道组",
-                        "AI 从哪来、选什么走什么"},
+                        null},
                  {"ai", "prompts", "提示词",
-                        "它说话的说法"},
+                        null},
                  {"ai", "persona", "AI 形象",
-                        "她开口时的头像、名字与称呼"}},
+                        null}},
                 // 我的 6
                 {{"me", "safety", "安全", "防护总开关"},
-                 {"me", "share", "配置共享",
-                        "两台机共用一份配置"},
+                 // v1314：局域网同步与配置共享合成一个入口（wei
+                 // 2026-12-18 20:46 定：一个入口、里面两组分开）——
+                 // 原「局域网同步」「配置共享」两行撤掉，只留这一行；
+                 // 子页 id 沿用 "lansync"，第二组见 buildLanSyncPage。
+                 {"me", "lansync", "局域网同步与共享",
+                        "同一 WiFi 下同步 · 共用配置"},
                  {"me", "backup", "备份与恢复",
-                        "导出、导入配置"},
+                        null},
                  {"me", "power", "耗电统计",
-                        "取证与播报的耗电账"},
+                        null},
                  {"me", "about", "检查更新与关于",
-                        "版本信息"},
+                        null},
                  {"me", "diag", "诊断",
-                        "判定证据等系统级工具"}},
+                        null}},
         };
         for (int ci = 1; ci < SIX_CATS.length; ci++) {
             String cat = SIX_CATS[ci][0];
@@ -16600,7 +16965,7 @@ public class MainActivity extends Activity {
         homeHead.setOrientation(LinearLayout.HORIZONTAL);
         homeHead.setGravity(Gravity.TOP);
         LinearLayout homeTitles = sixPageHead("总览",
-                "它今天干了什么，一眼看完");
+                "");
         homeTitles.setLayoutParams(new LinearLayout
                 .LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -16891,16 +17256,6 @@ public class MainActivity extends Activity {
         ctlp.leftMargin = dp(2);
         catTitle.setLayoutParams(ctlp);
         home.addView(catTitle);
-        TextView catSub = sixText("点进去，每项单独一页",
-                13, L_SUB, false);
-        LinearLayout.LayoutParams cslp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        cslp.leftMargin = dp(2);
-        cslp.bottomMargin = dp(14);
-        catSub.setLayoutParams(cslp);
-        home.addView(catSub);
         for (int i = 1; i < SIX_CATS.length; i += 2) {
             LinearLayout rowL = new LinearLayout(this);
             rowL.setOrientation(LinearLayout.HORIZONTAL);
@@ -17057,7 +17412,7 @@ public class MainActivity extends Activity {
         // 权重 1（横行用），竖直 ruleRow 里宽 0 会把「全部
         // 应用」标题隐形、只剩占高空白；此处改满宽。
         LinearLayout allAppTexts = flatTexts("全部应用",
-                "没单独设过的应用默认档位");
+                null);
         allAppTexts.setLayoutParams(
                 new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -17090,7 +17445,7 @@ public class MainActivity extends Activity {
         ruleRow.addView(sixRuleSeg.box);
         sixAdd("rules", ruleRow);
         sixAddQuietRow("rules", "应用规则",
-                "给单个应用单独定档位", "rules", "apps");
+                null, "rules", "apps");
         sixAddQuietRow("rules", "临时静默",
                 "先安静一阵，到点自己恢复", "scene",
                 "silence");
@@ -17199,16 +17554,10 @@ public class MainActivity extends Activity {
         TextView normalTitle1256 = sixText("普通通知",
                 13, L_SUB, true);
         normalGroup1256.addView(normalTitle1256);
-        TextView normalSub1256 = sixText(
-                "普通通知念多细：只报来源、只念标题，或连内容一起念。",
-                12.5f, L_SUB, false);
-        normalSub1256.setPadding(0, dp(2), 0, dp(6));
-        normalGroup1256.addView(normalSub1256);
         // v1255 口径保留：组标题＋组说明随语音总
         // 开关联动置灰（旧详细程度盒整盒登记的同
         // 路，见 refreshVoiceLinkage）。
         voiceChildRows.add(normalTitle1256);
-        voiceChildRows.add(normalSub1256);
         View arrivalRow1256 = sixExtract(voiceFoldBlock,
                 "播报普通通知");
         voiceArrivalRow1256 = arrivalRow1256;
@@ -17471,12 +17820,15 @@ public class MainActivity extends Activity {
                 "安全已关、全功能开放——八类敏感能力整体开放，"
                         + "功能页对应开关全部出现。");
         sixAddByTitle("safety", data,
-                "当前开放状态由上一版的逐项全开承接而来"
-                        + "（升级迁移，未经你改动）。");
-        sixAddByTitle("safety", data,
                 "面板、播报、本地整理照常工作。");
+        // v1292: 学习与隐私修回来——v1288 只把它加
+        // 进 buildDataCard，没 sixAdd 到任何子页，
+        // 安全子页上从来没出现过（根因：分卡时漏了
+        // 这一行）。标题与 buildDataCard 里那行完
+        // 全一致，sixExtract 按标题原样摘。
+        sixAddByTitle("safety", data, "学习与隐私");
         LinearLayout riskRow = flatNavRow("风险告知",
-                "八类敏感能力清单");
+                null);
         riskRow.addView(flatChevron());
         riskRow.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -17487,7 +17839,34 @@ public class MainActivity extends Activity {
             }
         });
         sixAdd("safety", riskRow);
-        sixAddByTitle("share", data, "配置共享");
+        // v1292: 自动检测应用数据库入口——必须用
+        // sixAdd 直接加到安全子页（别只进
+        // buildDataCard，否则重蹈学习与隐私的覆
+        // 辙、子页上看不见）。点开进功能页。
+        LinearLayout appdbRow = flatNavRow("库",
+                "自动检测应用数据库",
+                null);
+        appdbRow.addView(flatChevron());
+        appdbRow.setOnClickListener(
+                new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                android.content.Intent it =
+                        new android.content.Intent(
+                                MainActivity.this,
+                                XinyuEnhActivity.class);
+                it.putExtra("mode", "appdb");
+                startActivity(it);
+            }
+        });
+        sixAdd("safety", appdbRow);
+        searchTargets.put("appdb", appdbRow);
+        // v1314：原「配置共享」子页已并进局域网同步与共享页（见
+        // buildLanSyncPage 第二组），此处不再把总览卡的配置共享
+        // 行抽走——那行本身也在 v1314 里随 buildDataCard 一并摘掉。
+        // v1307：多端同步两页（网络/局域网）——行
+        // 直接 sixAdd 到各自子页（v1292 教训）。
+        buildSyncPages();
         sixAddByTitle("backup", data, "导出配置");
         sixAddByTitle("backup", data, "导入配置");
         sixAddByTitle("power", data, "耗电统计");
@@ -17556,6 +17935,9 @@ public class MainActivity extends Activity {
         //（重启后总开关关着，进设置页直接就是灰的；
         // 主灰在前、从属联动在后）。
         refreshAiGreyAll();
+        // v1307：建完即刷多端同步联动（总开关副文案/
+        // 计数/置灰/设备行/状态初值）。
+        refreshSyncLinkage();
     }
 
     private void sixAddQuietRow(String item, String title,
@@ -17782,7 +18164,7 @@ public class MainActivity extends Activity {
         // v833: 副文案按预览定稿。
         card.addView(buildSubSwitch(new Feature(
                 "lightDotSteady", "呼吸灯常亮",
-                "没有待处理通知时，细边也一直显示",
+                null,
                 "", Color.rgb(59, 130, 246), "亮", true,
                 null)));
         card.addView(hairline());
@@ -17804,7 +18186,7 @@ public class MainActivity extends Activity {
         // 叠加之后、可展开段之前，同平铺开关组。
         lockShowNotifRow = buildSubSwitch(new Feature(
                 "lockShowNotif", "锁屏显示通知",
-                "锁屏时到达的通知，原通知留在锁屏上显示（照样收进面板）",
+                null,
                 "", Color.rgb(59, 130, 246), "锁", false,
                 null));
         card.addView(lockShowNotifRow);
@@ -17821,7 +18203,7 @@ public class MainActivity extends Activity {
         // 起开关，与此前一致。
         burstMergeRow = buildSubSwitch(new Feature(
                 "burstMerge", "同应用折叠",
-                "同一应用的通知在面板里折成一簇，点开看全部",
+                null,
                 "", Color.rgb(59, 130, 246), "合", true,
                 null));
         card.addView(burstMergeRow);
@@ -17847,7 +18229,7 @@ public class MainActivity extends Activity {
         // 光机页、记忆本进记忆本页。
         card.addView(hairline());
         LinearLayout recallRow = flatNavRow("时",
-                "时光机", "处理过的都在");
+                "时光机", null);
         recallRow.addView(flatChevron());
         recallRow.setOnClickListener(
                 new View.OnClickListener() {
@@ -17859,7 +18241,7 @@ public class MainActivity extends Activity {
         card.addView(recallRow);
         card.addView(hairline());
         LinearLayout memoryRow = flatNavRow("记",
-                "记忆本", "它记住的事");
+                "记忆本", null);
         memoryRow.addView(flatChevron());
         memoryRow.setOnClickListener(
                 new View.OnClickListener() {
@@ -17898,7 +18280,7 @@ public class MainActivity extends Activity {
         remindHeadStatus.setText(isOn("voiceAnnounce")
                 || isOn("msgRemind") ? "已开启" : "已关");
         LinearLayout head = flatCardHead("早报与消息提醒",
-                "昨日回顾、消息提醒都在这一张卡里",
+                null,
                 remindHeadStatus, remindChevOut);
         card.addView(head);
         final TextView chev = remindChevOut[0];
@@ -17953,7 +18335,7 @@ public class MainActivity extends Activity {
         // v833: 第二行标题/副文案按预览定稿（键不变）。
         View msgRemindRow = buildSubSwitch(new Feature(
                 "msgRemind", "消息提醒",
-                "消息类应用到达时，药丸报一句「谁给你发消息了」",
+                null,
                 "", Color.rgb(59, 130, 246), "信", true,
                 null));
         body.addView(msgRemindRow);
@@ -17988,7 +18370,7 @@ public class MainActivity extends Activity {
         // 完成，v1253：早报节点已随早报线摘除）；验证码永不播报是红线、不设开关。
         Feature voiceFeature = new Feature(
                 "voiceAnnounce", "语音播报",
-                "把通知和提醒用声音念出来",
+                null,
                 "开着：下面勾选的节点会出声播报。语音在通道组语音行选免费时先借 Aicy 的云端音色、失败回落付费配置；选付费直走付费；都失败回退手机自带的系统语音。\\n验证码永远不播；打码状态下的通知不念正文。",
                 Color.rgb(59, 130, 246), "声", false,
                 null);
@@ -18053,7 +18435,7 @@ public class MainActivity extends Activity {
         voiceFoldBlock.addView(hairline());
         View voiceLockRow = buildSubSwitch(new Feature(
                 "voiceLockScreen", "锁屏播报",
-                "锁屏、息屏时照常念；关掉后锁屏时不念",
+                null,
                 "", Color.rgb(59, 130, 246), "锁", true,
                 "voiceAnnounce"));
         voiceFoldBlock.addView(voiceLockRow);
@@ -18130,7 +18512,7 @@ public class MainActivity extends Activity {
         voiceFoldBlock.addView(hairline());
         View voiceArrivalRow = buildSubSwitch(new Feature(
                 "voiceScopeArrival", "播报普通通知",
-                "普通通知到达时念应用名和内容",
+                null,
                 "", Color.rgb(59, 130, 246), "通", true,
                 "voiceAnnounce"));
         voiceFoldBlock.addView(voiceArrivalRow);
@@ -18149,7 +18531,7 @@ public class MainActivity extends Activity {
         voiceFoldBlock.addView(hairline());
         View voiceMsgRow = buildSubSwitch(new Feature(
                 "voiceScopeMsg", "播报消息提醒",
-                "消息提醒那句「谁给你发消息了」也念出来",
+                null,
                 "", Color.rgb(59, 130, 246), "信", true,
                 "voiceAnnounce"));
         voiceFoldBlock.addView(voiceMsgRow);
@@ -18165,7 +18547,7 @@ public class MainActivity extends Activity {
         // v1253：早报行随早报线摘除，voiceCls_morning 已删。
         View voiceDownloadRow = buildSubSwitch(new Feature(
                 "voiceScopeDownload", "播报下载完成",
-                "下载完成时念一声是哪个文件",
+                null,
                 "", Color.rgb(59, 130, 246), "下", true,
                 "voiceAnnounce"));
         voiceFoldBlock.addView(voiceDownloadRow);
@@ -18717,13 +19099,13 @@ public class MainActivity extends Activity {
                         "full"));
         if ("app".equals(cur)) {
             voiceArrivalSub.setText(
-                    "普通通知到达时只报来源应用名");
+                    "");
         } else if ("title".equals(cur)) {
             voiceArrivalSub.setText(
-                    "普通通知到达时念应用名和标题");
+                    "");
         } else {
             voiceArrivalSub.setText(
-                    "普通通知到达时念应用名和内容");
+                    "");
         }
     }
 
@@ -18759,6 +19141,624 @@ public class MainActivity extends Activity {
                     && inherited
                     ? View.VISIBLE : View.GONE);
         }
+    }
+
+    /** v1314：局域网同步与共享一页（我的 › 局域网同步与共享）。一页
+     * 两组分开：第一组数据同步（原局域网页全量），第二组配置共享
+     * （原 LanSyncActivity 配置共享段 + 通知镜像行）。行直接 sixAdd 到
+     * 子页（v1292 教训：只进 buildDataCard
+     * 不搬家，子页上看不见）。v1307 的云端同步页已在
+     * v1313 整条拿掉。 */
+    private void buildSyncPages() {
+        buildLanSyncPage();
+    }
+
+    private TextView syncSectionLabel(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(13);
+        t.setTextColor(L_SUB);
+        t.getPaint().setFakeBoldText(true);
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(14);
+        lp.bottomMargin = dp(2);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    /** 同步内容计数行（「同步内容」左 + 「n / 4」
+     * 右），返回计数 TextView。 */
+    private TextView syncContentCountRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = new TextView(this);
+        label.setText("同步内容");
+        label.setTextSize(13);
+        label.setTextColor(L_SUB);
+        label.getPaint().setFakeBoldText(true);
+        label.setLayoutParams(new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(label);
+        TextView count = new TextView(this);
+        count.setText("4 / 4");
+        count.setTextSize(13);
+        count.setTextColor(L_SUB);
+        row.addView(count);
+        return count;
+    }
+
+    /** 从 buildSubSwitch 的 wrap 里摘开关本体
+     * （wrap→行→[文字, 开关]）。 */
+    private View syncExtractSwitch(View wrap) {
+        try {
+            ViewGroup w = (ViewGroup) wrap;
+            View row = w.getChildAt(0);
+            if (row instanceof ViewGroup) {
+                ViewGroup r = (ViewGroup) row;
+                if (r.getChildCount() >= 2) {
+                    return r.getChildAt(1);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** 小 pill（设备行右侧状态、立即同步按钮共
+     * 用；teal 底白字的是按钮，浅底 teal 字的是
+     * 状态）。 */
+    private TextView syncPill(String text, boolean button) {
+        TextView p = new TextView(this);
+        p.setText(text);
+        p.setTextSize(12);
+        if (button) {
+            p.setTextColor(Color.WHITE);
+            p.setBackground(SettingsUi.rounded(
+                    Color.rgb(13, 159, 138), dp(16)));
+            p.setPadding(dp(14), dp(7), dp(14), dp(7));
+        } else {
+            p.setTextColor(Color.rgb(13, 159, 138));
+            p.setBackground(SettingsUi.rounded(
+                    Color.rgb(232, 245, 242), dp(12)));
+            p.setPadding(dp(10), dp(4), dp(10), dp(4));
+        }
+        return p;
+    }
+
+    private void buildLanSyncPage() {
+        // v1314：第一组「数据同步」组头（与第二组「配置共享」分开）。
+        sixAdd("lansync", syncSectionLabel("数据同步"));
+        View master = buildSubSwitch(new Feature(
+                "lanDataSync", "局域网同步",
+                "关着：不同步，数据只留在本机",
+                "", Color.rgb(13, 159, 138), "网", false,
+                null));
+        sixAdd("lansync", master);
+        searchTargets.put("lansync", master);
+        View way = buildSubSwitch(new Feature(
+                "syncLanWayRow", "同步方式",
+                "局域网 · 同一 WiFi",
+                "同一 WiFi 下自动互相找到：手机、平板连着"
+                        + "同一个 WiFi，就自动发现对方、开始同步。\n"
+                        + "不配对、不绑定：不用扫码、不用输配对码，"
+                        + "也不用把设备绑在一起。\n"
+                        + "不走互联网，不用云：不用注册账号、不用填"
+                        + " Key，数据只在你家 WiFi 里走。",
+                Color.rgb(13, 159, 138), "网", true, null,
+                true));
+        sixAdd("lansync", syncSectionLabel("同步方式"));
+        sixAdd("lansync", way);
+        lanContentCount = syncContentCountRow();
+        sixAdd("lansync", lanContentCount);
+        String[][] kinds = {
+                {"syncMemory", "记忆本", null},
+                {"syncTodo", "待办", "手机改一条，平板立刻变"},
+                {"syncPeople", "按人记事", null},
+                {"syncPrefs", "喜好", null},
+        };
+        for (int i = 0; i < kinds.length; i++) {
+            View r = buildSubSwitch(new Feature(
+                    kinds[i][0], kinds[i][1], kinds[i][2],
+                    "", Color.rgb(13, 159, 138), "同", true,
+                    null));
+            lanContentSwitches[i] = syncExtractSwitch(r);
+            sixAdd("lansync", r);
+        }
+        sixAdd("lansync", syncSectionLabel("设备"));
+        LinearLayout self = flatNavRow("机", "本机（手机）",
+                "本机 · 未开启同步");
+        lanSelfSub = (TextView) ((ViewGroup)
+                self.getChildAt(1)).getChildAt(1);
+        lanSelfPill = syncPill("同一 WiFi", false);
+        lanSelfPill.setVisibility(View.GONE);
+        self.addView(lanSelfPill);
+        sixAdd("lansync", self);
+        LinearLayout tablet = flatNavRow("板", "平板",
+                null);
+        ViewGroup tabletTexts = (ViewGroup)
+                tablet.getChildAt(1);
+        if (tabletTexts.getChildCount() > 1) {
+            lanTabletSub = (TextView)
+                    tabletTexts.getChildAt(1);
+        } else {
+            // A-214: 静态副文案已删, 副标题行空建——
+            // 在线时 refreshSyncDeviceRows 仍往这里
+            // 写对端名, 行本体不能少。
+            lanTabletSub = new TextView(this);
+            lanTabletSub.setTextSize(12);
+            lanTabletSub.setTextColor(L_SUB);
+            tabletTexts.addView(lanTabletSub);
+        }
+        lanTabletPill = syncPill("● 在线", false);
+        lanTabletPill.setTextColor(
+                Color.rgb(34, 139, 34));
+        lanTabletPill.setBackground(SettingsUi.rounded(
+                Color.rgb(232, 245, 232), dp(12)));
+        lanTabletPill.setVisibility(View.GONE);
+        tablet.addView(lanTabletPill);
+        lanTabletRow = tablet;
+        sixAdd("lansync", tablet);
+        sixAdd("lansync", syncSectionLabel("同步"));
+        LinearLayout now = new LinearLayout(this);
+        now.setOrientation(LinearLayout.HORIZONTAL);
+        now.setGravity(Gravity.CENTER_VERTICAL);
+        now.setPadding(0, dp(11), 0, dp(11));
+        LinearLayout texts = flatTexts("立即同步",
+                MultiSync.syncStatusLine(this));
+        lanSyncStatus = (TextView) ((ViewGroup) texts)
+                .getChildAt(1);
+        now.addView(texts);
+        TextView btn = syncPill("立即同步", true);
+        lanSyncNowBtn = btn;
+        btn.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        syncNowFromPage(true);
+                    }
+                });
+        now.addView(btn);
+        sixAdd("lansync", now);
+        // v1314：第二组「配置共享」——与第一组分开、各管各的。行复用
+        // LanSyncActivity 配置共享段的口径（主设备 picker / 同步口令
+        // 底部表单 + 清除 / 从设备只读提示），只把载体从 LanSyncActivity
+        // 搬进本页；通知镜像行按 2026-12-18 20:52 纠正放本组末尾（不
+        // 在第一组）。拨第一组总开关不许动本组，反之亦然（两组开关
+        // 各写各的键，联动入口只刷自家行，见 refreshSyncLinkage）。
+        sixAdd("lansync", syncSectionLabel("配置共享"));
+        LinearLayout prim = flatNavRow("主", "主设备",
+                "点选一台已发现的设备作主设备；共享配置（天气源与钥匙）"
+                        + "只存主设备一份");
+        sharePrimaryValue = new TextView(this);
+        sharePrimaryValue.setTextSize(13);
+        sharePrimaryValue.setTextColor(
+                Color.rgb(13, 159, 138));
+        prim.addView(sharePrimaryValue);
+        prim.addView(flatChevron());
+        prim.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickPrimary1314();
+            }
+        });
+        sixAdd("lansync", prim);
+        LinearLayout pass = flatNavRow("口", "同步口令",
+                "各台设同一串口令，读共享配置与数据服务都要过口令");
+        sharePassValue = new TextView(this);
+        sharePassValue.setTextSize(13);
+        sharePassValue.setTextColor(
+                Color.rgb(13, 159, 138));
+        pass.addView(sharePassValue);
+        pass.addView(flatChevron());
+        pass.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                editPassphrase1314();
+            }
+        });
+        sixAdd("lansync", pass);
+        sixAdd("lansync", shareSharedRow("共", "开关与选项",
+                null));
+        sixAdd("lansync", shareSharedRow("智", "AI 通道",
+                "平板走手机的 AI 通道，自己不用配 Key"));
+        sixAdd("lansync", shareSharedRow("天", "天气源",
+                null));
+        View mirror = buildSubSwitch(new Feature(
+                "lanSync", "通知镜像",
+                "手机来通知，平板面板里出一行，不弹系统通知",
+                "", Color.rgb(13, 159, 138), "镜", false,
+                null));
+        lanMirrorSwitch = syncExtractSwitch(mirror);
+        sixAdd("lansync", mirror);
+        TextView shareNote = new TextView(this);
+        shareNote.setText("共享段在从设备上只读（要改在主设备上改）；"
+                + "主设备离线时，从设备用上次读到的共享配置继续工作。");
+        shareNote.setTextSize(12);
+        shareNote.setTextColor(L_SUB);
+        LinearLayout.LayoutParams snlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        snlp.topMargin = dp(10);
+        snlp.bottomMargin = dp(4);
+        shareNote.setLayoutParams(snlp);
+        sixAdd("lansync", shareNote);
+        TextView foot = new TextView(this);
+        foot.setText("离开这个 WiFi 就停，回到家连上自动接着"
+                + "同步。局域网内同步快，不经过任何第三方服务器。"
+                + "断网期间的动作，重连后自动补齐。");
+        foot.setTextSize(12);
+        foot.setTextColor(L_SUB);
+        LinearLayout.LayoutParams flp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = dp(10);
+        flp.bottomMargin = dp(4);
+        foot.setLayoutParams(flp);
+        sixAdd("lansync", foot);
+    }
+
+    /** v1313：局域网同步页的联动刷新——总开关
+     * 副文案、内容计数、内容开关显态、设备行、同步状态。进子页 /
+     * 拨开关 / 回前台三处都走本入口。 */
+    private void refreshSyncLinkage() {
+        boolean lan = isOn("lanDataSync");
+        if (lanMasterSub != null) {
+            lanMasterSub.setText(lan
+                    ? "开着：只在同一 WiFi 下同步，不走互联网"
+                    : "关着：不同步，数据只留在本机");
+        }
+        int n = MultiSync.contentOnCount(this);
+        String count = n + " / 4";
+        if (lanContentCount != null) {
+            lanContentCount.setText(count);
+        }
+        String[] keys = {"syncMemory", "syncTodo",
+                "syncPeople", "syncPrefs"};
+        for (int i = 0; i < keys.length; i++) {
+            boolean on = isOn(keys[i]);
+            if (lanContentSwitches[i] != null
+                    && lanContentSwitches[i]
+                            instanceof KaiSwitch) {
+                ((KaiSwitch) lanContentSwitches[i])
+                        .setOn(on);
+            }
+        }
+        // 设备行：本机 pill 随总开关；平板那行看
+        // LanSync 发现。
+        refreshSyncDeviceRows(lan);
+        String st = MultiSync.syncStatusLine(this);
+        if (lanSyncStatus != null) {
+            lanSyncStatus.setText(st);
+        }
+        // v1314：第二组「配置共享」不归第一组总开关管——通知镜像
+        // 开关只跟自家 lanSync 键走，主设备/同步口令两行值另刷。
+        if (lanMirrorSwitch != null
+                && lanMirrorSwitch instanceof KaiSwitch) {
+            ((KaiSwitch) lanMirrorSwitch).setOn(isOn("lanSync"));
+        }
+        refreshShareRows();
+    }
+
+    /** v1314：第二组「配置共享」值行刷新——主设备与同步口令的右端
+     * 值随当前状态走（进页 / 选完主设备 / 改完口令三处都调）。 */
+    private void refreshShareRows() {
+        if (sharePrimaryValue != null) {
+            sharePrimaryValue.setText(CfgShare.isReader(this)
+                    ? "共享自：" + CfgShare.primaryLabel(this)
+                    : "本机（自己作主设备）");
+        }
+        if (sharePassValue != null) {
+            sharePassValue.setText(CfgShare.hasPassphrase(this)
+                    ? "已设置" : "未设置");
+        }
+    }
+
+    /** v1314：第二组「共用」展示行（开关与选项 / AI 通道 / 天气源）——
+     * 只展示、不设开关、不点开，右端值「共用」。 */
+    private LinearLayout shareSharedRow(String glyph,
+            String title, String sub) {
+        LinearLayout row = flatNavRow(glyph, title, sub);
+        TextView v = new TextView(this);
+        v.setText("共用");
+        v.setTextSize(13);
+        v.setTextColor(Color.rgb(13, 159, 138));
+        row.addView(v);
+        return row;
+    }
+
+    /** v1314：主设备选择——底部弹窗（LanSyncActivity.pickPrimary 同
+     * 口径：当前主设备标「当前」badge 置顶 + ✓，其余按发现序跟后；
+     * 选 self = 本机作主、存空串）。选完只刷本组值行。 */
+    private void pickPrimary1314() {
+        final List<String[]> rows =
+                LanSync.peersForUi(this);
+        String prim = CfgShare.primaryDev(this);
+        List<SettingsUi.PickItem> curItems =
+                new ArrayList<>();
+        List<SettingsUi.PickItem> restItems =
+                new ArrayList<>();
+        for (int i = 0; i < rows.size(); i++) {
+            final String[] r = rows.get(i);
+            final String mark = cell1314(r, 0);
+            boolean self = "self".equals(mark);
+            boolean isCur = self
+                    ? (prim == null || prim.isEmpty()
+                            || prim.equals(
+                                    LanSync.myDevId(
+                                            this)))
+                    : mark.equals(prim);
+            String sub = self ? "本机"
+                    : ("1".equals(cell1314(r, 2))
+                            ? "" : "离线");
+            SettingsUi.PickItem item =
+                    new SettingsUi.PickItem(
+                            cell1314(r, 1), sub,
+                            isCur ? "当前" : "", isCur,
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    CfgShare.setPrimaryDev(
+                                            MainActivity.this,
+                                            "self".equals(mark)
+                                                    ? "" : mark);
+                                    refreshShareRows();
+                                }
+                            });
+            if (isCur) {
+                curItems.add(item);
+            } else {
+                restItems.add(item);
+            }
+        }
+        List<SettingsUi.PickItem> items =
+                new ArrayList<>(curItems);
+        items.addAll(restItems);
+        List<SettingsUi.PickSection> secs =
+                new ArrayList<>();
+        secs.add(new SettingsUi.PickSection("", items));
+        SettingsUi.showPicker(this, "选择主设备", null,
+                secs, null, null);
+    }
+
+    private static String cell1314(String[] r, int i) {
+        return r != null && i < r.length && r[i] != null
+                ? r[i] : "";
+    }
+
+    /** v1314：同步口令——底部表单（LanSyncActivity.editPassphrase
+     * 同口径：密码型输入框；已设口令时表单内一颗「清除口令」次钮，
+     * 点后即清并刷新本组值行；清空输入框点保存同样是清除）。 */
+    private void editPassphrase1314() {
+        final android.widget.EditText et =
+                SettingsUi.styledInput(this,
+                        "各台设备设同一串口令");
+        et.setInputType(android.text.InputType
+                .TYPE_CLASS_TEXT
+                | android.text.InputType
+                        .TYPE_TEXT_VARIATION_PASSWORD);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams etlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        etlp.topMargin = dp(8);
+        content.addView(et, etlp);
+        if (CfgShare.hasPassphrase(this)) {
+            final TextView clear = SettingsUi.softBtn(
+                    this, "清除口令");
+            clear.setTextColor(SettingsUi.ROSE);
+            clear.setBackground(SettingsUi.rounded(
+                    SettingsUi.ROSE_BG, dp(999)));
+            LinearLayout.LayoutParams clp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .MATCH_PARENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            clp.topMargin = dp(10);
+            clear.setLayoutParams(clp);
+            clear.setPadding(0, dp(10), 0, dp(10));
+            clear.setOnClickListener(
+                    new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            CfgShare.setPassphrase(
+                                    MainActivity.this,
+                                    "");
+                            et.setText("");
+                            clear.setText("已清除");
+                            clear.setEnabled(false);
+                            refreshShareRows();
+                            android.widget.Toast.makeText(
+                                    MainActivity.this,
+                                    "口令已清除",
+                                    android.widget.Toast
+                                            .LENGTH_SHORT)
+                                    .show();
+                        }
+                    });
+            content.addView(clear);
+        }
+        SettingsUi.showForm(this, "同步口令",
+                "各台设备设同一串口令，读共享配置"
+                        + "与数据服务都要过口令",
+                content, "保存",
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        CfgShare.setPassphrase(
+                                MainActivity.this,
+                                et.getText().toString()
+                                        .trim());
+                        refreshShareRows();
+                    }
+                });
+    }
+
+    private void refreshSyncDeviceRows(boolean lan) {
+        if (lanSelfSub != null) {
+            lanSelfSub.setText(lan
+                    ? "本机 · 已连接" : "本机 · 未开启同步");
+        }
+        if (lanSelfPill != null) {
+            lanSelfPill.setVisibility(lan
+                    ? View.VISIBLE : View.GONE);
+        }
+        if (lanTabletRow != null) {
+            lanTabletRow.setAlpha(lan ? 1f : 0.45f);
+            lanTabletRow.setEnabled(lan);
+        }
+        if (lanTabletSub != null) {
+            if (!lan) {
+                lanTabletSub.setText("");
+                if (lanTabletPill != null) {
+                    lanTabletPill.setVisibility(View.GONE);
+                }
+            } else {
+                String peerName = null;
+                try {
+                    for (String[] row : LanSync
+                            .peersForUi(this)) {
+                        if ("self".equals(row[0])) {
+                            continue;
+                        }
+                        if ("1".equals(row[2])) {
+                            peerName = row[1];
+                            break;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (peerName != null) {
+                    lanTabletSub.setText(peerName
+                            + " · 在线，同一 WiFi 下已发现 / "
+                            + "同步来的内容会标它的机型名，本机不标");
+                    if (lanTabletPill != null) {
+                        lanTabletPill.setVisibility(
+                                View.VISIBLE);
+                    }
+                } else {
+                    lanTabletSub.setText(
+                            "同一 WiFi 下暂未发现其他设备");
+                    if (lanTabletPill != null) {
+                        lanTabletPill.setVisibility(
+                                View.GONE);
+                    }
+                }
+            }
+        }
+    }
+
+    /** v1313：局域网同步总开关拨动后的副作用。开：
+     * 局域网那路先给 NS 发广播启传输；跑一次同步（结果弹 toast，内容全关
+     * 时只弹提示、不跑）。关：只停同步，本地数
+     * 据不动（预览定版）。 */
+    private void onSyncMasterToggled(String key,
+            boolean now) {
+        refreshSyncLinkage();
+        if ("lanDataSync".equals(key)) {
+            try {
+                Intent it = new Intent(
+                        NotificationService
+                                .ACTION_LANSYNC_TOGGLE);
+                it.setPackage(getPackageName());
+                it.putExtra("on", now);
+                sendBroadcast(it);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (!now) {
+            Toast.makeText(this,
+                    "已关闭 · 本地数据不受影响",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (MultiSync.contentOnCount(this) == 0) {
+            Toast.makeText(this,
+                    "已开启，但四项内容都关着，不会同步东西",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this,
+                "已开启 · 同一 WiFi 下自动发现",
+                Toast.LENGTH_SHORT).show();
+        syncNowFromPage(false);
+    }
+
+    /** v1307：立即同步（旧预览行为 + 新预览验
+     * 点）。总开关关着点它弹提示；开着跑一次，
+     * 按钮变「同步中…」置灰，完事恢复、状态行
+     * 刷新、结果弹 toast（主开关刚开那次不弹成
+     * 功 toast，免得和「已开启」那句重了）。 */
+    private void syncNowFromPage(final boolean toastOnOk) {
+        final boolean masterOn = isOn("lanDataSync");
+        if (!masterOn) {
+            Toast.makeText(this,
+                    "先打开上面的局域网同步总开关",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final TextView btn = lanSyncNowBtn;
+        final TextView status = lanSyncStatus;
+        if (btn != null) {
+            btn.setText("同步中…");
+            btn.setEnabled(false);
+            btn.setAlpha(0.5f);
+        }
+        if (status != null) {
+            status.setText("正在同步…");
+        }
+        MultiSync.syncNow(this,
+                new MultiSync.SyncCallback() {
+                    @Override
+                    public void onOk(final String summary) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (btn != null) {
+                                    btn.setText("立即同步");
+                                    btn.setEnabled(true);
+                                    btn.setAlpha(1f);
+                                }
+                                refreshSyncLinkage();
+                                if (toastOnOk) {
+                                    Toast.makeText(
+                                            MainActivity.this,
+                                            summary,
+                                            Toast.LENGTH_SHORT)
+                                            .show();
+                                }
+                            }
+                        });
+                    }
+
+                    @Override
+                    public void onError(final String why) {
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (btn != null) {
+                                    btn.setText("立即同步");
+                                    btn.setEnabled(true);
+                                    btn.setAlpha(1f);
+                                }
+                                refreshSyncLinkage();
+                                Toast.makeText(
+                                        MainActivity.this,
+                                        why,
+                                        Toast.LENGTH_SHORT)
+                                        .show();
+                            }
+                        });
+                    }
+                });
     }
 
     private View buildDataCard() {
@@ -18815,21 +19815,6 @@ public class MainActivity extends Activity {
         secBanner.setLayoutParams(secBannerLp);
         secOffBanner = secBanner;
         card.addView(secBanner);
-        // v1153: 承接注记行（灰字）——v1151 逐项
-        // 全开承接为开放的用户才显（状态来源注
-        // 明，refreshSecZoneState 管显隐）。
-        TextView inheritNote = new TextView(this);
-        inheritNote.setText("当前开放状态由上一版的逐项全开承接而来（升级迁移，未经你改动）。");
-        inheritNote.setTextSize(12);
-        inheritNote.setTextColor(L_SUB);
-        LinearLayout.LayoutParams inheritLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        inheritLp.topMargin = dp(2);
-        inheritNote.setLayoutParams(inheritLp);
-        secInheritNote = inheritNote;
-        card.addView(inheritNote);
         TextView secNote = new TextView(this);
         secNote.setText("面板、播报、本地整理照常工作。");
         secNote.setTextSize(12);
@@ -18894,7 +19879,7 @@ public class MainActivity extends Activity {
         // 检查更新行（点法不变：v430 口径——只提示、
         // 从不静默安装）。
         LinearLayout row = flatNavRow("更", "检查更新",
-                "有新版时在这里提示");
+                null);
         TextView ver = new TextView(this);
         ver.setText("v" + appVersionName());
         ver.setTextSize(13);
@@ -18913,7 +19898,7 @@ public class MainActivity extends Activity {
         // v1019: 功耗统计入口（v1014 定版恢复）——
         // 模块自记活动量 + 估算耗电页。
         LinearLayout powerRow = flatNavRow("电", "耗电统计",
-                "取证与播报的耗电账");
+                null);
         powerRow.addView(flatChevron());
         powerRow.setOnClickListener(
                 new View.OnClickListener() {
@@ -18929,7 +19914,7 @@ public class MainActivity extends Activity {
         card.addView(hairline());
         // 关于轻气泡（点开页脚同款信息：仓库/酷安/咖啡/GPL）。
         LinearLayout aboutRow = flatNavRow("星", "关于轻气泡",
-                "版本信息·检查更新");
+                null);
         aboutRow.addView(flatChevron());
         aboutRow.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -18939,36 +19924,69 @@ public class MainActivity extends Activity {
         });
         card.addView(aboutRow);
         card.addView(hairline());
+        // v1318: 记忆本页重设计——口径说明与清空记忆本
+        // 从列表页撤到这里（预览 ji-yi-ben-zheng-ti-
+        // zhong-she-ji-yu-lan 改后）。
+        LinearLayout aboutMemRow = flatNavRow("记", "关于记忆本",
+                "口径：条目永不按时间过期");
+        aboutMemRow.addView(flatChevron());
+        aboutMemRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new android.app.AlertDialog
+                        .Builder(MainActivity.this)
+                        .setTitle("关于记忆本")
+                        .setMessage("口径不变：条目永不按时间过期、永不按条数淘汰。去向只有三种——你手动删、矫正替换、你手动教/改。删掉的不会再学回来。")
+                        .setPositiveButton("知道了", null)
+                        .show();
+            }
+        });
+        card.addView(aboutMemRow);
+        searchTargets.put("aboutmemory", aboutMemRow);
+        card.addView(hairline());
+        LinearLayout clearMemRow = flatNavRow("清", "清空记忆本",
+                "记下的事全部删掉，删了找不回来");
+        clearMemRow.addView(flatChevron());
+        clearMemRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                new android.app.AlertDialog
+                        .Builder(MainActivity.this)
+                        .setTitle("清空记忆本")
+                        .setMessage("记下的事会全部删掉，删了找不回来。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("清空",
+                                new android.content
+                                        .DialogInterface
+                                        .OnClickListener() {
+                                            @Override
+                                            public void onClick(
+                                                    android.content
+                                                            .DialogInterface d,
+                                                    int w) {
+                                                AiMemory.save(
+                                                        MainActivity.this,
+                                                        AiMemory.empty());
+                                                Toast.makeText(
+                                                        MainActivity.this,
+                                                        "已清空",
+                                                        Toast.LENGTH_SHORT)
+                                                        .show();
+                                            }
+                                        }).show();
+            }
+        });
+        card.addView(clearMemRow);
+        searchTargets.put("clearmemory", clearMemRow);
+        card.addView(hairline());
         // v1125: 原「节日皮肤收藏」入口行整段摘除——
         // 皮肤选择已统一进设置页「皮肤」一行（皮肤页
         // 内含通用皮肤/节日皮肤/节气皮肤三组），不再有
         // 分散的收藏入口。
-        // v1081【面板同步入口】局域网面板同步——wei
-        // 定版：入口放「数据与关于」一节（预览定
-        // 稿），行样式与同卡导航行同款；右端小字显
-        // 示开关状态（开/关），回前台在 onResume
-        // 刷新。总开关本体在 LanSyncActivity 页内
-        // （默认关），本行只导航 + 报状态。
-        final LinearLayout lanSyncRow = flatNavRow(
-                "享", "配置共享",
-                "同一 WiFi 下选一台主设备");
-        lanSyncState = new android.widget.TextView(this);
-        lanSyncState.setText(lanSyncOn()
-                ? "已开启" : "已关闭");
-        lanSyncState.setTextSize(13);
-        lanSyncState.setTextColor(L_SUB);
-        lanSyncRow.addView(lanSyncState);
-        lanSyncRow.addView(flatChevron());
-        lanSyncRow.setOnClickListener(
-                new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        startActivity(new Intent(
-                                MainActivity.this,
-                                LanSyncActivity.class));
-                    }
-                });
-        card.addView(lanSyncRow);
+        // v1314：原 v1081「面板同步入口」配置共享导航行整段摘除——
+        // 配置共享已并进「我的 › 局域网同步与共享」页第二组（见
+        // buildLanSyncPage），总览卡里不再留第二个配置共享入口；
+        // LanSyncActivity 本体不动（同步方向/设备列表仍在那页）。
         // v1167: 到家判定测试区（wei 定）——本
         // 批测试开关单独成区叠在本卡末尾：到家
         // 播报冷却、判定总开关、四组证据开关、
@@ -19275,7 +20293,7 @@ public class MainActivity extends Activity {
                 }));
         voiceTestFoldBlock.addView(buildVoiceTestRow(
                 "merged", "到达合并播报测试",
-                "同一应用连发多条时的计数句通道",
+                null,
                 new Runnable() {
                     @Override
                     public void run() {
@@ -19284,7 +20302,7 @@ public class MainActivity extends Activity {
                 }));
         voiceTestFoldBlock.addView(buildVoiceTestRow(
                 "msg", "消息提醒测试",
-                "样例微信消息走消息提醒组词与出声口",
+                null,
                 new Runnable() {
                     @Override
                     public void run() {
@@ -19303,8 +20321,7 @@ public class MainActivity extends Activity {
                 }));
         voiceTestFoldBlock.addView(buildVoiceTestRow(
                 "today", "今日心语测试",
-                "心语真生成一句，走今日心语落卡与"
-                        + "出声口",
+                null,
                 new Runnable() {
                     @Override
                     public void run() {
@@ -19353,7 +20370,7 @@ public class MainActivity extends Activity {
                 }));
         voiceTestFoldBlock.addView(buildVoiceTestRow(
                 "download", "下载完成播报测试",
-                "走下载完成帧：出声 + 下载卡渲染",
+                null,
                 new Runnable() {
                     @Override
                     public void run() {
@@ -19372,7 +20389,7 @@ public class MainActivity extends Activity {
                 }));
         voiceTestFoldBlock.addView(buildVoiceTestRow(
                 "borrowtest", "借道试听测试",
-                "借道腿直测（系统 AI 音色）",
+                null,
                 new Runnable() {
                     @Override
                     public void run() {
@@ -19381,7 +20398,7 @@ public class MainActivity extends Activity {
                 }));
         voiceTestFoldBlock.addView(buildVoiceTestRow(
                 "ownkeytest", "自带 Key 试听测试",
-                "自带 Key 合成腿直测",
+                null,
                 new Runnable() {
                     @Override
                     public void run() {
@@ -19406,7 +20423,7 @@ public class MainActivity extends Activity {
                     }));
             voiceTestFoldBlock.addView(buildVoiceTestRow(
                     "origsound", "原通知音效测试",
-                    "补播系统默认通知音（原通知音效口）",
+                    null,
                     new Runnable() {
                         @Override
                         public void run() {
@@ -19525,6 +20542,17 @@ public class MainActivity extends Activity {
                     "item", "推荐东西 · 打开看看",
                     "打开淘宝并搜「抽纸」",
                     "recotest_item"));
+            // v1329: 追剧推荐测试（悬疑犯罪·《白夜追
+            // 凶》）与附近美食测试（现调高德周边餐
+            // 饮 POI，按口味挑一家、卡上导航）。
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "drama", "推荐剧 · 打开看看",
+                    "打开视频 App 并搜「白夜追凶」",
+                    "recotest_drama"));
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "food", "附近美食 · 导航",
+                    "按口味挑一家附近的店，高德导航",
+                    "recotest_food"));
             recoTestFoldBlock.addView(buildRecoTestRow(
                     "direct", "链接记忆 · 第二次直达",
                     recoLinkSub(),
@@ -19574,11 +20602,14 @@ public class MainActivity extends Activity {
         t.setTextSize(14.5f);
         t.setTextColor(L_INK);
         texts.addView(t);
-        TextView s = new TextView(this);
-        s.setText(sub);
-        s.setTextSize(12);
-        s.setTextColor(L_SUB);
-        texts.addView(s);
+        // A-1321: 副文案已删的行不建副文案行。
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(sub);
+            s.setTextSize(12);
+            s.setTextColor(L_SUB);
+            texts.addView(s);
+        }
         row.addView(texts);
         row.addView(flatChevron());
         row.setOnClickListener(
@@ -20728,7 +21759,8 @@ public class MainActivity extends Activity {
     }
 
     /** v1167: 刷新手动登记只读行（建卡与回
-     * 前台各一次，口径同 lanSyncState）。 */
+     * 前台各一次；v1314：原「口径同 lanSyncState」
+     * 一句随那行摘除——lanSyncState 已不在）。 */
     private void refreshManRegLines() {
         if (manRegHomeLine != null) {
             try {
@@ -20788,17 +21820,9 @@ public class MainActivity extends Activity {
                 + " off (v1151 all nine open)");
     }
 
-    /** v1081: 面板同步总开关现值（prefs 直读，与
-     * LanSyncActivity / LanSync 引擎同键同口径）。 */
-    boolean lanSyncOn() {
-        try {
-            return getSharedPreferences(
-                    "flymebobo_features", MODE_PRIVATE)
-                    .getBoolean("lanSync", false);
-        } catch (Throwable t) {
-            return false;
-        }
-    }
+    /** v1314：原 v1081 lanSyncOn() 已摘——唯一调用方（总览卡配置
+     * 共享入口行）随合并撤掉；通知镜像现值改由 isOn("lanSync")
+     * 直读（见 refreshSyncLinkage）。 */
 
     /** v1125: 设置页「皮肤」入口行右端小字——当
      * 前在场皮肤的款名（如实显：手动选的节日/
@@ -20899,8 +21923,7 @@ public class MainActivity extends Activity {
         box.addView(title);
         final android.widget.CheckBox cbGeneral =
                 new android.widget.CheckBox(this);
-        cbGeneral.setText("普通设置（规则、场景、声音、"
-                + "提示词与一般开关）");
+        cbGeneral.setText("普通设置");
         cbGeneral.setChecked(true);
         cbGeneral.setButtonTintList(android.content.res.ColorStateList.valueOf(PILL_TEAL));
         cbGeneral.setTextColor(L_INK);
@@ -20908,7 +21931,7 @@ public class MainActivity extends Activity {
         box.addView(cbGeneral);
         final android.widget.CheckBox cbAppearance =
                 new android.widget.CheckBox(this);
-        cbAppearance.setText("皮肤与外观（选皮与面板样式）");
+        cbAppearance.setText("皮肤与外观");
         cbAppearance.setChecked(true);
         cbAppearance.setButtonTintList(android.content.res.ColorStateList.valueOf(PILL_TEAL));
         cbAppearance.setTextColor(L_INK);
@@ -20916,8 +21939,7 @@ public class MainActivity extends Activity {
         box.addView(cbAppearance);
         final android.widget.CheckBox cbSensitive =
                 new android.widget.CheckBox(this);
-        cbSensitive.setText("敏感段（安全区与验证码开关"
-                + "状态、高德 Key 密文）");
+        cbSensitive.setText("敏感段");
         cbSensitive.setChecked(false);
         cbSensitive.setButtonTintList(android.content.res.ColorStateList.valueOf(PILL_TEAL));
         cbSensitive.setTextColor(L_INK);
@@ -21225,13 +22247,16 @@ public class MainActivity extends Activity {
         linearLayout4.addView(buildSwitch);
         linearLayout3.addView(linearLayout4);
         linearLayout3.addView(hairline());
-        TextView textView = new TextView(this);
-        textView.setText(feature.body);
-        textView.setTextSize(13.0f);
-        textView.setTextColor(L_BODY);
-        textView.setLineSpacing(0.0f, 1.7f);
-        textView.setPadding(0, dp(10), 0, dp(4));
-        linearLayout3.addView(textView);
+        // A-1321: 正文已删的卡不建正文段, 不留空展开位。
+        if (feature.body != null && !feature.body.isEmpty()) {
+            TextView textView = new TextView(this);
+            textView.setText(feature.body);
+            textView.setTextSize(13.0f);
+            textView.setTextColor(L_BODY);
+            textView.setLineSpacing(0.0f, 1.7f);
+            textView.setPadding(0, dp(10), 0, dp(4));
+            linearLayout3.addView(textView);
+        }
         LinearLayout linearLayout5 = new LinearLayout(this);
         linearLayout5.setOrientation(1);
         boolean z = true;
@@ -21828,29 +22853,35 @@ public class MainActivity extends Activity {
                 voiceArrivalSub = sub2;
                 refreshVoiceArrivalSub();
             }
+            if ("lanDataSync".equals(sub.key)) {
+                lanMasterSub = sub2;
+            }
         }
         row.addView(texts);
 
         if (sub.noSwitch) {
             // v346: 不设开关。点行展开/收起介绍（body）。
-            final TextView intro = new TextView(this);
-            intro.setText(sub.body);
-            intro.setTextSize(12);
-            intro.setTextColor(L_BODY);
-            intro.setLineSpacing(0, 1.6f);
-            intro.setPadding(0, dp(4), 0, dp(10));
-            intro.setVisibility(View.GONE);
             wrap.addView(row);
-            wrap.addView(intro);
-            final boolean[] expanded = new boolean[]{false};
-            row.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    expanded[0] = !expanded[0];
-                    intro.setVisibility(expanded[0]
-                            ? View.VISIBLE : View.GONE);
-                }
-            });
+            // A-1321: 正文已删的行不建介绍段、不挂展开。
+            if (sub.body != null && !sub.body.isEmpty()) {
+                final TextView intro = new TextView(this);
+                intro.setText(sub.body);
+                intro.setTextSize(12);
+                intro.setTextColor(L_BODY);
+                intro.setLineSpacing(0, 1.6f);
+                intro.setPadding(0, dp(4), 0, dp(10));
+                intro.setVisibility(View.GONE);
+                wrap.addView(intro);
+                final boolean[] expanded = new boolean[]{false};
+                row.setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        expanded[0] = !expanded[0];
+                        intro.setVisibility(expanded[0]
+                                ? View.VISIBLE : View.GONE);
+                    }
+                });
+            }
             return wrap;
         }
         final View sw = buildSwitch(sub, row);
@@ -22150,6 +23181,44 @@ public class MainActivity extends Activity {
                     }
                     refreshSecZoneState();
                 }
+                // v1307：多端同步总开关——拨动后联动
+                // 刷新（另一边置灰/副文案/计数）+ 副
+                // 作用（开：启传输、跑一次同步；关：
+                // 只停同步，本地数据不动）。
+                if ("lanDataSync".equals(f.key)) {
+                    onSyncMasterToggled(f.key, now);
+                }
+                // v1314：通知镜像开关——拨动后给 NS 发广播启停
+                // 镜像传输（与 LanSyncActivity 总开关同口径：prefs
+                // 落盘与 saveAll 在通用分支已做，这里只补广播；
+                // NS 侧按 lanSync / lanDataSync 合并态启停，见
+                // onLanSyncToggle——只关镜像不关数据同步，反之
+                // 亦然，两组互不影响）。
+                if ("lanSync".equals(f.key)) {
+                    try {
+                        Intent it = new Intent(
+                                NotificationService
+                                        .ACTION_LANSYNC_TOGGLE);
+                        it.setPackage(getPackageName());
+                        it.putExtra("on", now);
+                        sendBroadcast(it);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                // v1307：同步内容开关——拨动后刷新两
+                // 页计数；四项全关弹提示（预览定版）。
+                if ("syncMemory".equals(f.key)
+                        || "syncTodo".equals(f.key)
+                        || "syncPeople".equals(f.key)
+                        || "syncPrefs".equals(f.key)) {
+                    refreshSyncLinkage();
+                    if (MultiSync.contentOnCount(
+                            MainActivity.this) == 0) {
+                        Toast.makeText(MainActivity.this,
+                                "四项都关了，开启同步也不会同步内容",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                }
                 // v991: 语音播报总开关——拨它时九个子行
                 // 开关同步置灰/恢复（联动，同 mask 口径）。
                 if ("voiceAnnounce".equals(f.key)) {
@@ -22375,6 +23444,14 @@ public class MainActivity extends Activity {
         // v956: 任务机器人换供血默认关（与 agentSwap
         // 同口径：不在 FEATURES 表里，必须在此钉死）。
         if ("robotBrainSwap".equals(key)) return false;
+        // v1313：局域网同步总开关默认关（用户亲手开才同
+        // 步）；四项内容开关默认开（全同步口径，
+        // wei 01:50 定）。
+        if ("lanDataSync".equals(key)) return false;
+        if ("syncMemory".equals(key)) return true;
+        if ("syncTodo".equals(key)) return true;
+        if ("syncPeople".equals(key)) return true;
+        if ("syncPrefs".equals(key)) return true;
         if ("msgRemindContent".equals(key)) return true;
         if ("digestAi".equals(key)) return true;
         // v840: digestAiFast / morningAiFast 两键已随
@@ -23385,8 +24462,7 @@ public class MainActivity extends Activity {
             final View selfuseRow;
             if (!FeatureFlags.RELEASE_FLAVOR) {
                 selfuseRow = wxSrcOptRow1264(box, "自用（彩云）",
-                        "你的彩云 Key，彩云优先 · "
-                                + "高德兜底",
+                        null,
                         curMode == 1);
             } else {
                 selfuseRow = null;
@@ -23521,11 +24597,14 @@ public class MainActivity extends Activity {
         t.setTypeface(t.getTypeface(),
                 android.graphics.Typeface.BOLD);
         texts.addView(t);
-        TextView s = new TextView(this);
-        s.setText(sub);
-        s.setTextSize(12);
-        s.setTextColor(L_SUB);
-        texts.addView(s);
+        // A-1321: 副文案已删的行不建副文案行。
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(sub);
+            s.setTextSize(12);
+            s.setTextColor(L_SUB);
+            texts.addView(s);
+        }
         row.addView(texts);
         TextView mark = new TextView(this);
         mark.setTextSize(16);
@@ -23685,7 +24764,7 @@ public class MainActivity extends Activity {
         sixAdd("xinyu", sixText("语音小类 · 每小类一个 AI 开关",
                 13, L_SUB, true));
         String[][] rows = {
-                {"scene", "场景心语", "按当前场景主动开口"},
+                {"scene", "场景心语", ""},
                 {"chat", "今日闲话", "想到什么说什么"},
                 {"home", "到家问候", "心语现编一句 · 最低优先"},
                 {"weather", "恶劣天气", "台风级才开口"},
@@ -23695,10 +24774,11 @@ public class MainActivity extends Activity {
                 "雨", "办"};
         for (int i = 0; i < rows.length; i++) {
             String id = rows[i][0];
+            String off169 = XinyuCls.offLineOf(id);
             View row = buildSubSwitch(new Feature(
                     "aiCls_" + id, rows[i][1],
-                    rows[i][2] + " · "
-                            + XinyuCls.offLineOf(id),
+                    rows[i][2].isEmpty() ? off169
+                            : rows[i][2] + " · " + off169,
                     "", Color.rgb(13, 159, 138), glyphs[i],
                     true, null));
             lightAiSubViews.put("aiCls_" + id, row);

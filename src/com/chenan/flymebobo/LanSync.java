@@ -151,6 +151,13 @@ public class LanSync {
 
     public static volatile ExtHandler extHandler;
 
+    /** v1307：多端同步的扩展行出口（MultiSync
+     * 注册）：带 "multiSync" 标记的行整行交给
+     * 本处理器；与 CfgShare 的 extHandler 并行，
+     * 不共用（CfgShare 那路只放主设备、要口令，
+     * 不合对等数据同步）。 */
+    public static volatile ExtHandler syncExtHandler;
+
     private static final Object LOCK = new Object();
     private static volatile boolean running = false;
     private static Context appCtx;
@@ -317,6 +324,12 @@ public class LanSync {
         // v1150: 配置共享引擎随 LanSync 启停。
         try {
             CfgShare.attach(appCtx);
+        } catch (Throwable ignored) {
+        }
+        // v1307：多端同步的局域网出口随 LanSync 启
+        // 停（数据同步与通知同步共用同一条传输）。
+        try {
+            MultiSync.attachLan(appCtx);
         } catch (Throwable ignored) {
         }
         // 已有对端条目先补投面板（NS/SystemUI 重启后
@@ -1115,12 +1128,34 @@ public class LanSync {
         }
         // v1150: cfgShare 行（加密载荷）放宽到 1MB，
         // 通知事件行仍守 16KB 上限。
+        // v1307：multiSync 行（同步记录块）同样
+        // 放宽到 1MB。
         if (line.length() > 16384
-                && !line.contains("\"cfgShare\"")) {
+                && !line.contains("\"cfgShare\"")
+                && !line.contains("\"multiSync\"")) {
             return;
         }
         try {
             JSONObject o = new JSONObject(line);
+            if (o.has("multiSync")) {
+                ExtHandler h = syncExtHandler;
+                if (h != null && c.dev != null) {
+                    final Conn cc = c;
+                    try {
+                        h.onLine(c.dev, o,
+                                new ExtSend() {
+                                    @Override
+                                    public void send(
+                                            JSONObject oo) {
+                                        cc.send(oo
+                                                .toString());
+                                    }
+                                });
+                    } catch (Throwable ignored) {
+                    }
+                }
+                return;
+            }
             if (o.has("cfgShare")) {
                 ExtHandler h = extHandler;
                 if (h != null && c.dev != null) {

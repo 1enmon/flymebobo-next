@@ -337,13 +337,13 @@ public class PowerStatsActivity extends Activity {
                 "借道 " + s.aiBorrow + " · Key " + s.aiKey,
                 true);
         addRow(card, "🔊", "语音播报",
-                "直连合成 + 播放",
+                null,
                 s.voiceCount + " 次 · "
                         + Math.round(s.voiceMs / 1000.0) + " 秒",
                 "估算 " + fmtMah(s.estVoiceMah()) + " mAh",
                 true);
         addRow(card, "📲", "唤醒 Aicy",
-                "借道前无脸唤醒",
+                "借道前后台唤醒",
                 s.wake + " 次",
                 "其后续耗电记 Aicy 账",
                 true);
@@ -661,11 +661,13 @@ public class PowerStatsActivity extends Activity {
         n.setTextColor(INK);
         n.setTypeface(Typeface.DEFAULT_BOLD);
         nameBox.addView(n);
-        TextView sb = new TextView(this);
-        sb.setText(sub);
-        sb.setTextSize(11.5f);
-        sb.setTextColor(FAINT);
-        nameBox.addView(sb);
+        if (sub != null && !sub.isEmpty()) {
+            TextView sb = new TextView(this);
+            sb.setText(sub);
+            sb.setTextSize(11.5f);
+            sb.setTextColor(FAINT);
+            nameBox.addView(sb);
+        }
         LinearLayout.LayoutParams nlp =
                 new LinearLayout.LayoutParams(0,
                         LinearLayout.LayoutParams.WRAP_CONTENT,

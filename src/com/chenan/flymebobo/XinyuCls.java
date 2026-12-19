@@ -103,18 +103,20 @@ public final class XinyuCls {
     public static final String NEW_SIT_LONG = "sit-long";
     public static final String NEW_SHOP_VISIT = "shop-visit";
     public static final String NEW_RELAY = "relay";
+    // v1329: 追剧推荐（歌剧风格体系·剧那路）。
+    public static final String NEW_DRAMA = "drama";
 
     public static final String[] NEW_IDS = {
             NEW_LISTEN, NEW_RESTOCK, NEW_GOWORK,
             NEW_MEDS, NEW_WEEKEND, NEW_PAYDAY,
             NEW_SHOP_ARRIVE, NEW_SIT_LONG,
-            NEW_SHOP_VISIT, NEW_RELAY};
+            NEW_SHOP_VISIT, NEW_RELAY, NEW_DRAMA};
 
     public static final String[] NEW_NAMES = {
             "常听推荐", "补货提醒", "出门前通勤提醒",
             "吃药喝水提醒", "周末休闲推荐", "发薪日提醒",
             "商家到达转告", "久坐提醒",
-            "常去的店到店提醒", "提醒别人复述"};
+            "常去的店到店提醒", "提醒别人复述", "追剧推荐"};
 
     public static boolean isNewFeature(String scene) {
         if (scene == null) {

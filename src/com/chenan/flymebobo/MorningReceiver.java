@@ -7124,6 +7124,20 @@ public class MorningReceiver extends BroadcastReceiver {
             String material, String matKind, String basis,
             String dedupKey, String shopKey,
             String recoName, String recoApp) {
+        return sendScenePrep(ctx, places, scene,
+                material, matKind, basis, dedupKey,
+                shopKey, recoName, recoApp, null);
+    }
+
+    /** v1329: sendScenePrep 的带风格版——风格推荐
+     * 的风格/类型随 prep 一起发到生成侧挂卡；不带
+     * 风格时与十参版完全一致。 */
+    static boolean sendScenePrep(Context ctx,
+            SharedPreferences places, String scene,
+            String material, String matKind, String basis,
+            String dedupKey, String shopKey,
+            String recoName, String recoApp,
+            String style) {
         long now = System.currentTimeMillis();
         if (XinyuEnh.inQuietHours(ctx)) {
             FileLog.i("Xinyu skip trigger=scene scene="
@@ -7168,6 +7182,9 @@ public class MorningReceiver extends BroadcastReceiver {
         }
         if (recoApp != null) {
             prep.putExtra(EXTRA_RECO_APP, recoApp);
+        }
+        if (style != null) {
+            prep.putExtra(EXTRA_STYLE, style);
         }
         ctx.sendBroadcast(prep);
         FileLog.i("Xinyu prep trigger=scene scene=" + scene
@@ -7230,6 +7247,10 @@ public class MorningReceiver extends BroadcastReceiver {
     /** v1260: 按条去重键广播 extra。 */
     public static final String EXTRA_DEDUP_KEY =
             "dedupKey";
+    /** v1329: 风格推荐广播 extra（歌剧风格体系：
+     * 这次按哪个风格/类型推，随 prep 发到生成侧；
+     * 空＝不是风格推荐）。 */
+    public static final String EXTRA_STYLE = "style";
 
     public static boolean diagTestBypass(Context ctx) {
         try {
@@ -7275,6 +7296,10 @@ public class MorningReceiver extends BroadcastReceiver {
         // 发到生成侧挂卡；别的场景不填）。
         public String recoName = null;
         public String recoApp = null;
+        // v1329: 风格推荐载荷（这次按哪个风格/类
+        // 型推，随 prep 发到生成侧；空＝不是风格
+        // 推荐）。
+        public String style = null;
     }
 
     private static TrigResult trigNo(String learned,
@@ -7534,15 +7559,75 @@ public class MorningReceiver extends BroadcastReceiver {
             c.pkg = intent.getStringExtra("pkg");
             c.keyword = intent.getStringExtra("keyword");
             c.text = intent.getStringExtra("text");
+            c.style = intent.getStringExtra("style");
             if (c.scene == null) c.scene = "";
             if (c.kind == null) c.kind = "";
             if (c.name == null) c.name = "";
             if (c.pkg == null) c.pkg = "";
             if (c.keyword == null) c.keyword = "";
+            if (c.style == null) c.style = "";
             RecoCard.remove(ctx, c.id);
             if ("dismiss".equals(act)) {
                 FileLog.i("RecoCard answer id=" + c.id
                         + " act=dismiss");
+                return;
+            }
+            // v1329: 「不感兴趣」——风格踩一脚（下次
+            // 同风格推荐变少），卡已撤。
+            if ("dislike".equals(act)) {
+                if (!c.style.isEmpty()) {
+                    StyleReco.noteFeedback(ctx, c.style,
+                            false);
+                }
+                FileLog.i("RecoCard answer id=" + c.id
+                        + " act=dislike style=" + c.style);
+                return;
+            }
+            // v1329: 「换一首/换一部」——从今天的最
+            // 新清单里找下一个同风格、没听过/没看
+            // 过的；没有就不换（不编）。同一天的一
+            // 次推荐名额不重复消耗。
+            if ("next".equals(act)) {
+                if (!c.style.isEmpty()) {
+                    String kind = "video".equals(c.kind)
+                            ? StyleReco.KIND_DRAMA
+                            : StyleReco.KIND_SONG;
+                    StyleReco.noteSkipped(ctx, kind,
+                            c.name);
+                    String next = StyleReco.nextPick(ctx,
+                            kind, c.style, c.name);
+                    if (next != null && !next.isEmpty()) {
+                        RecoCard.Card nc =
+                                new RecoCard.Card();
+                        nc.scene = c.scene;
+                        nc.kind = c.kind;
+                        nc.name = next;
+                        nc.keyword = next;
+                        nc.pkg = c.pkg;
+                        nc.style = c.style;
+                        nc.createdAt = System
+                                .currentTimeMillis();
+                        nc.id = "reco-" + c.scene + "-"
+                                + nc.createdAt;
+                        boolean isDrama = StyleReco
+                                .KIND_DRAMA.equals(kind);
+                        nc.text = isDrama
+                                ? "换一部「" + c.style
+                                        + "」类型的：《" + next
+                                        + "》，要不要打开看看？"
+                                : "换一首「" + c.style
+                                        + "」风格的：《" + next
+                                        + "》，还没听过，要不要"
+                                        + "放来听听？";
+                        RecoCard.offer(ctx, nc);
+                        FileLog.i("RecoCard answer id="
+                                + c.id + " act=next next="
+                                + next);
+                    } else {
+                        FileLog.i("RecoCard answer id="
+                                + c.id + " act=next none");
+                    }
+                }
                 return;
             }
             if ("play".equals(act)) {
@@ -7551,6 +7636,12 @@ public class MorningReceiver extends BroadcastReceiver {
                 boolean panelOpen = intent.getBooleanExtra(
                         "panelOpen", false);
                 if (panelOpen) {
+                    // v1329: 点了「放」＝接受了这次风格
+                    // 推荐（赞），下次同风格多推一点。
+                    if (!c.style.isEmpty()) {
+                        StyleReco.noteFeedback(ctx, c.style,
+                                true);
+                    }
                     FileLog.i("RecoCard answer id=" + c.id
                             + " act=play panelOpen deepLink");
                     return;
@@ -7563,7 +7654,11 @@ public class MorningReceiver extends BroadcastReceiver {
                         RecoCard.resolveOpen(ctx, c);
                 if (p != null && "search".equals(p.mode)
                         && p.uri != null && !p.uri.isEmpty()) {
-                    boolean ok = openRecoPlan(ctx, p, c);
+                    boolean ok = openRecoPlan(ctx, p, c, false);
+                    if (ok && !c.style.isEmpty()) {
+                        StyleReco.noteFeedback(ctx, c.style,
+                                true);
+                    }
                     FileLog.i("RecoCard answer id=" + c.id
                             + " act=play deepLink mode=search"
                             + " ok=" + ok + " " + p.detail);
@@ -7593,7 +7688,7 @@ public class MorningReceiver extends BroadcastReceiver {
                 }
                 boolean launched = panelDid;
                 if (!panelDid) {
-                    launched = launchAppPkg(ctx, pkg);
+                    launched = launchAppPkg(ctx, pkg, false);
                     FileLog.i("RecoPlay fgLaunch pkg="
                             + pkg + " ok=" + launched
                             + " via=app");
@@ -7603,6 +7698,11 @@ public class MorningReceiver extends BroadcastReceiver {
                 play.putExtra("pkg", pkg);
                 play.putExtra("song", c.name);
                 ctx.sendBroadcast(play);
+                // v1329: 点了「放」＝接受了这次风格推荐。
+                if (!c.style.isEmpty()) {
+                    StyleReco.noteFeedback(ctx, c.style,
+                            true);
+                }
                 FileLog.i("RecoCard answer id=" + c.id
                         + " act=play pkg=" + pkg
                         + " song=" + c.name
@@ -7622,6 +7722,12 @@ public class MorningReceiver extends BroadcastReceiver {
                     // 刷新一次用过的链接；搜索档无账
                     // 可记。不再重复打开。
                     ok = true;
+                    // v1329: 点了「打开看看」＝接受了
+                    // 这次风格推荐。
+                    if (!c.style.isEmpty()) {
+                        StyleReco.noteFeedback(ctx, c.style,
+                                true);
+                    }
                     if ("direct".equals(p.mode)
                             && c != null) {
                         RecoCard.saveLink(ctx, c.name,
@@ -7632,7 +7738,12 @@ public class MorningReceiver extends BroadcastReceiver {
                             + " ok=" + ok + " panelOpen "
                             + p.detail);
                 } else {
-                    ok = openRecoPlan(ctx, p, c);
+                    ok = openRecoPlan(ctx, p, c,
+                            FeatureFlags.miniwindow);
+                    if (ok && !c.style.isEmpty()) {
+                        StyleReco.noteFeedback(ctx, c.style,
+                                true);
+                    }
                     FileLog.i("RecoCard answer id=" + c.id
                             + " act=open mode=" + p.mode
                             + " ok=" + ok + " " + p.detail);
@@ -7651,7 +7762,8 @@ public class MorningReceiver extends BroadcastReceiver {
      * launch 只打开 App；直达链用过一次就刷新
      * 时间戳。返回是否成功发出。 */
     private static boolean openRecoPlan(Context ctx,
-            RecoCard.OpenPlan p, RecoCard.Card c) {
+            RecoCard.OpenPlan p, RecoCard.Card c,
+            boolean freeform) {
         try {
             if (p == null || p.mode == null
                     || p.mode.isEmpty()) {
@@ -7663,27 +7775,38 @@ public class MorningReceiver extends BroadcastReceiver {
                     Intent it = new Intent(
                             Intent.ACTION_VIEW,
                             android.net.Uri.parse(p.uri));
-                    it.addFlags(Intent
-                            .FLAG_ACTIVITY_NEW_TASK);
-                    ctx.startActivity(it);
-                    if ("direct".equals(p.mode)
-                            && c != null) {
-                        RecoCard.saveLink(ctx, c.name,
-                                c.kind, p.pkg, p.uri);
+                    // v1334: 推荐卡「打开」跟普通通知同步
+                    // 打开方式——走 MiniWindow 同款通道
+                    // （miniwindow 设置：小窗/全屏），不再
+                    // 裸 startActivity 恒全屏。失败回落到
+                    // 只打开 App（老规矩）。
+                    boolean ok = MiniWindow.startActivity(
+                            ctx, it, p.pkg, freeform);
+                    if (ok) {
+                        FileLog.i("RecoCard open mode=" + p.mode
+                                + " pkg=" + p.pkg + " mini="
+                                + freeform);
+                        if ("direct".equals(p.mode)
+                                && c != null) {
+                            RecoCard.saveLink(ctx, c.name,
+                                    c.kind, p.pkg, p.uri);
+                        }
+                        return true;
                     }
-                    return true;
+                    FileLog.i("RecoCard open uri fail "
+                            + p.mode + " mini open failed");
                 } catch (Throwable t) {
                     FileLog.i("RecoCard open uri fail "
                             + p.mode + " " + t);
-                    if (p.pkg != null
-                            && !p.pkg.isEmpty()) {
-                        return launchAppPkg(ctx, p.pkg);
-                    }
-                    return false;
                 }
+                if (p.pkg != null
+                        && !p.pkg.isEmpty()) {
+                    return launchAppPkg(ctx, p.pkg, freeform);
+                }
+                return false;
             }
             if ("launch".equals(p.mode)) {
-                return launchAppPkg(ctx, p.pkg);
+                return launchAppPkg(ctx, p.pkg, freeform);
             }
             return false;
         } catch (Throwable t) {
@@ -7695,7 +7818,7 @@ public class MorningReceiver extends BroadcastReceiver {
     /** v1271: 只打开 App（getLaunchIntentForPackage，
      * 与 BubbleWindow 现有四处同口径）。 */
     private static boolean launchAppPkg(Context ctx,
-            String pkg) {
+            String pkg, boolean freeform) {
         try {
             if (ctx == null || pkg == null
                     || pkg.isEmpty()) {
@@ -7704,9 +7827,15 @@ public class MorningReceiver extends BroadcastReceiver {
             Intent it = ctx.getPackageManager()
                     .getLaunchIntentForPackage(pkg);
             if (it == null) return false;
-            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(it);
-            return true;
+            // v1334: 与 openRecoPlan 同款——走 MiniWindow
+            // 通道（miniwindow 设置），不再裸 startActivity。
+            boolean ok = MiniWindow.startActivity(
+                    ctx, it, pkg, freeform);
+            if (ok) {
+                FileLog.i("RecoCard launch pkg=" + pkg
+                        + " mini=" + freeform);
+            }
+            return ok;
         } catch (Throwable t) {
             FileLog.i("RecoCard launch fail pkg=" + pkg
                     + " " + t);
@@ -7760,6 +7889,8 @@ testTag, false,
 return;
 }
 String scene = "song".equals(kind)? "listen"
+: "drama".equals(kind)? "drama"
+: "food".equals(kind)? "meal"
 : "item".equals(kind)? "restock"
 : "shop-visit";
 if (!bypass && XinyuEnh.isTopicSilent(ctx,
@@ -7790,6 +7921,7 @@ String matKind = scene;
 String recoName = null;
 String recoApp = null;
 String shopKey = null;
+String style = null;
 if ("song".equals(kind)) {
 String pkg = RecoCard.pickMusicPkg(ctx, null);
 if (pkg == null) {
@@ -7805,11 +7937,38 @@ material = ""
 // 到《》时挂卡用这个名（见 NS 侧
 // maybeOfferRecoCard listen 分支）。
 recoName = "退后";
+} else if ("drama".equals(kind)) {
+// v1329: 追剧推荐测试——风格固定写悬疑犯罪，
+// 验 drama 场景整条路（生成→卡→视频 App 搜剧）。
+material = ""
++ "追剧推荐：推荐《白夜追凶》这部剧。";
+recoName = "白夜追凶";
+style = "悬疑犯罪";
+} else if ("food".equals(kind)) {
+// v1329: 附近美食测试——现调一次高德周边餐饮
+// POI，按口味挑一家；没位置/没匹配到当场报
+// 没测成（不编店名）。
+String[] pick = testFoodPoi(ctx);
+if (pick == null) {
+VoiceAnnouncer.reportTestResult(ctx,
+testTag, false,
+"没测成：附近没有按他口味匹配到的店"
++ "（或没记下家/公司位置）");
+return;
+}
+material = "到饭点了，他在公司附近。附近推荐："
++ pick[0];
+recoName = pick[1];
+recoApp = RecoCard.PKG_AMAP;
 } else if ("shop".equals(kind)
 || "direct".equals(kind)) {
 material = ""
 + "常去的店推荐：老街砂锅米线。";
 shopKey = "老街砂锅米线";
+// v1328: 这条测试场景是美团点单习惯（「再点一份」），
+// 不是附近推荐——带来源 App=美团，卡应走美团搜，
+// 不走高德导航（见 NS 侧 shop 分支 recoApp 优先）。
+recoApp = RecoCard.PKG_MEITUAN;
 } else if ("item".equals(kind)) {
 material = ""
 + "补货提醒：抽纸快用完了。";
@@ -7842,6 +8001,9 @@ prep.putExtra(EXTRA_RECO_NAME, recoName);
 if (recoApp!= null) {
 prep.putExtra(EXTRA_RECO_APP, recoApp);
 }
+if (style!= null) {
+prep.putExtra(EXTRA_STYLE, style);
+}
 ctx.sendBroadcast(prep);
 FileLog.i("RecoTest real-flow fired kind=" + kind
 + " scene=" + scene + " tag=" + testTag);
@@ -7866,6 +8028,15 @@ testTag, false, "没测成：异常 " + t);
             if (today.equals(places.getString(
                     "sceneFiredDay_listen", ""))) {
                 return "今天已经推过常听了";
+            }
+            return null;
+        }
+        // v1329: 追剧推荐当天只推一次（账由生成侧
+        // 通用落账写 sceneFiredDay_drama）。
+        if ("drama".equals(scene)) {
+            if (today.equals(places.getString(
+                    "sceneFiredDay_drama", ""))) {
+                return "今天已经推过追剧了";
             }
             return null;
         }
@@ -8164,6 +8335,10 @@ testTag, false, "没测成：异常 " + t);
         if ("listen".equals(scene)) {
             return evalListen(ctx, places, mem, now);
         }
+        // v1329: 追剧推荐（歌剧风格体系·剧那路）。
+        if ("drama".equals(scene)) {
+            return evalDrama(ctx, places, mem, now);
+        }
         if ("restock".equals(scene)) {
             return evalRestock(ctx, places, mem, now);
         }
@@ -8232,6 +8407,51 @@ testTag, false, "没测成：异常 " + t);
                 "listen", null, null);
         r.matKind = "listen";
         r.basis = "idle-in-span hour=" + h;
+        return r;
+    }
+
+    /** v1329 ①' 追剧推荐：只读习惯·常看；周末
+     * 10:00–23:00 或平日 19:00–23:00、亮屏空闲
+     * 时才提；当天未推过（dedupWhy drama 分支）。
+     * 风格结论由 scDrama 占名额时再接（见
+     * attachStylePick），这里只给常看素材。 */
+    private static TrigResult evalDrama(Context ctx,
+            SharedPreferences places,
+            org.json.JSONObject mem, long now) {
+        java.util.List<org.json.JSONObject> es =
+                confirmedFor(mem, "watch");
+        if (es.isEmpty()) {
+            return trigNo("还没学到：记忆本里没有已转正"
+                    + "的常看条目", "不会触发：没学到常看");
+        }
+        String first = MemorySub.stripMoney(
+                es.get(0).optString("text", ""));
+        int h = hourOfMs(now);
+        int dow = java.util.Calendar.getInstance().get(
+                java.util.Calendar.DAY_OF_WEEK);
+        boolean weekend = dow == java.util.Calendar.SATURDAY
+                || dow == java.util.Calendar.SUNDAY;
+        int lo = weekend ? 10 : 19;
+        int hi = 23;
+        String learned = "常看：" + first + "；"
+                + (weekend ? "周末" : "平日")
+                + " " + lo + ":00–" + hi + ":00";
+        if (!screenInteractiveNow(ctx)) {
+            return trigNo(learned,
+                    "不会触发：现在不是空闲亮屏时段");
+        }
+        if (h < lo || h > hi) {
+            return trigNo(learned,
+                    "不会触发：不在追剧时段内");
+        }
+        TrigResult r = new TrigResult();
+        r.condMet = true;
+        r.learned = learned;
+        r.material = MemorySub.promptTextFor(mem,
+                "watch", null, null);
+        r.matKind = "drama";
+        r.basis = "idle-drama hour=" + h
+                + (weekend ? " weekend" : " weekday");
         return r;
     }
 
@@ -8323,6 +8543,22 @@ testTag, false, "没测成：异常 " + t);
                     + Math.max(0, slack) + " 天"
                     + (where.isEmpty() ? ""
                             : "；上次在" + where + "买");
+            // v1292: 订单账里有这家店最近买的菜，
+            // 写进 learned，补货提醒就能写明菜名
+            // （通知里没有菜名，菜名只在订单库里）。
+            String dish1292 = RootAppDb
+                    .latestDishForShop(ctx, shopKey, where);
+            // v1329: 订单账里没这家店的菜时，看菜
+            // 名是不是就藏在店名里（老街砂锅米线→
+            // 砂锅米线）；还是没有就不写菜名、不编。
+            if (dish1292 == null || dish1292.isEmpty()) {
+                dish1292 = StyleReco.dishForShop(ctx,
+                        shopKey.isEmpty() ? where
+                                : shopKey);
+            }
+            if (dish1292 != null && !dish1292.isEmpty()) {
+                learned += "；上次买了「" + dish1292 + "」";
+            }
             if (elapsedDays < threshold) {
                 if (slack < bestSlack) {
                     bestSlack = slack;
@@ -8353,6 +8589,14 @@ testTag, false, "没测成：异常 " + t);
             // 走淘宝搜）。
             r.recoName = text.replace("常买：", "")
                     .replaceAll("（.*", "").trim();
+            // v1292: 有菜名时推荐动作直接搜这道菜
+            // （点「打开看看」进店里搜出这道菜），
+            // 简报里也补一句，AI 写话写明菜名。
+            if (dish1292 != null && !dish1292.isEmpty()) {
+                r.recoName = dish1292;
+                r.material += "\n上次买了「" + dish1292
+                        + "」";
+            }
             r.recoApp = RecoCard.pkgForShopLabel(where);
             return r;
         }
@@ -9264,9 +9508,88 @@ testTag, false, "没测成：异常 " + t);
         if (r == null || !r.fire) {
             return false;
         }
+        // v1329: 风格推荐——占今天歌＋剧合计一次
+        // 的名额，占到了才在素材里加风格行、发风
+        // 格 extra；占不到照常推常听（不拦）。
+        attachStylePick(ctx, r, StyleReco.KIND_SONG);
         return sendScenePrep(ctx, places, "listen",
                 r.material, r.matKind, r.basis, null,
-                null);
+                null, null, null, r.style);
+    }
+
+    /** v1329: 追剧推荐触发入口（与 scListen 同
+     * 形：风格名额在 attachStylePick 里占）。 */
+    private static boolean scDrama(Context ctx,
+            SharedPreferences places) {
+        TrigResult r = evalNewTrigger(ctx, "drama",
+                false, false, false);
+        if (r == null || !r.fire) {
+            return false;
+        }
+        attachStylePick(ctx, r, StyleReco.KIND_DRAMA);
+        return sendScenePrep(ctx, places, "drama",
+                r.material, r.matKind, r.basis, null,
+                null, null, null, r.style);
+    }
+
+    /** v1329: 给一次已通过的触发接风格推荐——归
+     * 纳一次（样本不够/占比不够就不写结论）、占
+     * 今天歌＋剧合计一次的名额；占到了在素材末
+     * 尾加「风格推荐」行并把风格记进 r.style，
+     * 生成侧再从新鲜事里挑最新那部/那首。占不
+     * 到（今天已推过、没结论、风格被停推）不拦
+     * 原触发，只是不带风格。 */
+    private static void attachStylePick(Context ctx,
+            TrigResult r, String kind) {
+        try {
+            StyleReco.Induct in = StyleReco.induct(ctx,
+                    kind);
+            // v1330: 归纳里还有信号词认不出、缓存里
+            // 没有的条目时，托 NS 跑一轮 AI 补标（下
+            // 次归纳直接用缓存，不拦这次推荐）。
+            try {
+                if (StyleReco.needsAiTag(ctx, kind)) {
+                    android.content.Intent ask =
+                            new android.content.Intent(
+                                    NotificationService
+                                            .ACTION_STYLE_AITAG_ASK);
+                    ask.putExtra("kind", kind);
+                    ctx.sendBroadcast(ask);
+                    FileLog.i("StyleReco aiTag ask kind="
+                            + kind);
+                }
+            } catch (Throwable ignored) {
+            }
+            if (in == null || !in.concluded) {
+                return;
+            }
+            String style = StyleReco.tryClaimDailyPick(
+                    ctx, kind, in);
+            if (style == null || style.isEmpty()) {
+                return;
+            }
+            r.style = style;
+            String verb = StyleReco.KIND_DRAMA.equals(kind)
+                    ? "爱看" : "爱听";
+            String unit = StyleReco.KIND_DRAMA.equals(kind)
+                    ? "部" : "首";
+            r.material = (r.material == null
+                    ? "" : r.material)
+                    + "\n风格推荐：" + verb + style
+                    + "（占比 " + in.topShare + "%，依据："
+                    + in.basis + "；每天最多主动推一次，"
+                    + "今天就这一次）。最新可推的歌/剧"
+                    + "在素材【最近的新鲜事】里找同风格、"
+                    + "没听过/没看过的那" + unit + "，没有"
+                    + "合适的最新歌/剧时、从你知道的同"
+                    + "风格热门里挑一" + unit + "没听过/没"
+                    + "看过的。";
+            FileLog.i("StyleReco attach kind=" + kind
+                    + " style=" + style + " share="
+                    + in.topShare);
+        } catch (Throwable t) {
+            FileLog.i("StyleReco attach fail " + t);
+        }
     }
 
     private static boolean scRestock(Context ctx,
@@ -9654,6 +9977,7 @@ testTag, false, "没测成：异常 " + t);
                         || scPayday(ctx, places)
                         || scWeekend(ctx, places)
                         || scListen(ctx, places)
+                        || scDrama(ctx, places)
                         || scLowPriority(ctx, places);
                 if (!sent) {
                     patrolEval(ctx, places);
@@ -9732,6 +10056,17 @@ testTag, false, "没测成：异常 " + t);
                 text = pct >= 100
                         ? "已经充满了，可以拔掉充电器了。"
                         : "已经充到 " + pct + "% 了，可以拔掉充电器了。";
+            }
+            // v1327: 插上边沿（刚插上那一刻）——心语现编
+            // 一句（与低电/充满同属充电提醒组，门与
+            // 交付都在 ChargePlugLine.fire 里；低电/
+            // 充满已发本轮时不另发，一刻只说一件；
+            // lastPct>=0 防全新安装后第一次 tick（还
+            // 没见过电量样本）把“本来就充着电”当成
+            // 刚插上）。
+            if (kind == null && charging && !lastCharging
+                    && lastPct >= 0) {
+                ChargePlugLine.fire(ctx, pct);
             }
             if (kind != null) {
                 if (timingGateBlocked(ctx)) {
@@ -10765,6 +11100,11 @@ testTag, false, "没测成：异常 " + t);
             }
             String mat;
             String poiState = "home";
+            // v1329: 地图美食推荐——公司饭点时按他
+            // 的口味从附近店里挑一家（没匹配到不
+            // 硬推，卡也不挂）。
+            String poiPickName = null;
+            String poiPickLine = "";
             if (atWork) {
                 double[] work = parsePlaceKeyStr(
                         places.getString("workKey", ""));
@@ -10776,19 +11116,30 @@ testTag, false, "没测成：异常 " + t);
                         + "），他还在工位上没出去吃。"
                         + (poi[0].isEmpty() ? ""
                                 : "公司" + poi[0]);
+                String[] pick = mealPoiPick(ctx, poi[0]);
+                if (pick != null) {
+                    poiPickLine = pick[0];
+                    poiPickName = pick[1];
+                }
             } else {
                 mat = "到午饭点了，他在家。";
             }
             String rec = mealRecMaterial(ctx, places,
                     today);
             boolean sent = sendScenePrep(ctx, places, "meal",
-                    mat + rec, "meal/poi",
+                    mat + rec + poiPickLine, "meal/poi",
                     "meal=lunch usual="
                             + (lunchUsual ? hhmm(lunch)
                                     : "fixed")
                             + " samples=" + lunchN + " poi="
                             + poiState + " rec="
-                            + (rec.isEmpty() ? "none" : "yes"));
+                            + (rec.isEmpty() ? "none" : "yes")
+                            + " pick="
+                            + (poiPickName == null
+                                    ? "none" : poiPickName),
+                    null, null, poiPickName,
+                    poiPickName == null ? null
+                            : RecoCard.PKG_AMAP);
             if (sent) {
                 bumpMealCount(places, today, "lunch");
                 if (!rec.isEmpty()) {
@@ -10839,6 +11190,9 @@ testTag, false, "没测成：异常 " + t);
             }
             String mat;
             String poiState = "home";
+            // v1329: 地图美食推荐（同午饭口径）。
+            String poiPickName = null;
+            String poiPickLine = "";
             if (atWork) {
                 double[] work = parsePlaceKeyStr(
                         places.getString("workKey", ""));
@@ -10850,19 +11204,30 @@ testTag, false, "没测成：异常 " + t);
                         + "），他还钉在工位上。"
                         + (poi[0].isEmpty() ? ""
                                 : "公司" + poi[0]);
+                String[] pick = mealPoiPick(ctx, poi[0]);
+                if (pick != null) {
+                    poiPickLine = pick[0];
+                    poiPickName = pick[1];
+                }
             } else {
                 mat = "到晚饭点了，他在家。";
             }
             String rec = mealRecMaterial(ctx, places,
                     today);
             boolean sent = sendScenePrep(ctx, places, "meal",
-                    mat + rec, "meal/poi",
+                    mat + rec + poiPickLine, "meal/poi",
                     "meal=dinner usual="
                             + (dinnerUsual ? hhmm(dinner)
                                     : "fixed")
                             + " samples=" + dinnerN + " poi="
                             + poiState + " rec="
-                            + (rec.isEmpty() ? "none" : "yes"));
+                            + (rec.isEmpty() ? "none" : "yes")
+                            + " pick="
+                            + (poiPickName == null
+                                    ? "none" : poiPickName),
+                    null, null, poiPickName,
+                    poiPickName == null ? null
+                            : RecoCard.PKG_AMAP);
             if (sent) {
                 bumpMealCount(places, today, "dinner");
                 if (!rec.isEmpty()) {
@@ -10874,6 +11239,66 @@ testTag, false, "没测成：异常 " + t);
             return sent;
         }
         return false;
+    }
+
+    /** v1329: 饭点地图挑店——poiAround 的文案按他
+     * 的口味（常点/常买）挑一家，返回 {挑店行，
+     * 店名}；没匹配到返回 null（不硬推）。只在公
+     * 司饭点用（在家是点外卖主场景，不走地图）。 */
+    private static String[] mealPoiPick(Context ctx,
+            String poiText) {
+        try {
+            String[][] words = StyleReco.foodWords(ctx);
+            StyleReco.FoodPick p = StyleReco.pickFoodPoi(
+                    poiText,
+                    java.util.Arrays.asList(words[0]),
+                    java.util.Arrays.asList(words[1]));
+            if (p == null) return null;
+            String line = "附近推荐：" + p.name + "（"
+                    + p.cat + "，" + p.dist + " 米"
+                    + (p.rating > 0 ? "，评分 " + p.rating
+                            : "")
+                    + "），按他的口味挑的（常点「"
+                    + p.matchWord + "」）——卡上导航去这家。";
+            FileLog.i("StyleReco meal pick name=" + p.name
+                    + " match=" + p.matchWord + " dist="
+                    + p.dist);
+            return new String[]{line, p.name};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** v1329: 诊断「附近美食」测试用的挑店——用家/
+     * 公司位置（上班时间用公司、其余用家）现调一
+     * 次 poiAround，按口味挑一家；返回 {挑店行，
+     * 店名}，没位置/没匹配到返回 null。 */
+    static String[] testFoodPoi(Context ctx) {
+        try {
+            SharedPreferences places =
+                    ctx.getSharedPreferences(
+                            "flymebobo_places",
+                            Context.MODE_PRIVATE);
+            int h = hourOfMs(System.currentTimeMillis());
+            String home = places.getString("homeKey", "");
+            String work = places.getString("workKey", "");
+            String use = (h >= 9 && h <= 18
+                    && !work.isEmpty()) ? work : home;
+            if (use.isEmpty()) {
+                use = work.isEmpty() ? home : work;
+            }
+            if (use.isEmpty()) return null;
+            double[] at = parsePlaceKeyStr(use);
+            if (at == null) return null;
+            String[] poi = poiAround(ctx, places,
+                    "lunch", at, "050000");
+            if (poi == null || poi[0] == null) {
+                return null;
+            }
+            return mealPoiPick(ctx, poi[0]);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /** v1226 wei 定：饭点推荐常点素材。只用记忆本
@@ -13380,6 +13805,7 @@ ed.putString("followSignals",
 signals.toString());
 ed.putLong("ledgerWatermark", maxTs);
 ed.apply();
+cleanupJunkShopTitles(ctx, places, shops);
 syncShopHabits(ctx, places, shops);
 rebuildPickups(ctx, places);
 FileLog.i("Xinyu ledger scan new=" + added
@@ -13522,6 +13948,108 @@ String r = s.replaceAll(
 "");
 r = r.replaceAll("（[^）]*）", "");
 return r.trim();
+}
+
+/** v1315: 商家账记一条通知原文样本（供 AI 判
+* 标题时读；只留最新一条、截 300 字；样本只
+* 用于标题判定，不进习惯、不学标签）。 */
+private static void noteShopSample(
+org.json.JSONObject s, String title, String text) {
+try {
+if (s == null) return;
+String sample = (title == null ? "" : title)
++ "\n" + (text == null ? "" : text);
+if (sample.length() > 300) {
+sample = sample.substring(0, 300);
+}
+s.put("sample", sample);
+} catch (Throwable ignored) {
+}
+}
+
+/** v1315: 垃圾标题清理（随本次一起）：记忆本里
+* label 是通知整句的常买/常点标题（如含「您的
+* 订单预计」「已从…取到」这类整句，或店名段超
+* 12 字），送分析通道改写或撤掉（每条每天最多
+* 问一次；干净的店名标题不动）。结果回来由 NS
+* 侧改标题，下次扫描生效。 */
+private static void cleanupJunkShopTitles(Context ctx,
+SharedPreferences places,
+org.json.JSONArray shops) {
+try {
+org.json.JSONObject mem = AiMemory.load(ctx);
+org.json.JSONArray habits =
+mem.optJSONArray("habits");
+if (habits == null) return;
+String today = dateOfMs(System.currentTimeMillis());
+String[] junk = {"预计", "您的订单", "已从", "取到",
+"送达", "骑手", "配送", "付款", "支付", "已接单",
+"商家已", "订单已", "正在", "取餐", "送餐",
+"请", "已成功", "成功付款"};
+boolean changed = false;
+for (int i = 0; i < habits.length(); i++) {
+org.json.JSONObject h = habits.optJSONObject(i);
+if (h == null) continue;
+String full = h.optString("text", "");
+String prefix = "";
+if (full.startsWith("常用APP：")) prefix = "常用APP：";
+else if (full.startsWith("常买：")) prefix = "常买：";
+else if (full.startsWith("常点：")) prefix = "常点：";
+else if (full.startsWith("常用")) prefix = "常用";
+else continue;
+String rest = full.substring(prefix.length());
+int cut = rest.indexOf("（已出现");
+String label = cut >= 0
+? rest.substring(0, cut).trim() : rest.trim();
+if (label.isEmpty()) continue;
+String core = label;
+int dot = core.indexOf(" · ");
+if (dot >= 0) core = core.substring(dot + 3);
+boolean isJunk = core.length() > 12;
+if (!isJunk) {
+for (String w : junk) {
+if (label.contains(w)) { isJunk = true; break; }
+}
+}
+if (!isJunk) continue;
+if (today.equals(h.optString("aiAskedDay", ""))) {
+continue;
+}
+String shopKey = h.optString("shopKey", "");
+String sample = "";
+String pkg = "";
+if (!shopKey.isEmpty()) {
+for (int j = 0; j < shops.length(); j++) {
+org.json.JSONObject s = shops.optJSONObject(j);
+if (s != null && shopKey.equals(
+s.optString("key", ""))) {
+sample = s.optString("sample", "");
+break;
+}
+}
+int bar = shopKey.indexOf('|');
+if (bar > 0) pkg = shopKey.substring(0, bar);
+}
+try {
+android.content.Intent ask =
+new android.content.Intent(
+NotificationService.ACTION_SHOP_TITLE_ASK);
+ask.putExtra("key", shopKey);
+ask.putExtra("pkg", pkg);
+ask.putExtra("label", label);
+ask.putExtra("text", sample.isEmpty()
+? label : sample);
+ctx.sendBroadcast(ask);
+h.put("aiAskedDay", today);
+changed = true;
+FileLog.i("ShopTitle cleanup ask label="
++ label);
+} catch (Throwable ignored) {
+}
+}
+if (changed) AiMemory.save(ctx, mem);
+} catch (Throwable ignored) {
+}
 }
 
 /** v1246: 美团外卖店名清洗——标题/正文里去掉金
@@ -13872,6 +14400,7 @@ s.put("key", key);
 s.put("label", shopLabel);
 shops.put(s);
 }
+noteShopSample(s, title, text);
 ledgerEvent(s, ts, 20L * 3600000L);
 added++;
 }
@@ -13905,6 +14434,7 @@ s.put("label",
 label + " " + stem);
 shops.put(s);
 }
+noteShopSample(s, title, text);
 ledgerEvent(s, ts, 20L * 3600000L);
 added++;
 }
@@ -14369,13 +14899,7 @@ if (h != null && key.equals(
 h.optString("shopKey"))) {
 String oldText =
 h.optString("text");
-String suffix = "";
-int si = oldText.indexOf("（已出现");
-if (si >= 0) {
-suffix = oldText.substring(si);
-}
-String newText = "常买：" + newLabel
-+ suffix;
+String newText = "常买：" + newLabel;
 if (!newText.equals(oldText)) {
 h.put("text", newText);
 XinyuEnh.noteCorrection(ctx,
@@ -14530,16 +15054,25 @@ String key = s.optString("key");
 if (xinyuBlocked(places, "shop", key)) {
 continue;
 }
-String text = "常买："
-+ s.optString("label") + "（已出现 "
-+ ev.length() + " 次，最近 "
-+ dayLabel(s.optLong("lastTs", 0))
-+ (s.optInt("intervalDays", 0) > 0
-? "，约 " + s.optInt(
-"intervalDays", 0)
-+ " 天一买"
-: "")
-+ "）";
+// v1315: AI 判过不是习惯的，不再同步成标题。
+if (s.optBoolean("aiSkip", false)) {
+continue;
+}
+// v1315: AI 判定过的标题按判定写（前缀按 sub、
+// label 用 AI 干净标题）；没判定过的先用本地
+// label，下面的 ASK 问完下次扫描生效。
+// v1316: 标题不再嵌「（已出现 N 次…）」后缀——
+// 次数/最近时间/购买周期改存元数据 obs/ts/
+// intervalDays；同一条只留一条，后面只更新元
+// 数据。App 本身的归常用APP，前缀「常用APP：」。
+String prefix = "常买：";
+if (s.has("aiTitle")) {
+String aiSub = s.optString("aiSub", "常买");
+prefix = "常用APP".equals(aiSub)
+? "常用APP：" : aiSub + "：";
+}
+String text = prefix
++ s.optString("label");
 boolean found = false;
 for (int j = 0; j < habits.length(); j++) {
 org.json.JSONObject h =
@@ -14575,6 +15108,34 @@ String src = key.startsWith(
 : "通知流水（" + s.optString("label", "")
 .split(" ")[0] + "）";
 XinyuEnh.noteSource(ctx, "habits", text, src);
+// v1316: 次数/最近时间/购买周期进元数据（标题
+// 不再嵌后缀；同一条只更新元数据，不再反复记）。
+XinyuEnh.updateShopMeta(ctx, "habits", text,
+ev.length(), s.optLong("lastTs", 0),
+s.optInt("intervalDays", 0));
+// v1315: 还没 AI 判定过的商家，送分析通道问一
+// 次标题（每天每键最多一次；结果回来改 label
+// 与记忆本标题，下次扫描生效）。
+String today = dateOfMs(System.currentTimeMillis());
+if (!s.has("aiTitle")
+&& !today.equals(s.optString("aiAskedDay", ""))) {
+try {
+android.content.Intent ask =
+new android.content.Intent(
+NotificationService.ACTION_SHOP_TITLE_ASK);
+ask.putExtra("key", key);
+String pkg = key;
+int bar = key.indexOf('|');
+if (bar > 0) pkg = key.substring(0, bar);
+ask.putExtra("pkg", pkg);
+ask.putExtra("label", s.optString("label", ""));
+ask.putExtra("text", s.optString("sample", ""));
+ctx.sendBroadcast(ask);
+s.put("aiAskedDay", today);
+FileLog.i("ShopTitle ask key=" + key);
+} catch (Throwable ignored) {
+}
+}
 }
 if (changed) {
 AiMemory.save(ctx, mem);

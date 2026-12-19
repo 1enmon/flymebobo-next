@@ -198,6 +198,28 @@ public class MemoryFacts {
         }
     }
 
+    /** v1329: 播放记录原样读出（{日期，歌名，歌手}，
+     * 供风格归纳用；安全开关拦着时返回空，与
+     * musicFactsText 同门）。 */
+    public static List<String[]> playedSongs(
+            Context ctx) {
+        List<String[]> out = new ArrayList<>();
+        try {
+            if (secUsageBlocked(ctx)) {
+                return out;
+            }
+            for (String ln : readLines(ctx, MUSIC_FILE)) {
+                String[] p = ln.split("\u0001", -1);
+                if (p.length < 3) {
+                    continue;
+                }
+                out.add(new String[]{p[0], p[1], p[2]});
+            }
+        } catch (Throwable t) {
+        }
+        return out;
+    }
+
     private static String topText(
             Map<String, Integer> map, int limit) {
         List<Map.Entry<String, Integer>> list =

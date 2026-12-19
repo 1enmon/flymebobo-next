@@ -108,6 +108,10 @@ public class MemoryActivity extends Activity {
     }
 
     private String teachKey = "pending";
+    // v1323: 教入口改八组——teachKey 仍是存储组，
+    // 所选组另记 teachUgroup，写进元数据 ugroup
+    //（展示分组读它）。默认待办，与 teachKey 一致。
+    private String teachUgroup = "待办";
     private String teachDraft = "";
     private EditText teachInput;
     private TextView[] chipViews;
@@ -1131,6 +1135,12 @@ public class MemoryActivity extends Activity {
                     XinyuEnh.markTaught(
                             MemoryActivity.this,
                             teachKey, t);
+                    // v1323: 所选组记进元数据 ugroup。
+                    if (XinyuEnh.isValidUgroup(teachUgroup)) {
+                        XinyuEnh.setUgroup(
+                                MemoryActivity.this,
+                                teachKey, t, teachUgroup);
+                    }
                     sessionNewIds.add(
                             entryId(teachKey, t));
                     AiMemory.save(MemoryActivity.this,
@@ -1155,13 +1165,19 @@ public class MemoryActivity extends Activity {
                         ViewGroup.LayoutParams.WRAP_CONTENT);
         chlp.topMargin = dp(10);
         chips.setLayoutParams(chlp);
-        chipViews = new TextView[AiMemory.KEYS.length];
-        for (int g = 0; g < AiMemory.KEYS.length; g++) {
-            final String key = AiMemory.KEYS[g];
+        // v1323: 教入口改八组——芯片就是记忆本八组，
+        // 与 XinyuEnh.UNIFIED_GROUPS 同序；teachKey
+        // 仍是存储组（人→people、待办→pending、其
+        // 余→habits），所选组另记 teachUgroup。
+        chipViews = new TextView[
+                XinyuEnh.UNIFIED_GROUPS.length];
+        for (int g = 0; g < XinyuEnh.UNIFIED_GROUPS.length; g++) {
+            final String ug = XinyuEnh.UNIFIED_GROUPS[g];
+            final String key = "人".equals(ug) ? "people"
+                    : "待办".equals(ug) ? "pending" : "habits";
             // v1203: 芯片换 SettingsUi.chip 底座，
             // 选中态 paintChip（未选白底细边）。
-            TextView chip = SettingsUi.chip(this,
-                    SHORT_LABELS[g]);
+            TextView chip = SettingsUi.chip(this, ug);
             chip.setTextSize(12.5f);
             chip.setPadding(dp(12), dp(6), dp(12), dp(6));
             LinearLayout.LayoutParams lp =
@@ -1179,6 +1195,7 @@ public class MemoryActivity extends Activity {
                         @Override
                         public void onClick(View v) {
                             teachKey = key;
+                            teachUgroup = ug;
                             paintChips();
                         }
                     });
@@ -1192,8 +1209,8 @@ public class MemoryActivity extends Activity {
 
     private void paintChips() {
         for (int g = 0; g < chipViews.length; g++) {
-            boolean sel = AiMemory.KEYS[g]
-                    .equals(teachKey);
+            boolean sel = XinyuEnh.UNIFIED_GROUPS[g]
+                    .equals(teachUgroup);
             // v1203: 选中青绿实心白字、未选白底
             // 细边灰字（paintChip 预览定版）。
             SettingsUi.paintChip(this, chipViews[g],

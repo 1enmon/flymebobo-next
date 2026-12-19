@@ -128,6 +128,31 @@ public class XposedEntry extends XposedModule {
             log(4, TAG, "flymebobo 2.0 loaded in QQ Music Flyme");
             qqFreeClassLoader = param.getDefaultClassLoader();
             hookAppOnCreateQQFree();
+        } else if ("android".equals(pkg)) {
+            // v1333: 系统框架钩（system_server 的
+            // startActivity）——onSystemServerStarting 是正
+            // 路；这里是兜底（个别 LSPosed 版本先调
+            // onPackageLoaded）。FrameworkStartHook 自带
+            // 幂等，两路谁先到都只装一次。
+            try {
+                FrameworkStartHook.install(this);
+            } catch (Throwable t) {
+                log(6, TAG, "flymebobo framework hook error", t);
+            }
+        }
+    }
+
+    /** v1333: 系统框架钩的正路——LSPosed 在系统框架作
+     * 用域开着时，system_server 启动时调这里（比
+     * onPackageLoaded("android") 更早、更稳）。作用域
+     * 没开时根本不会调，install 也就不会跑。 */
+    @Override
+    public void onSystemServerStarting(
+            XposedModuleInterface.SystemServerStartingParam param) {
+        try {
+            FrameworkStartHook.install(this);
+        } catch (Throwable t) {
+            log(6, TAG, "flymebobo framework hook error", t);
         }
     }
 
@@ -1134,6 +1159,13 @@ public class XposedEntry extends XposedModule {
             UsageFacts.kick(app);
         } catch (Throwable ignored) {
         }
+        // v1324: 打开 App 时探测深链＋变库（钩启动，
+        // 实时触发；TaskStackListener 抓前台包名）。
+        try {
+            OpenProbeHook.install(app);
+        } catch (Throwable t) {
+            log(6, TAG, "OpenProbeHook install failed", t);
+        }
         IntentFilter filter = new IntentFilter(NotificationService.ACTION_NOTIFY);
         filter.addAction(NotificationService.ACTION_LYRIC);
         filter.addAction(NotificationService.ACTION_DOWNLOAD);
@@ -1173,6 +1205,9 @@ public class XposedEntry extends XposedModule {
         // v1096: 验证码 AI 兜底结果（NS 执行完回
         // BW 落码，onVcodeAiResult）。
         filter.addAction(NotificationService.ACTION_VCODE_AI_RESULT);
+        // v1304: 码/号 AI 校对结果（NS 校对完回 BW
+        // 落纠正/撤卡，onInfoProofreadResult）。
+        filter.addAction(NotificationService.ACTION_INFO_PROOFREAD_RESULT);
         filter.addAction(
                 NotificationService.ACTION_TAG_TABLE_CLEAR);
         // v1061: 借道异常主动提醒（BorrowAlert 评估
@@ -1190,6 +1225,8 @@ public class XposedEntry extends XposedModule {
                 NotificationService.ACTION_MANUAL_LEG);
         filter.addAction(
                 NotificationService.ACTION_MANUAL_TEXT);
+        filter.addAction(
+                NotificationService.ACTION_CLIPBOARD_TEXT);
         filter.addAction(
                 NotificationService.ACTION_PICK_TEXT);
         filter.addAction(
@@ -1342,6 +1379,47 @@ public class XposedEntry extends XposedModule {
                     if (bw != null) {
                         bw.onScreenOcrText("manual",
                                 intent.getStringExtra("text"));
+                    }
+                    return;
+                }
+                // v1291: 剪切板识别——App 回前台读到
+                // 剪切板内容发来；本地预检同一套（信
+                // 息卡＋取码），认出才走 onScreenOcrText
+                // 落卡，没认出静默丢弃（不弹药丸、不托
+                // AI，避免每次回前台都认一次）。
+                if (NotificationService.ACTION_CLIPBOARD_TEXT
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw =
+                            BubbleWindow.getInstance();
+                    if (bw != null) {
+                        String t = intent.getStringExtra(
+                                "text");
+                        if (t != null && !t.trim().isEmpty()) {
+                            boolean hit = false;
+                            try {
+                                if (InfoParse.tryParse(
+                                        "screen", "", t,
+                                        System.currentTimeMillis())
+                                        != null) {
+                                    hit = true;
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                            if (!hit) {
+                                try {
+                                    if (BubbleWindow
+                                            .extractCode("", t)
+                                            != null) {
+                                        hit = true;
+                                    }
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                            if (hit) {
+                                bw.onScreenOcrText(
+                                        "clipboard", t);
+                            }
+                        }
                     }
                     return;
                 }
@@ -2683,6 +2761,19 @@ public class XposedEntry extends XposedModule {
                         bw.onVcodeAiResult(
                                 intent.getStringExtra("key"),
                                 intent.getStringExtra("code"));
+                    }
+                    return;
+                }
+                // v1304: 码/号 AI 校对结果 → BW 落纠
+                // 正/撤卡（日志不落码/号明文，两侧同
+                // 口径）。
+                if (NotificationService.ACTION_INFO_PROOFREAD_RESULT
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onInfoProofreadResult(
+                                intent.getStringExtra("key"),
+                                intent.getStringExtra("result"));
                     }
                     return;
                 }

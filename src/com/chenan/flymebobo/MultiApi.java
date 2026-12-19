@@ -58,13 +58,19 @@ public final class MultiApi {
     public static final String FN_VOICE = "voice";
     public static final String FN_AICY = "aicy";
     public static final String FN_ROBOT = "robot";
+    /** v1315: 分析专用行——没有专属通道的分析活
+     *  （自学习三项、信息核对、验证码 AI 兜底、待办
+     *  AI 确认、天气分析）统一走这里；通知润色走摘
+     *  要行，不进这里。 */
+    public static final String FN_ANALYSIS = "analysis";
 
     public static final String[] FNS = {
             FN_XINYU, FN_SUMMARY, FN_TAG,
+            FN_ANALYSIS,
             FN_MANUAL_TEXT, FN_MANUAL_IMAGE,
             FN_VOICE, FN_AICY, FN_ROBOT};
     public static final String[] FN_NAMES = {
-            "心语", "摘要", "打标", "手动识别·文字",
+            "心语", "摘要", "打标", "分析", "手动识别·文字",
             "手动识别·图片", "语音", "超级 Aicy",
             "任务机器人"};
 
@@ -153,6 +159,7 @@ public final class MultiApi {
             if (p.getBoolean("migrated", false)) {
                 splitManual1201(ctx, p);
                 migrateRowFree1234(ctx, p);
+                migrateAnalysis1315(ctx, p);
                 return;
             }
             SharedPreferences ai = ctx
@@ -210,6 +217,10 @@ public final class MultiApi {
             putAssign(assign, FN_TAG, c1.id,
                     fast == null || fast.trim().isEmpty()
                             ? model : fast, "", "", legacyFree);
+            // v1315: 分析行与摘要行同卡同模型起步（免费
+            // 优先），用户可在通道组单独换卡/换模型。
+            putAssign(assign, FN_ANALYSIS, c1.id, model,
+                    "", "", legacyFree);
             // v1201: 更早旧配置（自带 Key 卡手动识别
             // 模型）迁移同样落文字、图片两行，零丢失。
             String manualModel = manual == null
@@ -338,6 +349,44 @@ public final class MultiApi {
                     + " legacyFree=" + legacyFree);
         } catch (Throwable t) {
             FileLog.i("MultiApi rowFree1234 fail " + t);
+        }
+    }
+
+    /** v1315 分析行一次性迁移：已迁移过的设备在
+     *  ensureMigrated 早返路里补一行。摘要行在就跟摘
+     *  要行同卡同模型（免费优先），摘要行也没有就落
+     *  空卡、free=true（resolve 为空时调用方走 legacy
+     *  回落）；已有分析行的不覆盖（用户自己选过的不
+     *  动）。只跑一次，落旗 analysisRow1315。 */
+    private static void migrateAnalysis1315(
+            Context ctx, SharedPreferences p) {
+        try {
+            if (p.getBoolean("analysisRow1315", false)) {
+                return;
+            }
+            JSONObject all = new JSONObject(
+                    p.getString("assign", "{}"));
+            if (all.optJSONObject(FN_ANALYSIS) == null) {
+                JSONObject sum =
+                        all.optJSONObject(FN_SUMMARY);
+                JSONObject o = new JSONObject();
+                if (sum != null) {
+                    o = new JSONObject(sum.toString());
+                } else {
+                    o.put("card", "");
+                    o.put("model", "");
+                }
+                o.put("free", true);
+                all.put(FN_ANALYSIS, o);
+                p.edit().putString("assign",
+                        all.toString()).apply();
+                FileLog.i("MultiApi analysis1315 added"
+                        + " fromSummary=" + (sum != null));
+            }
+            p.edit().putBoolean("analysisRow1315", true)
+                    .apply();
+        } catch (Throwable t) {
+            FileLog.i("MultiApi analysis1315 fail " + t);
         }
     }
 

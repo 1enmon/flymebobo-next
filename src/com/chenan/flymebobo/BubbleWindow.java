@@ -2864,6 +2864,11 @@ public class BubbleWindow {
     // 里，超量整表清掉重记）。
     private final java.util.HashSet<String>
             lightVcodeAiAsked = new java.util.HashSet<>();
+    // v1304: 码/号 AI 校对已问过的通知 key（同 key
+    // 只问一次；与验证码兜底/v605 核对互斥——一条
+    // 通知最多一次 AI，见 maybeAskAiProofread）。
+    private final java.util.HashSet<String>
+            lightProofreadAsked = new java.util.HashSet<>();
     // v1031: 打标自学——lightAiTags 里哪些 key 的
     // 标签是本地词表（LearnedTags）命中的。本地标
     // 签与 AI 开关解耦：AI 全关时照样显示、照样命
@@ -2924,6 +2929,16 @@ public class BubbleWindow {
     // 轮重跑、摘要再生成一遍」（日志 22 实证）。
     private final java.util.HashMap<String, Integer>
             lightAiSeenHashes = new java.util.HashMap<>();
+    // v1306: 指纹上次摘要的时间（key→毫秒，与
+    // lightAiSeenHashes 一起写、一起清）——指纹
+    // 加时间窗（wei 定，N=5 分钟）：同 key 同指
+    // 纹 5 分钟内重发算旧面孔、超 5 分钟算新面
+    // 孔重新摘要，修「第一条不摘要」（诊断见
+    // flymebobo-摘要第一条不生成-诊断.md）。
+    private final java.util.HashMap<String, Long>
+            lightAiSeenAt = new java.util.HashMap<>();
+    private static final long LIGHT_AI_SEEN_WINDOW_MS =
+            5 * 60 * 1000L;
     // v709: 上次摘要边缘闪时刻——迟到/重启收下的
     // 摘要离上次闪不足 120 秒时只更新面板不再闪。
     private long lightAiLastFlashAt;
@@ -6773,22 +6788,15 @@ public class BubbleWindow {
                         && !FeatureFlags.aiTags)) {
             return;
         }
-        boolean any = false;
-        for (NotifData d : lightStack) {
-            if (d.code == null) {
-                any = true;
-                break;
-            }
-        }
-        // v667: 栈空但有下载/在放歌，也算有东西可报。
-        if (!any && lightDownloads.isEmpty()
-                && lightMusicTitle == null) {
-            return;
-        }
         // v663: 没有新面孔就不触发（wei 定）——纯
         // 移除/同条更新/开面板都不再反复识别。顺手
         // 把已离栈的 key 从已知集合清掉，它日后重
         // 新出现仍算新通知。
+        // v1306: 建 curKeys 与剪已知集合提前到早退
+        // 之前——栈空时早退会跳过剪除，离栈的 key
+        // 就赖在已知集里，重发时走错 v663 那道门
+        // （指纹时间窗够不到它），单条通知清掉再
+        // 重发仍不摘要；提前剪，栈空也剪干净。
         java.util.HashSet<String> curKeys =
                 new java.util.HashSet<>();
         java.util.HashMap<String, Integer> curHashes =
@@ -6817,6 +6825,18 @@ public class BubbleWindow {
                             ? "" : lightMusicArtist));
         }
         lightAiKnownKeys.retainAll(curKeys);
+        boolean any = false;
+        for (NotifData d : lightStack) {
+            if (d.code == null) {
+                any = true;
+                break;
+            }
+        }
+        // v667: 栈空但有下载/在放歌，也算有东西可报。
+        if (!any && lightDownloads.isEmpty()
+                && lightMusicTitle == null) {
+            return;
+        }
         boolean hasNew = false;
         for (String k : curKeys) {
             if (lightAiKnownKeys.contains(k)) {
@@ -6824,11 +6844,29 @@ public class BubbleWindow {
             }
             // v709: 离过栈又被重发的老通知——指纹没
             // 变就不算新面孔，补回已知集合保持安静。
+            // v1306: 指纹加时间窗（wei 定，N=5 分
+            // 钟）：同 key 同指纹 5 分钟内重发才算
+            // 旧面孔，超 5 分钟算新面孔、重新摘要
+            // （修「第一条不摘要」）。
             Integer seen = lightAiSeenHashes.get(k);
             if (seen != null
                     && seen.equals(curHashes.get(k))) {
-                lightAiKnownKeys.add(k);
-                continue;
+                Long seenAt = lightAiSeenAt.get(k);
+                if (seenAt != null
+                        && System.currentTimeMillis()
+                                - seenAt
+                                <= LIGHT_AI_SEEN_WINDOW_MS) {
+                    lightAiKnownKeys.add(k);
+                    continue;
+                }
+                // 超窗（或没记时间）：不当旧面孔，
+                // 落到下面当新面孔，重新摘要。
+                FileLog.i("Light ai new face (seen window)"
+                        + " key=" + k
+                        + " ageMs="
+                        + (System.currentTimeMillis()
+                                - (seenAt == null
+                                        ? 0 : seenAt)));
             }
             hasNew = true;
             break;
@@ -6984,6 +7022,10 @@ public class BubbleWindow {
             lightAiKnownKeys.add(d.key);
             lightAiSeenHashes.put(d.key,
                     (t + "\u0001" + x).hashCode());
+            // v1306: 指纹时间跟指纹一起记（上次摘
+            // 要的时刻），时间窗从这里起算。
+            lightAiSeenAt.put(d.key,
+                    System.currentTimeMillis());
             if (++n >= 20) {
                 break;
             }
@@ -7031,6 +7073,9 @@ public class BubbleWindow {
         }
         if (lightAiSeenHashes.size() > 200) {
             lightAiSeenHashes.clear();
+            // v1306: 时间表跟指纹表一起清，两张表
+            // 同进同出。
+            lightAiSeenAt.clear();
         }
         if (blob.length() == 0) {
             return;
@@ -7439,6 +7484,519 @@ public class BubbleWindow {
         });
     }
 
+    /** v1304: 码/号 AI 校对发问（照验证码兜底 v1096
+     * 专线：NS 执行、摘要行通道、结果经 RESULT 回
+     * 递）。本地先上（主路）——卡/码已经落了，AI
+     * 只做校对：对了就过，错了按原文纠正，没依据
+     * 的不要。
+     * 返回 true = 校对已占下这条通知（已问 / 已问
+     * 过 / v605 或验证码兜底已占先），调用方不再
+     * 排 v605；返回 false = 校对不适用（没东西可
+     * 校 / 种类不在范围 / AI 总开关关 / 安全开），
+     * 调用方回落 queueInfoAiCheck，行为不变。
+     * 一条通知最多一次 AI：同 key 只问一次；v605
+     * 已核对过（lightInfoAiChecked）或验证码兜底
+     * 已问过（lightVcodeAiAsked）的，校对让路；
+     * 反过来，校对一发问就撤掉同一 key 上待发的
+     * v605 排队（旧文本的核对已无意义）。 */
+    private boolean maybeAskAiProofread(NotifData d,
+            InfoParse.Card card) {
+        if (d == null || d.key == null) {
+            return false;
+        }
+        boolean hasCode = d.code != null
+                && !d.code.isEmpty();
+        boolean hasCard = card != null
+                && isProofreadKind(card.kind);
+        if (!hasCode && !hasCard) {
+            return false;
+        }
+        String sig = d.key + "@" + d.postTime;
+        if (lightInfoAiChecked.contains(sig)) {
+            return true;
+        }
+        synchronized (lightVcodeAiAsked) {
+            if (lightVcodeAiAsked.contains(d.key)) {
+                return true;
+            }
+        }
+        synchronized (lightProofreadAsked) {
+            if (lightProofreadAsked.contains(d.key)) {
+                return true;
+            }
+            if (lightProofreadAsked.size() > 128) {
+                lightProofreadAsked.clear();
+            }
+        }
+        // 门：AI 总开关开 + 安全关（跟验证码兜底
+        // v1096 同口径；安全开着默认不外送，本地
+        // 结果直接用）。
+        if (FeatureFlags.safetyMaster
+                || !FeatureFlags.aiEnabled) {
+            return false;
+        }
+        lightInfoAiPending.remove(d.key);
+        synchronized (lightProofreadAsked) {
+            lightProofreadAsked.add(d.key);
+        }
+        try {
+            android.content.Intent intent =
+                    new android.content.Intent(
+                            NotificationService
+                                    .ACTION_INFO_PROOFREAD_ASK);
+            intent.putExtra("key", d.key);
+            intent.putExtra("kind",
+                    hasCard ? card.kind : "");
+            intent.putExtra("code",
+                    hasCode ? d.code : "");
+            intent.putExtra("codeLabel",
+                    d.codeLabel != null ? d.codeLabel : "");
+            intent.putExtra("copyText",
+                    hasCard && card.copyText != null
+                            ? card.copyText : "");
+            intent.putExtra("extra",
+                    hasCard && card.extra != null
+                            ? card.extra : "");
+            intent.putExtra("eventMillis",
+                    hasCard ? card.eventTime : 0L);
+            intent.putExtra("title",
+                    d.title != null ? d.title : "");
+            String full = d.fullText();
+            if (full != null && full.length() > 2000) {
+                full = full.substring(0, 2000);
+            }
+            intent.putExtra("text", full != null ? full : "");
+            app.sendBroadcast(intent);
+            FileLog.i("InfoProofread ask key=" + d.key
+                    + " kind="
+                    + (hasCard ? card.kind : "code"));
+        } catch (Throwable ignored) {
+        }
+        return true;
+    }
+
+    /** v1304: 码/号 AI 校对结果回填（XposedEntry 收
+     * 到 ACTION_INFO_PROOFREAD_RESULT 后调）。回包
+     * JSON：{verdict, kind, code, copyText, order,
+     * number, eventMillis}。处置口径见
+     * applyInfoProofread。日志只记 verdict/种类/
+     * 改了哪些字段名，绝不落码/号明文。 */
+    public void onInfoProofreadResult(final String key,
+            final String resultJson) {
+        if (key == null || resultJson == null
+                || resultJson.isEmpty()) {
+            return;
+        }
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                applyInfoProofread(key, resultJson);
+            }
+        });
+    }
+
+    /** v1304: 校对回包落盘（handler 线程，与其他
+     * 卡操作同一线程）。
+     * - verdict=reject 或 kind=none：本地卡/码没依
+     *   据，整卡撤下（提醒/日历联动撤）或只清码；
+     * - verdict=correct：每个纠正字段再过一次逐字
+     *   找回（NS 侧已拦一道，这里是第二道），过
+     *   的才落，不过的留本地；
+     * - verdict=ok：只补本地缺的事件时间（同 v605）；
+     * - 字段级纠正只做 code/copyText/order/车次·
+     *   航班号四个独立字段；sub 里嵌的其他字段不
+     *   动；种类对不上只记日志、不翻本地的卡
+     *   （v605 旧例：AI 会看错种类）。 */
+    private void applyInfoProofread(String key,
+            String resultJson) {
+        String verdict = "";
+        String aiKind = "";
+        String aiCode = "";
+        String aiCopy = "";
+        String aiOrder = "";
+        String aiNumber = "";
+        long aiEv = 0;
+        try {
+            int lb = resultJson.indexOf('{');
+            int rb = resultJson.lastIndexOf('}');
+            if (lb < 0 || rb <= lb) {
+                FileLog.i("InfoProofread bad json key=" + key);
+                return;
+            }
+            org.json.JSONObject jo = new org.json.JSONObject(
+                    resultJson.substring(lb, rb + 1));
+            verdict = jo.optString("verdict", "");
+            aiKind = jo.optString("kind", "");
+            aiCode = jo.optString("code", "");
+            aiCopy = jo.optString("copyText", "");
+            aiOrder = jo.optString("order", "");
+            aiNumber = jo.optString("number", "");
+            aiEv = jo.optLong("eventMillis", 0);
+        } catch (Throwable ignored) {
+            FileLog.i("InfoProofread bad json key=" + key);
+            return;
+        }
+        NotifData d = null;
+        for (NotifData e : lightStack) {
+            if (key.equals(e.key)) {
+                d = e;
+                break;
+            }
+        }
+        if (d == null) {
+            FileLog.i("InfoProofread gone key=" + key);
+            return;
+        }
+        String id = lightInfoKeyToId.get(key);
+        InfoParse.Card card = id != null
+                ? lightInfoCards.get(id) : null;
+        String origText = (d.title != null ? d.title : "")
+                + " " + (d.fullText() != null
+                        ? d.fullText() : "");
+        // 拒收：本地卡/码没依据。
+        if ("reject".equals(verdict)
+                || "none".equals(aiKind)) {
+            if (card != null) {
+                cancelHeldInfoCard(key);
+                lightInfoCards.remove(card.id);
+                lightInfoKeyToId.remove(key);
+                if (card.eventTime > 0) {
+                    sendInfoRemind(false, card);
+                }
+                saveLightInfoCards();
+                sendInfoCalendar(false, card);
+                FileLog.i("InfoProofread reject kind="
+                        + card.kind + " key=" + key);
+                if (lightPanelAdded && !lightPanelRecallMode) {
+                    rebuildLightPanelRows();
+                }
+                refreshLightDot();
+            } else if (d.code != null) {
+                d.code = null;
+                d.codeLabel = null;
+                d.isPickupCode = false;
+                FileLog.i("InfoProofread reject code key="
+                        + key);
+                if (lightPanelAdded && !lightPanelRecallMode) {
+                    rebuildLightPanelRows();
+                }
+                refreshLightDot();
+            } else {
+                FileLog.i("InfoProofread reject none key="
+                        + key);
+            }
+            return;
+        }
+        // 种类对不上只记日志、不翻本地的卡（v605 旧例）。
+        if (card != null && aiKind != null
+                && !aiKind.isEmpty()
+                && !aiKind.equals(card.kind)) {
+            FileLog.i("InfoProofread disagree kind local="
+                    + card.kind + " ai=" + aiKind
+                    + " key=" + key);
+        }
+        boolean correct = "correct".equals(verdict);
+        StringBuilder changed = new StringBuilder();
+        InfoParse.Card oldSnap = null;
+        String oldId = null;
+        if (card != null) {
+            oldSnap = new InfoParse.Card();
+            oldSnap.kind = card.kind;
+            oldSnap.title = card.title;
+            oldSnap.sub = card.sub;
+            oldSnap.extra = card.extra;
+            oldSnap.id = card.id;
+            oldSnap.fp = card.fp;
+            oldSnap.eventTime = card.eventTime;
+            oldSnap.endTime = card.endTime;
+            oldId = card.id;
+        }
+        if (correct) {
+            // 码：只纠正已有的本地码（本地没码时不
+            // 由校对补，补码归验证码兜底/v605 兜底）。
+            if (aiCode != null && !aiCode.isEmpty()
+                    && d.code != null
+                    && !aiCode.equals(d.code)
+                    && InfoParse.verbatimContains(
+                            origText, aiCode)) {
+                String oldCode = d.code;
+                d.code = aiCode;
+                if (card != null
+                        && "courier".equals(card.kind)) {
+                    card.code = aiCode;
+                    // 无单号卡的 id 嵌着取件码——码纠
+                    // 正后 id/fp 与标题一起换新。
+                    if (card.id != null
+                            && card.id.startsWith(
+                                    "courier:code:")) {
+                        int bar = card.id.lastIndexOf('|');
+                        String hash = bar >= 0
+                                ? card.id.substring(bar) : "";
+                        card.id = "courier:code:" + aiCode
+                                + hash;
+                        card.fp = card.id;
+                        if (card.title != null) {
+                            card.title = card.title.replaceFirst(
+                                    java.util.regex.Pattern.quote(
+                                            oldCode),
+                                    java.util.regex.Matcher
+                                            .quoteReplacement(
+                                                    aiCode));
+                        }
+                    }
+                }
+                changed.append("code,");
+                // 验证码纠正后重抄剪贴板（本地那份
+                // 已抄错了；开关在 autoCopyVerifyCode
+                // 里，同兜底落码口径）。
+                if (d.codeLabel != null
+                        && d.codeLabel.contains("验证码")) {
+                    autoCopyVerifyCode(aiCode);
+                }
+            }
+            // 单号（快递卡 copyText）：纠正或补填。
+            if (card != null
+                    && "courier".equals(card.kind)
+                    && aiCopy != null && !aiCopy.isEmpty()
+                    && !aiCopy.equals(card.copyText)
+                    && InfoParse.verbatimContains(
+                            origText, aiCopy)) {
+                applyCourierCopyFix(card, aiCopy);
+                changed.append("copyText,");
+            }
+            // 订单号。
+            if (card != null && aiOrder != null
+                    && !aiOrder.isEmpty()
+                    && InfoParse.verbatimContains(
+                            origText, aiOrder)) {
+                if ("train".equals(card.kind)) {
+                    if (applyTrainOrderFix(card, aiOrder)) {
+                        changed.append("order,");
+                    }
+                } else if ("courier".equals(card.kind)
+                        && (card.copyText == null
+                                || card.copyText.isEmpty())) {
+                    // 本地没单号时订单号可填 copyText
+                    //（v605 并卡旧例：本地单号正则可
+                    // 靠，不与 AI 争——只在空时填）。
+                    applyCourierCopyFix(card, aiOrder);
+                    changed.append("copyText,");
+                }
+            }
+            // 车次/航班号（标题首 token + id/fp 段）。
+            if (card != null && aiNumber != null
+                    && !aiNumber.isEmpty()
+                    && ("train".equals(card.kind)
+                            || "flight".equals(card.kind))
+                    && InfoParse.verbatimContains(
+                            origText, aiNumber)) {
+                if (applyCardNumberFix(card, aiNumber)) {
+                    changed.append("number,");
+                }
+            }
+        }
+        // 事件时间：本地缺时 AI 补（同 v605）。
+        boolean evFilled = false;
+        if (card != null && aiEv > 0
+                && card.eventTime <= 0) {
+            card.eventTime = aiEv;
+            evFilled = true;
+            changed.append("eventTime,");
+        }
+        if (changed.length() == 0) {
+            FileLog.i("InfoProofread ok key=" + key
+                    + " kind=" + (card != null
+                            ? card.kind : "code")
+                    + " verdict=" + verdict);
+            return;
+        }
+        // id 变了要重 key（旧 id 条目摘掉、映射改指
+        // 新 id）；提醒/日历按旧快照撤、按新卡重排。
+        if (card != null && !card.id.equals(oldId)) {
+            lightInfoCards.remove(oldId);
+            lightInfoCards.put(card.id, card);
+            for (java.util.Map.Entry<String, String> en
+                    : lightInfoKeyToId.entrySet()) {
+                if (oldId.equals(en.getValue())) {
+                    en.setValue(card.id);
+                }
+            }
+            if (oldSnap.eventTime > 0) {
+                sendInfoRemind(false, oldSnap);
+            }
+            sendInfoCalendar(false, oldSnap);
+        }
+        saveLightInfoCards();
+        if (card != null
+                && (evFilled || !card.id.equals(oldId))) {
+            if (card.eventTime > 0
+                    && FeatureFlags.infoRemind) {
+                sendInfoRemind(true, card);
+            }
+            sendInfoCalendar(true, card);
+        }
+        FileLog.i("InfoProofread " + verdict + " key="
+                + key + " kind=" + (card != null
+                        ? card.kind : "code")
+                + " fields=" + changed);
+        if (lightPanelAdded && !lightPanelRecallMode) {
+            rebuildLightPanelRows();
+        }
+        refreshLightDot();
+    }
+
+    /** v1304: 快递卡单号纠正/补填——copyText 换新，
+     * id/fp 与标题一起换新（有单号卡 id 即单号；
+     * 无单号卡 id 嵌取件码，填单号后改走单号 id，
+     * 标题改写成「公司 · 单号 新号」）。 */
+    private void applyCourierCopyFix(InfoParse.Card card,
+            String newCopy) {
+        String oldCopy = card.copyText;
+        card.copyText = newCopy;
+        if (card.id != null
+                && card.id.startsWith("courier:code:")) {
+            String company = "快递";
+            if (card.title != null) {
+                int sep = card.title.indexOf(" · ");
+                if (sep > 0) {
+                    company = card.title.substring(0, sep);
+                }
+            }
+            card.title = company + " · 单号 " + newCopy;
+            card.id = "courier:" + newCopy;
+            card.fp = card.id;
+        } else {
+            card.id = "courier:" + newCopy;
+            card.fp = card.id;
+            if (card.title != null && oldCopy != null
+                    && !oldCopy.isEmpty()) {
+                card.title = card.title.replaceFirst(
+                        java.util.regex.Pattern.quote(oldCopy),
+                        java.util.regex.Matcher.quoteReplacement(
+                                newCopy));
+            }
+        }
+    }
+
+    /** v1304: 火车卡订单号纠正/补填——extra 里
+     * 「订单号 旧号」换新号，没有就追加；id/fp
+     * 改走订单号（train:新号 / train|ord:新号）。
+     * 返回是否改动。 */
+    private boolean applyTrainOrderFix(
+            InfoParse.Card card, String newOrder) {
+        String oldOrder = null;
+        if (card.extra != null) {
+            java.util.regex.Matcher m =
+                    java.util.regex.Pattern.compile(
+                            "订单号\\s*([A-Z0-9]+)")
+                            .matcher(card.extra);
+            if (m.find()) {
+                oldOrder = m.group(1);
+            }
+        }
+        if (newOrder.equals(oldOrder)) {
+            return false;
+        }
+        if (oldOrder != null) {
+            card.extra = card.extra.replaceFirst(
+                    java.util.regex.Pattern.quote(oldOrder),
+                    java.util.regex.Matcher.quoteReplacement(
+                            newOrder));
+        } else if (card.extra == null
+                || card.extra.isEmpty()) {
+            card.extra = "订单号 " + newOrder;
+        } else {
+            card.extra = card.extra + " · 订单号 "
+                    + newOrder;
+        }
+        card.id = "train:" + newOrder;
+        card.fp = "train|ord:" + newOrder;
+        return true;
+    }
+
+    /** v1304: 车次/航班号纠正——标题首 token 与
+     * id/fp 里同号段一起换新。id/fp 里找不到旧号
+     * 段（形状不对）时整项跳过，不动卡（宁可不
+     * 纠，不留 title 与 id 对不上的卡）。返回是
+     * 否改动。 */
+    private boolean applyCardNumberFix(
+            InfoParse.Card card, String newNum) {
+        if (card.title == null || card.title.isEmpty()) {
+            return false;
+        }
+        String oldNum = card.title.split(" ")[0];
+        if (oldNum == null || oldNum.isEmpty()
+                || oldNum.equals(newNum)) {
+            return false;
+        }
+        String newId = replaceNumberSegment(
+                card.id, oldNum, newNum);
+        String newFp = replaceNumberSegment(
+                card.fp, oldNum, newNum);
+        boolean idChanged = newId != null
+                && !newId.equals(card.id);
+        boolean fpChanged = newFp != null
+                && !newFp.equals(card.fp);
+        // id/fp 里本应含旧号（无订单号时）却换不
+        // 出来 → 形状不对，整项跳过。
+        boolean idShouldHaveNum =
+                (card.id != null && card.id.contains(oldNum))
+                || (card.fp != null
+                        && card.fp.contains(oldNum));
+        if (idShouldHaveNum && !idChanged && !fpChanged) {
+            FileLog.i("InfoProofread number skip"
+                    + " (id shape) kind=" + card.kind);
+            return false;
+        }
+        card.title = card.title.replaceFirst(
+                java.util.regex.Pattern.quote(oldNum),
+                java.util.regex.Matcher.quoteReplacement(
+                        newNum));
+        if (idChanged) {
+            card.id = newId;
+        }
+        if (fpChanged) {
+            card.fp = newFp;
+        }
+        return true;
+    }
+
+    /** v1304: id/fp 里换号码段——按 | 分段，整段
+     * 等于旧号、或「种:旧号」形的段才换；换不出
+     * 来返回原值。 */
+    private String replaceNumberSegment(String idfp,
+            String oldNum, String newNum) {
+        if (idfp == null || !idfp.contains(oldNum)) {
+            return idfp;
+        }
+        String[] parts = idfp.split("\\|", -1);
+        boolean changed = false;
+        for (int i = 0; i < parts.length; i++) {
+            if (parts[i].equals(oldNum)) {
+                parts[i] = newNum;
+                changed = true;
+            } else if (parts[i].contains(":")
+                    && parts[i].substring(
+                            parts[i].indexOf(':') + 1)
+                            .equals(oldNum)) {
+                parts[i] = parts[i].substring(0,
+                        parts[i].indexOf(':') + 1) + newNum;
+                changed = true;
+            }
+        }
+        if (!changed) {
+            return idfp;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) {
+                sb.append('|');
+            }
+            sb.append(parts[i]);
+        }
+        return sb.toString();
+    }
+
     /** v600: AI 开关翻动（XposedEntry 调）：总开关关
      * 掉就清空摘要与标签并重建面板；打开则把签名清
      * 掉，让下一轮 refresh 重新请求。 */
@@ -7505,9 +8063,14 @@ public class BubbleWindow {
         // 快递信息卡，或为它先立卡）；其余码（取餐/
         // 验证码）照旧不走信息卡。
         if (d.code != null) {
+            InfoParse.Card merged = null;
             if (d.isPickupCode) {
-                maybeMergePickupCode(d);
+                merged = maybeMergePickupCode(d);
             }
+            // v1304: 码/号校对——本地码先上（主路），
+            // AI 对照原文校对码（与并进的快递卡单号
+            // 一起，一次问完）。
+            maybeAskAiProofread(d, merged);
             return;
         }
         // v602: 解析看全文（fullText）——短正文会被应
@@ -7659,7 +8222,13 @@ public class BubbleWindow {
                     sendInfoRemind(true, tgt);
                 }
                 sendInfoCalendar(true, tgt);
-                queueInfoAiCheck(d);
+                // v1304: 码/号卡走校对专线（一次 AI
+                // 顶掉 v605 核对）；会议卡不在校对
+                // 范围，maybeAskAiProofread 返回 false
+                // 后照旧走 v605。
+                if (!maybeAskAiProofread(d, tgt)) {
+                    queueInfoAiCheck(d);
+                }
                 return;
             }
         }
@@ -7706,7 +8275,11 @@ public class BubbleWindow {
                 // v1062: 同票更新（改签）→ 日历事
                 // 件同步更新。
                 sendInfoCalendar(true, e);
-                queueInfoAiCheck(d);
+                // v1304: 同上——码/号卡走校对专线，
+                // 非校对种类回落 v605。
+                if (!maybeAskAiProofread(d, e)) {
+                    queueInfoAiCheck(d);
+                }
                 return;
             }
         }
@@ -7739,6 +8312,20 @@ public class BubbleWindow {
                 || "bus".equals(kind)
                 || "ticket".equals(kind)
                 || "meeting".equals(kind);
+    }
+
+    /** v1304: 码/号校对覆盖的卡种——票务（火车/
+     * 机票/电影/演出/汽车/通用票）与快递（单号＋
+     * 取件码）。会议与账单不是码/号类，不校对、
+     * 照旧走 v605。 */
+    private static boolean isProofreadKind(String kind) {
+        return "train".equals(kind)
+                || "flight".equals(kind)
+                || "movie".equals(kind)
+                || "show".equals(kind)
+                || "bus".equals(kind)
+                || "ticket".equals(kind)
+                || "courier".equals(kind);
     }
 
     /** v1063: 会议指纹的主题归一段（fp 形如
@@ -7784,7 +8371,13 @@ public class BubbleWindow {
         mergeStackCodesIntoCard(ic);
         // v605: 本地认出了 → AI 同时核对（补时间/验
         // 种类，开了 AI 才排队）。
-        queueInfoAiCheck(d);
+        // v1304: 码/号卡改走校对专线（一次 AI 顶掉
+        // v605 核对；校对不适用时回落 v605，行为不
+        // 变）。挂起确认落卡时 v605 已占先，校对
+        // 让路（见 maybeAskAiProofread）。
+        if (!maybeAskAiProofread(d, ic)) {
+            queueInfoAiCheck(d);
+        }
     }
 
     /** v774: 低核心票卡挂起——先不落卡，送 AI 检
@@ -7984,7 +8577,11 @@ public class BubbleWindow {
     /** 取件码条目的落卡判定：运单号在码文案里认得
      * 出，就先按指纹立/并快递卡（码先到也一票一
      * 卡）再把码并进去；认不出走次级对票。 */
-    private void maybeMergePickupCode(NotifData d) {
+    /** v1304: 返回并进/新建的快递卡（供码/号校对
+     * 一并校对卡上单号；没并进卡返回 null。手动
+     * 识屏两处调用方忽略返回值，行为不变）。 */
+    private InfoParse.Card maybeMergePickupCode(
+            NotifData d) {
         InfoParse.Card parsed = InfoParse.tryParse(
                 d.pkg, d.title, d.fullText(), d.postTime);
         if (parsed != null
@@ -8010,19 +8607,20 @@ public class BubbleWindow {
                     FileLog.i("Light info card blocked"
                             + " (deleted) kind=courier fp="
                             + parsed.fp);
-                    return;
+                    return null;
                 }
                 target = parsed;
                 lightInfoCards.put(target.id, target);
                 saveLightInfoCards();
             }
             attachCodeToCard(target, d);
-            return;
+            return target;
         }
         InfoParse.Card target = findCourierCardForCode(d);
         if (target != null) {
             attachCodeToCard(target, d);
         }
+        return target;
     }
 
     /** 合并卡渲染/出示页用的码条目：栈里还在就用
@@ -8243,6 +8841,19 @@ public class BubbleWindow {
                     FileLog.i("Light info ai card"
                             + " rejected kind=" + kind
                             + " (gate)");
+                    continue;
+                }
+                // v1304: 兜底卡的单号逐字找回——AI 给
+                // 的 copyText 须在原文里逐字出现才落
+                // 卡（码/号不许编造；空 copyText 的
+                // 种类只走上面 aiCardPlausible 门）。
+                String aiCopy = p[5];
+                if (aiCopy != null && !aiCopy.isEmpty()
+                        && !InfoParse.verbatimContains(
+                                gateText, aiCopy)) {
+                    FileLog.i("Light info ai card"
+                            + " rejected kind=" + kind
+                            + " (verbatim)");
                     continue;
                 }
                 InfoParse.Card ic = new InfoParse.Card();
@@ -15888,6 +16499,10 @@ public class BubbleWindow {
             i.putExtra("pkg", c.pkg);
             i.putExtra("keyword", c.keyword);
             i.putExtra("text", c.text);
+            // v1329: 风格推荐的风格/类型（反馈与换
+            // 一首/换一部靠它认卡）。
+            i.putExtra("style", c.style == null ? ""
+                    : c.style);
             i.putExtra("act", act);
             if (panelOpen) i.putExtra("panelOpen", true);
             if (panelPlay) i.putExtra("panelPlay", true);
@@ -15905,9 +16520,10 @@ public class BubbleWindow {
 
     /** v1278: 面板侧直接发打开深链——走系统解析，
      * 不等广播 round-trip。direct/search 走
-     * ACTION_VIEW（openIntent 全屏拉起，与面板
-     * 现有打开通道同款），发失败/没接手回落到只
-     * 打开 App；launch 档本来就只开 App。返回面
+     * ACTION_VIEW（openIntent 按 miniwindow 设置拉
+     * 起，小窗/全屏与普通通知同款），发失败/没接手
+     * 回落到只打开 App；launch 档本来就只开 App。
+     * 返回面
      * 板侧是不是已经打开了（true 时广播只记账，
      * false 时广播里不带 panelOpen、App 进程再
      * 试一次 openRecoPlan）。 */
@@ -15928,9 +16544,10 @@ public class BubbleWindow {
                     Intent it = new Intent(
                             Intent.ACTION_VIEW,
                             android.net.Uri.parse(p.uri));
-                    if (openIntent(it, false)) {
+                    if (openIntent(it, FeatureFlags.miniwindow)) {
                         FileLog.i("RecoCard open direct mode="
                                 + p.mode + " pkg=" + p.pkg
+                                + " mini=" + FeatureFlags.miniwindow
                                 + " " + p.detail);
                         return true;
                     }
@@ -15945,10 +16562,13 @@ public class BubbleWindow {
                 try {
                     Intent li = appCtx.getPackageManager()
                             .getLaunchIntentForPackage(p.pkg);
-                    if (li != null && openIntent(li, false)) {
+                    if (li != null
+                            && openIntent(li,
+                                    FeatureFlags.miniwindow)) {
                         FileLog.i("RecoCard open direct "
                                 + "fallback launch pkg="
-                                + p.pkg);
+                                + p.pkg + " mini="
+                                + FeatureFlags.miniwindow);
                         return true;
                     }
                 } catch (Throwable ignored) {
@@ -16203,9 +16823,23 @@ public class BubbleWindow {
         // v1288: navi 档按钮叫「导航」（高德直接导航）；
         // video 档按钮叫「打开」（只打开视频 App）。
         final boolean isNavi = "navi".equals(c.kind);
-        String[][] btns = {{isSong ? "play" : "open",
+        final boolean isVideo = "video".equals(c.kind);
+        // v1329: 风格推荐卡（style 非空的歌/剧卡）
+        // 多两个按钮——换一首/换一部、不感兴趣；
+        // 预览口径：三个选项就是全部，「不要」不
+        // 另出（不感兴趣就是带反馈的不要）。
+        final boolean isStyle = c.style != null
+                && !c.style.isEmpty()
+                && (isSong || isVideo);
+        String[][] btns = isStyle
+                ? new String[][]{
+                        {isSong ? "play" : "open",
+                                isSong ? "放" : "打开"},
+                        {"next", isSong ? "换一首" : "换一部"},
+                        {"dislike", "不感兴趣"}}
+                : new String[][]{{isSong ? "play" : "open",
                 isSong ? "放" : (isNavi ? "导航"
-                        : (isApp || "video".equals(c.kind)
+                        : (isApp || isVideo
                                 ? "打开" : "打开看看"))},
                 {"dismiss", "不要"}};
         for (int i = 0; i < btns.length; i++) {
@@ -36514,7 +37148,8 @@ public class BubbleWindow {
                     return FeatureFlags.voiceTimed_todo;
                 }
                 if ("battery-low".equals(kind)
-                        || "battery-full".equals(kind)) {
+                        || "battery-full".equals(kind)
+                        || "battery-plug".equals(kind)) {
                     return FeatureFlags.voiceTimed_charge;
                 }
                 if ("storage".equals(kind)) {
@@ -39049,7 +39684,9 @@ public class BubbleWindow {
      * also be alphanumeric as long as they contain a digit
      * ("取件码 A1234"). Pickup keywords are tried first —
      * they are more specific than the generic verify words. */
-    private static String[] extractCode(String title, String text) {
+    // v1291: 包内可见——剪切板识别预检（XposedEntry）
+    // 复用同一套取码逻辑；纯静态、无实例状态。
+    static String[] extractCode(String title, String text) {
         String s = (title != null ? title : "")
                 + "\n" + (text != null ? text : "");
         if (s.trim().isEmpty()) {
@@ -39071,8 +39708,10 @@ public class BubbleWindow {
         // digits, or hyphenated groups (10-18-0413). A time
         // like 19:00 is safe — it sits BEFORE 凭, and the
         // pattern only reads what follows it.
+        // v1303: 每段放宽到 1–4 位——菜鸟驿站「凭 14-3-9952
+        // 取件」中间那段只有 1 位（2-1-4），{2,4} 认不出。
         java.util.regex.Matcher pm = java.util.regex.Pattern.compile(
-                "凭\\s*([0-9]{4,8}|[0-9]{2,4}(?:-[0-9]{2,4}){1,2})")
+                "凭\\s*([0-9]{4,8}|[0-9]{1,4}(?:-[0-9]{1,4}){1,2})")
                 .matcher(s);
         if (pm.find()) {
             return new String[]{pm.group(1), "取件码"};
@@ -39990,7 +40629,8 @@ public class BubbleWindow {
             return false;
         }
         try {
-            android.os.Bundle opts = makeFreeformOptions(pkg, freeform);
+            android.os.Bundle opts = MiniWindow.makeFreeformOptions(
+                    app, pkg, freeform);
             try {
                 if (opts != null) {
                     pi.send(app, 0, null, null, null, null, opts);
@@ -40018,156 +40658,20 @@ public class BubbleWindow {
 
     private boolean openIntent(
             android.content.Intent intent, boolean freeform) {
-        if (intent == null) {
-            return false;
-        }
-        try {
-            intent.addFlags(
-                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-            String targetPkg = intent.getPackage();
-            if (targetPkg == null && intent.getComponent() != null) {
-                targetPkg = intent.getComponent().getPackageName();
-            }
-            android.os.Bundle opts =
-                    makeFreeformOptions(targetPkg, freeform);
-            if (opts != null) {
-                app.startActivity(intent, opts);
-            } else {
-                app.startActivity(intent);
-            }
+        // v1334: 打开通道只有 MiniWindow 一份实现（原 body
+        // 搬过去，一字不改：窗口模式打开＋失败回落裸拉起＋
+        // 1.5 秒前台复核）。这里只剩面板收起。
+        boolean ok = MiniWindow.startActivity(app, intent,
+                null, freeform);
+        if (ok) {
             // v1280: 打开 App 就自动收面板（wei 定：
             // 涉及打开 App 的都自动收）——成功分支
             // 才收，失败不收。
             dismissLightPanel();
-            return true;
-        } catch (Throwable th) {
-            try {
-                app.startActivity(intent);
-                dismissLightPanel();
-                return true;
-            } catch (Throwable ignored) {
-                return false;
-            }
         }
+        return ok;
     }
 
-    private boolean prepareFlymeMiniWindow(String pkg) {
-        if (pkg == null) {
-            return false;
-        }
-        try {
-            Class<?> cls =
-                    Class.forName("flyme.view.WindowManagerExt");
-            Object inst = cls.getMethod("getInstance",
-                    Context.class).invoke(null, app);
-            if (inst == null) {
-                return false;
-            }
-            cls.getMethod("setStartWindowMode", String.class)
-                    .invoke(inst, pkg);
-            return true;
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    private void clearFlymeMiniWindow(String pkg) {
-        if (pkg == null) {
-            return;
-        }
-        try {
-            Class<?> cls =
-                    Class.forName("flyme.view.WindowManagerExt");
-            Object inst = cls.getMethod("getInstance",
-                    Context.class).invoke(null, app);
-            if (inst == null) {
-                return;
-            }
-            try {
-                cls.getMethod("setStartWindowMode", String.class,
-                        Boolean.TYPE).invoke(inst, pkg, Boolean.FALSE);
-            } catch (Throwable ignored) {
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private android.os.Bundle makeFreeformOptions(
-            String pkg, boolean freeform) {
-        final int WINDOWING_MODE_FULLSCREEN = 1;
-        final int WINDOWING_MODE_FREEFORM = 5;
-        if (!freeform) {
-            // Fullscreen: clear any persisted mini-window mode, then
-            // launch with explicit fullscreen windowing mode (fixed143
-            // all-ROM background-start opt-in).
-            clearFlymeMiniWindow(pkg);
-            try {
-                android.app.ActivityOptions opts =
-                        android.app.ActivityOptions.makeBasic();
-                try {
-                    android.app.ActivityOptions.class.getMethod(
-                            "setLaunchWindowingMode", Integer.TYPE)
-                            .invoke(opts, WINDOWING_MODE_FULLSCREEN);
-                } catch (Throwable ignored) {
-                }
-                if (android.os.Build.VERSION.SDK_INT >= 34) {
-                    try {
-                        opts.setPendingIntentBackgroundActivityStartMode(1);
-                    } catch (Throwable ignored) {
-                    }
-                } else {
-                    try {
-                        android.app.ActivityOptions.class.getMethod(
-                                "setPendingIntentBackgroundActivityStartMode",
-                                Integer.TYPE).invoke(opts, 1);
-                    } catch (Throwable ignored) {
-                    }
-                }
-                return opts.toBundle();
-            } catch (Throwable ignored) {
-                return null;
-            }
-        }
-        try {
-            android.app.ActivityOptions opts =
-                    android.app.ActivityOptions.makeBasic();
-            // Flyme path first: proprietary small window.
-            if (prepareFlymeMiniWindow(pkg)) {
-                if (android.os.Build.VERSION.SDK_INT >= 34) {
-                    try {
-                        opts.setPendingIntentBackgroundActivityStartMode(1);
-                    } catch (Throwable ignored) {
-                    }
-                }
-                android.os.Bundle bundle = opts.toBundle();
-                bundle.putBoolean("start_windowmode", true);
-                return bundle;
-            }
-            // Standard Android freeform fallback (non-Flyme devices).
-            float f = 1080f;
-            float f2 = 2400f;
-            try {
-                android.util.DisplayMetrics dm =
-                        app.getResources().getDisplayMetrics();
-                f = dm.widthPixels;
-                f2 = dm.heightPixels;
-            } catch (Throwable ignored) {
-            }
-            android.graphics.Rect rect = new android.graphics.Rect(
-                    Math.round(0.075f * f), Math.round(0.175f * f2),
-                    Math.round(f * 0.925f), Math.round(f2 * 0.825f));
-            opts.setLaunchBounds(rect);
-            try {
-                android.app.ActivityOptions.class.getMethod(
-                        "setLaunchWindowingMode", Integer.TYPE)
-                        .invoke(opts, WINDOWING_MODE_FREEFORM);
-            } catch (Throwable ignored) {
-            }
-            return opts.toBundle();
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
 
 
 

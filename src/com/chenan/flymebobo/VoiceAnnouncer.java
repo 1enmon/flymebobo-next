@@ -10316,12 +10316,35 @@ public class VoiceAnnouncer {
                     @Override
                     public AicyDirectTts.Result
                             synth(String token) {
-                        AicyDirectTts.Result rr =
-                                AicyDirectTts
-                                        .synthesizeAndPlay(
-                                                ac, token,
-                                                fit.text,
-                                                fForce);
+                        // v1309: 真开口钩子——闭包
+                        // 带 node/len，首块 play()
+                        // 时打 Voice start 行（行标
+                        // 时间 = 开口时刻，在 Voice
+                        // play 回执之前）；调完清掉。
+                        AicyDirectTts.sPlayStartHook =
+                                new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        log("Voice start"
+                                                + " node="
+                                                + nodeName(
+                                                        fit.node)
+                                                + " len="
+                                                + fit.text
+                                                        .length());
+                                    }
+                                };
+                        AicyDirectTts.Result rr;
+                        try {
+                            rr = AicyDirectTts
+                                    .synthesizeAndPlay(
+                                            ac, token,
+                                            fit.text,
+                                            fForce);
+                        } finally {
+                            AicyDirectTts.sPlayStartHook =
+                                    null;
+                        }
                         logPlayReceipt(fit, rr);
                         return rr;
                     }

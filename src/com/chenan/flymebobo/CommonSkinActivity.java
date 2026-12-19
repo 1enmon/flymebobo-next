@@ -254,8 +254,6 @@ public class CommonSkinActivity extends Activity {
                     ? "skin_festival" : "skin_term";
         }
         foldAccordion.normalize(preferred);
-        buildEndLine(box);
-        buildFootnote(box);
     }
 
     private static class CardItem {
@@ -950,48 +948,7 @@ public class CommonSkinActivity extends Activity {
         row.addView(tv);
     }
 
-    private void buildEndLine(LinearLayout parent) {
-        TextView tv = new TextView(this);
-        tv.setText("横滑每组大卡 · 点选即切换");
-        tv.setTextSize(11.5f);
-        tv.setTextColor(FAINT);
-        tv.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams lp =
-                new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams
-                                .MATCH_PARENT,
-                        LinearLayout.LayoutParams
-                                .WRAP_CONTENT);
-        lp.topMargin = dp(20);
-        tv.setLayoutParams(lp);
-        parent.addView(tv);
-    }
 
-    private void buildFootnote(LinearLayout parent) {
-        TextView tv = new TextView(this);
-        tv.setText("皮肤只是皮肤：通用皮肤不锁任"
-                + "何数值——面板透明度、各卡透明度、"
-                + "圆角等滑杆照常生效，桌面图标不跟"
-                + "着换；节日皮肤、节气皮肤在各自节"
-                + "期内自动展示，节期过后解锁、随时"
-                + "可在这里手动穿，手动选的优先于自"
-                + "动展示，节日皮肤会换桌面图标（节"
-                + "期过后自动还原）。");
-        tv.setTextSize(12);
-        tv.setTextColor(SUB);
-        tv.setLineSpacing(0f, 1.35f);
-        LinearLayout.LayoutParams lp =
-                new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams
-                                .MATCH_PARENT,
-                        LinearLayout.LayoutParams
-                                .WRAP_CONTENT);
-        lp.topMargin = dp(12);
-        lp.leftMargin = dp(4);
-        lp.rightMargin = dp(4);
-        tv.setLayoutParams(lp);
-        parent.addView(tv);
-    }
 
     // ————— 写键（皮肤键同口径，见类注） —————
 

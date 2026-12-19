@@ -999,27 +999,21 @@ public class XinyuPeopleActivity extends Activity {
 
         // 常去的地方
         detailBox.addView(sectionHead("常去的地方",
-                "去得多的排前面"));
-        if (places.isEmpty()) {
-            detailBox.addView(emptyCard("还没记下"
-                    + currentPerson + "常去哪。"));
-        } else {
+                null));
+        if (!places.isEmpty()) {
             detailBox.addView(chipCloud(places, false));
         }
 
         // 常点店
         detailBox.addView(sectionHead("常点店",
-                "点得多的排前面"));
-        if (shops.isEmpty()) {
-            detailBox.addView(emptyCard("还没记下"
-                    + currentPerson + "常点哪家。"));
-        } else {
+                null));
+        if (!shops.isEmpty()) {
             detailBox.addView(chipCloud(shops, true));
         }
 
         // 时间线
         detailBox.addView(sectionHead("时间线",
-                "按时间倒序 · 最近的在最上面"));
+                null));
         detailBox.addView(filterRow());
         List<XinyuPeopleTodo.PersonEntry> shown =
                 new ArrayList<>();
@@ -1029,10 +1023,7 @@ public class XinyuPeopleActivity extends Activity {
                 shown.add(e);
             }
         }
-        if (shown.isEmpty()) {
-            detailBox.addView(emptyCard(
-                    "这一类还没有记录。"));
-        } else {
+        if (!shown.isEmpty()) {
             detailBox.addView(timelineList(shown));
         }
     }
@@ -1057,17 +1048,19 @@ public class XinyuPeopleActivity extends Activity {
         t.setTypeface(Typeface.DEFAULT,
                 Typeface.BOLD);
         head.addView(t);
-        TextView h = new TextView(this);
-        h.setText(hint);
-        h.setTextSize(12);
-        h.setTextColor(MUTED);
-        LinearLayout.LayoutParams hlp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.leftMargin = dp(8);
-        h.setLayoutParams(hlp);
-        head.addView(h);
+        if (hint != null && !hint.isEmpty()) {
+            TextView h = new TextView(this);
+            h.setText(hint);
+            h.setTextSize(12);
+            h.setTextColor(MUTED);
+            LinearLayout.LayoutParams hlp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            hlp.leftMargin = dp(8);
+            h.setLayoutParams(hlp);
+            head.addView(h);
+        }
         return head;
     }
 

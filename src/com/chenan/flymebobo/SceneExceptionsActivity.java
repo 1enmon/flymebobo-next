@@ -96,9 +96,7 @@ public class SceneExceptionsActivity extends Activity {
         exLp.topMargin = dp(12);
         explainCard.setLayoutParams(exLp);
         TextView explain = SettingsUi.tv(this,
-                "横屏打游戏、看视频时，通知先排队、退出场景"
-                        + "再补弹；设为「突破弹出」的应用不受影响，照常冒泡。"
-                        + "来电一直照常。微信、QQ 默认突破。",
+                "来电一直照常。微信、QQ 默认突破。",
                 12.5f, SettingsUi.SUB, false);
         explain.setLineSpacing(0, 1.5f);
         explainCard.addView(explain);

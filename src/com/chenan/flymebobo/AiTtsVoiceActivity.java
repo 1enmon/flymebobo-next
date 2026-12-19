@@ -456,16 +456,7 @@ public class AiTtsVoiceActivity extends Activity {
         String[] names = OwnKeyTts.cloneNames(clones);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        if (uris.length == 0) {
-            TextView hint = new TextView(this);
-            hint.setText("还没有克隆音色——在下面上传"
-                    + "一段自己的声音就能建一个");
-            hint.setTextSize(13.5f);
-            hint.setTextColor(SUB);
-            hint.setPadding(dp(14), dp(13), dp(14),
-                    dp(13));
-            body.addView(hint);
-        } else {
+        if (uris.length > 0) {
             for (int i = 0; i < uris.length; i++) {
                 if (i > 0) {
                     body.addView(hairline());

@@ -223,7 +223,8 @@ case "rush": return "赶场提醒";
 case "patrol":
 case "todo": return "待办提醒";
 case "battery-low":
-case "battery-full": return "充电提醒";
+case "battery-full":
+case "battery-plug": return "充电提醒";
 case "workoff": return "下班提醒";
 case "pickup": return "取件提醒";
 case "bill":
@@ -645,6 +646,785 @@ m.put("obs", 3);
 m.put("src", src);
 m.put("ts", System.currentTimeMillis());
 meta.put(id, m);
+saveMemMeta(ctx, meta);
+} catch (Throwable ignored) {
+}
+}
+
+// ---------- v1316: 记忆统一 ----------
+
+/** v1316: 记忆统一——只留八个组，顺序固定：衣、食、
+* 住、行、娱乐、待办、人、其他（其他放最后，人放
+* 其他前面）。存储分组不变（habits/places/daily/
+* people/pending），展示分组由元数据 ugroup 定，
+* 没存的按内容派生。支出、收入仍归账本，不进组。 */
+public static final String[] UNIFIED_GROUPS = {
+"衣", "食", "住", "行", "娱乐", "待办", "人", "其他"};
+
+public static boolean isValidUgroup(String g) {
+if (g == null) return false;
+for (String u : UNIFIED_GROUPS) {
+if (u.equals(g)) return true;
+}
+return false;
+}
+
+/** v1316: 标题去「（已出现 N 次…）」后缀——v1316
+* 起次数与日期不再嵌进标题，改存元数据 obs/ts。 */
+public static String stripCountSuffix(String text) {
+if (text == null) return "";
+int cut = text.indexOf("（已出现");
+if (cut >= 0) return text.substring(0, cut).trim();
+return text.trim();
+}
+
+/** v1316: 归一化标题（去后缀＋去空白），去重键用它。 */
+public static String normTitle(String text) {
+return stripCountSuffix(text);
+}
+
+/** v1316: 习惯标题去小类前缀，只留干净名字。
+* 「常去…」是位置型标题，不动。 */
+public static String habitBareName(String title) {
+if (title == null) return "";
+String t = title.trim();
+if (t.startsWith("常去")) return t;
+String[] prefs = {"常用APP：", "常用APP", "常买：",
+"常点：", "常听：", "常看：", "常玩：", "常用",
+"常买", "常点", "常听", "常看", "常玩"};
+for (String p : prefs) {
+if (t.startsWith(p)) {
+return t.substring(p.length()).trim();
+}
+}
+return t;
+}
+
+/** v1316: 习惯标题规范形——小类前缀＋干净名字。
+* 常用APP 用「常用APP：」，其余小类用「小类：」。
+* 没小类、派生不出小类的原样返回。 */
+public static String canonicalHabitTitle(String title,
+String sub) {
+if (title == null) return "";
+String t = title.trim();
+if (t.isEmpty() || t.startsWith("常去")) return t;
+String s = sub == null ? "" : sub.trim();
+if (s.isEmpty()) {
+s = MemorySub.subOfText("habits", t);
+}
+if (s.isEmpty()) return t;
+String bare = habitBareName(t);
+if (bare.isEmpty()) return t;
+if ("常用APP".equals(s)) return "常用APP：" + bare;
+return s + "：" + bare;
+}
+
+/** v1316: 条目的统一组。存储组 people→人、
+* pending→待办；habits/places/daily 先看元数据
+* ugroup（重分 AI 写进去的），没存的按内容派
+* 生（tasteDomainOf），派生不出进其他。支出、
+* 收入归账本，返回空。 */
+public static String unifiedGroupOf(Context ctx,
+String group, String text) {
+return unifiedGroupOf(ctx, group, text, null);
+}
+
+public static String unifiedGroupOf(Context ctx,
+String group, String text, JSONObject entry) {
+if ("people".equals(group)) return "人";
+if ("pending".equals(group)) return "待办";
+if ("expense".equals(group)
+|| "income".equals(group)) return "";
+if (!"habits".equals(group)
+&& !"places".equals(group)
+&& !"daily".equals(group)) return "其他";
+JSONObject m = metaOf(ctx, group, text);
+if (m != null) {
+String ug = m.optString("ugroup", "");
+if (isValidUgroup(ug)) return ug;
+}
+String sub = "";
+if (entry != null) sub = entry.optString("sub", "");
+if (sub.isEmpty()) {
+sub = MemorySub.subOfText(group, text);
+}
+String d = MemorySub.tasteDomainOf(group, sub, text);
+if (!d.isEmpty()) return d;
+return "其他";
+}
+
+/** v1316: 给条目记统一组（只写元数据，不动条目）。 */
+public static void setUgroup(Context ctx, String group,
+String text, String ugroup) {
+if (!isValidUgroup(ugroup)) return;
+try {
+JSONObject meta = memMeta(ctx);
+String id = memId(group, text);
+JSONObject m = meta.optJSONObject(id);
+if (m == null) {
+m = new JSONObject();
+m.put("status", "confirmed");
+m.put("obs", 1);
+m.put("ts", System.currentTimeMillis());
+}
+m.put("ugroup", ugroup);
+meta.put(id, m);
+saveMemMeta(ctx, meta);
+} catch (Throwable ignored) {
+}
+}
+
+/** v1329: 风格结论记进元数据（style/styleKind/
+* styleShare/styleBasis），结论即已转正、obs
+* 写证据数（不是攒出来的次数）。 */
+public static void setStyleMeta(Context ctx,
+String group, String text, String style,
+String styleKind, int share, String basis,
+int evidenceCount) {
+if (style == null || style.isEmpty()) return;
+try {
+JSONObject meta = memMeta(ctx);
+String id = memId(group, text);
+JSONObject m = meta.optJSONObject(id);
+if (m == null) {
+m = new JSONObject();
+}
+m.put("style", style);
+m.put("styleKind", styleKind == null ? "" : styleKind);
+m.put("styleShare", share);
+m.put("styleBasis", basis == null ? "" : basis);
+m.put("status", "confirmed");
+m.put("obs", evidenceCount);
+m.put("ts", System.currentTimeMillis());
+if (m.optString("src", "").isEmpty()) {
+m.put("src", "风格归纳");
+}
+if (m.optString("ugroup", "").isEmpty()) {
+m.put("ugroup", "娱乐");
+}
+meta.put(id, m);
+saveMemMeta(ctx, meta);
+} catch (Throwable ignored) {
+}
+}
+
+/** v1329: 该条目是不是风格结论（元数据带
+* style 标记——喜好页学点列表跳过它，证据收
+* 集也不拿它当证据）。 */
+public static boolean isStyleEntry(Context ctx,
+String group, String text) {
+try {
+JSONObject m = metaOf(ctx, group, text);
+return m != null && m.has("style")
+&& !m.optString("style", "").isEmpty();
+} catch (Throwable ignored) {
+return false;
+}
+}
+
+/** v1329: 公开的元数据整表回写（StyleReco 删
+* 旧结论时用——与 saveMemMeta 同一本账）。 */
+public static void saveMemMetaPublic(Context ctx,
+JSONObject meta) {
+try {
+saveMemMeta(ctx, meta);
+} catch (Throwable ignored) {
+}
+}
+
+/** v1316: 台账类条目记次数/最近时间/购买周期
+* 进元数据（obs/ts/intervalDays），标题不再嵌
+* 后缀。obs 是累计次数，直接写不累加。 */
+public static void updateShopMeta(Context ctx,
+String group, String text, int obs, long ts,
+int intervalDays) {
+try {
+JSONObject meta = memMeta(ctx);
+String id = memId(group, text);
+JSONObject m = meta.optJSONObject(id);
+if (m == null) {
+m = new JSONObject();
+m.put("status", "confirmed");
+m.put("obs", 0);
+}
+if (obs > 0) m.put("obs", obs);
+if (ts > 0) m.put("ts", ts);
+if (intervalDays > 0) m.put("intervalDays",
+intervalDays);
+meta.put(id, m);
+saveMemMeta(ctx, meta);
+} catch (Throwable ignored) {
+}
+}
+
+/** v1316: 自学新候选的落库口——直接进记忆本，
+* 不再另存学点。同一条（归一化标题）只留一条，
+* 后面只更新最近日期与次数：obs+1、来源并集、
+* ts=现在；暂定态攒够证据（obs≥3 或来源≥2）
+* 转正。domain 只在元数据没有 ugroup 时写入。
+* 返回 memId，失败返回空。 */
+public static String addMemoryEvidence(Context ctx,
+String group, String text, String sub, String domain,
+String source, String origin) {
+try {
+if (ctx == null || group == null || text == null) {
+return "";
+}
+String g = group;
+if (!"habits".equals(g) && !"places".equals(g)
+&& !"daily".equals(g) && !"people".equals(g)
+&& !"pending".equals(g)) {
+g = "habits";
+}
+String t = text.trim();
+if (t.isEmpty()) return "";
+if ("habits".equals(g)) {
+t = canonicalHabitTitle(t, sub);
+}
+if (t.isEmpty()) return "";
+org.json.JSONObject mem = AiMemory.load(ctx);
+org.json.JSONArray arr = mem.optJSONArray(g);
+if (arr == null) {
+arr = new org.json.JSONArray();
+mem.put(g, arr);
+}
+String norm = normTitle(t);
+JSONObject meta = memMeta(ctx);
+boolean memChanged = false;
+for (int i = 0; i < arr.length(); i++) {
+JSONObject e = arr.optJSONObject(i);
+if (e == null) continue;
+if (!norm.equals(normTitle(
+e.optString("text", "")))) continue;
+String oldText = e.optString("text", "");
+String oldId = memId(g, oldText);
+String newId = memId(g, t);
+JSONObject m = meta.optJSONObject(oldId);
+if (m == null) m = meta.optJSONObject(newId);
+boolean hadMeta = m != null;
+if (m == null) {
+m = new JSONObject();
+m.put("src", origin == null ? "" : origin);
+m.put("status", "confirmed");
+m.put("obs", 0);
+}
+int obs = m.optInt("obs", 0) + 1;
+m.put("obs", obs);
+m.put("ts", System.currentTimeMillis());
+JSONArray srcs = m.optJSONArray("srcs");
+if (srcs == null) srcs = new JSONArray();
+if (source != null && !source.isEmpty()) {
+boolean has = false;
+for (int j = 0; j < srcs.length(); j++) {
+if (source.equals(srcs.optString(j))) {
+has = true;
+}
+}
+if (!has) srcs.put(source);
+}
+m.put("srcs", srcs);
+if ("tentative".equals(m.optString("status"))
+&& (obs >= 3 || srcs.length() >= 2)) {
+m.put("status", "confirmed");
+FileLog.i("XinyuEnh memory confirmed"
++ " group=" + g);
+}
+if (m.optString("ugroup", "").isEmpty()
+&& isValidUgroup(domain)) {
+m.put("ugroup", domain);
+}
+if (!oldId.equals(newId)) {
+meta.remove(oldId);
+}
+meta.put(newId, m);
+saveMemMeta(ctx, meta);
+if (!t.equals(oldText)) {
+e.put("text", t);
+AiMemory.save(ctx, mem);
+}
+return newId;
+}
+JSONObject e = new JSONObject();
+e.put("text", t);
+e.put("since", todayOf(0));
+if (sub != null && !sub.isEmpty()) {
+e.put("sub", sub);
+}
+arr.put(e);
+AiMemory.save(ctx, mem);
+JSONObject m = new JSONObject();
+m.put("src", origin == null ? "" : origin);
+m.put("status", "tentative");
+m.put("obs", 1);
+m.put("ts", System.currentTimeMillis());
+if (isValidUgroup(domain)) m.put("ugroup", domain);
+JSONArray srcs = new JSONArray();
+if (source != null && !source.isEmpty()) {
+srcs.put(source);
+}
+m.put("srcs", srcs);
+meta.put(memId(g, t), m);
+saveMemMeta(ctx, meta);
+return memId(g, t);
+} catch (Throwable th) {
+return "";
+}
+}
+
+/** v1316: 自学习点并进记忆本（迁移与同步共用）。
+* 同一条（归一化标题）合并：obs 累加、来源并集、
+* ts 取最新、有一方已转正即转正；没有才新建条目
+* （新建的打 fromSelf，清除学到的记忆点时只清
+* 这些、不动以前的旧条目）。返回 2=新建、1=合
+* 并、0=丢弃（空标题）。 */
+public static int mergePointIntoMemory(Context ctx,
+JSONObject p) {
+try {
+if (ctx == null || p == null) return 0;
+String text = p.optString("text", "").trim();
+if (text.isEmpty()) return 0;
+String group = p.optString("group", "");
+if (!"habits".equals(group)
+&& !"daily".equals(group)) {
+group = "habits";
+}
+String t = text;
+if ("habits".equals(group)) {
+t = canonicalHabitTitle(text,
+p.optString("sub", ""));
+}
+if (t.isEmpty()) return 0;
+int evidence = p.optInt("evidence", 1);
+if (evidence < 1) evidence = 1;
+long lastSeen = p.optLong("lastSeen", 0);
+String domain = p.optString("domain", "");
+String sub = p.optString("sub", "");
+String origin = p.optString("origin", "");
+JSONArray srcs = p.optJSONArray("sources");
+org.json.JSONObject mem = AiMemory.load(ctx);
+org.json.JSONArray arr = mem.optJSONArray(group);
+if (arr == null) {
+arr = new org.json.JSONArray();
+mem.put(group, arr);
+}
+String norm = normTitle(t);
+JSONObject meta = memMeta(ctx);
+for (int i = 0; i < arr.length(); i++) {
+JSONObject e = arr.optJSONObject(i);
+if (e == null) continue;
+if (!norm.equals(normTitle(
+e.optString("text", "")))) continue;
+String oldText = e.optString("text", "");
+String oldId = memId(group, oldText);
+String newId = memId(group, t);
+JSONObject m = meta.optJSONObject(oldId);
+if (m == null) m = meta.optJSONObject(newId);
+if (m == null) {
+m = new JSONObject();
+m.put("src", origin);
+m.put("status", "confirmed");
+m.put("obs", 0);
+}
+int obs = m.optInt("obs", 0) + evidence;
+m.put("obs", obs);
+long ts = m.optLong("ts", 0);
+if (lastSeen > ts) m.put("ts", lastSeen);
+JSONArray ms = m.optJSONArray("srcs");
+if (ms == null) ms = new JSONArray();
+if (srcs != null) {
+for (int j = 0; j < srcs.length(); j++) {
+String s = srcs.optString(j, "");
+if (s.isEmpty()) continue;
+boolean has = false;
+for (int k = 0; k < ms.length(); k++) {
+if (s.equals(ms.optString(k))) has = true;
+}
+if (!has) ms.put(s);
+}
+}
+m.put("srcs", ms);
+boolean confirmed = "confirmed".equals(
+m.optString("status"))
+|| "confirmed".equals(p.optString("status"))
+|| obs >= 3 || ms.length() >= 2;
+m.put("status", confirmed ? "confirmed"
+: "tentative");
+if (m.optString("ugroup", "").isEmpty()
+&& isValidUgroup(domain)) {
+m.put("ugroup", domain);
+}
+if (m.optString("src", "").isEmpty()
+&& origin != null && !origin.isEmpty()) {
+m.put("src", origin);
+}
+if (!oldId.equals(newId)) {
+meta.remove(oldId);
+}
+meta.put(newId, m);
+saveMemMeta(ctx, meta);
+if (!t.equals(oldText)) {
+e.put("text", t);
+AiMemory.save(ctx, mem);
+}
+return 1;
+}
+JSONObject e = new JSONObject();
+e.put("text", t);
+e.put("since", todayOf(lastSeen));
+if (!sub.isEmpty()) e.put("sub", sub);
+arr.put(e);
+AiMemory.save(ctx, mem);
+JSONObject m = new JSONObject();
+m.put("src", origin);
+boolean confirmed = "confirmed".equals(
+p.optString("status")) || evidence >= 3;
+m.put("status", confirmed ? "confirmed"
+: "tentative");
+m.put("obs", evidence);
+m.put("ts", lastSeen > 0 ? lastSeen
+: System.currentTimeMillis());
+if (isValidUgroup(domain)) m.put("ugroup", domain);
+JSONArray ms = new JSONArray();
+if (srcs != null) {
+for (int j = 0; j < srcs.length(); j++) {
+String s = srcs.optString(j, "");
+if (!s.isEmpty()) ms.put(s);
+}
+}
+if (ms.length() >= 2) {
+m.put("status", "confirmed");
+}
+m.put("srcs", ms);
+m.put("fromSelf", true);
+meta.put(memId(group, t), m);
+saveMemMeta(ctx, meta);
+return 2;
+} catch (Throwable th) {
+return 0;
+}
+}
+
+private static String todayOf(long ms) {
+if (ms <= 0) ms = System.currentTimeMillis();
+return new java.text.SimpleDateFormat("yyyy-MM-dd",
+java.util.Locale.US).format(new java.util.Date(ms));
+}
+
+private static long sinceMs(String since) {
+try {
+if (since == null || since.isEmpty()) return 0;
+java.util.Date d = new java.text.SimpleDateFormat(
+"yyyy-MM-dd", java.util.Locale.US).parse(since);
+return d == null ? 0 : d.getTime();
+} catch (Throwable ignored) {
+return 0;
+}
+}
+
+private static int parseHabitCount(String text) {
+try {
+java.util.regex.Matcher m = java.util.regex.Pattern
+.compile("已出现\\s*(\\d+)\\s*次")
+.matcher(text == null ? "" : text);
+if (m.find()) return Integer.parseInt(m.group(1));
+} catch (Throwable ignored) {
+}
+return 0;
+}
+
+private static long parseHabitDateMs(String text) {
+try {
+java.util.regex.Matcher m = java.util.regex.Pattern
+.compile("最近\\s*(\\d+)月(\\d+)日")
+.matcher(text == null ? "" : text);
+if (!m.find()) return 0;
+int mo = Integer.parseInt(m.group(1));
+int da = Integer.parseInt(m.group(2));
+java.util.Calendar c =
+java.util.Calendar.getInstance();
+int year = c.get(java.util.Calendar.YEAR);
+int curMo = c.get(java.util.Calendar.MONTH) + 1;
+if (mo > curMo) year--;
+c.set(year, mo - 1, da, 0, 0, 0);
+c.set(java.util.Calendar.MILLISECOND, 0);
+return c.getTimeInMillis();
+} catch (Throwable ignored) {
+}
+return 0;
+}
+
+private static int parseHabitInterval(String text) {
+try {
+java.util.regex.Matcher m = java.util.regex.Pattern
+.compile("约\\s*(\\d+)\\s*天一买")
+.matcher(text == null ? "" : text);
+if (m.find()) return Integer.parseInt(m.group(1));
+} catch (Throwable ignored) {
+}
+return 0;
+}
+
+/** v1316: 一次性去后缀＋合重——标题里的「（已出
+* 现 N 次，最近…）」去掉，次数与日期进元数据；
+* 同一条（归一化标题）合成一条（次数相加、日期
+* 取最新、来源留第一个非空的、有一方已转正即转
+* 正、无元数据的旧条目按已转正）。幂等，可重复
+* 跑。返回 {去后缀条数, 合并掉条数}。 */
+public static int[] stripSuffixes1316(Context ctx) {
+int stripped = 0;
+int merged = 0;
+try {
+if (ctx == null) return new int[]{0, 0};
+org.json.JSONObject mem = AiMemory.load(ctx);
+JSONObject meta = memMeta(ctx);
+String[] groups = {"habits", "places", "daily"};
+boolean memChanged = false;
+boolean metaChanged = false;
+for (String g : groups) {
+JSONArray arr = mem.optJSONArray(g);
+if (arr == null) continue;
+java.util.Map<String, java.util.List<Integer>>
+byTitle = new java.util.LinkedHashMap<>();
+for (int i = 0; i < arr.length(); i++) {
+JSONObject e = arr.optJSONObject(i);
+if (e == null) continue;
+String t = e.optString("text", "");
+if (t.isEmpty()) continue;
+String k = normTitle(t);
+java.util.List<Integer> l = byTitle.get(k);
+if (l == null) {
+l = new java.util.ArrayList<>();
+byTitle.put(k, l);
+}
+l.add(i);
+}
+java.util.List<Integer> removeIdx =
+new java.util.ArrayList<>();
+for (java.util.Map.Entry<String,
+java.util.List<Integer>> en : byTitle.entrySet()) {
+java.util.List<Integer> idx = en.getValue();
+String norm = en.getKey();
+int totalObs = 0;
+long maxTs = 0;
+String src = "";
+boolean confirmed = false;
+boolean corrected = false;
+String ugroup = "";
+boolean fromSelf = false;
+int intervalDays = 0;
+int keptPos = -1;
+long keptTs = -1;
+boolean anyNoMeta = false;
+boolean anySuffix = false;
+for (int pos : idx) {
+JSONObject e = arr.optJSONObject(pos);
+if (e == null) continue;
+String full = e.optString("text", "");
+int embCount = parseHabitCount(full);
+long embDate = parseHabitDateMs(full);
+int embIv = parseHabitInterval(full);
+JSONObject m = meta.optJSONObject(
+memId(g, full));
+int mObs = m == null ? 0
+: m.optInt("obs", 0);
+long mTs = m == null ? 0
+: m.optLong("ts", 0);
+long sMs = sinceMs(e.optString("since", ""));
+totalObs += embCount > 0 ? embCount
+: (mObs > 0 ? mObs : 1);
+long ts = Math.max(mTs,
+Math.max(embDate, sMs));
+if (ts > maxTs) maxTs = ts;
+if (m == null) {
+anyNoMeta = true;
+} else {
+String s = m.optString("src", "");
+if (src.isEmpty() && s != null
+&& !s.isEmpty()
+&& !"早先记下的（来源未标注）"
+.equals(s)) {
+src = s;
+}
+if ("confirmed".equals(
+m.optString("status"))) {
+confirmed = true;
+}
+if (m.optBoolean("corrected", false)) {
+corrected = true;
+}
+String ug = m.optString("ugroup", "");
+if (ugroup.isEmpty()
+&& isValidUgroup(ug)) {
+ugroup = ug;
+}
+if (m.optBoolean("fromSelf", false)) {
+fromSelf = true;
+}
+int iv = m.optInt("intervalDays", 0);
+if (iv > intervalDays) intervalDays = iv;
+}
+if (embIv > intervalDays) {
+intervalDays = embIv;
+}
+if (ts > keptTs) {
+keptTs = ts;
+keptPos = pos;
+}
+if (full.indexOf("（已出现") >= 0) {
+anySuffix = true;
+stripped++;
+}
+}
+if (keptPos < 0) continue;
+boolean needWrite = anySuffix
+|| idx.size() > 1 || anyNoMeta;
+if (!needWrite) continue;
+JSONObject kept = arr.optJSONObject(keptPos);
+if (kept == null) continue;
+String keptText = kept.optString("text", "");
+if (!norm.equals(keptText)) {
+kept.put("text", norm);
+memChanged = true;
+}
+kept.put("since", maxTs > 0 ? todayOf(maxTs)
+: kept.optString("since", todayOf(0)));
+memChanged = true;
+String newId = memId(g, norm);
+JSONObject nm = new JSONObject();
+nm.put("src", src);
+nm.put("status", (confirmed || anyNoMeta)
+? "confirmed" : "tentative");
+nm.put("obs", totalObs);
+if (maxTs > 0) nm.put("ts", maxTs);
+if (!ugroup.isEmpty()) nm.put("ugroup", ugroup);
+if (corrected) nm.put("corrected", true);
+if (fromSelf) nm.put("fromSelf", true);
+if (intervalDays > 0) {
+nm.put("intervalDays", intervalDays);
+}
+for (int pos : idx) {
+JSONObject e = arr.optJSONObject(pos);
+if (e == null) continue;
+String full = e.optString("text", "");
+meta.remove(memId(g, full));
+if (pos != keptPos) {
+removeIdx.add(pos);
+noteCorrection(ctx, g, full, norm,
+"v1316 记忆统一：去后缀合并");
+merged++;
+}
+}
+meta.put(newId, nm);
+metaChanged = true;
+}
+java.util.Collections.sort(removeIdx,
+java.util.Collections.reverseOrder());
+for (int pos : removeIdx) {
+arr.remove(pos);
+memChanged = true;
+}
+}
+if (memChanged) AiMemory.save(ctx, mem);
+if (metaChanged) saveMemMeta(ctx, meta);
+FileLog.i("Unify1316 strip stripped=" + stripped
++ " merged=" + merged);
+} catch (Throwable th) {
+FileLog.i("Unify1316 strip fail " + th);
+}
+return new int[]{stripped, merged};
+}
+
+/** v1316: 清除学到的记忆点（我的喜好页「清除学
+* 到的记忆点」）——删掉迁移进来打了 fromSelf 的
+* 记忆本条目及元数据，不动以前的旧条目。返回清
+* 掉的条数。 */
+public static int clearLearned1316(Context ctx) {
+int n = 0;
+try {
+if (ctx == null) return 0;
+org.json.JSONObject mem = AiMemory.load(ctx);
+JSONObject meta = memMeta(ctx);
+String[] groups = {"habits", "places", "daily"};
+boolean memChanged = false;
+boolean metaChanged = false;
+for (String g : groups) {
+JSONArray arr = mem.optJSONArray(g);
+if (arr == null) continue;
+for (int i = arr.length() - 1; i >= 0; i--) {
+JSONObject e = arr.optJSONObject(i);
+if (e == null) continue;
+String t = e.optString("text", "");
+JSONObject m = meta.optJSONObject(memId(g, t));
+if (m != null && m.optBoolean("fromSelf", false)) {
+arr.remove(i);
+meta.remove(memId(g, t));
+n++;
+memChanged = true;
+metaChanged = true;
+}
+}
+}
+if (memChanged) AiMemory.save(ctx, mem);
+if (metaChanged) saveMemMeta(ctx, meta);
+} catch (Throwable ignored) {
+}
+return n;
+}
+
+/** v1316: 重分写元数据——条目改名时元数据键跟
+* 着搬（旧键删掉），再记 ugroup；没元数据的旧
+* 条目按已转正建一条。 */
+public static void applyUnifyMeta(Context ctx,
+String group, String oldText, String newText,
+String ugroup) {
+try {
+if (!isValidUgroup(ugroup)) return;
+JSONObject meta = memMeta(ctx);
+String oldId = memId(group, oldText);
+String newId = memId(group, newText);
+JSONObject m = meta.optJSONObject(oldId);
+if (m == null) m = meta.optJSONObject(newId);
+if (m == null) {
+m = new JSONObject();
+m.put("status", "confirmed");
+m.put("obs", 1);
+m.put("ts", System.currentTimeMillis());
+}
+m.put("ugroup", ugroup);
+if (!oldId.equals(newId)) {
+meta.remove(oldId);
+}
+meta.put(newId, m);
+saveMemMeta(ctx, meta);
+} catch (Throwable ignored) {
+}
+}
+
+/** v1316: 删一条元数据（条目摘掉时跟进）。 */
+public static void removeMeta(Context ctx, String group,
+String text) {
+try {
+JSONObject meta = memMeta(ctx);
+meta.remove(memId(group, text));
+saveMemMeta(ctx, meta);
+} catch (Throwable ignored) {
+}
+}
+
+/** v1316: 元数据键跟条目标题搬家（同步归一化
+* 标题时用；字段原样保留）。 */
+public static void moveMeta(Context ctx, String group,
+String oldText, String newText) {
+try {
+if (oldText == null || newText == null
+|| oldText.equals(newText)) return;
+JSONObject meta = memMeta(ctx);
+String oldId = memId(group, oldText);
+String newId = memId(group, newText);
+JSONObject m = meta.optJSONObject(oldId);
+if (m == null) return;
+meta.remove(oldId);
+meta.put(newId, m);
 saveMemMeta(ctx, meta);
 } catch (Throwable ignored) {
 }

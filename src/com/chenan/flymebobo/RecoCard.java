@@ -22,7 +22,7 @@ import java.util.List;
  * 各分其册）；记下的 App 链接独占
  * flymebobo_applinks 一册（与记忆本 AiMemory
  * 主账分开，链接只是记忆本的附属记法，不混进
- * 七大类条目）。
+ * 八组条目）。
  *
  * 打开分两档（wei 2026-12-16 定）：「搜到」档
  * 肯定能——打开 App 进搜索结果页；「直达」档
@@ -180,6 +180,25 @@ public final class RecoCard {
         return null;
     }
 
+    /** v1328: 店卡看推荐来源——只有附近推荐才走地图。
+     * 来源 App 非空且不是高德时，走来源 App（kind=shop，
+     * 打开来源 App 搜这家店）；来源是高德或没有来源时，
+     * 才按场景走（shop-visit→导航/高德，shop-arrive→
+     * 美团搜）。生产侧 shop-visit 只在店在附近（60 米
+     * 内）时才触发，本就是附近推荐；诊断测试不校验距
+     * 离，靠调用方传 recoApp。返回 {kind, pkg}。 */
+    public static String[] shopKindPkgFor(String scene,
+            String recoApp) {
+        if (recoApp != null && !recoApp.isEmpty()
+                && !PKG_AMAP.equals(recoApp)) {
+            return new String[]{"shop", recoApp};
+        }
+        if ("shop-visit".equals(scene)) {
+            return new String[]{"navi", PKG_AMAP};
+        }
+        return new String[]{"shop", PKG_MEITUAN};
+    }
+
     /** v1288: 找一个已装的视频 App（看什么用）——
      * 按启动器显示名认（哔哩哔哩/爱奇艺/腾讯视频/
      * 优酷/芒果TV），找到返回包名，找不到返回空。
@@ -244,6 +263,13 @@ public final class RecoCard {
         /** 心语开口问的那句话（卡面正文） */
         public String text = "";
         public long createdAt = 0;
+        /** v1325: 进队时间戳（毫秒）——5 分钟自动
+         * 取消的时钟起点；offer() 里现打。 */
+        public long ts = 0;
+        /** v1329: 风格推荐的风格/类型（歌剧风格体
+         * 系：这次按哪个风格推；空＝不是风格推荐，
+         * 面板不显示换一首/不感兴趣）。 */
+        public String style = "";
     }
 
     public static final class OpenPlan {
@@ -276,6 +302,8 @@ public final class RecoCard {
             o.put("keyword", c.keyword);
             o.put("text", c.text);
             o.put("createdAt", c.createdAt);
+            o.put("ts", c.ts);
+            o.put("style", c.style == null ? "" : c.style);
             return o;
         } catch (Throwable t) {
             return new JSONObject();
@@ -293,6 +321,8 @@ public final class RecoCard {
         c.keyword = o.optString("keyword", "");
         c.text = o.optString("text", "");
         c.createdAt = o.optLong("createdAt", 0);
+        c.ts = o.optLong("ts", 0);
+        c.style = o.optString("style", "");
         if (c.id.isEmpty() || c.kind.isEmpty()) return null;
         return c;
     }
@@ -467,12 +497,16 @@ public final class RecoCard {
                 long pSeq = prefs(ctx).getLong(
                         "queueSeq", 0L);
                 if (mSeq > pSeq) {
-                    return m.getJSONArray("queue");
+                    // v1325: 读队即清过期（App 进程
+                    // 落盘，SystemUI 进程只内存过滤）。
+                    return pruneAndMaybePersist(ctx,
+                            m.getJSONArray("queue"));
                 }
             }
         } catch (Throwable ignored) {
         }
-        return queueFromPrefs(ctx);
+        return pruneAndMaybePersist(ctx,
+                queueFromPrefs(ctx));
     }
 
     private static void saveQueue(Context ctx,
@@ -492,6 +526,9 @@ public final class RecoCard {
             return;
         }
         try {
+            // v1325: 进队时间戳——5 分钟自动取消的
+            // 时钟从进队这一刻开始算（不是露出来）。
+            c.ts = System.currentTimeMillis();
             JSONArray a = queue(ctx);
             JSONArray kept = new JSONArray();
             for (int i = 0; i < a.length(); i++) {
@@ -571,8 +608,15 @@ public final class RecoCard {
             try {
                 JSONArray q = m.getJSONArray("queue");
                 mN = q.length();
+                long now = System.currentTimeMillis();
                 for (int i = 0; i < q.length(); i++) {
-                    Card c = cardFrom(q.optJSONObject(i));
+                    JSONObject o = q.optJSONObject(i);
+                    // v1325: 队首按清过期后的算（只
+                    // 跳过、不落盘；落盘走 queue()）。
+                    if (o != null && isExpired(o, now)) {
+                        continue;
+                    }
+                    Card c = cardFrom(o);
                     if (c != null) {
                         peekId = c.id;
                         break;
@@ -678,6 +722,122 @@ public final class RecoCard {
         }
     }
 
+    /** v1325: 推荐卡 5 分钟自动取消（wei 2026-12-19
+     * 03:28 定：卡进了队 5 分钟没人点就自动撤，时钟
+     * 从进队开始算，不是露出来；取代「测试卡插队首 /
+     * 跳过被拦的队首」两个修法）。范围只限 RecoCard
+     * 队，todoask 页（待办＋询问）不在内；安静时段门
+     * 与测试卡绕行、答完 30 秒抑制（recoSuppressed）
+     * 都不动。 */
+    public static final long EXPIRE_MS = 5 * 60 * 1000L;
+
+    /** v1325: 这张卡的进队时间。ts 字段是 offer()
+     * 现打的；旧卡没有 ts，就从 id 末尾的毫秒数取
+     * （全部 id 都是 …-<进队毫秒> 形：测试卡
+     * reco-test-<scene>-<millis>，mention 卡
+     * reco-mention-<名>-<millis>，真推荐
+     * reco-<scene>-<millis>）；取不到返回 0。 */
+    private static long offeredAt(JSONObject o) {
+        if (o == null) return 0;
+        long ts = o.optLong("ts", 0);
+        if (ts > 0) return ts;
+        String id = o.optString("id", "");
+        int end = id.length();
+        int i = end;
+        while (i > 0
+                && Character.isDigit(id.charAt(i - 1))) {
+            i--;
+        }
+        if (i >= end) return 0;
+        try {
+            long t = Long.parseLong(id.substring(i));
+            // 毫秒时间戳至少 13 位（2001 年后）；
+            // 短数字后缀不是时间戳，不认。
+            if (t > 1000000000000L) return t;
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    /** v1325: 这张卡是不是已经过了 5 分钟——没
+     * 有可认的进队时间也算过期（旧卡无 ts 又无
+     * 尾数时间戳的，不留）。未来时间戳（时钟抖）
+     * 不算过期。 */
+    private static boolean isExpired(JSONObject o,
+            long now) {
+        long at = offeredAt(o);
+        if (at <= 0) return true;
+        return now - at >= EXPIRE_MS;
+    }
+
+    /** v1325: 过掉期的卡，只做内存过滤、不落盘；
+     * 过期的每张打一行日志（下一份日志凭这行验）。
+     * 返回去过期后的队（原数组不动）。 */
+    private static JSONArray pruneExpired(JSONArray a,
+            long now) {
+        JSONArray kept = new JSONArray();
+        if (a == null) return kept;
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o == null) continue;
+            if (isExpired(o, now)) {
+                long at = offeredAt(o);
+                FileLog.i("RecoCard expire id="
+                        + o.optString("id", "")
+                        + " ageMs="
+                        + (at > 0 ? (now - at) : -1));
+                continue;
+            }
+            kept.put(o);
+        }
+        return kept;
+    }
+
+    /** v1325: 是不是 App 进程——队只有 App 进程
+     * 能写。SystemUI 进程的 SharedPreferences 是
+     * 过期缓存（v1275 同病：BubbleNotify_82 里
+     * prefs:pSeq=0/pN=0、镜像 mSeq=115/mN=2），
+     * 从那边写回会盖掉 App 进程的新队；写镜像
+     * 也一样（writeMirror 按本进程 prefs 快照，
+     * SystemUI 那边是空队）。读 /proc/self/cmdline
+     * （FileLog 同款写法），不是就只做内存过滤。 */
+    private static boolean isAppProcess() {
+        try {
+            java.io.FileInputStream in =
+                    new java.io.FileInputStream(
+                            "/proc/self/cmdline");
+            byte[] b = new byte[256];
+            int n = in.read(b);
+            in.close();
+            if (n <= 0) return false;
+            // FileLog.processName() 同款：只取第一个
+            // \0 之前的进程名（cmdline 后面还跟参数）。
+            String cmd = new String(b, 0, n, "UTF-8");
+            int z = cmd.indexOf('\0');
+            if (z >= 0) cmd = cmd.substring(0, z);
+            return "com.chenan.flymebobo"
+                    .equals(cmd.trim());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** v1325: 读队时顺手清过期——App 进程清完
+     * 落盘（prefs＋镜像，bumpSeq 让面板重读）；
+     * SystemUI 进程只做内存过滤、不写盘（单写
+     * 者原则，见 isAppProcess）。 */
+    private static JSONArray pruneAndMaybePersist(
+            Context ctx, JSONArray raw) {
+        long now = System.currentTimeMillis();
+        JSONArray kept = pruneExpired(raw, now);
+        if (kept.length() != raw.length()
+                && isAppProcess()) {
+            saveQueue(ctx, kept);
+            bumpSeq(ctx);
+        }
+        return kept;
+    }
+
     // ---------- 名字归一 ----------
 
     /** 剥《》「」与空白，转小写，供链接匹配用。 */
@@ -699,6 +859,12 @@ public final class RecoCard {
     }
 
     // ---------- App 链接记忆 ----------
+
+    /** v1292: 记下的链接（供自动检测深链从真实
+     * 链接里学格式；包内可见）。 */
+    static JSONArray recordedLinks(Context ctx) {
+        return links(ctx);
+    }
 
     private static JSONArray links(Context ctx) {
         try {
@@ -837,14 +1003,19 @@ public final class RecoCard {
 
     // ---------- 打开分档 ----------
 
-    /** 搜关键词的深链（只加核实过的三条：美团/
-     * 淘宝/美团外卖，2026-12-16 网上核实；别的
-     * App 没有核实过的深链，返回 null 走只打开
-     * App，别编深链。v1289 例外：视频 App 搜剧
-     * 深链——哔哩哔哩 bilibili://search?keyword=…
-     * 已核实；爱奇艺/腾讯视频/优酷/芒果TV 按同款
-     * pattern 给候选（scheme 已核实，search 路径
-     * 是候选），resolveOpen 里运行时验（queryIntent-
+    /** 搜关键词的深链（只加核实过的两条：美团/
+     * 淘宝；别的 App 没有核实过的深链，返回 null
+     * 走只打开 App，别编深链。v1293：美团外卖
+     * meituanwaimai://…search 拿掉——他手机上两
+     * 次 ActivityNotFoundException（12-16 21:44、
+     * 12-17 07:45），证实打不开；不替成美团主 App
+     * 的深链（那还是写死），交给 v1292 的自动检
+     * 测去学，测通哪个就学哪个；没学到之前只打开
+     * App。v1289 例外：视频 App 搜剧深链——哔哩
+     * 哔哩 bilibili://search?keyword=…已核实；爱奇
+     * 艺/腾讯视频/优酷/芒果TV 按同款 pattern 给候
+     * 选（scheme 已核实，search 路径是候选），
+     * resolveOpen 里运行时验（queryIntent-
      * Activities 认不出就回落到只打开 App，不发
      * 错链；两处打开通道本来就有失败回落）。 */
     public static String searchUriFor(String pkg,
@@ -861,10 +1032,9 @@ public final class RecoCard {
             if (PKG_TAOBAO.equals(pkg)) {
                 return "taobao://s.taobao.com/search?q=" + q;
             }
-            if (PKG_WAIMAI.equals(pkg)) {
-                return "meituanwaimai://waimai.meituan.com/search?query="
-                        + q;
-            }
+            // v1293: 美团外卖分支已拿掉（见上面注释）——
+            // 打不开的 meituanwaimai://…search 不再试；
+            // 深链靠自动检测学，没学到之前走只打开 App。
             if ("tv.danmaku.bili".equals(pkg)) {
                 return "bilibili://search?keyword=" + q;
             }
@@ -901,6 +1071,20 @@ public final class RecoCard {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    /** v1292: 带 ctx 的搜深链——自动检测到并测通
+     * 的深链优先，写死的表只当 fallback（无 ctx
+     * 的老方法原样保留，供无 ctx 的调用方）。 */
+    public static String searchUriFor(Context ctx,
+            String pkg, String keyword) {
+        if (ctx != null && pkg != null
+                && keyword != null) {
+            String detected = RootAppDb
+                    .detectedSearchUri(ctx, pkg, keyword);
+            if (detected != null) return detected;
+        }
+        return searchUriFor(pkg, keyword);
     }
 
     /** v1289: 这条深链系统认不认得出接手 App（
@@ -1036,7 +1220,7 @@ public final class RecoCard {
                     + "」";
             return p;
         }
-        String uri = searchUriFor(c.pkg, kw);
+        String uri = searchUriFor(ctx, c.pkg, kw);
         if (uri != null) {
             // v1289/v1290: video 档搜剧、song 档搜歌深链
             // 运行时验——只有系统认得出接手 App 才走

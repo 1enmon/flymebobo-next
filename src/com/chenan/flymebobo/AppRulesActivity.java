@@ -122,7 +122,7 @@ public class AppRulesActivity extends Activity {
         explainCard.setLayoutParams(exLp);
         TextView explain = SettingsUi.tv(this,
                 "永不弹：通知不进气泡（通知栏照常） · "
-                        + "收纳：不弹胶囊，自动收纳进左侧扇子 · "
+                        + "收纳：不弹胶囊，自动收纳进左侧 · "
                         + "跟随全局：按总开关走",
                 12.5f, SettingsUi.SUB, false);
         explain.setLineSpacing(0, 1.5f);

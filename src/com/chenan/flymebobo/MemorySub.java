@@ -5,7 +5,7 @@ import android.content.Context;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** v1248: 记忆本小类（七大类不动，只拆小类）——
+/** v1248: 记忆本小类（v1316：七大类已并成八个组，存储分组不变，只拆小类）——
  * 小类是条目上的 sub 字段，不另开账本、不动底层
  * 存储（AiMemory 五组 + 待办账 + 支出/收入两本
  * 独立账）。派生规则：标题前缀、来源应用、已有
@@ -125,8 +125,8 @@ public final class MemorySub {
 
     // ---- 喜好层：衣食住行娱乐五大类（v1285，
     // 预览批准）。这只是记忆本上的「看法」，不
-    // 动七大类存储、不另开账本：一条记录只存一
-    // 处（七大类里原有的小类），喜好层按归属引
+    // 动存储、不另开账本：一条记录只存一
+    // 处（原有小类），喜好层按归属引
     // 用它。wei 2026-12-16 08:30 纠正：「还能补
     // 的」六项不是另加的补充功能/补充类——它们
     // 本来就是衣食住行娱乐，按归属并进五大类：
@@ -155,7 +155,7 @@ public final class MemorySub {
     public static final String[] TASTE_DOMAINS = {
             T_CLOTH, T_FOOD, T_HOME, T_TRAVEL, T_FUN};
 
-    /** 七大类条目 → 喜好层大类（只读映射，存
+    /** 记忆条目 → 喜好层大类（只读映射，存
      * 储不动；归不进去的返回空——不猜）。 */
     public static String tasteDomainOf(String group,
             String sub, String text) {
@@ -263,6 +263,9 @@ public final class MemorySub {
     // 「收藏」应是娱乐下的一个小类，不是新大类。
     // 因此登记只按五大类：键 "taste:DOMAIN:小类"，
     // domain 必须是五大类之一，否则拒绝登记。 ----
+    // v1319: 自我补充停了（wei 2026-12-19 00:04 定，取代上面
+    // v1285 这条）：不再自己补充小类；归不进现有小类的进
+    // 其他。registerCustomSub 留着不动（历史口径，不再调）。
     // v1286: 五大类内置小类改按批准预览
     // 「记忆本与心语统一重设计预览」的细分表
     // （wei 2026-12-16 08:56 认了 ok）：每类六
@@ -947,6 +950,14 @@ public final class MemorySub {
         if ("listen".equals(clsId)) {
             if (G_HABITS.equals(group)) {
                 return H_LISTEN.equals(sub);
+            }
+            return false;
+        }
+        // v1329: 追剧推荐读习惯·常看（与 listen
+        // 听歌同形）。
+        if ("watch".equals(clsId)) {
+            if (G_HABITS.equals(group)) {
+                return H_WATCH.equals(sub);
             }
             return false;
         }

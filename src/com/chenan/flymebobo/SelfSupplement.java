@@ -10,6 +10,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
+ * v1319: 自我补充停了（wei 2026-12-19 00:04 定，取代下面
+ * v1285「只在五大类下面自己补充小类」那条）：不再发明新
+ * 小类；归不进现有小类的进其他（由 AI 判定给 group）。
+ * discoverGap 已空转、addEvidence 里补小类那段已撤，
+ * registerCustomSub 留着不动（历史口径，不再调）。
+ *
  * v1285: 自我补充（wei 2026-12-16 08:26–08:30 定）。
  *
  * 自我学习和自我优化就是一个东西，不要做成两个
@@ -74,6 +80,24 @@ public final class SelfSupplement {
     private static final String KEY_POINTS = "points";
     private static final String KEY_ON = "selfSuppOn";
     private static final String KEY_LAST_SCAN = "lastScanDay";
+    /** v1315: 待 AI 判定的候选队（AiKey 加密 JSON
+     *  数组；每条 {text, source, kind, raw, count,
+     *  firstSeen}；kind=habit|shop）。本地只收材料、
+     *  不下结论，NS 侧 runSelfLearnJudge 批量送分析
+     *  通道判，applyJudgeResult 落账。 */
+    private static final String KEY_PENDING = "pendingJudge";
+    /** v1315: AI 已判「不加入」的原文集（JSON 数
+     *  组；再喂到也不重判、不重排）。 */
+    private static final String KEY_REJECTED = "judgeRejected";
+    /** v1315: 两句垃圾一次性清理落旗。 */
+    private static final String KEY_JUNK_CLEANED =
+            "junkCleaned1315";
+    /** v1315: 直接清掉的两句垃圾原文（wei 选的
+     *  「直接清掉」，不是各留一条）。 */
+    private static final String[] JUNK_PHRASES = {
+            "听人劝吃饱饭", "原来听人劝真的能吃饱饭"};
+    /** v1315: 候选队上限（超了丢最旧的）。 */
+    private static final int PENDING_MAX = 50;
 
     /** 转正门槛：3 次证据，或 2 个不同来源。 */
     private static final int CONFIRM_EVIDENCE = 3;
@@ -156,8 +180,12 @@ public final class SelfSupplement {
     // ------------------------------------------------
 
     /** 行为证据入口：source ∈ usage/search/buy/
-     * listen/watch/location/notif。返回学出/加证
-     * 的记忆点 id，没有返回空。 */
+     * listen/watch/location/notif。v1315：本地只收
+     * 材料、只排队，不下结论、不直接写进习惯——候
+     * 选进 pendingJudge 队，等 NS 侧分析通道 AI 判
+     * 定后才由 applyJudgeResult 落账。AI 关着时候
+     * 选只排队、不判、不新增（本地规则不再擅自转
+     * 正）。返回排队的候选原文，没有返回空。 */
     public static String learnFromBehavior(Context ctx,
             String source, String text) {
         if (ctx == null || !isOn(ctx)) return "";
@@ -169,92 +197,299 @@ public final class SelfSupplement {
             return "";
         }
         String t = text.trim();
-        // 已知的学法（宠物/乐器/做饭/听歌风格）：
-        // 先学大兴趣，再越学越细；证据不够只记大
-        // 的，不猜细的。
-        if (t.contains("宠物") || t.contains("猫粮")
-                || t.contains("猫砂") || t.contains("宠物医院")
-                || t.contains("猫咪") || t.contains("狗狗")) {
-            return addEvidence(ctx, "他养宠物",
-                    MemorySub.T_HOME, MemorySub.G_HABITS,
-                    MemorySub.H_BUY, source,
-                    "常搜宠物相关、常买宠物用品");
+        if (t.length() > 200) t = t.substring(0, 200);
+        if (isRejected(ctx, t)) {
+            FileLog.i("SelfSupp skip rejected text=" + t);
+            return "";
         }
-        if (t.contains("乐器") || t.contains("吉他")
-                || t.contains("钢琴") || t.contains("小提琴")) {
-            if (t.contains("吉他") && t.contains("教程")) {
-                return addEvidence(ctx, "他在学吉他",
-                        MemorySub.T_FUN, MemorySub.G_HABITS,
-                        MemorySub.H_WATCH, source,
-                        "经常搜吉他教程");
-            }
-            if (t.contains("钢琴") && t.contains("演奏")) {
-                return addEvidence(ctx, "他喜欢看钢琴演奏",
-                        MemorySub.T_FUN, MemorySub.G_HABITS,
-                        MemorySub.H_WATCH, source,
-                        "经常搜钢琴演奏");
-            }
-            return addEvidence(ctx, "他对乐器感兴趣",
-                    MemorySub.T_FUN, MemorySub.G_HABITS,
-                    MemorySub.H_WATCH, source,
-                    "经常搜乐器视频");
-        }
-        if (t.contains("菜谱") || t.contains("做饭")
-                || t.contains("食材")) {
-            return addEvidence(ctx, "他爱自己做饭",
-                    MemorySub.T_FOOD, MemorySub.G_HABITS,
-                    MemorySub.H_BUY, source,
-                    "常搜菜谱、常买食材");
-        }
-        if (t.contains("抒情") && t.contains("慢歌")) {
-            return addEvidence(ctx, "他爱听抒情慢歌",
-                    MemorySub.T_FUN, MemorySub.G_HABITS,
-                    MemorySub.H_LISTEN, source,
-                    "常听抒情慢歌");
-        }
-        // 不认识的主题：走缺口发现（见下），不硬归。
-        return discoverGap(ctx, t, source);
+        enqueueCandidate(ctx, t, source, "habit", t);
+        return t;
     }
 
-    /** 缺口发现：我们没注意到的、设计时没想到的
-     * 新习惯/喜好/需求——先看现有小类装不装得
-     * 下：装得进已有小类的，直接补进去；大类装
-     * 得下、小类没有的，攒够证据后在该大类下自
-     * 己补一个小类；归属不明的不硬归（先暂定，
-     * 拿不准就问）。五大类固定，不开新大类。 */
+    /** v1315: 候选入队（同文同类只留一条，次数相
+     * 加；来源并集）。公开给 NS（店名候选）与
+     * maybeDailyScan（使用统计 Top 5）复用。 */
+    public static void enqueueCandidate(Context ctx,
+            String text, String source, String kind,
+            String raw) {
+        if (ctx == null || text == null
+                || text.trim().isEmpty()) {
+            return;
+        }
+        try {
+            List<JSONObject> q = loadPending(ctx);
+            JSONObject hit = null;
+            for (JSONObject o : q) {
+                if (text.equals(o.optString("text", ""))
+                        && kind.equals(
+                                o.optString("kind", ""))) {
+                    hit = o;
+                    break;
+                }
+            }
+            long now = System.currentTimeMillis();
+            if (hit == null) {
+                hit = new JSONObject();
+                hit.put("text", text);
+                hit.put("source", source);
+                hit.put("kind", kind);
+                hit.put("raw", raw == null ? text : raw);
+                hit.put("count", 1);
+                hit.put("firstSeen", now);
+                q.add(hit);
+                while (q.size() > PENDING_MAX) {
+                    q.remove(0);
+                }
+            } else {
+                hit.put("count",
+                        hit.optInt("count", 1) + 1);
+                String s = hit.optString("source", "");
+                if (!s.contains(source)) {
+                    hit.put("source", s.isEmpty()
+                            ? source : s + "," + source);
+                }
+            }
+            hit.put("lastSeen", now);
+            savePending(ctx, q);
+            FileLog.i("SelfSupp queued kind=" + kind
+                    + " count=" + hit.optInt("count", 1)
+                    + " text=" + text);
+        } catch (Throwable t) {
+            FileLog.i("SelfSupp queue fail " + t);
+        }
+    }
+
+    /** v1315: 取一批待判候选（只读，不出队；AI
+     * 不可用时留在队里下次再判）。 */
+    public static List<JSONObject> peekPending(
+            Context ctx, int max) {
+        List<JSONObject> out = new ArrayList<>();
+        try {
+            List<JSONObject> q = loadPending(ctx);
+            for (int i = 0; i < q.size() && out.size() < max;
+                    i++) {
+                out.add(q.get(i));
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    /** v1315: AI 判定结果落账。decisions 每条
+     * {text, add, group, sub, title}（v1319: 组改八组
+     * ugroup，老词 domain 兼容读；归不进的进其他，
+     * 不跳过）：add=false 进已拒集（再喂不重判）；
+     * add=true 校验后走 addEvidence（同标题证据累加，
+     * 3 次/2 源转正不变）。处理完的候选出队。 */
+
+    /** v1319: 小类是否现有小类（习惯/位置/日常三套
+     * 的并集；人/待办的小类不在判定回包里，不列）。 */
+    private static boolean isKnownSub(String sub) {
+        if (sub == null || sub.isEmpty()) return false;
+        for (String s : MemorySub.HABIT_SUBS) {
+            if (s.equals(sub)) return true;
+        }
+        for (String s : MemorySub.PLACE_SUBS) {
+            if (s.equals(sub)) return true;
+        }
+        for (String s : MemorySub.DAILY_SUBS) {
+            if (s.equals(sub)) return true;
+        }
+        return false;
+    }
+    public static void applyJudgeResult(Context ctx,
+            JSONArray decisions) {
+        if (ctx == null || decisions == null) return;
+        try {
+            List<JSONObject> q = loadPending(ctx);
+            for (int i = 0; i < decisions.length(); i++) {
+                JSONObject d = decisions.optJSONObject(i);
+                if (d == null) continue;
+                String text = d.optString("text", "");
+                if (text.isEmpty()) continue;
+                String candSource = "";
+                String candKind = "";
+                for (int j = q.size() - 1; j >= 0; j--) {
+                    if (text.equals(q.get(j)
+                            .optString("text", ""))) {
+                        if (candSource.isEmpty()) {
+                            candSource = q.get(j)
+                                    .optString("source", "");
+                            candKind = q.get(j)
+                                    .optString("kind", "");
+                        }
+                        q.remove(j);
+                    }
+                }
+                if (!d.optBoolean("add", false)) {
+                    addRejected(ctx, text);
+                    FileLog.i("SelfSupp judge reject text="
+                            + text);
+                    continue;
+                }
+                String title = d.optString("title", "");
+                if (title.isEmpty() || title.length() > 24) {
+                    title = text.length() > 24
+                            ? text.substring(0, 24) : text;
+                }
+                // v1319: 判定回包组字段改八组 ugroup
+                // （新词返回 group，老词兼容 domain）；
+                // 归不进的进其他，不跳过。
+                String group = d.optString("group", "");
+                if (group.isEmpty()) {
+                    group = d.optString("domain", "");
+                }
+                if (!XinyuEnh.isValidUgroup(group)) {
+                    group = "";
+                }
+                String sub = d.optString("sub", "");
+                if (!isKnownSub(sub)) {
+                    sub = MemorySub.deriveHabitSub(title);
+                }
+                if (group.isEmpty()) {
+                    group = MemorySub.tasteDomainOf(
+                            MemorySub.G_HABITS, sub, title);
+                }
+                if (group.isEmpty()) {
+                    group = "其他";
+                }
+                String src = candSource.isEmpty()
+                        ? d.optString("source", "judge")
+                        : candSource;
+                addEvidence(ctx, title, group,
+                        MemorySub.G_HABITS, sub, src,
+                        "AI 判定加入习惯");
+                FileLog.i("SelfSupp judge add title=" + title
+                        + " group=" + group + " sub=" + sub
+                        + " kind=" + candKind);
+            }
+            savePending(ctx, q);
+        } catch (Throwable t) {
+            FileLog.i("SelfSupp judge apply fail " + t);
+        }
+    }
+
+    /** v1315: 候选队读（AiKey 加密，与 points 同
+     *  口径）。 */
+    private static List<JSONObject> loadPending(
+            Context ctx) {
+        List<JSONObject> out = new ArrayList<>();
+        if (ctx == null) return out;
+        try {
+            SharedPreferences p = ctx.getSharedPreferences(
+                    PREFS, Context.MODE_PRIVATE);
+            String enc = p.getString(KEY_PENDING, "");
+            if (enc == null || enc.isEmpty()) return out;
+            String plain = AiKey.decrypt(enc);
+            if (plain.isEmpty()) return out;
+            JSONArray a = new JSONArray(plain);
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o != null) out.add(o);
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static void savePending(Context ctx,
+            List<JSONObject> q) {
+        if (ctx == null) return;
+        try {
+            JSONArray a = new JSONArray();
+            for (JSONObject o : q) a.put(o);
+            String enc = AiKey.encrypt(a.toString());
+            ctx.getSharedPreferences(PREFS,
+                    Context.MODE_PRIVATE).edit()
+                    .putString(KEY_PENDING, enc).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1315: 已拒集读/写（明文 JSON 数组，只存
+     *  原文，不含隐私内容——被拒的多是整句俗语）。 */
+    private static boolean isRejected(Context ctx,
+            String text) {
+        if (ctx == null || text == null) return false;
+        try {
+            SharedPreferences p = ctx.getSharedPreferences(
+                    PREFS, Context.MODE_PRIVATE);
+            JSONArray a = new JSONArray(
+                    p.getString(KEY_REJECTED, "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                if (text.equals(a.optString(i))) return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static void addRejected(Context ctx,
+            String text) {
+        if (ctx == null || text == null) return;
+        try {
+            SharedPreferences p = ctx.getSharedPreferences(
+                    PREFS, Context.MODE_PRIVATE);
+            JSONArray a = new JSONArray(
+                    p.getString(KEY_REJECTED, "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                if (text.equals(a.optString(i))) return;
+            }
+            a.put(text);
+            p.edit().putString(KEY_REJECTED,
+                    a.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1315: 两句垃圾一次性清理（wei 选的「直接清
+     *  掉」）。只删这两句原文的学点，不动其他；同
+     *  时进已拒集（再喂到也不重排）。装上后首次跑
+     *  到时执行一次，落旗。 */
+    public static void cleanupJunk1315(Context ctx) {
+        if (ctx == null) return;
+        try {
+            SharedPreferences p = ctx.getSharedPreferences(
+                    PREFS, Context.MODE_PRIVATE);
+            if (p.getBoolean(KEY_JUNK_CLEANED, false)) {
+                return;
+            }
+            List<JSONObject> pts = load(ctx);
+            int removed = 0;
+            for (int i = pts.size() - 1; i >= 0; i--) {
+                String t = pts.get(i).optString("text", "");
+                for (String junk : JUNK_PHRASES) {
+                    if (junk.equals(t)) {
+                        pts.remove(i);
+                        removed++;
+                        addRejected(ctx, junk);
+                        break;
+                    }
+                }
+            }
+            if (removed > 0) save(ctx, pts);
+            p.edit().putBoolean(KEY_JUNK_CLEANED, true)
+                    .apply();
+            FileLog.i("SelfSupp junk1315 cleaned="
+                    + removed);
+        } catch (Throwable t) {
+            FileLog.i("SelfSupp junk1315 fail " + t);
+        }
+    }
+
+    /** v1319: 停用（wei 2026-12-19 00:04 定：自我补充
+     *  停了，不再补小类）——缺口发现不再作主、不再发
+     *  明新小类；归不进现有小类的进其他（由 AI 判定走
+     *  applyJudgeResult 落账）。方法留着不动（历史口
+     *  径，不再调；v1285 断言仍要它在）。 */
     public static String discoverGap(Context ctx,
             String topic, String source) {
-        if (ctx == null || topic == null) return "";
-        String t = topic.trim();
-        if (t.isEmpty() || t.length() > 24) return "";
-        // 常见行为词先过一遍现有派生：能归进已有
-        // 小类的，不开新东西。
-        String habitSub = MemorySub.deriveHabitSub(t);
-        if (!habitSub.isEmpty()) {
-            return addEvidence(ctx, t, MemorySub
-                    .tasteDomainOf(MemorySub.G_HABITS,
-                            habitSub, t),
-                    MemorySub.G_HABITS, habitSub, source,
-                    "行为里新出现的习惯");
-        }
-        String dailySub = MemorySub.deriveDailySub(t);
-        if (!dailySub.isEmpty()
-                && !MemorySub.D_OTHER.equals(dailySub)) {
-            return addEvidence(ctx, t, MemorySub
-                    .tasteDomainOf(MemorySub.G_DAILY,
-                            dailySub, t),
-                    MemorySub.G_DAILY, dailySub, source,
-                    "行为里新出现的日常");
-        }
-        // 现有小类装不下：先定归属大类（定得了才
-        // 补小类；定不了的先暂定、不硬开）。
-        String domain = domainForTopic(t);
-        return addEvidence(ctx, "新发现：" + t, domain,
-                MemorySub.G_HABITS, "", source,
-                "现有小类装不下的新习惯/需求");
+        return "";
     }
 
-    /** 新主题 → 五大类归属（定得了才有归属；
+    /** v1319: 停用（自我补充停了，discoverGap 已空转，
+     * 本方法不再被调；留着不动，历史口径）。
+     * 新主题 → 五大类归属（定得了才有归属；
      * 定不了返回空，不猜。例证：收藏→娱乐。） */
     public static String domainForTopic(String topic) {
         String t = topic == null ? "" : topic;
@@ -302,83 +537,140 @@ public final class SelfSupplement {
         return "";
     }
 
-    /** 加一条证据；够数转正；新发现够数后自己开
-     * 小类（类别体系不是写死的）。 */
+    /** 加一条证据；够数转正。v1319: 自我补充停了
+     * （wei 2026-12-19 00:04 定），不再自己开小类；
+     * 归不进现有小类的进其他（由 AI 判定给 group）。 */
+    /** v1316: 自学点直接进记忆本——不再另存一套学点
+     * （flymebobo_selfsupp 的 points 键由迁移一次性
+     * 并进记忆本后删除）。证据模型不变：暂定态攒够
+     * 证据（obs≥3 或来源≥2）转正。返回 memId。 */
     private static String addEvidence(Context ctx,
-            String text, String domain, String group,
+            String text, String ugroup, String group,
             String sub, String source, String origin) {
         try {
-            List<JSONObject> pts = load(ctx);
-            JSONObject hit = null;
-            for (JSONObject p : pts) {
-                if (text.equals(p.optString("text", ""))) {
-                    hit = p;
-                    break;
-                }
-            }
-            long now = System.currentTimeMillis();
-            if (hit == null) {
-                hit = new JSONObject();
-                hit.put("id", "ssp" + now);
-                hit.put("text", text);
-                hit.put("domain", domain);
-                hit.put("group", group);
-                hit.put("sub", sub);
-                hit.put("evidence", 0);
-                hit.put("sources", new JSONArray());
-                hit.put("status", STATUS_TENTATIVE);
-                hit.put("weight", 0);
-                hit.put("createdAt", now);
-                hit.put("origin", origin);
-                pts.add(hit);
-            }
-            hit.put("evidence", hit.optInt("evidence", 0) + 1);
-            JSONArray srcs = hit.optJSONArray("sources");
-            if (srcs == null) srcs = new JSONArray();
-            boolean has = false;
-            for (int i = 0; i < srcs.length(); i++) {
-                if (source.equals(srcs.optString(i))) {
-                    has = true;
-                    break;
-                }
-            }
-            if (!has) srcs.put(source);
-            hit.put("sources", srcs);
-            hit.put("lastSeen", now);
-            if (STATUS_RETIRED.equals(
-                    hit.optString("status", ""))) {
-                hit.put("status", STATUS_TENTATIVE);
-            }
-            int ev = hit.optInt("evidence", 0);
-            boolean confirmed = ev >= CONFIRM_EVIDENCE
-                    || srcs.length() >= 2;
-            if (confirmed && !STATUS_CONFIRMED.equals(
-                    hit.optString("status", ""))) {
-                hit.put("status", STATUS_CONFIRMED);
-                FileLog.i("SelfSupp confirmed: " + text
-                        + " ev=" + ev + " srcs="
-                        + srcs.length());
-                // 新发现够数了：在已定的归属大类下
-                // 自己补一个小类安顿它（五大类固定，
-                // 不开新大类；归属没定下来就不登记）。
-                if (text.startsWith("新发现：")
-                        && domain != null
-                        && !domain.isEmpty()) {
-                    String subName = text.substring(4);
-                    if (subName.length() > 1
-                            && subName.length() <= 8) {
-                        MemorySub.registerCustomSub(ctx,
-                                domain, subName);
-                        hit.put("sub", subName);
-                    }
-                }
-            }
-            save(ctx, pts);
-            return hit.optString("id", "");
+            // v1319: 自我补充停了（wei 2026-12-19
+            // 00:04 定）——不再发明新小类；下面原来
+            // 「新发现：」标题补小类那段已撤，归不进
+            // 现有小类的进其他（由 AI 判定给 ugroup）。
+            // ugroup 是八组之一时 addMemoryEvidence
+            // 直接写进元数据（展示不再靠派生）。
+            return XinyuEnh.addMemoryEvidence(ctx,
+                    group, text, sub, ugroup, source,
+                    origin);
         } catch (Throwable t) {
             return "";
         }
     }
+
+    private static final String KEY_MIGRATED1316 =
+            "selfPointsMigrated1316";
+
+    /** v1316: 是否已把自学习点迁进记忆本。 */
+    public static boolean isMigrated1316(Context ctx) {
+        if (ctx == null) return false;
+        try {
+            return ctx.getSharedPreferences(PREFS,
+                    Context.MODE_PRIVATE).getBoolean(
+                            KEY_MIGRATED1316, false);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** v1316: 停推集合只加不取（迁移时把已停推的
+     * 学点记进来；toggleStopped 是二态切换，这里
+     * 不能用它）。 */
+    private static void addStopped(Context ctx,
+            String text) {
+        if (ctx == null || text == null) return;
+        try {
+            SharedPreferences p = ctx
+                    .getSharedPreferences(PREFS,
+                            Context.MODE_PRIVATE);
+            java.util.Set<String> cur = p.getStringSet(
+                    KEY_STOPPED, null);
+            java.util.Set<String> next =
+                    new java.util.HashSet<>();
+            if (cur != null) next.addAll(cur);
+            if (next.add(text)) {
+                p.edit().putStringSet(KEY_STOPPED, next)
+                        .apply();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1316: 供同步把对方已停推的旧学点记停推。 */
+    public static void markStoppedText(Context ctx,
+            String text) {
+        addStopped(ctx, text);
+    }
+
+    /** v1316: 自学习点一次性并进记忆本（并成一份）。
+     * 逐点按归一化标题并进记忆本：垃圾短语（已进拒
+     * 绝集的，如听人劝吃饱饭）直接丢掉并记拒绝；
+     * 已停推（retired）的点并进去后仍记停推；合
+     * 并/新建走 XinyuEnh.mergePointIntoMemory。并
+     * 完删掉旧 points 键、落迁移标志。返回 {迁入
+     * 条数, 合并进旧条目数, 丢弃数}。 */
+    public static int[] migratePointsToMemory1316(
+            Context ctx) {
+        int migrated = 0;
+        int merged = 0;
+        int dropped = 0;
+        try {
+            if (ctx == null) return new int[]{0, 0, 0};
+            if (isMigrated1316(ctx)) {
+                return new int[]{0, 0, 0};
+            }
+            List<JSONObject> pts = load(ctx);
+            for (JSONObject p : pts) {
+                if (p == null) continue;
+                String text = p.optString("text", "")
+                        .trim();
+                if (text.isEmpty()) {
+                    dropped++;
+                    continue;
+                }
+                if (isRejected(ctx, text)) {
+                    dropped++;
+                    continue;
+                }
+                if (STATUS_RETIRED.equals(
+                        p.optString("status", ""))) {
+                    addStopped(ctx, text);
+                }
+                int r = XinyuEnh.mergePointIntoMemory(
+                        ctx, p);
+                if (r == 2) {
+                    migrated++;
+                } else if (r == 1) {
+                    merged++;
+                } else {
+                    dropped++;
+                }
+            }
+            ctx.getSharedPreferences(PREFS,
+                    Context.MODE_PRIVATE).edit()
+                    .remove(KEY_POINTS)
+                    .putBoolean(KEY_MIGRATED1316, true)
+                    .apply();
+            FileLog.i("SelfSupp migrate1316 migrated="
+                    + migrated + " merged=" + merged
+                    + " dropped=" + dropped);
+        } catch (Throwable t) {
+            FileLog.i("SelfSupp migrate1316 fail " + t);
+        }
+        return new int[]{migrated, merged, dropped};
+    }
+
+    /** v1316: 供同步把对方的旧学点并进记忆本（对方
+     * 还在 v1315 之前时 points 键里可能还有点）。 */
+    public static boolean isRejectedText(Context ctx,
+            String text) {
+        return isRejected(ctx, text);
+    }
+
 
     // ------------------------------------------------
     // 反馈闭环（同一个机制）：推一次→看反应→自己
@@ -477,6 +769,9 @@ public final class SelfSupplement {
      * 记防重复跑）。 */
     public static void maybeDailyScan(Context ctx) {
         if (ctx == null || !isOn(ctx)) return;
+        // v1315: 两句垃圾一次性清理（只跑一次，落旗；
+        // 放日 guard 前面，装上后首次 init 就清）。
+        cleanupJunk1315(ctx);
         try {
             java.util.Calendar c =
                     java.util.Calendar.getInstance();
@@ -493,6 +788,11 @@ public final class SelfSupplement {
             // 放后面又跑不到；learnRound 自己再查
             // isRootLearnOn 与 isOn，安全。
             RootLearn.learnRound(ctx);
+            // v1324: 每天一轮批量扫描已撤（wei 2026-12-19
+            // 02:52「每天那轮不要了，全走打开时探」）。
+            // 自动检测改走打开 App 时探（OpenProbeHook →
+            // OpenProbeReceiver → RootAppDb.probeOnOpen）；
+            // learnRound 与 usage_facts 那路不动。
             String facts = null;
             try {
                 java.io.File f = new java.io.File(
@@ -526,10 +826,11 @@ public final class SelfSupplement {
                     continue;
                 }
                 String name = RecoCard.appDisplayName(pkg);
-                addEvidence(ctx, "常用" + name,
-                        MemorySub.T_FUN, MemorySub.G_HABITS,
-                        MemorySub.H_APP, "usage",
-                        "应用使用统计：常用 " + name);
+                // v1315：只排队、不直接转正（AI 判定
+                // 后才加；顺带兜住 usage_facts 格式错
+                // 配可能喂进的垃圾行）。
+                enqueueCandidate(ctx, "常用" + name,
+                        "usage", "habit", pkg);
                 learned++;
             }
             if (learned > 0) {
@@ -564,14 +865,18 @@ public final class SelfSupplement {
     /** 清除学到的记忆点（开关页「清除学到的记忆
      * 点」走这里；自开小类登记不随之清，免得正
      * 在用的小类突然消失——要清小类走记忆本矫
-     * 正）。 */
+     * 正）。v1316：学点已并进记忆本，这里也清掉
+     * 迁移进来打了 fromSelf 的记忆本条目，不动
+     * 以前的旧条目。 */
     public static void clearAll(Context ctx) {
         if (ctx == null) return;
         try {
             ctx.getSharedPreferences(PREFS,
                     Context.MODE_PRIVATE).edit()
                     .remove(KEY_POINTS).apply();
-            FileLog.i("SelfSupp cleared all points");
+            int n = XinyuEnh.clearLearned1316(ctx);
+            FileLog.i("SelfSupp cleared all points"
+                    + " mem=" + n);
         } catch (Throwable ignored) {
         }
     }
@@ -648,6 +953,19 @@ public final class SelfSupplement {
         } catch (Throwable ignored) {
         }
         return out;
+    }
+
+    /** v1307：多端同步读全部学点（复用本类密文
+     * 落盘；同步 payload 在局域网内明文走）。 */
+    public static List<JSONObject> allPoints(
+            Context ctx) {
+        return load(ctx);
+    }
+
+    /** v1307：多端同步写回全部学点。 */
+    public static void replacePoints(Context ctx,
+            List<JSONObject> pts) {
+        save(ctx, pts);
     }
 
     private static void save(Context ctx,

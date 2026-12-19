@@ -60,6 +60,37 @@ public class XinyuEnhActivity extends Activity {
     private static final int ROSE = Color.rgb(200, 80, 107);
     private static final int PURPLE_BG = Color.rgb(236, 233, 247);
     private static final int PURPLE = Color.rgb(107, 92, 165);
+    // v1326: 手动教深链配色（预览
+    // shou-dong-jiao-shen-lian-yu-lan 原样：紫＝手动
+    // 教的，蓝＝真实链接学的）。
+    private static final int VIOLET1326 = Color.rgb(107, 63, 160);
+    private static final int VIOLET_SOFT1326 =
+            Color.rgb(239, 231, 251);
+    private static final int VIOLET_URI_BG1326 =
+            Color.rgb(246, 241, 253);
+    private static final int VIOLET_URI1326 =
+            Color.rgb(76, 53, 112);
+    private static final int BLUE1326 = Color.rgb(36, 86, 166);
+    private static final int BLUE_SOFT1326 =
+            Color.rgb(227, 236, 251);
+    private static final int RED1326 = Color.rgb(179, 38, 30);
+    private static final int RED_SOFT1326 =
+            Color.rgb(253, 236, 234);
+    private static final int GHOST_BG1326 =
+            Color.rgb(238, 243, 246);
+    private static final int GHOST1326 = Color.rgb(65, 96, 107);
+    private static final int TEAL_SOFT1326 =
+            Color.rgb(226, 244, 240);
+    private static final int GREY_PILL1326 =
+            Color.rgb(238, 241, 243);
+    private static final int GREY_TXT1326 =
+            Color.rgb(113, 130, 138);
+    private static final int FORM_BG1326 =
+            Color.rgb(251, 249, 254);
+    private static final int FORM_LINE1326 =
+            Color.rgb(226, 213, 245);
+    private static final int INPUT_LINE1326 =
+            Color.rgb(213, 224, 231);
 
     private String mode = "memory";
     private LinearLayout box;
@@ -72,6 +103,12 @@ public class XinyuEnhActivity extends Activity {
     private View pendingSectionView1286 = null;
     private final java.util.HashSet<Long> matOpen =
             new java.util.HashSet<>();
+    // v1326: 手动教深链表单草稿（render() 重建页面
+    // 时不丢正在填的表单；null = 没展开表单）。
+    private String dlTeachPkg1326 = null;
+    private String dlTeachScheme1326 = "";
+    private String dlTeachHost1326 = "";
+    private String dlTeachPath1326 = "";
 
     private int dp(int v) {
         return Math.round(v * getResources()
@@ -194,6 +231,7 @@ public class XinyuEnhActivity extends Activity {
                 || "teach".equals(mode)
                 || "restday".equals(mode)
                 || "learn".equals(mode)
+                || "appdb".equals(mode)
                 || "corrections".equals(mode));
         if (memFab1247 != null) {
             memFab1247.setVisibility(isMem
@@ -212,6 +250,8 @@ public class XinyuEnhActivity extends Activity {
             buildRestDay();
         } else if ("learn".equals(mode)) {
             buildLearn1286();
+        } else if ("appdb".equals(mode)) {
+            buildAppDb1292();
         } else if ("corrections".equals(mode)) {
             buildCorrectionsPage();
         } else {
@@ -389,8 +429,8 @@ public class XinyuEnhActivity extends Activity {
     // 层）。v1246 的家和环境大块、教它记一句中
     // 部区块、两排旧筛、矫正记录卡、教它一条卡、
     // 按人跳转卡、上下叠放账本卡全部拿掉；周结卡
-    // 移到账本页签底部（预览唯一提周结的位置是
-    // 账本合计卡那句“周结只在 App 内展示”）。
+    // 移到账本页签底部（合计卡下那句周结说明已
+    // 随 2026-12-19 文本清扫撤掉）。
     // 顶栏保留返回键“‹”（预览样机没有，但 App
     // 内页需要返回入口；标题/副标题/教它记 pill
     // 与预览一致）。
@@ -426,6 +466,9 @@ public class XinyuEnhActivity extends Activity {
             Color.rgb(11, 126, 140);
 
     private String memCat1247 = "all";
+    // v1318: 分组折叠态（本页会话内有效，不落盘）。
+    private java.util.Set<String> collapsedGroups1318 =
+            new java.util.HashSet<>();
     private String memQuery1247 = "";
     private String ledgerTab1247 = "out";
     // v1248: 账本两维筛——默认按渠道筛、用途作二级筛。
@@ -511,45 +554,31 @@ public class XinyuEnhActivity extends Activity {
         title.setTextColor(INK);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         col.addView(title);
-        TextView sub = new TextView(this);
-        sub.setText("它记住的，都在这儿");
-        sub.setTextSize(12.5f);
-        sub.setTextColor(SUB);
-        col.addView(sub);
         top.addView(col, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView teach = new TextView(this);
-        teach.setText("+ 教它记");
-        teach.setTextSize(14);
-        teach.setTextColor(Color.WHITE);
-        teach.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        teach.setPadding(dp(14), dp(10), dp(14), dp(10));
-        GradientDrawable tbg = new GradientDrawable();
-        tbg.setColor(TEAL);
-        tbg.setCornerRadius(dp(999));
-        teach.setBackground(tbg);
-        teach.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                teachSheet1247(null);
-            }
-        });
-        top.addView(teach);
+        // v1317: 顶栏右上「+ 教它记」按钮删掉（wei
+        // 2026-12-18 23:22 纠正：留悬浮那个）；教
+        // 它记入口只剩右下角 FAB「教它记一件事」
+        // （teachSheet1247 入口不变）。
         box.addView(top);
-        // 青绿渐变总览卡。
-        buildOverview1247(entries.size(), openTodos,
-                pendingOnly1247.size(), tentativeMem
-                        + tentativeTodos);
+        // v1318: 绿卡撤掉，改一行小字状态条（预览
+        // ji-yi-ben-zheng-ti-zhong-she-ji-yu-lan 改后）。
+        buildStatusStrip1318(entries.size() + openTodos,
+                openTodos, pendingOnly1247.size(),
+                tentativeMem + tentativeTodos);
         // 四筛：分段式灰底容器。
-        buildTabs1247(pv, openTodos);
+        buildTabs1247(pv, openTodos,
+                entries.size() + openTodos);
         // v1286: 我的喜好页签——不走搜索框与条
         // 目流，只看五大类与学点。
         if ("fav".equals(memTab)) {
             buildFav1286(mem, entries);
             return;
         }
-        // 搜索框。
-        buildSearch1247();
+        // 搜索框（v1318：全部条目页签下左边加分组
+        // 选择器，其余页签只留搜索框）。
+        buildSearch1247(mem, entries, todos,
+                entries.size() + openTodos);
         if ("all".equals(memTab)) {
             buildAll1247(mem, entries, todos);
         } else if ("people".equals(memTab)) {
@@ -567,31 +596,32 @@ public class XinyuEnhActivity extends Activity {
         String text;
         String meta;
         boolean stopped;
-        // 自学点 id（老条目为空，用原文停推）。
-        String selfId;
         String oldText;
     }
 
-    /** 该大类下的学点：老条目（习惯/位置/日常三
-     * 组，按喜好层归属引用）+ 自学点。已停推的
-     * 也列出来（标「已停推」，可恢复），只不计
-     * 入「学到 N 条」。 */
+    /** 该大类下的学点：只从记忆本取（v1316 并成一
+     * 份，自学点已并进记忆本，不再两边拼）。已停
+     * 推的也列出来（标「已停推」，可恢复），只不
+     * 计入「学到 N 条」。 */
     private java.util.List<FavPoint1286> favPointsFor1286(
             String domain, List<MemEntry> entries) {
         java.util.List<FavPoint1286> out =
                 new java.util.ArrayList<>();
         for (MemEntry me : entries) {
             if (me == null || me.text == null) continue;
+            // v1329: 风格结论不在学点列表里重复显示
+            // （它在娱乐细项卡的风格区单独展示）。
+            if (XinyuEnh.isStyleEntry(this, me.group,
+                    me.text)) {
+                continue;
+            }
             if (!MemorySub.G_HABITS.equals(me.group)
                     && !MemorySub.G_PLACES.equals(me.group)
                     && !MemorySub.G_DAILY.equals(me.group)) {
                 continue;
             }
-            String sub = MemorySub.subOfText(me.group,
-                    me.text);
-            if (sub == null || sub.isEmpty()) continue;
-            String dom = MemorySub.tasteDomainOf(me.group,
-                    sub, me.text);
+            String dom = XinyuEnh.unifiedGroupOf(this,
+                    me.group, me.text);
             if (!domain.equals(dom)) continue;
             FavPoint1286 p = new FavPoint1286();
             p.text = me.text;
@@ -611,45 +641,20 @@ public class XinyuEnhActivity extends Activity {
                     + " · " + state;
             out.add(p);
         }
-        for (JSONObject o
-                : SelfSupplement.listPoints(this)) {
-            if (o == null) continue;
-            String dom = o.optString("domain", "");
-            if (!domain.equals(dom)) continue;
-            FavPoint1286 p = new FavPoint1286();
-            p.text = o.optString("text", "");
-            if (p.text == null || p.text.isEmpty()) {
+        // 同文只显示一条（归一化标题去重，记忆本
+        // 里已合重，渲染层再兜一道）。
+        java.util.LinkedHashSet<String> seen =
+                new java.util.LinkedHashSet<>();
+        java.util.List<FavPoint1286> deduped =
+                new java.util.ArrayList<>();
+        for (FavPoint1286 p : out) {
+            if (p == null || p.text == null) continue;
+            if (!seen.add(XinyuEnh.normTitle(p.text))) {
                 continue;
             }
-            p.selfId = o.optString("id", "");
-            String st = o.optString("status", "");
-            p.stopped = SelfSupplement.STATUS_RETIRED
-                    .equals(st);
-            String state = SelfSupplement.STATUS_CONFIRMED
-                    .equals(st) ? "已确认"
-                    : (SelfSupplement.STATUS_RETIRED
-                            .equals(st) ? "已停推"
-                            : "暂定 · 待确认");
-            String origin = o.optString("origin", "");
-            if (origin == null || origin.isEmpty()) {
-                JSONArray srcs = o.optJSONArray("sources");
-                StringBuilder sb = new StringBuilder();
-                if (srcs != null) {
-                    for (int i = 0; i < srcs.length(); i++) {
-                        if (sb.length() > 0) {
-                            sb.append("、");
-                        }
-                        sb.append(srcs.optString(i));
-                    }
-                }
-                origin = sb.toString();
-            }
-            p.meta = "学自" + (origin == null
-                    || origin.isEmpty() ? "行为" : origin)
-                    + " · " + state;
-            out.add(p);
+            deduped.add(p);
         }
-        return out;
+        return deduped;
     }
 
     private void buildFav1286(JSONObject mem,
@@ -807,6 +812,11 @@ public class XinyuEnhActivity extends Activity {
                 detail.addView(row);
             }
         }
+        // v1329: 娱乐类多一个风格区（听歌风格/追剧
+        // 风格），在 chips 下面、学点上面。
+        if ("娱乐".equals(selDomain)) {
+            buildStyleSection1329(detail);
+        }
         int selIdx = 0;
         for (int i = 0; i < MemorySub.TASTE_DOMAINS
                 .length; i++) {
@@ -886,18 +896,10 @@ public class XinyuEnhActivity extends Activity {
                         new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
-                        if (p.selfId != null
-                                && !p.selfId.isEmpty()) {
-                            if (p.stopped) {
-                                SelfSupplement.resume(
-                                        XinyuEnhActivity.this,
-                                        p.selfId);
-                            } else {
-                                SelfSupplement.feedback(
-                                        XinyuEnhActivity.this,
-                                        p.selfId, "never");
-                            }
-                        } else if (p.oldText != null) {
+                        // v1316: 并成一份后停推只记原文
+                        // （自学点已并进记忆本，不再按
+                        // 点 id 停推/恢复）。
+                        if (p.oldText != null) {
                             SelfSupplement.toggleStopped(
                                     XinyuEnhActivity.this,
                                     p.oldText);
@@ -912,12 +914,198 @@ public class XinyuEnhActivity extends Activity {
         box.addView(detail);
         TextView foot = new TextView(this);
         foot.setText("开关与隐私规矩在「学习与隐私」页"
-                + "——自我补充开关、七个来源、清除学"
+                + "——自我学习开关、七个来源、清除学"
                 + "到的记忆点都在那边。");
         foot.setTextSize(12);
         foot.setTextColor(MUTED);
         foot.setPadding(dp(4), dp(12), dp(4), 0);
         box.addView(foot);
+    }
+
+    /** v1329: 娱乐细项卡里的风格区——听歌风格/追剧
+     * 风格各一行：结论（占比、依据、来源）或还在
+     * 学（差多少样本），能删能停推。删＝条目下架
+     * ＋不再按它推（恢复推送可重新归纳）；改风格
+     * 先删、再等它重新归纳（手动改目标风格这版
+     * 没做）。 */
+    private void buildStyleSection1329(
+            LinearLayout detail) {
+        View div = new View(this);
+        div.setBackgroundColor(HAIR);
+        LinearLayout.LayoutParams dlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        1);
+        dlp.topMargin = dp(12);
+        dlp.bottomMargin = dp(4);
+        div.setLayoutParams(dlp);
+        detail.addView(div);
+        TextView cap = new TextView(this);
+        cap.setText("风格归纳");
+        cap.setTextSize(13.5f);
+        cap.setTextColor(INK);
+        cap.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        cap.setPadding(0, dp(6), 0, 0);
+        detail.addView(cap);
+        String[] kinds = {StyleReco.KIND_SONG,
+                StyleReco.KIND_DRAMA};
+        String[] titles = {"听歌风格", "追剧风格"};
+        for (int k = 0; k < kinds.length; k++) {
+            final String kind = kinds[k];
+            StyleReco.Induct in = StyleReco.induct(this,
+                    kind);
+            String[] stored = StyleReco
+                    .storedConclusion(this, kind);
+            final String style = (in != null
+                    && in.concluded) ? in.topStyle
+                    : (stored == null ? "" : stored[0]);
+            final boolean stopped = style != null
+                    && !style.isEmpty()
+                    && StyleReco.isStyleStopped(this,
+                            style);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(2));
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView t = new TextView(this);
+            t.setText(titles[k]);
+            t.setTextSize(14.5f);
+            t.setTextColor(INK);
+            t.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            col.addView(t);
+            TextView s = new TextView(this);
+            String verb = StyleReco.KIND_DRAMA
+                    .equals(kind) ? "爱看" : "爱听";
+            if (style == null || style.isEmpty()) {
+                s.setText("还在学："
+                        + (in == null ? ""
+                                : in.learningWhy));
+            } else if (stopped) {
+                s.setText(verb + style + " · 已停推");
+            } else {
+                int share = (in != null && in.concluded)
+                        ? in.topShare : 0;
+                if (share <= 0 && stored != null) {
+                    try {
+                        share = Integer.parseInt(
+                                stored[1]);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                String basis = (in != null
+                        && in.concluded) ? in.basis
+                        : (stored == null ? ""
+                                : stored[2]);
+                s.setText(verb + style + " · 占 "
+                        + share + "%"
+                        + (basis.isEmpty() ? ""
+                                : " · " + basis));
+            }
+            s.setTextSize(12.5f);
+            s.setTextColor(SUB);
+            s.setPadding(0, dp(3), 0, 0);
+            col.addView(s);
+            if (in != null && in.breakdown != null
+                    && in.breakdown.size() > 1
+                    && !stopped) {
+                TextView rest = new TextView(this);
+                StringBuilder rb = new StringBuilder(
+                        "其余：");
+                for (int i = 1; i < in.breakdown.size();
+                        i++) {
+                    if (i > 1) rb.append(" · ");
+                    rb.append(in.breakdown.get(i));
+                }
+                rest.setText(rb.toString());
+                rest.setTextSize(12);
+                rest.setTextColor(MUTED);
+                rest.setPadding(0, dp(2), 0, 0);
+                col.addView(rest);
+            }
+            TextView src = new TextView(this);
+            src.setText(StyleReco.KIND_DRAMA.equals(kind)
+                    ? "来源：记忆本（常看习惯）"
+                            + " · 权重 收藏×3／最近30天×2"
+                    : "来源：播放记录＋记忆本（常听习惯）"
+                            + " · 权重 收藏×3／最近30天×2");
+            src.setTextSize(12);
+            src.setTextColor(MUTED);
+            src.setPadding(0, dp(2), 0, 0);
+            col.addView(src);
+            row.addView(col,
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT, 1f));
+            if (style != null && !style.isEmpty()) {
+                TextView del = new TextView(this);
+                del.setText("删");
+                del.setTextSize(12.5f);
+                del.setTextColor(ROSE);
+                del.setPadding(dp(10), dp(7),
+                        dp(10), dp(7));
+                GradientDrawable dbg =
+                        new GradientDrawable();
+                dbg.setColor(Color.WHITE);
+                dbg.setCornerRadius(dp(999));
+                dbg.setStroke(1, HAIR);
+                del.setBackground(dbg);
+                del.setOnClickListener(
+                        new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        StyleReco.deleteStyleConclusion(
+                                XinyuEnhActivity.this,
+                                kind, style);
+                        render();
+                    }
+                });
+                row.addView(del);
+                TextView stop = new TextView(this);
+                stop.setText(stopped ? "恢复推送"
+                        : "停推这一条");
+                stop.setTextSize(12.5f);
+                stop.setTextColor(stopped ? TEAL_D
+                        : ROSE);
+                stop.setPadding(dp(10), dp(7),
+                        dp(10), dp(7));
+                GradientDrawable sbg =
+                        new GradientDrawable();
+                sbg.setColor(Color.WHITE);
+                sbg.setCornerRadius(dp(999));
+                sbg.setStroke(1, HAIR);
+                stop.setBackground(sbg);
+                stop.setOnClickListener(
+                        new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        StyleReco.setStyleStopped(
+                                XinyuEnhActivity.this,
+                                style, !stopped);
+                        render();
+                    }
+                });
+                LinearLayout.LayoutParams slp =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT,
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT);
+                slp.leftMargin = dp(6);
+                stop.setLayoutParams(slp);
+                row.addView(stop);
+            }
+            detail.addView(row);
+        }
+        TextView note = new TextView(this);
+        note.setText("删了不再按它推；改风格先删、再等"
+                + "它重新归纳。");
+        note.setTextSize(12);
+        note.setTextColor(MUTED);
+        note.setPadding(0, dp(6), 0, 0);
+        detail.addView(note);
     }
 
     // ---------- v1286: 学习与隐私页 ----------
@@ -1027,12 +1215,14 @@ public class XinyuEnhActivity extends Activity {
         t.setTextColor(INK);
         t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         col.addView(t);
-        TextView s = new TextView(this);
-        s.setText(sub);
-        s.setTextSize(12.5f);
-        s.setTextColor(SUB);
-        s.setPadding(0, dp(3), 0, 0);
-        col.addView(s);
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(sub);
+            s.setTextSize(12.5f);
+            s.setTextColor(SUB);
+            s.setPadding(0, dp(3), 0, 0);
+            col.addView(s);
+        }
         row.addView(col, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView tagView = new TextView(this);
@@ -1081,7 +1271,7 @@ public class XinyuEnhActivity extends Activity {
     private void buildLearn1286() {
         // v1288: 顶栏已撤，本页只从「我的 › 数据·
         // 安全·关于 › 安全 › 学习与隐私」进来。
-        header("学习与隐私", "它怎么学，你说了算");
+        header("学习与隐私", null);
         // 它怎么学。
         LinearLayout how = card();
         TextView howT = new TextView(this);
@@ -1090,15 +1280,8 @@ public class XinyuEnhActivity extends Activity {
         howT.setTextColor(INK);
         howT.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         how.addView(howT);
-        TextView howS = new TextView(this);
-        howS.setText("行为 → 记忆点 → 推荐 → 看你的反应"
-                + " → 自己补不完善的");
-        howS.setTextSize(12.5f);
-        howS.setTextColor(SUB);
-        howS.setPadding(0, dp(3), 0, dp(6));
-        how.addView(howS);
-        switchRow(how, "自我学习（自我补充）",
-                "自己发现缺口，在五大类下补小类",
+        switchRow(how, "自我学习",
+                "自己发现缺口，归不进的进其他",
                 SelfSupplement.isOn(this), new Runnable() {
                     @Override
                     public void run() {
@@ -1129,13 +1312,13 @@ public class XinyuEnhActivity extends Activity {
         srcS.setPadding(0, dp(3), 0, dp(6));
         src.addView(srcS);
         srcStatusRow1286(src, "通知",
-                "订单、付款、票、消息", "notif");
+                null, "notif");
         srcStatusRow1286(src, "媒体会话",
-                "现在放哪首歌，常听从这里学", "media");
+                null, "media");
         srcStatusRow1286(src, "位置",
                 "常去哪，只记地名", "location");
         srcStatusRow1286(src, "应用使用统计",
-                "常用哪个 App、用多久", "usage");
+                null, "usage");
         switchRow(src, "输入法",
                 "常搜常打的词，不记原始按键",
                 RootLearn.isRootLearnOn(this),
@@ -1150,7 +1333,7 @@ public class XinyuEnhActivity extends Activity {
                     }
                 });
         switchRow(src, "浏览器历史",
-                "常看什么",
+                null,
                 RootLearn.isRootLearnOn(this),
                 new Runnable() {
                     @Override
@@ -1266,9 +1449,1278 @@ public class XinyuEnhActivity extends Activity {
         // v1287: 同上，card() 已加过，勿重复加。
     }
 
-    private void buildOverview1247(int memCount,
+    // ---------- v1292: 自动检测应用数据库页 ----------
+    // 入口在「我的 › 数据·安全·关于 › 安全」，与
+    // 学习与隐私并列（wei 2026-12-17 07:47 定；
+    // 预览样机写的「管家 › 学习与隐私」已作废）。
+    // 内容一字按预览来：四步流程、学什么、七条
+    // 红线、每 App 开关、检测频率、新发现、诊断。
+    // 两个选项 wei 08:31 定「就按推荐的做」：新
+    // 应用默认开（面板提一句 v1294 已摘）；每天一次、
+    // 只扫变过的库——2026-12-19 02:52 他改口：每天那轮
+    // 不要了，全走打开时探（v1324）。
+
+    private void buildAppDb1292() {
+        header("自动检测应用数据库", null);
+        // 状态。
+        LinearLayout st = card();
+        TextView stT = new TextView(this);
+        stT.setText("状态");
+        stT.setTextSize(15);
+        stT.setTextColor(INK);
+        stT.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        st.addView(stT);
+        switchRow(st, "自动检测",
+                "打开 App 时顺便探深链，同一个开关管",
+                RootAppDb.isOn(this), new Runnable() {
+                    @Override
+                    public void run() {
+                        RootAppDb.setOn(
+                                XinyuEnhActivity.this,
+                                !RootAppDb.isOn(
+                                        XinyuEnhActivity.this));
+                        render();
+                    }
+                });
+        tagRow1286(st, "root 读取",
+                "没同意过 root 读取就不扫",
+                RootLearn.isRootLearnOn(this)
+                        ? "已授权" : "未授权");
+        org.json.JSONObject sum =
+                RootAppDb.lastScan(this);
+        String lastText = "还没探过，点下面的立即检测";
+        if (sum != null) {
+            long ts = sum.optLong("ts", 0);
+            String when = ts > 0
+                    ? new java.text.SimpleDateFormat(
+                            "MM-dd HH:mm",
+                            java.util.Locale.US).format(
+                                    new java.util.Date(ts))
+                    : "";
+            lastText = when + " · 探了 "
+                    + sum.optInt("apps", 0) + " 个应用，认出 "
+                    + sum.optInt("learned", 0) + " 条习惯，"
+                    + "深链测通 " + sum.optInt("links", 0)
+                    + " 个";
+        }
+        tagRow1286(st, "上次检测", lastText, "打开时探");
+        // 立即检测。
+        LinearLayout goRow = new LinearLayout(this);
+        goRow.setOrientation(LinearLayout.HORIZONTAL);
+        goRow.setGravity(Gravity.CENTER_VERTICAL);
+        goRow.setPadding(0, dp(8), 0, dp(8));
+        LinearLayout goCol = new LinearLayout(this);
+        goCol.setOrientation(LinearLayout.VERTICAL);
+        TextView goT = new TextView(this);
+        goT.setText("立即检测");
+        goT.setTextSize(15);
+        goT.setTextColor(INK);
+        goT.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        goCol.addView(goT);
+        goRow.addView(goCol,
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        TextView goBtn = new TextView(this);
+        goBtn.setText("检测");
+        goBtn.setTextSize(13);
+        goBtn.setTextColor(TEAL_D);
+        goBtn.setPadding(dp(12), dp(7), dp(12), dp(7));
+        GradientDrawable gbg = new GradientDrawable();
+        gbg.setColor(Color.WHITE);
+        gbg.setCornerRadius(dp(999));
+        gbg.setStroke(1, HAIR);
+        goBtn.setBackground(gbg);
+        goBtn.setOnClickListener(
+                new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                Toast.makeText(XinyuEnhActivity.this,
+                        "正在检测，扫完告诉你",
+                        Toast.LENGTH_SHORT).show();
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        RootAppDb.scanRound(
+                                getApplicationContext(),
+                                true);
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                Toast.makeText(
+                                        XinyuEnhActivity.this,
+                                        "检测完了",
+                                        Toast.LENGTH_SHORT)
+                                        .show();
+                                render();
+                            }
+                        });
+                    }
+                }).start();
+            }
+        });
+        goRow.addView(goBtn);
+        st.addView(goRow);
+        // v1324: 数据条（预览改后三格原样：打开即探/
+        // 不占 15 个名额、全量/scheme+host+path、
+        // 每版本一次/升级才重探）。
+        LinearLayout strip = new LinearLayout(this);
+        strip.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams stripLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        stripLp.topMargin = dp(14);
+        strip.setLayoutParams(stripLp);
+        box.addView(strip);
+        String[][] stats1324 = {
+                {"打开即探", "不占 15 个名额"},
+                {"全量", "scheme+host+path"},
+                {"每版本一次", "升级才重探"}
+        };
+        for (int si = 0; si < stats1324.length; si++) {
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER);
+            GradientDrawable cbg = new GradientDrawable();
+            cbg.setColor(Color.WHITE);
+            cbg.setCornerRadius(dp(12));
+            cbg.setStroke(1, HAIR);
+            cell.setBackground(cbg);
+            cell.setPadding(dp(8), dp(10), dp(8), dp(10));
+            LinearLayout.LayoutParams clp =
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f);
+            if (si > 0) clp.leftMargin = dp(8);
+            cell.setLayoutParams(clp);
+            TextView num = new TextView(this);
+            num.setText(stats1324[si][0]);
+            num.setTextSize(15);
+            num.setTextColor(INK);
+            num.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            num.setGravity(Gravity.CENTER);
+            cell.addView(num);
+            TextView lab = new TextView(this);
+            lab.setText(stats1324[si][1]);
+            lab.setTextSize(12);
+            lab.setTextColor(MUTED);
+            lab.setGravity(Gravity.CENTER);
+            lab.setPadding(0, dp(3), 0, 0);
+            cell.addView(lab);
+            strip.addView(cell);
+        }
+        // v1324: 搜索深链（预览改后原样：打开时探到 ·
+        // 已存模板；行按最近探的时间排；京东按实际测到
+        // 的状态显示，不编示例 URI；每天那轮的脚注已撤，
+        // 见交付说明）。
+        LinearLayout dl = card();
+        LinearLayout dlHead = new LinearLayout(this);
+        dlHead.setOrientation(LinearLayout.HORIZONTAL);
+        dlHead.setGravity(Gravity.CENTER_VERTICAL);
+        TextView dlT = new TextView(this);
+        dlT.setText("搜索深链");
+        dlT.setTextSize(15);
+        dlT.setTextColor(INK);
+        dlT.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        dlHead.addView(dlT,
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        TextView dlS = new TextView(this);
+        dlS.setText("打开时探到 · 已存模板");
+        dlS.setTextSize(12.5f);
+        dlS.setTextColor(SUB);
+        dlHead.addView(dlS);
+        dl.addView(dlHead);
+        buildDeepLinkRows1324(dl);
+        // v1326: 优先顺序行（预览原样：手动教的 ＞
+        // 探测到的 ＞ 内置表）。
+        LinearLayout prio = card();
+        prio.setGravity(Gravity.CENTER);
+        android.text.SpannableStringBuilder prioSb =
+                new android.text.SpannableStringBuilder();
+        prioSb.append("优先顺序：");
+        int ps = prioSb.length();
+        prioSb.append("手动教的");
+        prioSb.setSpan(new android.text.style.StyleSpan(
+                Typeface.BOLD), ps, prioSb.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        prioSb.setSpan(new android.text.style
+                .ForegroundColorSpan(VIOLET1326),
+                ps, prioSb.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        prioSb.append(" ＞ ");
+        ps = prioSb.length();
+        prioSb.append("探测到的");
+        prioSb.setSpan(new android.text.style.StyleSpan(
+                Typeface.BOLD), ps, prioSb.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        prioSb.setSpan(new android.text.style
+                .ForegroundColorSpan(TEAL_D),
+                ps, prioSb.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        prioSb.append(" ＞ ");
+        ps = prioSb.length();
+        prioSb.append("内置表");
+        prioSb.setSpan(new android.text.style.StyleSpan(
+                Typeface.BOLD), ps, prioSb.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        prioSb.setSpan(new android.text.style
+                .ForegroundColorSpan(GHOST1326),
+                ps, prioSb.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        TextView prioT = new TextView(this);
+        prioT.setText(prioSb);
+        prioT.setTextSize(12.5f);
+        prioT.setTextColor(MUTED);
+        prioT.setGravity(Gravity.CENTER);
+        prio.addView(prioT);
+        // 它怎么工作（预览四步原样）。
+        LinearLayout how = card();
+        TextView howT = new TextView(this);
+        howT.setText("它怎么工作");
+        howT.setTextSize(15);
+        howT.setTextColor(INK);
+        howT.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        how.addView(howT);
+        tagRow1286(how, "枚举你装的应用（系统应用不扫，"
+                        + "输入法照样扫）",
+                null,
+                "第 1 步");
+        tagRow1286(how, "看表结构认类型",
+                null,
+                "第 2 步");
+        tagRow1286(how, "只抽习惯字段",
+                null,
+                "第 3 步");
+        tagRow1286(how, "归进我的喜好，标清来源",
+                null,
+                "第 4 步");
+        // 学什么。
+        LinearLayout what = card();
+        TextView whatT = new TextView(this);
+        whatT.setText("学什么");
+        whatT.setTextSize(15);
+        whatT.setTextColor(INK);
+        whatT.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        what.addView(whatT);
+        tagRow1286(what, "菜名、店名、点单时间",
+                "美团订单库", "食");
+        tagRow1286(what, "商品名、复购周期",
+                "淘宝、京东订单库", "衣 · 住");
+        tagRow1286(what, "常听的歌和歌手",
+                "音乐应用播放历史", "娱乐");
+        tagRow1286(what, "常搜什么",
+                "浏览器浏览与搜索记录", "行 · 娱乐");
+        tagRow1286(what, "常去地点",
+                "高德地图，到店提醒用", "行");
+        // 红线（预览七条，一字不改）。
+        LinearLayout red = card();
+        TextView redT = new TextView(this);
+        redT.setText("红线先说清");
+        redT.setTextSize(15);
+        redT.setTextColor(INK);
+        redT.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        red.addView(redT);
+        String[] reds = {
+                "✕ 私聊不读——微信、QQ 跳过，聊天内容永远不读",
+                "✕ 密码、验证码、支付凭证不记——认出来也丢掉",
+                "✓ 只读不改——原来的库一字节不动",
+                "✓ 本地加密存——学到的数据只存本机，绝不外送",
+                "✓ 每个应用能单独关——关了就不再学它",
+                "✕ 支付类整项跳过——支付宝不碰，记账走账本",
+                "✕ 深链只试安全入口——只试搜索和打开，"
+                        + "不试下单/支付链接"
+        };
+        for (String r : reds) {
+            TextView tv = new TextView(this);
+            tv.setText(r);
+            tv.setTextSize(13);
+            tv.setTextColor(INK);
+            tv.setLineSpacing(0, 1.5f);
+            tv.setPadding(0, dp(5), 0, dp(5));
+            red.addView(tv);
+        }
+        // 每 App 开关。
+        LinearLayout apps = card();
+        TextView appsT = new TextView(this);
+        appsT.setText("每个应用");
+        appsT.setTextSize(15);
+        appsT.setTextColor(INK);
+        appsT.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        apps.addView(appsT);
+        TextView appsS = new TextView(this);
+        appsS.setText("新装的应用打开时自动认出，默认开");
+        appsS.setTextSize(12.5f);
+        appsS.setTextColor(SUB);
+        appsS.setPadding(0, dp(3), 0, dp(6));
+        apps.addView(appsS);
+        org.json.JSONArray list =
+                RootAppDb.lastAppList(this);
+        if (list.length() == 0) {
+            TextView empty = new TextView(this);
+            empty.setText("还没扫过，点上面的立即检测，"
+                    + "扫完这里列出每个应用");
+            empty.setTextSize(13);
+            empty.setTextColor(MUTED);
+            empty.setPadding(0, dp(6), 0, dp(6));
+            apps.addView(empty);
+        }
+        for (int i = 0; i < list.length(); i++) {
+            org.json.JSONObject o = list.optJSONObject(i);
+            if (o == null) continue;
+            final String pkg = o.optString("pkg", "");
+            String label = o.optString("label", pkg);
+            String kind = o.optString("kind", "");
+            String link = o.optString("link", "");
+            int fed = o.optInt("fed", 0);
+            // v1295：跳过的系统应用整行不显示。
+            if (o.optBoolean("sys", false)) {
+                continue;
+            }
+            String sub = appDbKindText(kind) + " · 深链"
+                    + link + (fed > 0
+                            ? " · 学到了 " + fed + " 条"
+                            : "");
+            final boolean on = o.optBoolean("enabled",
+                    true);
+            switchRow(apps, label, sub, on,
+                    new Runnable() {
+                @Override
+                public void run() {
+                    RootAppDb.setAppEnabled(
+                            XinyuEnhActivity.this, pkg,
+                            !RootAppDb.isAppEnabled(
+                                    XinyuEnhActivity.this,
+                                    pkg));
+                    render();
+                }
+            });
+        }
+        tagRow1286(apps, "微信", "私聊不读，库已加密，整项跳过",
+                "已跳过");
+        tagRow1286(apps, "支付宝", null,
+                "已跳过");
+        // 新发现。
+        LinearLayout fresh = card();
+        TextView freshT = new TextView(this);
+        freshT.setText("新发现");
+        freshT.setTextSize(15);
+        freshT.setTextColor(INK);
+        freshT.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        fresh.addView(freshT);
+        org.json.JSONArray news =
+                RootAppDb.newAppsToday(this);
+        for (int i = 0; i < news.length(); i++) {
+            org.json.JSONObject o = news.optJSONObject(i);
+            if (o == null) continue;
+            tagRow1286(fresh, o.optString("label", ""),
+                    "今天新装，已默认开启学习", "新");
+        }
+        // 诊断。
+        LinearLayout diag = card();
+        TextView diagT = new TextView(this);
+        diagT.setText("诊断");
+        diagT.setTextSize(15);
+        diagT.setTextColor(INK);
+        diagT.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        diag.addView(diagT);
+        if (sum != null) {
+            tagRow1286(diag, "跳过的加密库",
+                    null,
+                    String.valueOf(sum.optInt("skipEnc", 0)));
+            tagRow1286(diag, "认不出的表",
+                    null,
+                    String.valueOf(
+                            sum.optInt("skipUnknown", 0)));
+            tagRow1286(diag, "聊天/密码/支付表",
+                    null,
+                    String.valueOf(
+                            sum.optInt("skipExcluded", 0)));
+        }
+    }
+
+    // ---------- v1324: 搜索深链区 ----------
+
+    private void buildDeepLinkRows1324(LinearLayout parent) {
+        // 行：probe 记录＋已存模板合并（模板在、记录不在
+        // 的是记忆本真链接学来的或旧版留下的，照样显示，
+        // detail 只写「已测通」）。最近探的在前。
+        java.util.Map<String, org.json.JSONObject> map =
+                new java.util.HashMap<>();
+        org.json.JSONArray recs =
+                RootAppDb.probeRecords(this);
+        for (int i = 0; i < recs.length(); i++) {
+            org.json.JSONObject o = recs.optJSONObject(i);
+            if (o == null) continue;
+            String pkg = o.optString("pkg", "");
+            if (!pkg.isEmpty()) map.put(pkg, o);
+        }
+        org.json.JSONArray pkgs =
+                RootAppDb.deepLinkPkgs(this);
+        for (int i = 0; i < pkgs.length(); i++) {
+            String pkg = pkgs.optString(i, "");
+            if (pkg.isEmpty()) continue;
+            org.json.JSONObject e =
+                    RootAppDb.deepLinkEntry(this, pkg);
+            if (e == null) continue;
+            // v1326: 模板在，行就是已测通——模板是
+            // 准绳。探测记录若还写着未测通（手动教的
+            // / 真实链接学的都不动探测记录），以模板
+            // 为准改成 ok，from/scheme/host/path 也以
+            // 模板为准；删掉模板就回到原探测状态。
+            org.json.JSONObject have = map.get(pkg);
+            if (have != null) {
+                try {
+                    have.put("link", "ok");
+                    // 模板的 from/scheme/host/path 为准，
+                    // 空的才留探测记录原来的值。
+                    String f = e.optString("from", "");
+                    if (!f.isEmpty()) have.put("from", f);
+                    String sc = e.optString("scheme", "");
+                    if (!sc.isEmpty()) {
+                        have.put("scheme", sc);
+                    }
+                    String ho = e.optString("host", "");
+                    if (!ho.isEmpty()) have.put("host", ho);
+                    String pa = e.optString("path", "");
+                    if (!pa.isEmpty()) have.put("path", pa);
+                } catch (Throwable ignored) {
+                }
+                continue;
+            }
+            try {
+                org.json.JSONObject o =
+                        new org.json.JSONObject(
+                                e.toString());
+                o.put("pkg", pkg);
+                o.put("link", "ok");
+                map.put(pkg, o);
+            } catch (Throwable ignored) {
+            }
+        }
+        java.util.List<org.json.JSONObject> list =
+                new java.util.ArrayList<>(map.values());
+        java.util.Collections.sort(list,
+                new java.util.Comparator<
+                        org.json.JSONObject>() {
+                    @Override
+                    public int compare(
+                            org.json.JSONObject a,
+                            org.json.JSONObject b) {
+                        long ta = a.optLong("ts", 0);
+                        long tb = b.optLong("ts", 0);
+                        return ta < tb ? 1
+                                : (ta > tb ? -1 : 0);
+                    }
+                });
+        if (list.isEmpty()) {
+            TextView empty = new TextView(this);
+            empty.setText("还没探过，打开 App 时顺手探");
+            empty.setTextSize(13);
+            empty.setTextColor(MUTED);
+            empty.setPadding(0, dp(6), 0, dp(6));
+            parent.addView(empty);
+            return;
+        }
+        for (int i = 0; i < list.size(); i++) {
+            org.json.JSONObject o = list.get(i);
+            String pkg = o.optString("pkg", "");
+            String label = RootAppDb.labelFor(this, pkg);
+            if (label == null || label.isEmpty()) {
+                label = pkg;
+            }
+            String link = o.optString("link", "");
+            boolean ok = "ok".equals(link);
+            String scheme = o.optString("scheme", "");
+            String host = o.optString("host", "");
+            String path = o.optString("path", "");
+            String from = o.optString("from", "");
+            String uriTpl = "";
+            if (ok) {
+                org.json.JSONObject e =
+                        RootAppDb.deepLinkEntry(this, pkg);
+                if (e != null) {
+                    uriTpl = e.optString("uri", "");
+                    if (host.isEmpty()) {
+                        host = e.optString("host", "");
+                    }
+                    if (path.isEmpty()) {
+                        path = e.optString("path", "");
+                    }
+                    if (from.isEmpty()) {
+                        from = e.optString("from", "");
+                    }
+                }
+            }
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(8), 0, dp(8));
+            TextView av = new TextView(this);
+            av.setText(label.substring(0, 1));
+            av.setTextSize(16);
+            av.setTextColor(Color.WHITE);
+            av.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            av.setGravity(Gravity.CENTER);
+            GradientDrawable abg = new GradientDrawable();
+            abg.setShape(GradientDrawable.OVAL);
+            abg.setColor(dlAvatarColor1324(label, pkg));
+            av.setBackground(abg);
+            LinearLayout.LayoutParams alp =
+                    new LinearLayout.LayoutParams(
+                            dp(40), dp(40));
+            row.addView(av, alp);
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams colp =
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f);
+            colp.leftMargin = dp(10);
+            row.addView(col, colp);
+            LinearLayout nameRow = new LinearLayout(this);
+            nameRow.setOrientation(LinearLayout.HORIZONTAL);
+            nameRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView name = new TextView(this);
+            name.setText(label);
+            name.setTextSize(15);
+            name.setTextColor(INK);
+            name.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            nameRow.addView(name);
+            TextView pill = dlPill1324(ok, from);
+            LinearLayout.LayoutParams plp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.leftMargin = dp(6);
+            nameRow.addView(pill, plp);
+            col.addView(nameRow);
+            TextView detail = new TextView(this);
+            detail.setText(dlDetail1324(link, from, scheme,
+                    host, path));
+            detail.setTextSize(12.5f);
+            detail.setTextColor(SUB);
+            detail.setPadding(0, dp(3), 0, 0);
+            col.addView(detail);
+            if (ok && uriTpl != null && !uriTpl.isEmpty()) {
+                TextView uri = dlUriView1324(uriTpl, host,
+                        from);
+                LinearLayout.LayoutParams ulp =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams
+                                        .MATCH_PARENT,
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT);
+                ulp.topMargin = dp(6);
+                col.addView(uri, ulp);
+            }
+            // v1326: 未测通的行上「手动教一个」；手动
+            // 教完的行上「改」「删」。
+            final String fPkg = pkg;
+            final String fLabel = label;
+            final String fFrom = from;
+            if (!ok) {
+                LinearLayout acts = new LinearLayout(this);
+                acts.setOrientation(
+                        LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams actLp =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams
+                                        .MATCH_PARENT,
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT);
+                actLp.topMargin = dp(9);
+                acts.setLayoutParams(actLp);
+                TextView teach = dlTeachBtn1326("手动教一个",
+                        VIOLET_SOFT1326, VIOLET1326);
+                teach.setOnClickListener(
+                        new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        dlTeachPkg1326 = fPkg;
+                        dlTeachScheme1326 = "";
+                        dlTeachHost1326 = "";
+                        dlTeachPath1326 = "";
+                        render();
+                    }
+                });
+                acts.addView(teach);
+                col.addView(acts);
+            } else if ("manual".equals(fFrom)) {
+                LinearLayout acts = new LinearLayout(this);
+                acts.setOrientation(
+                        LinearLayout.HORIZONTAL);
+                LinearLayout.LayoutParams actLp =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams
+                                        .MATCH_PARENT,
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT);
+                actLp.topMargin = dp(9);
+                acts.setLayoutParams(actLp);
+                TextView edit = dlTeachBtn1326("改",
+                        GHOST_BG1326, GHOST1326);
+                edit.setOnClickListener(
+                        new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        org.json.JSONObject e =
+                                RootAppDb.deepLinkEntry(
+                                        XinyuEnhActivity.this,
+                                        fPkg);
+                        dlTeachPkg1326 = fPkg;
+                        dlTeachScheme1326 = e == null ? ""
+                                : e.optString("scheme", "");
+                        dlTeachHost1326 = e == null ? ""
+                                : e.optString("host", "");
+                        dlTeachPath1326 = e == null ? ""
+                                : e.optString("path", "");
+                        render();
+                    }
+                });
+                acts.addView(edit);
+                TextView del = dlTeachBtn1326("删",
+                        RED_SOFT1326, RED1326);
+                LinearLayout.LayoutParams dlp =
+                        new LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT,
+                                ViewGroup.LayoutParams
+                                        .WRAP_CONTENT);
+                dlp.leftMargin = dp(8);
+                del.setLayoutParams(dlp);
+                del.setOnClickListener(
+                        new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        RootAppDb.deleteDeepLink(
+                                XinyuEnhActivity.this, fPkg);
+                        if (fPkg.equals(dlTeachPkg1326)) {
+                            dlTeachPkg1326 = null;
+                        }
+                        Toast.makeText(XinyuEnhActivity.this,
+                                "已删掉，回到未测通",
+                                Toast.LENGTH_SHORT).show();
+                        render();
+                    }
+                });
+                acts.addView(del);
+                col.addView(acts);
+            }
+            // v1326: 这行正展开的教表单（草稿存在字段
+            // 里，render 重建也不丢）。
+            if (fPkg.equals(dlTeachPkg1326)) {
+                dlTeachForm1326(col, fPkg, fLabel);
+            }
+            parent.addView(row);
+        }
+    }
+
+    /** v1324: 深链行 detail（预览文案原样：Manifest 那档
+     * 写清 scheme+host+path，值加粗；真链接学的只写
+     * 「已测通」；声明了但打不开写「声明了但真打不开，
+     * 不硬编」；没声明写「Manifest 里没声明深链」）。 */
+    private CharSequence dlDetail1324(String link,
+            String from, String scheme, String host,
+            String path) {
+        if ("ok".equals(link) && "manifest".equals(from)) {
+            android.text.SpannableStringBuilder sb =
+                    new android.text.SpannableStringBuilder();
+            sb.append("打开时探到 · Manifest 声明：scheme ");
+            appendDlBold1324(sb,
+                    scheme == null ? "" : scheme);
+            if (host != null && !host.isEmpty()) {
+                sb.append(" + host ");
+                appendDlBold1324(sb, host);
+            }
+            if (path != null && !path.isEmpty()) {
+                sb.append(" + path ");
+                appendDlBold1324(sb, path);
+            }
+            return sb;
+        }
+        // v1326: 手动教的行只写这一句。
+        if ("ok".equals(link) && "manual".equals(from)) {
+            return "你手动教的，记下来一直用";
+        }
+        if ("ok".equals(link)) return "已测通";
+        if ("fail".equals(link)) {
+            return "声明了但真打不开，不硬编";
+        }
+        return "Manifest 里没声明深链";
+    }
+
+    private void appendDlBold1324(
+            android.text.SpannableStringBuilder sb,
+            String v) {
+        int s = sb.length();
+        sb.append(v);
+        sb.setSpan(new android.text.style.StyleSpan(
+                Typeface.BOLD), s, sb.length(),
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
+
+    /** v1324: 深链行状态 pill（预览配色：测通青绿底＋
+     * 青绿字，未测通灰底＋灰字）。v1326：三种来源三
+     * 种颜色——Manifest 青绿、真实链接学的蓝、手动
+     * 教的紫（预览原样）。 */
+    private TextView dlPill1324(boolean ok, String from) {
+        TextView pill = new TextView(this);
+        int fg;
+        int bgc;
+        String text;
+        if (!ok) {
+            text = "未测通";
+            fg = GREY_TXT1326;
+            bgc = GREY_PILL1326;
+        } else if ("manual".equals(from)) {
+            text = "已测通 · 手动教的";
+            fg = VIOLET1326;
+            bgc = VIOLET_SOFT1326;
+        } else if ("link".equals(from)) {
+            text = "已测通 · 真实链接学的";
+            fg = BLUE1326;
+            bgc = BLUE_SOFT1326;
+        } else {
+            text = "已测通 · Manifest 测通";
+            fg = TEAL_D;
+            bgc = TEAL_SOFT1326;
+        }
+        pill.setText(text);
+        pill.setTextSize(12);
+        pill.setTextColor(fg);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgc);
+        bg.setCornerRadius(dp(999));
+        pill.setBackground(bg);
+        pill.setPadding(dp(8), dp(3), dp(8), dp(3));
+        return pill;
+    }
+
+    /** v1324: 深链行头像底色（预览五色按名匹配，其余按
+     * 包名哈希取色）。 */
+    private int dlAvatarColor1324(String label, String pkg) {
+        if (label != null) {
+            if (label.contains("美团外卖")) {
+                return 0xFFE8B400;
+            }
+            if (label.contains("美团")) return 0xFFF2A900;
+            if (label.contains("淘宝")) return 0xFFE85D1F;
+            if (label.contains("哔哩哔哩")
+                    || label.contains("B站")) {
+                return 0xFFE06A8A;
+            }
+            if (label.contains("京东")) return 0xFFC81623;
+        }
+        int[] palette = {0xFFF2A900, 0xFFE85D1F, 0xFFE06A8A,
+                0xFFC81623, 0xFFE8B400, 0xFF0D9F8A, 0xFF3B82F6,
+                0xFF8B5CF6, 0xFF10B981, 0xFFF97316, 0xFF64748B};
+        int h = pkg == null ? 0 : pkg.hashCode();
+        return palette[(h & 0x7fffffff) % palette.length];
+    }
+
+    /** v1324: 深链模板行（预览样式：浅底＋圆角＋等宽字，
+     * host 加粗青绿；{q} 占位去掉，显示成「…?q=」）。
+     * v1326：手动教的行用紫底＋紫字，host 加粗紫。 */
+    private TextView dlUriView1324(String uriTpl,
+            String host, String from) {
+        TextView tv = new TextView(this);
+        String show = uriTpl.replace("{q}", "");
+        android.text.SpannableStringBuilder sb =
+                new android.text.SpannableStringBuilder(show);
+        boolean manual = "manual".equals(from);
+        int hostColor = manual ? VIOLET1326 : TEAL_D;
+        if (host != null && !host.isEmpty()) {
+            int i = show.indexOf(host);
+            if (i >= 0) {
+                sb.setSpan(new android.text.style.StyleSpan(
+                        Typeface.BOLD), i, i + host.length(),
+                        android.text.Spanned
+                                .SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(
+                        new android.text.style
+                                .ForegroundColorSpan(hostColor),
+                        i, i + host.length(),
+                        android.text.Spanned
+                                .SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        tv.setText(sb);
+        tv.setTextSize(11.5f);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextColor(manual ? VIOLET_URI1326
+                : 0xFF41606B);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(manual ? VIOLET_URI_BG1326 : 0xFFF2F7F9);
+        bg.setCornerRadius(dp(8));
+        tv.setBackground(bg);
+        tv.setPadding(dp(8), dp(5), dp(8), dp(5));
+        return tv;
+    }
+
+    /** v1326: 深链行小按钮（预览样式：圆角 pill，
+     * 13.5 号粗体，40dp 高）。 */
+    private TextView dlTeachBtn1326(String text, int bgc,
+            int fg) {
+        TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextSize(13.5f);
+        b.setTextColor(fg);
+        b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        b.setGravity(Gravity.CENTER);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgc);
+        bg.setCornerRadius(dp(999));
+        b.setBackground(bg);
+        b.setPadding(dp(16), dp(8), dp(16), dp(8));
+        b.setMinHeight(dp(40));
+        return b;
+    }
+
+    /** v1326: 手动教表单（预览原样，展开在未测通行
+     * 下面）：scheme / host（可不填）/ path 三格，
+     * 底下实时拼出完整地址；「试一下」「保存」「取
+     * 消」。草稿存在字段里，render 重建也不丢。 */
+    private void dlTeachForm1326(LinearLayout col,
+            final String pkg, String label) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable fbg = new GradientDrawable();
+        fbg.setColor(FORM_BG1326);
+        fbg.setCornerRadius(dp(16));
+        fbg.setStroke(dp(2), FORM_LINE1326);
+        form.setBackground(fbg);
+        form.setPadding(dp(14), dp(14), dp(14), dp(14));
+        LinearLayout.LayoutParams flp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = dp(8);
+        form.setLayoutParams(flp);
+        TextView ft = new TextView(this);
+        ft.setText("手动教一个深链 · " + label);
+        ft.setTextSize(14.5f);
+        ft.setTextColor(VIOLET1326);
+        ft.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        form.addView(ft);
+        TextView fs = new TextView(this);
+        fs.setText("填完先试一下，落在搜索页再保存。");
+        fs.setTextSize(12.5f);
+        fs.setTextColor(SUB);
+        fs.setPadding(0, dp(2), 0, dp(12));
+        form.addView(fs);
+        final EditText schemeIn = dlTeachField1326(form,
+                "scheme · 开头那段", null,
+                ":// 前面那截，App 的「门牌名」，必填",
+                dlTeachScheme1326, "比如 imeituan");
+        final EditText hostIn = dlTeachField1326(form,
+                "host · 中间那段", "（可不填）",
+                "有些 App 要求带，像美团的 www.meituan.com；没有就空着",
+                dlTeachHost1326, "没有就空着");
+        final EditText pathIn = dlTeachField1326(form,
+                "path · 后面的路径", null,
+                "搜索页那截，搜索词接在最后，= 后面留空",
+                dlTeachPath1326, "/search?keyword=");
+        // 实时拼出的地址。
+        final TextView composed = new TextView(this);
+        composed.setTextSize(12);
+        composed.setTextColor(GHOST1326);
+        composed.setPadding(dp(11), dp(9), dp(11), dp(9));
+        GradientDrawable cbg = new GradientDrawable();
+        cbg.setColor(0xFFF2F7F9);
+        cbg.setCornerRadius(dp(10));
+        composed.setBackground(cbg);
+        LinearLayout.LayoutParams clp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(2);
+        clp.bottomMargin = dp(12);
+        composed.setLayoutParams(clp);
+        form.addView(composed);
+        final Runnable recompose = new Runnable() {
+            @Override
+            public void run() {
+                dlTeachScheme1326 =
+                        schemeIn.getText().toString();
+                dlTeachHost1326 =
+                        hostIn.getText().toString();
+                dlTeachPath1326 =
+                        pathIn.getText().toString();
+                String tpl = RootAppDb
+                        .composeManualTemplate(
+                                dlTeachScheme1326,
+                                dlTeachHost1326,
+                                dlTeachPath1326);
+                android.text.SpannableStringBuilder sb =
+                        new android.text.SpannableStringBuilder();
+                sb.append("拼出来是这样（末尾接测试词）：\n");
+                if (tpl.isEmpty()) {
+                    sb.append("scheme 填上，这里就拼出地址");
+                } else {
+                    String show = tpl.replace("{q}", "");
+                    sb.append(show);
+                    int s = sb.length();
+                    sb.append("测试");
+                    sb.setSpan(new android.text.style
+                            .StyleSpan(Typeface.BOLD),
+                            s, sb.length(),
+                            android.text.Spanned
+                                    .SPAN_EXCLUSIVE_EXCLUSIVE);
+                    sb.setSpan(new android.text.style
+                            .ForegroundColorSpan(VIOLET1326),
+                            s, sb.length(),
+                            android.text.Spanned
+                                    .SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                composed.setText(sb);
+            }
+        };
+        android.text.TextWatcher watcher =
+                new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(
+                    CharSequence s, int st, int c, int a) {
+            }
+            @Override
+            public void onTextChanged(CharSequence s,
+                    int st, int b, int c) {
+            }
+            @Override
+            public void afterTextChanged(Editable s) {
+                recompose.run();
+            }
+        };
+        schemeIn.addTextChangedListener(watcher);
+        hostIn.addTextChangedListener(watcher);
+        pathIn.addTextChangedListener(watcher);
+        recompose.run();
+        // 结果区（平时藏着）。
+        final TextView result = new TextView(this);
+        result.setTextSize(12.5f);
+        result.setVisibility(View.GONE);
+        result.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams rlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(11);
+        result.setLayoutParams(rlp);
+        // 试一下 / 保存。
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        TextView tryBtn = new TextView(this);
+        tryBtn.setText("试一下");
+        tryBtn.setTextSize(13.5f);
+        tryBtn.setTextColor(TEAL_D);
+        tryBtn.setTypeface(Typeface.DEFAULT,
+                Typeface.BOLD);
+        tryBtn.setGravity(Gravity.CENTER);
+        GradientDrawable tbg = new GradientDrawable();
+        tbg.setColor(Color.WHITE);
+        tbg.setCornerRadius(dp(999));
+        tbg.setStroke(dp(2), TEAL);
+        tryBtn.setBackground(tbg);
+        tryBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
+        tryBtn.setMinHeight(dp(44));
+        LinearLayout.LayoutParams tlp =
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f);
+        btns.addView(tryBtn, tlp);
+        TextView saveBtn = new TextView(this);
+        saveBtn.setText("保存");
+        saveBtn.setTextSize(13.5f);
+        saveBtn.setTextColor(Color.WHITE);
+        saveBtn.setTypeface(Typeface.DEFAULT,
+                Typeface.BOLD);
+        saveBtn.setGravity(Gravity.CENTER);
+        GradientDrawable sbg = new GradientDrawable();
+        sbg.setColor(TEAL);
+        sbg.setCornerRadius(dp(999));
+        saveBtn.setBackground(sbg);
+        saveBtn.setPadding(dp(8), dp(8), dp(8), dp(8));
+        saveBtn.setMinHeight(dp(44));
+        LinearLayout.LayoutParams slp =
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f);
+        slp.leftMargin = dp(8);
+        btns.addView(saveBtn, slp);
+        form.addView(btns);
+        form.addView(result);
+        tryBtn.setOnClickListener(
+                new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String err = RootAppDb.validateManual(
+                        dlTeachScheme1326,
+                        dlTeachHost1326, dlTeachPath1326);
+                if (err != null) {
+                    dlTeachResult1326(result, false, err);
+                    return;
+                }
+                String tpl = RootAppDb
+                        .composeManualTemplate(
+                                dlTeachScheme1326,
+                                dlTeachHost1326,
+                                dlTeachPath1326);
+                String show = tpl.replace("{q}", "");
+                // 预览定：真机上点它会真跳进那个 App
+                // 搜「测试」，落在搜索页才算教对。
+                dlTeachResult1326(result, true,
+                        "会这样打开：\n" + show + "测试");
+                try {
+                    String probe = tpl.replace("{q}",
+                            java.net.URLEncoder.encode(
+                                    "测试", "UTF-8"));
+                    android.content.Intent it =
+                            new android.content.Intent(
+                                    android.content.Intent
+                                            .ACTION_VIEW,
+                                    android.net.Uri.parse(
+                                            probe));
+                    it.addFlags(android.content.Intent
+                            .FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(it);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        saveBtn.setOnClickListener(
+                new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String err = RootAppDb.validateManual(
+                        dlTeachScheme1326,
+                        dlTeachHost1326, dlTeachPath1326);
+                if (err != null) {
+                    dlTeachResult1326(result, false, err);
+                    return;
+                }
+                boolean ok = RootAppDb.saveManualDeepLink(
+                        XinyuEnhActivity.this, pkg,
+                        dlTeachScheme1326,
+                        dlTeachHost1326, dlTeachPath1326);
+                if (!ok) {
+                    dlTeachResult1326(result, false,
+                            "这个地址没有 App 接，scheme 可能"
+                            + "填错了，没保存。");
+                    return;
+                }
+                dlTeachPkg1326 = null;
+                Toast.makeText(XinyuEnhActivity.this,
+                        "已保存，记下来一直用",
+                        Toast.LENGTH_SHORT).show();
+                render();
+            }
+        });
+        TextView cancel = new TextView(this);
+        cancel.setText("取消");
+        cancel.setTextSize(13);
+        cancel.setTextColor(MUTED);
+        cancel.setTypeface(Typeface.DEFAULT,
+                Typeface.BOLD);
+        cancel.setGravity(Gravity.CENTER);
+        cancel.setPadding(dp(8), dp(8), dp(8), dp(8));
+        cancel.setMinHeight(dp(40));
+        LinearLayout.LayoutParams clp2 =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp2.topMargin = dp(4);
+        cancel.setLayoutParams(clp2);
+        cancel.setOnClickListener(
+                new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlTeachPkg1326 = null;
+                render();
+            }
+        });
+        form.addView(cancel);
+        LinearLayout.LayoutParams flp2 =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        flp2.topMargin = dp(8);
+        col.addView(form, flp2);
+    }
+
+    /** v1326: 教表单的一格（标题＋等宽输入框＋提示）。 */
+    private EditText dlTeachField1326(LinearLayout form,
+            String label, String opt, String hint,
+            String value, String placeholder) {
+        TextView lab = new TextView(this);
+        android.text.SpannableStringBuilder sb =
+                new android.text.SpannableStringBuilder(label);
+        if (opt != null) {
+            int s = sb.length();
+            sb.append(" " + opt);
+            sb.setSpan(new android.text.style
+                    .ForegroundColorSpan(MUTED),
+                    s, sb.length(),
+                    android.text.Spanned
+                            .SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        lab.setText(sb);
+        lab.setTextSize(13);
+        lab.setTextColor(INK);
+        lab.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        lab.setPadding(0, 0, 0, dp(5));
+        form.addView(lab);
+        final EditText in = new EditText(this);
+        in.setText(value == null ? "" : value);
+        in.setHint(placeholder);
+        in.setTextSize(14.5f);
+        in.setTypeface(Typeface.MONOSPACE);
+        in.setTextColor(INK);
+        in.setInputType(android.text.InputType
+                .TYPE_CLASS_TEXT
+                | android.text.InputType
+                        .TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        in.setSingleLine(true);
+        in.setPadding(dp(12), dp(10), dp(12), dp(10));
+        in.setMinHeight(dp(44));
+        final GradientDrawable normal = new GradientDrawable();
+        normal.setColor(Color.WHITE);
+        normal.setCornerRadius(dp(11));
+        normal.setStroke(dp(2), INPUT_LINE1326);
+        final GradientDrawable focused = new GradientDrawable();
+        focused.setColor(Color.WHITE);
+        focused.setCornerRadius(dp(11));
+        focused.setStroke(dp(2), VIOLET1326);
+        in.setBackground(normal);
+        in.setOnFocusChangeListener(
+                new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v,
+                    boolean hasFocus) {
+                in.setBackground(hasFocus ? focused
+                        : normal);
+            }
+        });
+        LinearLayout.LayoutParams ilp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        form.addView(in, ilp);
+        TextView h = new TextView(this);
+        h.setText(hint);
+        h.setTextSize(11.5f);
+        h.setTextColor(MUTED);
+        h.setPadding(0, dp(4), 0, dp(11));
+        // 提示紧贴输入框下面，下一格靠它的底边距隔开。
+        form.addView(h);
+        return in;
+    }
+
+    /** v1326: 教表单的结果行（ok 青绿底／err 红底）。 */
+    private void dlTeachResult1326(TextView result,
+            boolean ok, String text) {
+        result.setVisibility(View.VISIBLE);
+        result.setText(text);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(ok ? TEAL_SOFT1326 : RED_SOFT1326);
+        bg.setCornerRadius(dp(11));
+        result.setBackground(bg);
+        result.setTextColor(ok ? 0xFF14544A : 0xFF7A1A15);
+    }
+
+    private String appDbKindText(String kind) {
+        if ("order".equals(kind)) return "订单库";
+        if ("play".equals(kind)) return "播放历史";
+        if ("search".equals(kind)) return "搜索记录";
+        if ("fav".equals(kind)) return "收藏";
+        if ("cart".equals(kind)) return "购物车";
+        if ("browse".equals(kind)) return "浏览记录";
+        return "还没认出类型";
+    }
+
+    // ---------- v1318: 状态条（绿卡撤掉） ----------
+
+    private void buildStatusStrip1318(int totalCount,
             int openTodos, int pendingOnlyCount,
             int waitCount) {
+        // v1318: 绿卡撤掉，改顶栏下一行小字状态条
+        // （预览 ji-yi-ben-zheng-ti-zhong-she-ji-yu-lan
+        // 改后：共 N 条 · 待你确认 N 条 › · 待办未完 N 件；
+        // 待你确认可点，点法与原来绿卡那格一样）。
+        LinearLayout strip = new LinearLayout(this);
+        strip.setOrientation(LinearLayout.HORIZONTAL);
+        strip.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams lp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(2);
+        lp.bottomMargin = dp(12);
+        strip.setLayoutParams(lp);
+        TextView total = new TextView(this);
+        android.text.SpannableString ss =
+                new android.text.SpannableString(
+                        "共 " + totalCount + " 条");
+        ss.setSpan(
+                new android.text.style.StyleSpan(
+                        Typeface.BOLD), 2, ss.length() - 2,
+                android.text.Spanned
+                        .SPAN_EXCLUSIVE_EXCLUSIVE);
+        ss.setSpan(
+                new android.text.style.ForegroundColorSpan(
+                        INK), 2, ss.length() - 2,
+                android.text.Spanned
+                        .SPAN_EXCLUSIVE_EXCLUSIVE);
+        total.setText(ss);
+        total.setTextSize(12.5f);
+        total.setTextColor(SUB);
+        strip.addView(total);
+        strip.addView(stripDot1318());
+        TextView pend = new TextView(this);
+        pend.setText("待你确认 " + waitCount + " 条 ›");
+        pend.setTextSize(12.5f);
+        pend.setTextColor(TEAL_D);
+        pend.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        pend.setPadding(dp(2), dp(6), dp(2), dp(6));
+        // 点法与原来绿卡「待你确认」格一样：切回全
+        // 部条目、复位分类筛、滚动到待确认区并闪一下
+        // （0 条时只切页签，不闪；见 buildAll1247）。
+        pend.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                memTab = "all";
+                memCat1247 = "all";
+                flashPending1286 = true;
+                render();
+            }
+        });
+        strip.addView(pend);
+        strip.addView(stripDot1318());
+        TextView todo = new TextView(this);
+        todo.setText("待办未完 "
+                + (openTodos + pendingOnlyCount) + " 件");
+        todo.setTextSize(12.5f);
+        todo.setTextColor(SUB);
+        strip.addView(todo);
+        box.addView(strip);
+    }
+
+    private TextView stripDot1318() {
+        TextView dot = new TextView(this);
+        dot.setText("·");
+        dot.setTextSize(12.5f);
+        dot.setTextColor(MUTED);
+        dot.setPadding(dp(6), 0, dp(6), 0);
+        return dot;
+    }
+
+    /** v1318: 本月收支合计（原来绿卡底下那行的算
+     * 法，原样搬出来给账本页用）。 */
+    private double[] monthMoney1318() {
         double expMonth = 0;
         double incMonth = 0;
         Calendar now = Calendar.getInstance();
@@ -1296,87 +2748,12 @@ public class XinyuEnhActivity extends Activity {
                 }
             }
         }
-        LinearLayout ov = new LinearLayout(this);
-        ov.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{TEAL, GRAD_TEAL2});
-        bg.setCornerRadius(dp(20));
-        ov.setBackground(bg);
-        ov.setPadding(dp(16), dp(14), dp(16), dp(14));
-        LinearLayout.LayoutParams lp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(12);
-        lp.bottomMargin = dp(10);
-        ov.setLayoutParams(lp);
-        LinearLayout cells = new LinearLayout(this);
-        cells.setOrientation(LinearLayout.HORIZONTAL);
-        String[][] vals = {
-                {"全部条目", (memCount + openTodos) + " 条"},
-                {"待办未完",
-                        (openTodos + pendingOnlyCount) + " 件"},
-                {"待你确认", waitCount + " 条"}};
-        for (int i = 0; i < vals.length; i++) {
-            LinearLayout cell = new LinearLayout(this);
-            cell.setOrientation(LinearLayout.VERTICAL);
-            TextView s = new TextView(this);
-            s.setText(vals[i][0]);
-            s.setTextSize(11.5f);
-            s.setTextColor(Color.argb(210, 255, 255, 255));
-            cell.addView(s);
-            TextView v = new TextView(this);
-            v.setText(vals[i][1]);
-            v.setTextSize(19);
-            v.setTextColor(Color.WHITE);
-            v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            cell.addView(v);
-            cells.addView(cell,
-                    new LinearLayout.LayoutParams(0,
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            1f));
-            // v1286: 点「待你确认」切回全部条目、
-            // 复位分类筛、滚动到待确认区并闪一下
-            // （预览行为；0 条时只切页签，不闪）。
-            if (i == 2) {
-                cell.setOnClickListener(
-                        new View.OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        memTab = "all";
-                        memCat1247 = "all";
-                        flashPending1286 = true;
-                        render();
-                    }
-                });
-            }
-        }
-        ov.addView(cells);
-        View div = new View(this);
-        div.setBackgroundColor(
-                Color.argb(64, 255, 255, 255));
-        LinearLayout.LayoutParams dlp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, 1);
-        dlp.topMargin = dp(8);
-        dlp.bottomMargin = dp(8);
-        div.setLayoutParams(dlp);
-        ov.addView(div);
-        TextView wide = new TextView(this);
-        wide.setText("本月支出 ¥"
-                + String.format(Locale.US, "%,.2f", expMonth)
-                + " · 收入 ¥"
-                + String.format(Locale.US, "%,.2f", incMonth)
-                + "（分开记，只在 App 内看）");
-        wide.setTextSize(12.5f);
-        wide.setTextColor(Color.argb(242, 255, 255, 255));
-        ov.addView(wide);
-        box.addView(ov);
+        return new double[]{expMonth, incMonth};
     }
 
     private void buildTabs1247(
-            XinyuPeopleTodo.PeopleView pv, int openTodos) {
+            XinyuPeopleTodo.PeopleView pv, int openTodos,
+            int totalCount) {
         LinearLayout tabs = new LinearLayout(this);
         tabs.setOrientation(LinearLayout.HORIZONTAL);
         GradientDrawable bg = new GradientDrawable();
@@ -1399,7 +2776,26 @@ public class XinyuEnhActivity extends Activity {
         for (int i = 0; i < defs.length; i++) {
             final String key = defs[i][0];
             TextView b = new TextView(this);
-            b.setText(defs[i][1]);
+            // v1317: 「全部条目」页签带总数（预览：
+            // 「全部条目 68」，68 小一号、青绿）。
+            if ("all".equals(key)) {
+                android.text.SpannableString ss =
+                        new android.text.SpannableString(
+                                "全部条目 " + totalCount);
+                ss.setSpan(
+                        new android.text.style.RelativeSizeSpan(
+                                0.82f), 5, ss.length(),
+                        android.text.Spanned
+                                .SPAN_EXCLUSIVE_EXCLUSIVE);
+                ss.setSpan(
+                        new android.text.style.ForegroundColorSpan(
+                                TEAL), 5, ss.length(),
+                        android.text.Spanned
+                                .SPAN_EXCLUSIVE_EXCLUSIVE);
+                b.setText(ss);
+            } else {
+                b.setText(defs[i][1]);
+            }
             b.setTextSize(14);
             b.setGravity(Gravity.CENTER);
             b.setPadding(dp(2), dp(9), dp(2), dp(9));
@@ -1433,7 +2829,105 @@ public class XinyuEnhActivity extends Activity {
         box.addView(tabs);
     }
 
-    private void buildSearch1247() {
+    /** v1318: 分组选择器里的组计数（与分组标题行
+     * 的计数同口径：待办组不含暂定条目）。 */
+    private int groupCount1318(String cat, JSONObject mem,
+            List<MemEntry> entries,
+            List<XinyuPeopleTodo.Todo> todos) {
+        List<MemCard1247> cards =
+                cardsForGroup1247(cat, mem, entries, todos);
+        if ("待办".equals(cat)) {
+            int n = 0;
+            for (MemCard1247 c : cards) {
+                if (!c.isPending) n++;
+            }
+            return n;
+        }
+        return cards.size();
+    }
+
+    private String groupSelectorLabel1318() {
+        if ("all".equals(memCat1247)) return "全部类 ▾";
+        return memCat1247 + " ▾";
+    }
+
+    /** v1318: 分组选择器下拉（PopupMenu）：全部类
+     * + 八组，每项带计数；点一个只看该组（与原来
+     * chips 一样改 memCat1247 后 render）。 */
+    private void showGroupSelector1318(final TextView sel,
+            final JSONObject mem, final List<MemEntry> entries,
+            final List<XinyuPeopleTodo.Todo> todos,
+            final int totalCount) {
+        android.widget.PopupMenu pm =
+                new android.widget.PopupMenu(this, sel);
+        android.view.Menu m = pm.getMenu();
+        final String[] order = {"衣", "食", "住", "行",
+                "娱乐", "待办", "人", "其他"};
+        m.add(0, 0, 0, "全部类 · " + totalCount + " 条");
+        for (int i = 0; i < order.length; i++) {
+            m.add(0, i + 1, i + 1, order[i] + " · "
+                    + groupCount1318(order[i], mem, entries,
+                            todos) + " 条");
+        }
+        pm.setOnMenuItemClickListener(
+                new android.widget.PopupMenu
+                        .OnMenuItemClickListener() {
+                    @Override
+                    public boolean onMenuItemClick(
+                            android.view.MenuItem item) {
+                        int id = item.getItemId();
+                        memCat1247 = (id == 0)
+                                ? "all" : order[id - 1];
+                        render();
+                        return true;
+                    }
+                });
+        pm.show();
+    }
+
+    /** v1318: 搜索框行（预览改后）：全部条目页签下
+     * 左边加「全部类 ▾」分组选择器，搜索框占剩下
+     * 的宽；其余页签搜索框独占一行（与原来一样）。 */
+    private void buildSearch1247(final JSONObject mem,
+            final List<MemEntry> entries,
+            final List<XinyuPeopleTodo.Todo> todos,
+            final int totalCount) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rowLp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.bottomMargin = dp(10);
+        row.setLayoutParams(rowLp);
+        final boolean hasSelector = "all".equals(memTab);
+        if (hasSelector) {
+            final TextView sel = new TextView(this);
+            sel.setText(groupSelectorLabel1318());
+            sel.setTextSize(14);
+            sel.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            sel.setTextColor(Color.WHITE);
+            GradientDrawable sbg = new GradientDrawable();
+            sbg.setColor(INK);
+            sbg.setCornerRadius(dp(14));
+            sel.setBackground(sbg);
+            sel.setPadding(dp(14), dp(11), dp(14), dp(11));
+            LinearLayout.LayoutParams slp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.rightMargin = dp(8);
+            sel.setLayoutParams(slp);
+            sel.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showGroupSelector1318(sel, mem, entries,
+                            todos, totalCount);
+                }
+            });
+            row.addView(sel);
+        }
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.HORIZONTAL);
         wrap.setGravity(Gravity.CENTER_VERTICAL);
@@ -1445,9 +2939,11 @@ public class XinyuEnhActivity extends Activity {
         wrap.setPadding(dp(12), 0, dp(12), 0);
         LinearLayout.LayoutParams lp =
                 new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(10);
+                        hasSelector ? 0
+                                : ViewGroup.LayoutParams
+                                        .MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        hasSelector ? 1f : 0f);
         wrap.setLayoutParams(lp);
         TextView icon = new TextView(this);
         icon.setText("⌕");
@@ -1492,7 +2988,8 @@ public class XinyuEnhActivity extends Activity {
         wrap.addView(input, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         memSearchInput1247 = input;
-        box.addView(wrap);
+        row.addView(wrap);
+        box.addView(row);
     }
 
     // ---------- 全部条目 ----------
@@ -1527,55 +3024,10 @@ public class XinyuEnhActivity extends Activity {
     private void buildAll1247(JSONObject mem,
             List<MemEntry> entries,
             List<XinyuPeopleTodo.Todo> todos) {
-        // 分类 chips（只在全部条目页签下）。
-        android.widget.HorizontalScrollView hs =
-                new android.widget.HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        LinearLayout chips = new LinearLayout(this);
-        chips.setOrientation(LinearLayout.HORIZONTAL);
-        String[][] defs = {{"all", "全部类"},
-                {"habit", "习惯"}, {"place", "位置"},
-                {"daily", "日常"}, {"person", "按人"},
-                {"todo", "待办"}};
-        for (final String[] f : defs) {
-            TextView chip = new TextView(this);
-            chip.setText(f[1]);
-            chip.setTextSize(13);
-            chip.setTypeface(Typeface.DEFAULT,
-                    Typeface.BOLD);
-            chip.setPadding(dp(13), dp(8), dp(13), dp(8));
-            boolean sel = f[0].equals(memCat1247);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(sel ? INK : Color.WHITE);
-            bg.setCornerRadius(dp(999));
-            if (!sel) bg.setStroke(1, HAIR);
-            chip.setBackground(bg);
-            chip.setTextColor(sel ? Color.WHITE
-                    : Color.rgb(67, 87, 109));
-            LinearLayout.LayoutParams lp =
-                    new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dp(7);
-            chip.setLayoutParams(lp);
-            chip.setOnClickListener(
-                    new View.OnClickListener() {
-                        @Override
-                        public void onClick(View v) {
-                            memCat1247 = f[0];
-                            render();
-                        }
-                    });
-            chips.addView(chip);
-        }
-        hs.addView(chips);
-        LinearLayout.LayoutParams hsLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        hsLp.bottomMargin = dp(4);
-        hs.setLayoutParams(hsLp);
-        box.addView(hs);
+        // v1318: 分类 chips 整行删掉（预览改后：
+        // 筛选只剩搜索框左边一个「全部类 ▾」选择器，
+        // 见 buildSearch1247；分组逻辑不动）。
+
 
         // v1286: 待你确认区（预览：刚学到的记忆点
         // 先放暂定，置顶）。只在「全部类」筛下出
@@ -1614,8 +3066,10 @@ public class XinyuEnhActivity extends Activity {
         }
 
         int shown = 0;
-        String[] order = {"habit", "place", "daily",
-                "person", "todo"};
+        // v1316: 八组顺序固定（衣、食、住、行、娱
+        // 乐、待办、人、其他）。
+        String[] order = {"衣", "食", "住", "行", "娱乐",
+                "待办", "人", "其他"};
         for (String cat : order) {
             if (!"all".equals(memCat1247)
                     && !memCat1247.equals(cat)) {
@@ -1626,7 +3080,7 @@ public class XinyuEnhActivity extends Activity {
                             todos);
             // v1286: 暂定条目已在顶部待确认区单列，
             // 待办组里不再重复。
-            if ("todo".equals(cat)) {
+            if ("待办".equals(cat)) {
                 List<MemCard1247> noPend =
                         new ArrayList<>();
                 for (MemCard1247 c : cards) {
@@ -1640,22 +3094,13 @@ public class XinyuEnhActivity extends Activity {
                 if (matchesQuery1247(c)) visible.add(c);
             }
             if (visible.isEmpty()) continue;
-            addGroupHead1247(catLabel1247(cat),
-                    cards.size());
-            for (MemCard1247 c : visible) {
-                addEntryCard1247(c, false);
-                shown++;
-            }
-            if ("place".equals(cat)) {
-                addFreqPlaceRow1247();
-            }
+            addGroupSection1318(cat, cards, visible);
+            shown += visible.size();
         }
-        if (shown == 0) {
+        if (shown == 0 && entries.isEmpty()) {
             LinearLayout e = entryShell1247();
             TextView t = new TextView(this);
-            t.setText(entries.isEmpty()
-                    ? "记忆本还是空的——点右下角「教它记一件事」加一条，或者等它慢慢学。"
-                    : "这个筛选下没有条目。");
+            t.setText("记忆本还是空的——点右下角「教它记一件事」加一条，或者等它慢慢学。");
             t.setTextSize(14);
             t.setTextColor(SUB);
             t.setGravity(Gravity.CENTER);
@@ -1663,24 +3108,9 @@ public class XinyuEnhActivity extends Activity {
             e.addView(t);
             box.addView(e);
         }
-        TextView foot = new TextView(this);
-        foot.setText("口径不变：条目永不按时间过期、永不按条数淘汰。去向只有三种——你手动删、矫正替换、你手动教/改。删掉的不会再学回来。");
-        foot.setTextSize(12);
-        foot.setTextColor(MUTED);
-        foot.setPadding(dp(4), dp(14), dp(4), 0);
-        box.addView(foot);
-        TextView clear = new TextView(this);
-        clear.setText("清空记忆本");
-        clear.setTextSize(12.5f);
-        clear.setTextColor(ROSE);
-        clear.setPadding(dp(4), dp(10), dp(4), 0);
-        clear.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                clearMemory1247();
-            }
-        });
-        box.addView(clear);
+        // v1318: 口径灰字与「清空记忆本」撤出列表页
+        // （预览改后：口径进设置·数据「关于记忆本」
+        // 行，清空进设置·数据「清空记忆本」行）。
         // v1286: 待你确认点按后的滚动 + 闪一下。
         // 标记一次只消费一次；没待确认区时只清标
         // 记，不滚不闪。
@@ -1722,30 +3152,76 @@ public class XinyuEnhActivity extends Activity {
         }
     }
 
-    private void clearMemory1247() {
-        new AlertDialog.Builder(this)
-                .setTitle("清空记忆本")
-                .setMessage("记下的事会全部删掉，删了找不回来。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("清空",
-                        new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(
-                                    DialogInterface d, int w) {
-                                AiMemory.save(
-                                        XinyuEnhActivity.this,
-                                        AiMemory.empty());
-                                Toast.makeText(
-                                        XinyuEnhActivity.this,
-                                        "已清空",
-                                        Toast.LENGTH_SHORT)
-                                        .show();
-                                render();
-                            }
-                        }).show();
+    /** v1318: 分组区块（预览改后）：标题行带计数，
+     * 点标题折叠/展开该组；卡片挂进组容器里。「+ 登记
+     * 常去地」仍在行组下面（在组容器里）。折叠态只记
+     * 在本页会话里，不落盘；默认全展开。 */
+    private void addGroupSection1318(final String cat,
+            List<MemCard1247> cards,
+            List<MemCard1247> visible) {
+        final boolean collapsed =
+                collapsedGroups1318.contains(cat);
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams hlp =
+                new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.topMargin = dp(16);
+        hlp.bottomMargin = dp(8);
+        head.setLayoutParams(hlp);
+        TextView h = new TextView(this);
+        h.setText(catLabel1247(cat));
+        h.setTextSize(16);
+        h.setTextColor(INK);
+        h.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        head.addView(h, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView n = new TextView(this);
+        n.setText(cards.size() + " 条");
+        n.setTextSize(12);
+        n.setTextColor(SUB);
+        head.addView(n);
+        final TextView chev = new TextView(this);
+        chev.setText(collapsed ? "▸" : "▾");
+        chev.setTextSize(13);
+        chev.setTextColor(MUTED);
+        chev.setPadding(dp(8), 0, 0, 0);
+        head.addView(chev);
+        box.addView(head);
+        final LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setVisibility(collapsed
+                ? View.GONE : View.VISIBLE);
+        for (MemCard1247 c : visible) {
+            View cv = addEntryCard1247(c, false);
+            box.removeView(cv);
+            body.addView(cv);
+        }
+        if ("行".equals(cat)) {
+            body.addView(addFreqPlaceRow1247());
+        }
+        head.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (collapsedGroups1318.contains(cat)) {
+                    collapsedGroups1318.remove(cat);
+                    body.setVisibility(View.VISIBLE);
+                    chev.setText("▾");
+                } else {
+                    collapsedGroups1318.add(cat);
+                    body.setVisibility(View.GONE);
+                    chev.setText("▸");
+                }
+            }
+        });
+        box.addView(body);
     }
 
     private String catLabel1247(String cat) {
+        // v1316: 八组名即标签（旧 habit/place/daily/
+        // person/todo 兼容保留，走不到也无害）。
         if ("habit".equals(cat)) return "习惯";
         if ("place".equals(cat)) return "位置";
         if ("daily".equals(cat)) return "日常";
@@ -1763,7 +3239,8 @@ public class XinyuEnhActivity extends Activity {
     }
 
     /** v1248: 卡片的小类——待办走 todoSubOfTodo，
-     * 记忆条目走 subOfText（标题文本派生）。 */
+     * 记忆条目走 subOfText（标题文本派生）。v1316：
+     * 直接用条目存储组，不再经 cat 转组。 */
     private String subOfCard1247(MemCard1247 mc) {
         if (mc == null) return "";
         if (mc.todo != null) {
@@ -1773,22 +3250,22 @@ public class XinyuEnhActivity extends Activity {
             return MemorySub.todoSubOfText(mc.title);
         }
         if (mc.me == null) return "";
-        String g = catGroup1247(mc.cat);
-        if (g.isEmpty()) return "";
-        return MemorySub.subOfText(g, mc.me.text);
+        return MemorySub.subOfText(mc.me.group, mc.me.text);
     }
 
     private int[] catTag1247(String cat) {
-        if ("habit".equals(cat)) {
+        // v1316: 存储组与旧分类名都认（卡片标签色按
+        // 条目来源组走，不按统一组）。
+        if ("habit".equals(cat) || "habits".equals(cat)) {
             return new int[]{Color.rgb(226, 244, 240), TEAL_D};
         }
-        if ("place".equals(cat)) {
+        if ("place".equals(cat) || "places".equals(cat)) {
             return new int[]{TAG_BLUE_BG, TAG_BLUE};
         }
         if ("daily".equals(cat)) {
             return new int[]{TAG_DAILY_BG, TAG_DAILY};
         }
-        if ("person".equals(cat)) {
+        if ("person".equals(cat) || "people".equals(cat)) {
             return new int[]{TAG_VIOLET_BG, TAG_VIOLET};
         }
         return new int[]{TAG_AMBER_BG, TAG_AMBER};
@@ -1799,6 +3276,19 @@ public class XinyuEnhActivity extends Activity {
         if ("place".equals(cat)) return "判定 · 心语 · 早报";
         if ("daily".equals(cat)) return "心语 · 摘要";
         if ("person".equals(cat)) return "摘要 · 心语";
+        return "待办 · 面板卡 · 早报";
+    }
+
+    /** v1316: 记忆卡片的用处按条目存储组走（习惯→
+     * 心语·早报，位置→判定·心语·早报，日常→心语·
+     * 摘要，按人→摘要·心语），不按统一组。 */
+    private String useOfGroup1247(String group) {
+        if ("habits".equals(group)) return "心语 · 早报";
+        if ("places".equals(group)) {
+            return "判定 · 心语 · 早报";
+        }
+        if ("daily".equals(group)) return "心语 · 摘要";
+        if ("people".equals(group)) return "摘要 · 心语";
         return "待办 · 面板卡 · 早报";
     }
 
@@ -1866,6 +3356,13 @@ public class XinyuEnhActivity extends Activity {
         if (sb.length() == 0) {
             sb.append("已转正");
         }
+        // v1316: 购买周期（约 N 天一买）跟在次数/日
+        // 期后面，标题不再嵌后缀后周期信息不丢。
+        int iv = meta == null ? 0
+                : meta.optInt("intervalDays", 0);
+        if (iv > 0) {
+            sb.append(" · 约 ").append(iv).append(" 天一买");
+        }
         return sb.toString();
     }
 
@@ -1888,11 +3385,15 @@ public class XinyuEnhActivity extends Activity {
         return sb.toString();
     }
 
+    /** v1316: 八组取卡——待办（暂定条目＋待办）与人
+     * （按人条目）直取存储组；衣/食/住/行/娱乐/其
+     * 他取 habits/places/daily 里统一组是该组的条
+     * 目。家锚点卡放住组首、工作锚点卡放行组首。 */
     private List<MemCard1247> cardsForGroup1247(String cat,
             JSONObject mem, List<MemEntry> entries,
             List<XinyuPeopleTodo.Todo> todos) {
         List<MemCard1247> out = new ArrayList<>();
-        if ("todo".equals(cat)) {
+        if ("待办".equals(cat)) {
             for (MemEntry me : pendingOnly1247) {
                 out.add(memCard1247(me, "todo", true));
             }
@@ -1906,15 +3407,31 @@ public class XinyuEnhActivity extends Activity {
             }
             return out;
         }
-        String group = catGroup1247(cat);
-        if ("place".equals(cat)) {
+        if ("人".equals(cat)) {
+            for (MemEntry me : entries) {
+                if (!"people".equals(me.group)) continue;
+                out.add(memCard1247(me, cat, false));
+            }
+            return out;
+        }
+        if ("住".equals(cat)) {
             out.add(anchorCard1247(
                     XinyuEnh.homePlace(this), "home"));
+        }
+        if ("行".equals(cat)) {
             out.add(anchorCard1247(
                     XinyuEnh.workPlace(this), "work"));
         }
         for (MemEntry me : entries) {
-            if (!group.equals(me.group)) continue;
+            if (!MemorySub.G_HABITS.equals(me.group)
+                    && !MemorySub.G_PLACES.equals(me.group)
+                    && !MemorySub.G_DAILY.equals(me.group)) {
+                continue;
+            }
+            if (!cat.equals(XinyuEnh.unifiedGroupOf(this,
+                    me.group, me.text))) {
+                continue;
+            }
             out.add(memCard1247(me, cat, false));
         }
         return out;
@@ -1938,7 +3455,7 @@ public class XinyuEnhActivity extends Activity {
                 me.group, me.text));
         c.since = sinceLabel1247(meta, me.since, c.source);
         c.detail = memDetail1247(me, meta);
-        c.use = useOf1247(cat);
+        c.use = useOfGroup1247(me.group);
         c.evidence = memEvidence1247(me, meta);
         if (c.corrected) {
             c.evidence += "（已手动矫正，留痕）";
@@ -1991,7 +3508,8 @@ public class XinyuEnhActivity extends Activity {
         MemCard1247 c = new MemCard1247();
         c.anchor = a;
         c.anchorPrefix = prefix;
-        c.cat = "place";
+        // v1316: 家锚点卡进「住」组，工作锚点卡进「行」组。
+        c.cat = "home".equals(prefix) ? "住" : "行";
         boolean home = "home".equals(prefix);
         c.title = a.label + " · "
                 + (a.has && a.text != null
@@ -2023,8 +3541,7 @@ public class XinyuEnhActivity extends Activity {
                                     + "（仅作参考，判定以手动设定为准）。"
                             : "");
         } else {
-            c.evidence = "位置采样学习得到；手动设的优先、"
-                    + "永不被自动学习顶掉。";
+            c.evidence = "";
         }
         c.key = "a:" + prefix;
         return c;
@@ -2098,7 +3615,16 @@ public class XinyuEnhActivity extends Activity {
         title.setLineSpacing(0, 1.35f);
         top.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        int[] tag = catTag1247(mc.cat);
+        // v1316: 标签色按条目来源组走（记忆卡用存储
+        // 组，锚点卡按位置组），标签字仍是统一组名。
+        String tagCat = mc.cat;
+        if (mc.me != null && mc.me.group != null
+                && !mc.me.group.isEmpty()) {
+            tagCat = mc.me.group;
+        } else if (mc.anchor != null) {
+            tagCat = "places";
+        }
+        int[] tag = catTag1247(tagCat);
         TextView tagView = pill(catLabel1247(mc.cat),
                 tag[0], tag[1]);
         LinearLayout.LayoutParams tlp =
@@ -2390,7 +3916,7 @@ public class XinyuEnhActivity extends Activity {
                 .replace(">", "&gt;");
     }
 
-    private void addFreqPlaceRow1247() {
+    private TextView addFreqPlaceRow1247() {
         TextView add = new TextView(this);
         add.setText("＋ 登记常去地");
         add.setTextSize(13.5f);
@@ -2403,7 +3929,7 @@ public class XinyuEnhActivity extends Activity {
                 addFreqPlaceDialog1221();
             }
         });
-        box.addView(add);
+        return add;
     }
 
     private int findMemIndex1247(String group,
@@ -2914,6 +4440,19 @@ public class XinyuEnhActivity extends Activity {
             tog.addView(b);
         }
         box.addView(tog);
+        // v1318: 收支行从记忆本页绿卡收到账本页
+        // （预览改后：本月支出/收入合在一行）。
+        double[] mm1318 = monthMoney1318();
+        TextView moneyLine = new TextView(this);
+        moneyLine.setText("本月支出 ¥"
+                + String.format(Locale.US, "%,.2f", mm1318[0])
+                + " · 收入 ¥"
+                + String.format(Locale.US, "%,.2f", mm1318[1])
+                + "（分开记，只在 App 内看）");
+        moneyLine.setTextSize(12.5f);
+        moneyLine.setTextColor(SUB);
+        moneyLine.setPadding(0, dp(2), 0, dp(8));
+        box.addView(moneyLine);
         boolean out = "out".equals(ledgerTab1247);
         java.util.List<MoneyLedger.Entry> rows = out
                 ? MoneyLedger.expenses(this)
@@ -2985,13 +4524,6 @@ public class XinyuEnhActivity extends Activity {
         big.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         big.setPadding(0, dp(2), 0, 0);
         total.addView(big);
-        TextView tn = new TextView(this);
-        tn.setText("周结只在 App 内展示 · 不上面板 · "
-                + "不进早报播报");
-        tn.setTextSize(12.5f);
-        tn.setTextColor(SUB);
-        tn.setPadding(0, dp(2), 0, 0);
-        total.addView(tn);
         box.addView(total);
         int shown = 0;
         for (int i = shown1248.size() - 1; i >= 0; i--) {
@@ -3036,18 +4568,6 @@ public class XinyuEnhActivity extends Activity {
             card.addView(src);
             box.addView(card);
             shown++;
-        }
-        if (shown == 0) {
-            LinearLayout e = entryShell1247();
-            TextView t = new TextView(this);
-            t.setText(rows.isEmpty() ? "还没有记账。"
-                    : "这个筛选下没有记账。");
-            t.setTextSize(14);
-            t.setTextColor(SUB);
-            t.setGravity(Gravity.CENTER);
-            t.setPadding(0, dp(20), 0, dp(20));
-            e.addView(t);
-            box.addView(e);
         }
         LinearLayout note = noteCard1247();
         TextView nt = new TextView(this);
@@ -3512,6 +5032,13 @@ public class XinyuEnhActivity extends Activity {
             m.put(group, b);
             AiMemory.save(this, m);
             XinyuEnh.markTaught(this, group, title);
+            // v1316: 亲手教的也记统一组（按内容派生，
+            // 人/待办组不记——统一组由存储组定）。
+            String ug = XinyuEnh.unifiedGroupOf(this,
+                    group, title);
+            if (XinyuEnh.isValidUgroup(ug)) {
+                XinyuEnh.setUgroup(this, group, title, ug);
+            }
             memTab = "all";
             memCat1247 = "all";
             Toast.makeText(this, "记下了，已转正",
@@ -3727,13 +5254,17 @@ public class XinyuEnhActivity extends Activity {
         sheet.addView(row);
     }
     private void teachDialog() {
-        final String[] opts = {"谁是谁", "一件事", "一个习惯"};
+        // v1323: 教入口改八组——选项就是记忆本八组，
+        // 顺序与 XinyuEnh.UNIFIED_GROUPS 一致。人走
+        // 教人表单，待办进 pending，其余进 habits 并
+        // 记 ugroup，展示立刻落在所选组，不等重分。
+        final String[] opts = XinyuEnh.UNIFIED_GROUPS;
         new AlertDialog.Builder(this)
                 .setTitle("教它记住")
                 .setItems(opts, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface d, int which) {
-                        if (which == 0) {
+                        if ("人".equals(opts[which])) {
                             final EditText name = new EditText(
                                     XinyuEnhActivity.this);
                             name.setHint("名字，比如：陈工");
@@ -3771,21 +5302,24 @@ public class XinyuEnhActivity extends Activity {
                                                     render();
                                                 }
                                             }).show();
+                        } else if ("待办".equals(opts[which])) {
+                            teachThingDialog("pending", "待办");
                         } else {
-                            teachThingDialog(which == 2
-                                    ? "habits" : "daily");
+                            teachThingDialog("habits",
+                                    opts[which]);
                         }
                     }
                 }).show();
     }
 
-    private void teachThingDialog(final String group) {
+    private void teachThingDialog(final String group,
+            final String ugroup) {
         final EditText input = new EditText(this);
-        input.setHint("habits".equals(group)
-                ? "比如：下雨天提醒我带伞" : "比如：周五要交周报");
+        input.setHint("pending".equals(group)
+                ? "比如：周五要交周报" : "比如：下雨天提醒我带伞");
         new AlertDialog.Builder(this)
-                .setTitle("habits".equals(group)
-                        ? "教它一个习惯" : "教它一件事")
+                .setTitle("pending".equals(group)
+                        ? "教它一件待办" : "教它一个习惯")
                 .setView(input)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("记住",
@@ -3813,6 +5347,18 @@ public class XinyuEnhActivity extends Activity {
                                     XinyuEnh.markTaught(
                                             XinyuEnhActivity.this,
                                             group, t);
+                                    // v1323: 所选组同时记进
+                                    // 元数据 ugroup——展示分
+                                    // 组读的就是它，教完立
+                                    // 刻落在所选组，不等重分。
+                                    if (ugroup != null
+                                            && XinyuEnh
+                                                    .isValidUgroup(
+                                                            ugroup)) {
+                                        XinyuEnh.setUgroup(
+                                                XinyuEnhActivity.this,
+                                                group, t, ugroup);
+                                    }
                                     Toast.makeText(
                                             XinyuEnhActivity.this,
                                             "记下了，立刻转正",
@@ -3825,7 +5371,7 @@ public class XinyuEnhActivity extends Activity {
     }
 
     private void buildTeachPage() {
-        header("心语 · 教它记住", "谁是谁 / 一件事 / 一个习惯");
+        header("心语 · 教它记住", null);
         LinearLayout c = card();
         tv(c, "教它一条", 15, INK, true);
         TextView s = tv(c,
@@ -3843,7 +5389,7 @@ public class XinyuEnhActivity extends Activity {
     }
 
     private void buildCorrectionsPage() {
-        header("心语 · 矫正记录", "学错改过什么、为什么改");
+        header("心语 · 矫正记录", null);
         List<String[]> corr = correctionRows();
         LinearLayout c = card();
         tv(c, "矫正记录", 15, INK, true);
@@ -4657,12 +6203,14 @@ public class XinyuEnhActivity extends Activity {
         t.setTextColor(INK);
         t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         col.addView(t);
-        TextView s = new TextView(this);
-        s.setText(sub);
-        s.setTextSize(12.5f);
-        s.setTextColor(SUB);
-        s.setPadding(0, dp(3), dp(12), 0);
-        col.addView(s);
+        if (sub != null && !sub.isEmpty()) {
+            TextView s = new TextView(this);
+            s.setText(sub);
+            s.setTextSize(12.5f);
+            s.setTextColor(SUB);
+            s.setPadding(0, dp(3), dp(12), 0);
+            col.addView(s);
+        }
         row.addView(col, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         KaiSwitch sw = new KaiSwitch(this);
