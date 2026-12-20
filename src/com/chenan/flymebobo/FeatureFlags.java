@@ -2053,6 +2053,20 @@ public class FeatureFlags {
         }
     }
 
+    /** v1353: 点卡片那一刻现读小窗设置——镜像文件
+     * （SettingsStore.fileFeature，App 拨开关时
+     * saveAll 落盘）优先于静态活值：静态值只靠
+     * FEATURE_TOGGLE 广播更新，广播一旦没送达就
+     * 陈旧（wei 2026-12-20 07:39「没有同步吗」）；
+     * 文件里没值再回落到静态值。两进程同款。 */
+    public static boolean miniwindowNow() {
+        Boolean v = SettingsStore.fileFeature("miniwindow");
+        if (v != null) {
+            return v.booleanValue();
+        }
+        return miniwindow;
+    }
+
     // v1249: 重复开关合并一次性迁移（标记
     // voiceSwitchMigrated1249 防重）。三组合并，
     // 新值 = 老键值 AND 新键值（两道门都开着才

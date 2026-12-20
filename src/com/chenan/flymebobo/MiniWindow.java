@@ -5,11 +5,44 @@ package com.chenan.flymebobo;
  * 里三份私有方法；推荐卡 openRecoPlan / launchAppPkg 裸
  * startActivity、恒全屏，v1334 起推荐卡「打开」也走这里——
  * 按 miniwindow 设置（小窗/全屏与普通通知同步，wei
- * 2026-12-19 07:43「是的」点头）。放歌（play）那路不走这
- * 里：它有自己的 openIntent(false) 全屏拉起，v1334 不动。
+ * 2026-12-19 07:43「是的」点头）。放歌（play）那路 v1334
+ * 时有自己的 openIntent(false) 全屏拉起；v1345 起全部统
+ * 一——放也走这里，跟 miniwindow 设置走（wei 2026-12-19
+ * 20:20 定「改成跟打开一样，跟小窗设置走」「全部统一」）。
  * 任何一步失败都回落到裸 startActivity，不拦、不抛。
  */
 public class MiniWindow {
+
+    /** v1353: 最近一次 makeFreeformOptions 有没有走
+     * Flyme 小窗路（setStartWindowMode 成了），与
+     * 最近一次 startActivity 的窗口模式结果——面
+     * 板侧（SystemUI 进程）日志到不了导出文件，
+     * 靠这两个值随广播带到 App 进程记进日志：
+     * flyme（Flyme 小窗路）/ freeform（标准
+     * freeform 兜底）/ fullscreen（显式全屏）/
+     * bare（裸拉起回落）/ fail（都没拉起来）。
+     * 只记诊断，不改拉起行为。 */
+    public static volatile boolean lastFlyme = false;
+    public static volatile String lastOutcome = "";
+
+    /** v1353: 窗口模式结果的纯分类（JVM 可测）：
+     * Flyme 路成了就是 flyme；没成、给了 options
+     * 就是 freeform（小窗）或 fullscreen（全屏）；
+     * 没给 options、裸拉起成了就是 bare；裸拉起
+     * 也没成就是 fail。 */
+    static String outcomeFor(boolean flymeOk, boolean freeform,
+            boolean optsOk, boolean bareOk) {
+        if (flymeOk) {
+            return "flyme";
+        }
+        if (optsOk) {
+            return freeform ? "freeform" : "fullscreen";
+        }
+        if (bareOk) {
+            return "bare";
+        }
+        return "fail";
+    }
 
     public static boolean prepareFlymeMiniWindow(
             android.content.Context ctx, String pkg) {
@@ -68,6 +101,9 @@ public class MiniWindow {
                         ? ctx.getApplicationContext() : ctx);
         final int WINDOWING_MODE_FULLSCREEN = 1;
         final int WINDOWING_MODE_FREEFORM = 5;
+        // v1353: 每次重算 Flyme 路有没有走通（上一次
+        // 的值不能漏进来）。
+        lastFlyme = false;
         if (!freeform) {
             // Fullscreen: clear any persisted mini-window mode, then
             // launch with explicit fullscreen windowing mode (fixed143
@@ -105,6 +141,9 @@ public class MiniWindow {
                     android.app.ActivityOptions.makeBasic();
             // Flyme path first: proprietary small window.
             if (prepareFlymeMiniWindow(ctx, pkg)) {
+                // v1353: Flyme 路走通了（包名非空且
+                // setStartWindowMode 成了）。
+                lastFlyme = true;
                 if (android.os.Build.VERSION.SDK_INT >= 34) {
                     try {
                         opts.setPendingIntentBackgroundActivityStartMode(1);
@@ -168,8 +207,15 @@ public class MiniWindow {
                     makeFreeformOptions(appCtx, targetPkg, freeform);
             if (opts != null) {
                 appCtx.startActivity(intent, opts);
+                // v1353: 记下这次的窗口模式结果（Flyme
+                // 路／标准 freeform／显式全屏）。
+                lastOutcome = outcomeFor(lastFlyme, freeform,
+                        true, false);
             } else {
                 appCtx.startActivity(intent);
+                // v1353: options 没拼出来，裸拉起回落。
+                lastOutcome = outcomeFor(false, freeform,
+                        false, true);
             }
             // v1302: 诊断——startActivity 不抛错不等于 App 真到
             // 了前台（18:14 倩倩卡 mode=launch ok=true，微信却
@@ -218,8 +264,14 @@ public class MiniWindow {
         } catch (Throwable th) {
             try {
                 appCtx.startActivity(intent);
+                // v1353: 带 options 拉起抛错，裸拉起成了。
+                lastOutcome = outcomeFor(false, freeform,
+                        false, true);
                 return true;
             } catch (Throwable ignored) {
+                // v1353: 裸拉起也没成。
+                lastOutcome = outcomeFor(false, freeform,
+                        false, false);
                 return false;
             }
         }

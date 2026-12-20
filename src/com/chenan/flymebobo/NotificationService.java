@@ -100,6 +100,15 @@ public class NotificationService extends NotificationListenerService {
     /** v1330: 歌剧风格 AI 补标问询（归纳发现信号词
      * 认不出、缓存里没有的条目时托来，本进程执行）。 */
     public static final String ACTION_STYLE_AITAG_ASK = "com.chenan.flymebobo.STYLE_AITAG_ASK";
+    /** v1337: 歌/视频直放问询（推荐卡「换一首/换一部」
+     * 与诊断随机测试托来，本进程执行；NS 内推荐卡建
+     * 成后直接调 requestMediaPlayId，不走广播）。 */
+    public static final String ACTION_MEDIA_ID_ASK = "com.chenan.flymebobo.MEDIA_ID_ASK";
+    /** v1340: 诊断随机推荐问询（诊断随机测试托来，
+     * 本进程执行；与 ACTION_MEDIA_ID_ASK 不同——这
+     * 条是 AI 按风格＋常听/常看＋常听歌手随机推荐
+     * 一首/一部，标题与 ID 一次给回来，不从池子抽）。 */
+    public static final String ACTION_MEDIA_RECO_ASK = "com.chenan.flymebobo.MEDIA_RECO_ASK";
     // v1061: 借道异常主动提醒——BorrowAlert 评估后
     // 把结论（级别/文案/是否闪一轮）推给 SystemUI
     // 显示（面板告知条 + 呼吸灯异常闪）。
@@ -1464,6 +1473,43 @@ public class NotificationService extends NotificationListenerService {
                     }
                 }
             } catch (Throwable th) {
+            }
+            // v1347: 播放证实——直放链接发出后武装过，
+            // 会话正在放同一首才把 ID 写进缓存（wei
+            // 2026-12-19 23:53 定：播过的歌 ID 正确的
+            // 才缓存本地）。playing 才判：暂停在上一首
+            // 时不判，免得错杀一条对的缓存。
+            try {
+                String sessionPkg = null;
+                boolean playing = false;
+                if (this.musicController != null) {
+                    try {
+                        sessionPkg = this.musicController
+                                .getPackageName();
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        PlaybackState st =
+                                this.musicController
+                                        .getPlaybackState();
+                        playing = st != null && st.getState()
+                                == PlaybackState.STATE_PLAYING;
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if ((sessionPkg == null
+                        || sessionPkg.isEmpty())
+                        && this.musicKey != null) {
+                    String[] kp =
+                            this.musicKey.split("\\|");
+                    if (kp.length > 1 && kp[1] != null
+                            && !kp[1].isEmpty()) {
+                        sessionPkg = kp[1];
+                    }
+                }
+                MediaPlay.checkPlayConfirm(this, sessionPkg,
+                        title, notifTitle, playing);
+            } catch (Throwable ignored) {
             }
             refreshLyricCandidatesFromActive();
             // v909: 记忆本音乐沉淀——当前曲目（歌名·
@@ -2836,9 +2882,9 @@ public class NotificationService extends NotificationListenerService {
             String lastPkg = "";
             try {
                 recoPlayAttachLogged = false;
-                lastPkg = getSharedPreferences(
-                        "flymebobo_features", MODE_PRIVATE)
-                        .getString("lastMusicPkg", "");
+                // v1351: 只认音乐 App——账里是非音乐
+                // 包名（毒值）时当空处理，不拉它起来。
+                lastPkg = RecoCard.readLastMusicPkg(this);
                 attachMusicSessionFor(lastPkg);
             } catch (Throwable ignored) {
             }
@@ -3032,15 +3078,22 @@ public class NotificationService extends NotificationListenerService {
             if (it != null) {
                 it.addFlags(android.content.Intent
                         .FLAG_ACTIVITY_NEW_TASK);
-                startActivity(it);
-                ok = true;
+                // v1345: NS 侧兜底补拉也跟 miniwindow 设
+                // 置走（wei 2026-12-19 20:20 定「全部统
+                // 一」；MiniWindow.startActivity 是静态
+                // 工具、任一进程都能调，内部失败回落裸
+                // 拉起；FLAG_ACTIVITY_NEW_TASK 仍保留，
+                // 与 v1284 断言一致）。
+                ok = MiniWindow.startActivity(this, it, pkg,
+                        FeatureFlags.miniwindow);
             }
         } catch (Throwable t) {
             FileLog.i("RecoPlay fgLaunch fail pkg="
                     + pkg + " via=" + via + " " + t);
         }
         FileLog.i("RecoPlay fgLaunch pkg=" + pkg
-                + " ok=" + ok + " via=" + via);
+                + " ok=" + ok + " via=" + via
+                + " mini=" + FeatureFlags.miniwindow);
         return ok;
     }
 
@@ -4403,6 +4456,70 @@ public class NotificationService extends NotificationListenerService {
                 try {
                     registerReceiver(styleAiTagReceiver,
                             styleAiTagFilter);
+                } catch (Throwable ths2) {
+                }
+            }
+        } catch (Throwable ths3) {
+        }
+        // v1337: 歌/视频直放问询接收（MR「换一首/换一
+        // 部」与诊断随机测试托来、本进程执行；同 v1330
+        // 风格补标问询的注册姿势）。
+        try {
+            IntentFilter mediaIdFilter =
+                    new IntentFilter(ACTION_MEDIA_ID_ASK);
+            BroadcastReceiver mediaIdReceiver =
+                    new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context,
+                        Intent intent) {
+                    if (intent != null) {
+                        NotificationService.this
+                                .handleMediaIdAsk(intent);
+                    }
+                }
+            };
+            try {
+                Context.class.getMethod("registerReceiver",
+                        BroadcastReceiver.class,
+                        IntentFilter.class, Integer.TYPE)
+                        .invoke(this, mediaIdReceiver,
+                                mediaIdFilter, 2);
+            } catch (Throwable ths1) {
+                try {
+                    registerReceiver(mediaIdReceiver,
+                            mediaIdFilter);
+                } catch (Throwable ths2) {
+                }
+            }
+        } catch (Throwable ths3) {
+        }
+        // v1340: 诊断随机推荐问询接收（诊断随机测试托
+        // 来、本进程执行；与上面 MEDIA_ID_ASK 同一
+        // 注册姿势）。
+        try {
+            IntentFilter mediaRecoFilter =
+                    new IntentFilter(ACTION_MEDIA_RECO_ASK);
+            BroadcastReceiver mediaRecoReceiver =
+                    new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context,
+                        Intent intent) {
+                    if (intent != null) {
+                        NotificationService.this
+                                .handleMediaRecoAsk(intent);
+                    }
+                }
+            };
+            try {
+                Context.class.getMethod("registerReceiver",
+                        BroadcastReceiver.class,
+                        IntentFilter.class, Integer.TYPE)
+                        .invoke(this, mediaRecoReceiver,
+                                mediaRecoFilter, 2);
+            } catch (Throwable ths1) {
+                try {
+                    registerReceiver(mediaRecoReceiver,
+                            mediaRecoFilter);
                 } catch (Throwable ths2) {
                 }
             }
@@ -6070,7 +6187,7 @@ RecoCard.Card offeredReco = maybeOfferRecoCard(scene, material, shopKey,
 // 游戏/App），也上一张卡（能点开/放），
 // 不用等正式推荐。
 if (offeredReco == null) {
-    maybeOfferMentionCard(t, manualTest,
+    maybeOfferMentionCard(scene, t, manualTest,
             recoRealTest);
 }
 if (recoRealTest) {
@@ -6348,11 +6465,13 @@ pkg = musicController
 }
 } catch (Throwable ignored) {
 }
-if (pkg == null || pkg.isEmpty()) {
-pkg = getSharedPreferences(
-"flymebobo_features",
-MODE_PRIVATE).getString(
-"lastMusicPkg", "");
+// v1351: 歌卡的目标包只认音乐 App——当前会话
+// 也可能是非音乐 App（Facebook 视频也有媒体会
+// 话）；非音乐的会话包/账面值都不要，空着让
+// 下游按表挑。
+if (pkg == null || pkg.isEmpty()
+|| !RecoCard.isKnownMusicPkg(pkg)) {
+pkg = RecoCard.readLastMusicPkg(this);
 }
 c.pkg = pkg == null ? "" : pkg;
 } else if ("drama".equals(scene)) {
@@ -6379,6 +6498,26 @@ if (StyleReco.watchedDramas(this)
 .contains(StyleReco.norm(name))) {
 FileLog.i("RecoCard skip drama: already watched"
 + " show=" + name);
+return null;
+}
+c.name = name;
+c.keyword = name;
+c.pkg = RecoCard.videoAppPkg(this);
+} else if ("follow".equals(scene)) {
+// v1344: 追剧更新卡——scene=follow 本身就是剧（wei
+// 2026-12-19 19:51 定：用来源场景本身带的类型定，
+// 不凭标题猜）。剧名只从《》里取（取名字，不定
+// kind）；取不到不上卡，不猜。追的是已在追的剧，
+// 不走 drama 分支那道「已看过跳过」（follow 就是
+// 更新提醒，跳了就没卡了）。点「打开」进视频 App。
+c.kind = "video";
+String name = MediaPlay.bracketName(text);
+if (name == null || name.isEmpty()) {
+name = MediaPlay.bracketName(material);
+}
+if (name == null || name.isEmpty()) {
+FileLog.i("RecoCard skip follow:"
++ " no show parsed");
 return null;
 }
 c.name = name;
@@ -6444,7 +6583,29 @@ c.pkg = shopKp[1];
 } else {
 return null;
 }
+// v1346: 记忆里有这家直达链接就直接写卡上（第二次直
+// 达：点卡发卡上的链接，不再经过链接账查找；歌/剧卡
+// 管线跑完后 setDirectUri 还会再写一次新的）。
+try {
+    org.json.JSONObject remembered =
+            RecoCard.findLink(this, c.kind, c.name, c.pkg);
+    if (remembered != null) {
+        String rememberedUri =
+                remembered.optString("url", "");
+        if (!rememberedUri.isEmpty()) {
+            c.directUri = rememberedUri;
+        }
+    }
+} catch (Throwable ignored) {
+}
 RecoCard.offer(this, c);
+// v1337: 推荐歌/剧卡建成即触发直放管线（后台问 AI
+// 要 ID、合成直放链接、记进链接账；点「放」之前
+// 没跑完就走现有搜索/续队列，不等它）。只歌/视频
+// 卡走这里，店/东西/导航卡不触发。
+if ("song".equals(c.kind) || "video".equals(c.kind)) {
+    requestMediaPlayId(c.kind, c.name, "", c.pkg, null);
+}
 return c;
 } catch (Throwable t) {
 FileLog.i("RecoCard offer fail " + t);
@@ -6455,21 +6616,12 @@ return null;
 // v1288: 看什么——「看/观看/追/看个《…》」里的
 // 《…》是剧/视频（parseSongName 会把任何《》都当
 // 歌，先认剧）。返回剧名，没有返回空。
+// v1344: 正则与抽取走 MediaPlay.showNameFromText
+// （同一份逻辑，离线可测；这里补了「追的」——
+// 「你追的《X》第 N 话更新了」旧正则在「追的」
+// 中间卡住，认不出剧才掉进歌名那路）。
 private String parseShowName(String text) {
-if (text == null || text.isEmpty()) return null;
-try {
-java.util.regex.Matcher m =
-java.util.regex.Pattern.compile(
-"(看|观看|追|看个|看看)\\s*《([^》]{2,30})》")
-.matcher(text);
-if (m.find()) {
-String s = m.group(2);
-if (s != null) s = s.trim();
-return (s == null || s.isEmpty()) ? null : s;
-}
-} catch (Throwable ignored) {
-}
-return null;
+return MediaPlay.showNameFromText(text);
 }
 
 // v1286: 提到就上面板（wei 2026-12-16 07:21 定：
@@ -6506,14 +6658,55 @@ String s = n.trim();
 if (s.isEmpty()) return true;
 return DATE_NUM_NAME.matcher(s).matches();
 }
-private RecoCard.Card maybeOfferMentionCard(String text,
-boolean manualTest, boolean recoRealTest) {
+private RecoCard.Card maybeOfferMentionCard(String scene,
+String text, boolean manualTest, boolean recoRealTest) {
 try {
 if ((manualTest && !recoRealTest) || text == null
 || text.isEmpty()) {
 return null;
 }
-// v1288: 看什么——「看/观看/追/看个《…》」是剧/
+// v1344: 场景信号先行（wei 2026-12-19 19:51 定）：
+// scene=follow（追剧更新）本身就知道是剧，直接上
+// video 卡——kind 由来源定，不看标题动词；剧名只
+// 从《》里取，取不到不上卡。歌、剧、其他各自独立：
+// follow 只出 video，绝不出歌卡。取不到剧名时直接
+// 回 null，不掉进下面的歌名那路（凡人修仙传就是
+// 从这里掉进歌卡的）。
+if ("follow".equals(scene)) {
+String followShow = MediaPlay.bracketName(text);
+if (followShow != null && !followShow.isEmpty()
+&& !isDateOrNumberName(followShow)
+&& !mentionStopped(followShow)) {
+String vpkg = RecoCard.videoAppPkg(this);
+if (vpkg != null && !vpkg.isEmpty()) {
+RecoCard.Card c = new RecoCard.Card();
+c.scene = "mention";
+c.kind = "video";
+c.text = text;
+c.createdAt = System.currentTimeMillis();
+c.id = "reco-mention-"
++ mentionNorm(followShow) + "-"
++ c.createdAt;
+c.name = followShow;
+c.keyword = followShow;
+c.pkg = vpkg;
+RecoCard.offer(this, c);
+FileLog.i("RecoCard mention follow video="
++ followShow);
+// v1337: 提到就上面板的剧卡也触发直放管线。
+requestMediaPlayId("video", followShow, "", vpkg,
+null);
+return c;
+}
+FileLog.i("RecoCard mention skip follow"
++ " no video app show=" + followShow);
+} else {
+FileLog.i("RecoCard mention skip follow"
++ " show=" + followShow);
+}
+return null;
+}
+// v1288: 看什么——「看/观看/追/追的/看个《…》」是剧/
 // 视频，不是歌。先认剧（parseShowName 只认看字
 // 打头的《》），找到就上 video 卡（只打开视频
 // App，搜剧深链没核实过不编）。
@@ -6546,6 +6739,8 @@ c.keyword = show;
 c.pkg = vpkg;
 RecoCard.offer(this, c);
 FileLog.i("RecoCard mention video=" + show);
+// v1337: 提到就上面板的剧卡也触发直放管线。
+requestMediaPlayId("video", show, "", vpkg, null);
 return c;
 }
 }
@@ -6574,6 +6769,8 @@ c.keyword = song;
 c.pkg = mentionMusicPkg();
 RecoCard.offer(this, c);
 FileLog.i("RecoCard mention song=" + song);
+// v1337: 提到就上面板的歌卡也触发直放管线。
+requestMediaPlayId("song", song, "", c.pkg, null);
 return c;
 }
 // 记忆本习惯条目里拆名字。
@@ -6690,6 +6887,11 @@ c.pkg = pkg;
 RecoCard.offer(this, c);
 FileLog.i("RecoCard mention kind=" + kind
 + " name=" + name);
+// v1337: 记忆本习惯拆出的歌卡也触发直放管线
+// （店/东西/App 卡不触发）。
+if ("song".equals(kind) || "video".equals(kind)) {
+    requestMediaPlayId(kind, name, "", c.pkg, null);
+}
 return c;
 }
 }
@@ -6998,12 +7200,12 @@ pkg = musicController.getPackageName();
 }
 } catch (Throwable ignored) {
 }
-if (pkg == null || pkg.isEmpty()) {
+// v1351: 只认音乐 App——会话包/账面值是非音乐
+// App（Facebook 视频也有媒体会话）时不要。
+if (pkg == null || pkg.isEmpty()
+|| !RecoCard.isKnownMusicPkg(pkg)) {
 try {
-pkg = getSharedPreferences(
-"flymebobo_features",
-MODE_PRIVATE).getString(
-"lastMusicPkg", "");
+pkg = RecoCard.readLastMusicPkg(this);
 } catch (Throwable ignored) {
 }
 }
@@ -9221,9 +9423,10 @@ aiFastOverride.remove();
                         android.content.Context
                                 .MODE_PRIVATE));
                 // v1286: 提到就上面板（闲话线；测试
-                // tag 不上卡）。
+                // tag 不上卡）。闲话没有场景信号，传
+                // null——mention 里只凭文本动词认剧。
                 if (todayTestTag == null) {
-                    maybeOfferMentionCard(t, false, false);
+                    maybeOfferMentionCard(null, t, false, false);
                 }
                 // v1202: 历史 + 真素材落盘。
                 try {
@@ -10099,6 +10302,1546 @@ aiFastOverride.remove();
             return sb.toString();
         } catch (Throwable t) {
             return "";
+        }
+    }
+
+    /** v1337: 歌/视频直放问询入口（ACTION_MEDIA_ID_ASK：
+     * MorningReceiver「换一首/换一部」托来；NS 内推荐
+     * 卡建成后直接调 requestMediaPlayId，不走广播）。
+     * v1340：诊断随机测试改走 ACTION_MEDIA_RECO_ASK
+     * （handleMediaRecoAsk），不再托这条。 */
+    private void handleMediaIdAsk(Intent intent) {
+        try {
+            String kind = intent.getStringExtra("kind");
+            String title = intent.getStringExtra("title");
+            String artist =
+                    intent.getStringExtra("artist");
+            String pkg = intent.getStringExtra("pkg");
+            String testTag =
+                    intent.getStringExtra("testTag");
+            requestMediaPlayId(kind, title, artist, pkg,
+                    testTag);
+        } catch (Throwable t) {
+            FileLog.i("MediaPlay ask fail " + t);
+        }
+    }
+
+    /** v1337: 歌/视频直放管线触发（推荐时调，后台跑；
+     * 点「放」之前没跑完就走现有回落，不等它）。只从
+     * 推荐歌/剧的卡上触发——卡上的 pkg 本就是模块已
+     * 有的推荐目标解析（音乐 App 走 musicController/
+     * lastMusicPkg，视频 App 走 RecoCard.videoAppPkg），
+     * 别的 App 永远走不到这里（wei 10:45：不另写 App
+     * 名单）。testTag 非空是诊断测试：跑完真的发链接
+     * 播一次，结果回 testfb。 */
+    private void requestMediaPlayId(final String kind,
+            final String title, final String artist,
+            final String pkg, final String testTag) {
+        if (kind == null || (!MediaPlay.KIND_SONG.equals(
+                kind) && !MediaPlay.KIND_VIDEO.equals(
+                kind))) {
+            return;
+        }
+        if (title == null || title.trim().isEmpty()
+                || pkg == null || pkg.isEmpty()) {
+            reportMediaPlayTest(testTag, false,
+                    "没测成：没拿到标题或平台");
+            return;
+        }
+        if (!FeatureFlags.aiEnabled) {
+            FileLog.i("MediaPlay skip ai-off kind=" + kind
+                    + " title=" + title);
+            reportMediaPlayTest(testTag, false,
+                    "没测成：AI 总开关关着");
+            return;
+        }
+        final Context appCtx = getApplicationContext();
+        final String t = title.trim();
+        final String a = artist == null ? ""
+                : artist.trim();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                runMediaPlayPipeline(appCtx, kind, t, a,
+                        pkg, testTag);
+            }
+        }, "mediaplay-1337").start();
+    }
+
+    /** v1337: 直放管线本体（后台线程）。三步：① 模板
+     * ——存好的直放模板直接用；没有就从声明里挑得准
+     * 的直接用；拿不准就把声明列表拿去问 AI 分类，存
+     * 下搜索＋直放两种；② ID——缓存里有直接用，没有
+     * 就去网页搜候选、让 AI 从候选里挑（v1344：老卡
+     * 「放」也不再直接问 AI 要 ID，AI 给不出真 ID；
+     * 与诊断推荐管线同一路）；③ 合成——模板＋ID 拼直
+     * 放链接，解析通过才记进 App 链接账（面板侧
+     * resolveOpen 即走 direct 档），不通过/拿不到一
+     * 律不存、回落到现在的搜索/续队列。 */
+    /** v1349: 从网页候选里让 AI 挑 ID（原两条管线
+     * 共用的挑歌段，抽出来——v1349 在 failWhy 分支
+     * 里先试扣链接，挑歌段改由 else 分支调；行为与
+     * 日志不变）。report=true 时挑不出报 testTag；
+     * report=false（扣链接那路调）只记日志、不报，
+     * 免得调用方回落搜索卡时报两遍。挑不出回 null
+     * （调用方直接 return）。 */
+    private MediaPlay.MediaId pickMediaIdFromCandidates(
+            String kind, String title, String singer,
+            WebIdLookup.LookupResult lr, String wantIdKind,
+            String apiKey, String apiBase, String apiModel,
+            String logHead, String testTag, boolean report) {
+        boolean song = MediaPlay.KIND_SONG.equals(kind);
+        String pickPrompt = WebIdLookup.buildPickPrompt(
+                AiPrompts.get(this, AiPrompts.KEY_MEDIA_PICK,
+                        AiPrompts.MEDIA_PICK_DEFAULT),
+                kind, title, singer, lr.cands, wantIdKind);
+        String pickOut = aiChatOnce(
+                MultiApi.FN_ANALYSIS,
+                multiBase("analysis", apiBase),
+                multiKey("analysis", apiKey),
+                multiModel("analysis", apiModel),
+                pickPrompt);
+        if (pickOut == null) {
+            FileLog.i("MediaPlay pick miss "
+                    + "no-reply " + logHead);
+            if (report) {
+                reportMediaPlayTest(testTag, false,
+                        "没测成：AI 没从搜索结果里挑出这首"
+                        + (song ? "歌" : "部剧") + "的 ID");
+            }
+            return null;
+        }
+        MediaPlay.MediaId mid = WebIdLookup.parseMediaPick(
+                pickOut, lr.cands, title, singer);
+        if (mid == null) {
+            FileLog.i("MediaPlay pick bad "
+                    + logHead + " reply=" + pickOut);
+            if (report) {
+                reportMediaPlayTest(testTag, false,
+                        "没测成：AI 没从搜索结果里挑出这首"
+                        + (song ? "歌" : "部剧") + "的 ID");
+            }
+            return null;
+        }
+        return mid;
+    }
+
+    /** v1349: 扣链接查 ID（wei 02:28 定）——API/
+     * 网页搜不到时再走这条，顺序：① 他打开过的
+     * 链接（链接账里按剧名找封面地址，从地址里
+     * 抠 ID）；② DDG 搜封面地址（只腾讯视频，
+     * curl 已验）→ 候选照旧让 AI 挑；③ AI 回包
+     * 里带了封面地址（parseMediaPick 里认，见
+     * WebIdLookup）。任一拿到都算 id=link；拿不
+     * 到回 null（调用方回落到搜索卡，不编 ID）。
+     * 只在后台线程调。 */
+    private MediaPlay.MediaId tryMediaPlayLinkRoute(
+            Context ctx, String kind, String title,
+            String singer, String pkg, String logHead,
+            String apiKey, String apiBase,
+            String apiModel, String wantIdKind) {
+        // ① 打开过的链接。
+        try {
+            org.json.JSONObject link = RecoCard.findLink(
+                    ctx, kind, title, pkg);
+            if (link != null) {
+                String url = link.optString("url", "");
+                MediaPlay.MediaId m =
+                        MediaPlay.extractIdFromUrl(url);
+                if (m != null) {
+                    FileLog.i("MediaPlay id=link "
+                            + logHead + " route=remembered"
+                            + " id=" + m.id + " idKind="
+                            + m.idKind + " url=" + url);
+                    return m;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // ② DDG（只腾讯视频）。
+        if (MediaPlay.KIND_VIDEO.equals(kind)
+                && WebIdLookup.PKG_QQLIVE.equals(pkg)) {
+            try {
+                WebIdLookup.LookupResult lr =
+                        WebIdLookup.searchLink(title, pkg,
+                                kind);
+                FileLog.i("MediaPlay id=link " + logHead
+                        + " route=ddg http=" + lr.httpCode
+                        + " cands=" + lr.cands.size()
+                        + (lr.failWhy.isEmpty() ? ""
+                                : " why=" + lr.failWhy));
+                if (!lr.failWhy.isEmpty()
+                        || lr.cands.isEmpty()) {
+                    return null;
+                }
+                MediaPlay.MediaId m =
+                        pickMediaIdFromCandidates(kind,
+                                title, singer, lr, wantIdKind,
+                                apiKey, apiBase, apiModel,
+                                logHead, "", false);
+                if (m == null) return null;
+                FileLog.i("MediaPlay id=link " + logHead
+                        + " route=ddg id=" + m.id
+                        + " idKind=" + m.idKind);
+                return m;
+            } catch (Throwable t) {
+                FileLog.i("MediaPlay link-miss ddg fail "
+                        + logHead + " " + t);
+                return null;
+            }
+        }
+        FileLog.i("MediaPlay id=link-miss " + logHead
+                + " route=none");
+        return null;
+    }
+
+    /** v1349: 扣链接也失败时，搜索卡上那句原因——
+     * unsupported 沿用 v1348 的「暂不支持网页查
+     * ID」，no-match 是「平台没搜到这首歌/部剧的
+     * ID」，别的搜索失败写「平台搜索失败」。 */
+    private static String linkFailNote(String failWhy,
+            boolean song) {
+        if ("unsupported".equals(failWhy)) {
+            return "暂不支持网页查 ID";
+        }
+        if ("no-match".equals(failWhy)
+                || (failWhy != null
+                        && failWhy.startsWith("no-match"))) {
+            return "平台没搜到这首" + (song ? "歌" : "部剧")
+                    + "的 ID";
+        }
+        return "平台搜索失败";
+    }
+
+    private void runMediaPlayPipeline(Context ctx,
+            String kind, String title, String artist,
+            String pkg, String testTag) {
+        String logHead = "kind=" + kind + " title=" + title
+                + " pkg=" + pkg;
+        // v1347: 毒 ID 缓存一次性清账（升版第一次跑；
+        // 之后是 no-op，见 MediaPlay.purgeMediaIdsOnce）。
+        MediaPlay.purgeMediaIdsOnce(ctx);
+        try {
+            // ① 模板（v1340：抽成 resolveMediaPlayTemplate，
+            // 诊断随机推荐那路也用它；行为与日志不变）。
+            TplRes tr = resolveMediaPlayTemplate(ctx, kind,
+                    pkg, testTag, logHead);
+            if (tr == null) return;
+            // ② ID（v1344：老卡「放」也走网页查 ID，不再
+            // 直接问 AI 要 ID——AI 给不出真 ID（v1342 真机
+            // 实锤：编 songmid；凡人修仙传那次回 {}）。先
+            // 查缓存（v1347 起只存播放证实过的 ID，播对
+            // 了才写），没有再去网
+            // 页搜候选、让 AI 从候选里挑；查不到/挑不出
+            // 就回落（不发、不编），绝不回落到 AI 给 ID。
+            // 与诊断推荐管线（runMediaPlayRecoPipeline
+            // step ④）同一路，日志同形。）
+            MediaPlay.MediaId mid = MediaPlay.getCachedId(
+                    ctx, kind, title, pkg);
+            String id;
+            String midKind;
+            String idSrc;
+            if (mid != null) {
+                id = mid.id;
+                midKind = mid.idKind;
+                idSrc = "缓存的";
+                FileLog.i("MediaPlay id=cached " + logHead
+                        + " idKind=" + midKind);
+            } else {
+                android.content.SharedPreferences aiPrefs =
+                        getSharedPreferences("flymebobo_ai",
+                                android.content.Context
+                                        .MODE_PRIVATE);
+                String apiKey = AiKey.decrypt(aiPrefs
+                        .getString("aiKey", ""));
+                String apiBase = aiPrefs.getString("aiBase",
+                        "https://api.deepseek.com");
+                String apiModel = aiPrefs.getString("aiModel",
+                        "deepseek-chat");
+                WebIdLookup.LookupResult lr =
+                        WebIdLookup.search(title, artist,
+                                pkg, kind);
+                FileLog.i("MediaPlay id=web " + logHead
+                        + " route=" + lr.route
+                        + " http=" + lr.httpCode
+                        + " cands=" + lr.cands.size()
+                        + (lr.failWhy.isEmpty() ? ""
+                                : " why=" + lr.failWhy));
+                if (!lr.failWhy.isEmpty()) {
+                    // v1349: 网页搜不到先扣链接（wei 02:28
+                    // 定）——他打开过的封面地址、DDG 搜到
+                    // 的封面地址里抠 ID；抠到就用，抠不到
+                    // 再按老路报「没测成」。
+                    mid = tryMediaPlayLinkRoute(ctx, kind,
+                            title, artist, pkg, logHead,
+                            apiKey, apiBase, apiModel,
+                            tr.wantIdKind);
+                    if (mid == null) {
+                        FileLog.i("MediaPlay id=miss "
+                                + logHead);
+                        if ("unsupported".equals(lr.failWhy)) {
+                            reportMediaPlayTest(testTag, false,
+                                    "没测成：这个平台暂不支持"
+                                    + "网页查 ID");
+                        } else if ("no-match"
+                                .equals(lr.failWhy)
+                                || lr.failWhy.startsWith(
+                                        "no-match")) {
+                            reportMediaPlayTest(testTag, false,
+                                    "没测成：平台没搜到这首"
+                                    + (MediaPlay.KIND_SONG.equals(
+                                            kind) ? "歌" : "部剧")
+                                    + "的 ID");
+                        } else {
+                            reportMediaPlayTest(testTag, false,
+                                    "没测成：平台搜索失败（"
+                                    + lr.failWhy + "）");
+                        }
+                        // v1349: 链接也扣不到——记一笔待办
+                        // （他打开封面页时对上号，下次查
+                        // 就从链接里扣）。
+                        MediaPlay.noteLinkNeed(ctx, kind,
+                                pkg, title);
+                        return;
+                    }
+                    id = mid.id;
+                    midKind = mid.idKind;
+                    idSrc = "链接里扣的";
+                    FileLog.i("MediaPlay id=link " + logHead
+                            + " id=" + id + " idKind=" + midKind);
+                } else {
+                    // v1349: 挑歌段抽到 pickMediaIdFromCandidates
+                    // （行为与日志不变；挑不出已报 testTag，
+                    // 调用方直接 return）。
+                    mid = pickMediaIdFromCandidates(kind,
+                            title, artist, lr, tr.wantIdKind,
+                            apiKey, apiBase, apiModel,
+                            logHead, testTag, true);
+                    if (mid == null) return;
+                    id = mid.id;
+                    midKind = mid.idKind;
+                    idSrc = "平台查到的";
+                    // v1347: 挑出 ID 先不缓存（wei 2026-12-19
+                    // 23:53 定：播过的歌 ID 正确的才缓存本地；
+                    // v1342 那条毒 ID 就是挑完就存、播错了也
+                    // 留在账里）。缓存等点卡发链接、会话报出
+                    // 同一首时才写（armPlayConfirm＋
+                    // checkPlayConfirm）。
+                    FileLog.i("MediaPlay id=pick " + logHead
+                            + " id=" + id + " idKind=" + midKind
+                            + " src=" + lr.route);
+                }
+            }
+            // ③ 合成＋验＋存（v1340：抽成
+            // finishMediaPlayPipeline；诊断随机推荐那
+            // 路 v1344 起走 finishMediaPlayRecoCard
+            // （上面板，不直发），不再共用这一步）。
+            finishMediaPlayPipeline(ctx, kind, title, pkg,
+                    testTag, tr, mid, id, midKind, "抽到",
+                    idSrc);
+        } catch (Throwable t) {
+            FileLog.i("MediaPlay fail " + logHead + " " + t);
+            reportMediaPlayTest(testTag, false,
+                    "没测成：异常 " + t);
+        }
+    }
+
+    /** v1340: 直放模板解析结果（step ① 的产物，供
+     * runMediaPlayPipeline 与 runMediaPlayRecoPipeline
+     * 共用）。 */
+    private static final class TplRes {
+        String template = "";
+        String idKind = "";
+        String tplSrc = "";
+        String wantIdKind = "";
+    }
+
+    /** v1340: 直放模板解析（原 runMediaPlayPipeline 的
+     * step ①，原样抽出来）：已知模板最先，其次存好
+     * 的，再从声明里挑得准的，拿不准才问 AI 分类。
+     * 失败时已报 testTag，调用方直接 return。 */
+    private TplRes resolveMediaPlayTemplate(Context ctx,
+            String kind, String pkg, String testTag,
+            String logHead) {
+        // ① 模板。v1338：已知模板（反编译已验）最先——
+        // 有就直接用，不再走 AI 分类；其次存好的；再从
+        // 声明里挑得准的；拿不准才问 AI 分类（没拆过
+        // 的新平台）。
+        MediaPlay.KnownTpl known =
+                MediaPlay.knownTemplate(pkg);
+        TplRes tr = new TplRes();
+        if (known != null) {
+            tr.template = known.template;
+            tr.idKind = known.idKind;
+            tr.tplSrc = "known";
+            tr.wantIdKind = known.id2Kind == null
+                    || known.id2Kind.isEmpty()
+                    ? known.idKind
+                    : known.id2Kind + "+" + known.idKind;
+            RootAppDb.savePlayTemplate(ctx, pkg,
+                    known.template, known.idKind,
+                    "known");
+            FileLog.i("MediaPlay tpl=known " + logHead
+                    + " tpl=" + tr.template);
+        } else {
+            String[] tpl = RootAppDb.playTemplate(ctx, pkg);
+            tr.template = tpl == null ? null : tpl[0];
+            tr.idKind = tpl == null ? "" : tpl[1];
+            tr.tplSrc = tpl == null ? "" : tpl[2];
+            tr.wantIdKind = tr.idKind;
+        }
+        if (tr.template != null && known == null) {
+            FileLog.i("MediaPlay tpl=cached src="
+                    + tr.tplSrc + " " + logHead
+                    + " tpl=" + tr.template);
+        } else if (known == null) {
+            java.util.List<MediaPlay.Declared> declared =
+                    RootAppDb.declaredLinks(ctx, pkg);
+            if (declared == null
+                    || declared.isEmpty()) {
+                FileLog.i("MediaPlay tpl=none "
+                        + logHead + " no-declared");
+                reportMediaPlayTest(testTag, false,
+                        "没测成：这个 App 没声明深链");
+                return null;
+            }
+            String direct =
+                    MediaPlay.pickDirectPlayTemplate(
+                            declared);
+            if (direct != null) {
+                RootAppDb.savePlayTemplate(ctx, pkg,
+                        direct, "", "direct");
+                tr.template = direct;
+                tr.tplSrc = "direct";
+                FileLog.i("MediaPlay tpl=direct "
+                        + logHead + " tpl=" + direct);
+            } else {
+                MediaPlay.Classify c =
+                        classifyDeeplinks(ctx, pkg,
+                                declared);
+                if (c == null
+                        || c.playTpl == null
+                        || c.playTpl.isEmpty()) {
+                    FileLog.i("MediaPlay tpl=none "
+                            + logHead
+                            + " ai-no-play");
+                    reportMediaPlayTest(testTag, false,
+                            "没测成：声明里认不出播放"
+                            + "链接（AI 也没认出来）");
+                    return null;
+                }
+                tr.template = c.playTpl;
+                tr.idKind = c.playIdKind == null ? ""
+                        : c.playIdKind;
+                tr.wantIdKind = tr.idKind;
+                tr.tplSrc = "ai";
+            }
+        }
+        return tr;
+    }
+
+    /** v1340: 合成＋验＋存（原 runMediaPlayPipeline 的
+     * step ③，原样抽出来）。v1338：已知模板的三类特
+     * 殊占位（QQ p JSON、酷狗 {title}、苹果双 ID）
+     * 由 composeKnownUri 处理。verb 是报告里的动词：
+     * 老管线「抽到」，随机推荐「推荐」。失败时已报
+     * testTag，调用方直接 return（不抛）。 */
+    /** v1340: 合成＋验＋存（直放最后一步）：已知模板
+     * ＋ ID → 直放链接，解析通过就存进 App 链接账、
+     * 诊断测试就真的发出去播一次。idSrc 是 ID 来源
+     * 的说法（老管线「AI 给的」，诊断推荐管线 v1343
+     * 起「平台查到的」）。 */
+    /** v1344: 合成＋验＋存（老管线与诊断管线共用；
+     * 失败时报 testfb，返回 null；成功返回合成链接）。
+     * 链接记进链接账（saveLink），也写到已进队的同名
+     * 卡上（v1346 setDirectUri）；面板卡点「放」时先
+     * 发卡自带的链接，不再经过链接账查找。 */
+    private String composeAndSaveMediaPlay(Context ctx,
+            String kind, String title, String pkg,
+            String testTag, TplRes tr,
+            MediaPlay.MediaId mid, String id,
+            String midKind) {
+        String logHead = "kind=" + kind + " title=" + title
+                + " pkg=" + pkg;
+        String uri = MediaPlay.composeKnownUri(
+                tr.template, mid, title);
+        if (uri == null) {
+            FileLog.i("MediaPlay compose=fail "
+                    + logHead + " tpl=" + tr.template);
+            reportMediaPlayTest(testTag, false,
+                    "没测成：拼不出播放链接");
+            return null;
+        }
+        if (!RecoCard.uriResolves(ctx, uri)) {
+            FileLog.i("MediaPlay uri=no-handler "
+                    + logHead + " uri=" + uri);
+            reportMediaPlayTest(testTag, false,
+                    "没测成：合成的链接没人接手 "
+                    + uri);
+            return null;
+        }
+        RecoCard.saveLink(ctx, title, kind, pkg, uri);
+        // v1346: 链接也写到已进队的同名卡上（真实推荐卡
+        // 先上队、管线后跑完；诊断卡还没上队，这里找不
+        // 到卡不要紧，finishMediaPlayRecoCard 直接写卡上）。
+        RecoCard.setDirectUri(ctx, kind, title, pkg, uri);
+        // v1347: ID 也写到已进队的同名卡上（点「放」发
+        // 链接时武装播放证实，播对了才缓存这条 ID）。
+        RecoCard.setDirectId(ctx, kind, title, pkg,
+                id, midKind);
+        FileLog.i("MediaPlay ok " + logHead + " id="
+                + id + " idKind=" + midKind
+                + " tplSrc=" + tr.tplSrc + " uri=" + uri);
+        return uri;
+    }
+
+    private void finishMediaPlayPipeline(Context ctx,
+            String kind, String title, String pkg,
+            String testTag, TplRes tr,
+            MediaPlay.MediaId mid, String id,
+            String midKind, String verb, String idSrc) {
+        String logHead = "kind=" + kind + " title=" + title
+                + " pkg=" + pkg;
+        String uri = composeAndSaveMediaPlay(ctx, kind,
+                title, pkg, testTag, tr, mid, id, midKind);
+        if (uri == null) return;
+        if (testTag != null && !testTag.isEmpty()) {
+            // v1347: 直发也武装播放证实（播对了才缓存
+            // 这条 ID；播错了不留毒账）。v1348：传整
+            // 套 mid（爱奇艺三件套、腾讯双 ID——只武
+            // 装主键，下次拼链接就缺件）。
+            MediaPlay.armPlayConfirm(kind, title, pkg,
+                    mid, uri);
+            boolean fired = fireMediaPlayUri(ctx, uri,
+                    pkg);
+            VoiceAnnouncer.reportTestResult(this,
+                    testTag, fired,
+                    verb + "《" + title + "》｜" + idSrc
+                    + " ID：" + id + "（" + midKind + "）｜"
+                    + "合成链接：" + uri + "｜解析通过｜"
+                    + (fired ? "已发出播放"
+                            : "发出失败"));
+            FileLog.i("MediaPlay test fire=" + fired
+                    + " " + logHead + " uri=" + uri);
+        }
+    }
+
+    /** v1344: 诊断随机推荐收尾（wei 2026-12-19 20:02
+     * 定：诊断那几个全部改成先上面板）——合成＋验＋
+     * 存后不直接发播放，改上面板出一张跟真实推荐卡
+     * 一样的卡（kind 照管线的 kind：歌是歌卡、剧是
+     * 剧卡；scene 照真实推荐：歌 listen、剧 drama；
+     * id 带 reco-test- 前缀，面板认手动测试卡）。诊
+     * 断页只留结果记录（测了什么、ID、合成链接），
+     * 播放等他点面板卡上的「放」/「打开看看」——点
+     * 卡直接发卡自带的直放链接（v1346 directUri，
+     * 不再经过链接账查找）。老
+     * 管线 prefetched 的那套不用再触发：链接已存进
+     * 链接账，点卡就能播；ID 不再预先缓存（v1347：
+     * 播对了才缓存——点卡发链接时武装，会话报出同
+     * 一首才写进缓存）。 */
+    private void finishMediaPlayRecoCard(Context ctx,
+            String kind, String title, String pkg,
+            String testTag, TplRes tr,
+            MediaPlay.MediaId mid, String id,
+            String midKind, String idSrc,
+            String sparesEncoded, String style,
+            Refill refill) {
+        String uri = composeAndSaveMediaPlay(ctx, kind,
+                title, pkg, testTag, tr, mid, id, midKind);
+        if (uri == null) {
+            // v1349: 拼不出直放链接也不空手回——按 02:30
+            // 回落口径，卡照样上，点卡进 App 搜这部剧。
+            // （composeAndSaveMediaPlay 已报一次「没测
+            // 成」；这里再报一次搜索卡已上，诊断日志里
+            // 两条都看得到。）
+            MediaPlay.noteLinkNeed(ctx, kind, pkg, title);
+            finishMediaPlayRecoSearchCard(ctx, kind, title,
+                    pkg, testTag, "拼不出直放链接",
+                    sparesEncoded, style, refill);
+            return;
+        }
+        boolean video = MediaPlay.KIND_VIDEO.equals(kind);
+        RecoCard.Card c = new RecoCard.Card();
+        c.kind = kind;
+        c.name = title;
+        c.keyword = title;
+        c.pkg = pkg;
+        c.createdAt = System.currentTimeMillis();
+        // v1350: 补批的新卡是普通推荐卡（不是诊断卡）：
+        // 换一首/换一部文案＋老卡的风格，带着新备选；
+        // 诊断卡照旧（id 带 reco-test- 前缀）。两种卡
+        // 都带 style（面板凭它显示换一首/换一部）与
+        // spares（点换先从备选里取）。
+        if (refill != null) {
+            c.scene = refill.scene == null
+                    || refill.scene.isEmpty()
+                    ? (video ? "drama" : "listen")
+                    : refill.scene;
+            c.style = refill.style == null
+                    ? "" : refill.style;
+            c.text = video
+                    ? "换一部「" + c.style + "」类型的：《"
+                            + title + "》，要不要打开看看？"
+                    : "换一首「" + c.style + "」风格的：《"
+                            + title + "》，还没听过，要不要"
+                            + "放来听听？";
+            c.id = "reco-" + c.scene + "-"
+                    + c.createdAt;
+        } else {
+            c.scene = video ? "drama" : "listen";
+            c.text = video
+                    ? "诊断随机推荐：《" + title + "》，要不要"
+                            + "打开看看？"
+                    : "诊断随机推荐：《" + title + "》，要不要"
+                            + "放来听听？";
+            c.style = style == null ? "" : style;
+            c.id = RecoCard.TEST_ID_PREFIX + c.scene + "-"
+                    + c.createdAt;
+        }
+        c.spares = sparesEncoded == null
+                ? "" : sparesEncoded;
+        // v1346: 直放链接直接写卡上（点「放」先发这条，
+        // 不再经过链接账查找——23:06 那次链接账读不到、
+        // 回落续队列放了别的歌）。
+        c.directUri = uri;
+        // v1347: ID 也写卡上（点「放」发链接时武装播放
+        // 证实，播对了才缓存这条 ID）。
+        c.directId = id;
+        c.directIdKind = midKind;
+        RecoCard.offer(ctx, c);
+        // v1351: 补批新卡已上，老卡撤掉——点换时老卡
+        // 没撤（还留在队里），新卡是另一张 id，不撤
+        // 老卡会滞留在新卡后面。
+        if (refill != null && refill.id != null
+                && !refill.id.isEmpty()) {
+            RecoCard.remove(ctx, refill.id);
+        }
+        FileLog.i("MediaPlay test card kind=" + kind
+                + " title=" + title + " pkg=" + pkg
+                + " uri=" + uri
+                + (refill != null ? " refill" : "")
+                + " spares=" + MediaPlay.decodeSpares(
+                        sparesEncoded).spares.size());
+        VoiceAnnouncer.reportTestResult(this, testTag,
+                true, "推荐《" + title + "》｜" + idSrc
+                + " ID：" + id + "（" + midKind + "）｜"
+                + "合成链接：" + uri + "｜解析通过｜"
+                + "已上面板，点卡上的「放」来播");
+    }
+
+    /** v1348: 诊断随机推荐查 ID 不支持的收尾（腾讯
+     * 视频、芒果TV——本机验证没有能匿名用的查 ID
+     * 路，见 WebIdLookup.supported 注释）——ID 查不
+     * 到不等于没法看：卡照样上面板一张跟真实推荐卡
+     * 一样的卡，只是不带 directUri/directId；点卡上
+     * 的「打开看看」走面板现成的回落（RecoCard.
+     * resolveOpen→searchUriFor，腾讯/芒果的带关键
+     * 词搜索深链已按反编译报告核实），打开 App 直接
+     * 搜这部剧。ID 不编、不缓存。 */
+    private void finishMediaPlayRecoSearchCard(Context ctx,
+            String kind, String title, String pkg,
+            String testTag) {
+        finishMediaPlayRecoSearchCard(ctx, kind, title,
+                pkg, testTag, "暂不支持网页查 ID",
+                "", "", null);
+    }
+
+    private void finishMediaPlayRecoSearchCard(Context ctx,
+            String kind, String title, String pkg,
+            String testTag, String failNote,
+            String sparesEncoded, String style,
+            Refill refill) {
+        boolean video = MediaPlay.KIND_VIDEO.equals(kind);
+        RecoCard.Card c = new RecoCard.Card();
+        c.kind = kind;
+        c.name = title;
+        c.keyword = title;
+        c.pkg = pkg;
+        c.createdAt = System.currentTimeMillis();
+        // v1350: 补批的搜索卡也是普通推荐卡（同上）；
+        // 诊断搜索卡照旧。两种卡都带 style 与 spares，
+        // 点换一首/换一部照样能接着换。
+        if (refill != null) {
+            c.scene = refill.scene == null
+                    || refill.scene.isEmpty()
+                    ? (video ? "drama" : "listen")
+                    : refill.scene;
+            c.style = refill.style == null
+                    ? "" : refill.style;
+            c.text = video
+                    ? "换一部「" + c.style + "」类型的：《"
+                            + title + "》，要不要打开看看？"
+                    : "换一首「" + c.style + "」风格的：《"
+                            + title + "》，还没听过，要不要"
+                            + "放来听听？";
+            c.id = "reco-" + c.scene + "-"
+                    + c.createdAt;
+        } else {
+            c.scene = video ? "drama" : "listen";
+            c.text = video
+                    ? "诊断随机推荐：《" + title + "》，要不要"
+                            + "打开看看？"
+                    : "诊断随机推荐：《" + title + "》，要不要"
+                            + "放来听听？";
+            c.style = style == null ? "" : style;
+            c.id = RecoCard.TEST_ID_PREFIX + c.scene + "-"
+                    + c.createdAt;
+        }
+        c.spares = sparesEncoded == null
+                ? "" : sparesEncoded;
+        RecoCard.offer(ctx, c);
+        // v1351: 补批新卡已上，老卡撤掉（同上；搜索卡
+        // 也是新一批，老卡不撤会滞留在后面）。
+        if (refill != null && refill.id != null
+                && !refill.id.isEmpty()) {
+            RecoCard.remove(ctx, refill.id);
+        }
+        FileLog.i("MediaPlay test search-card kind="
+                + kind + " title=" + title + " pkg=" + pkg
+                + (refill != null ? " refill" : ""));
+        VoiceAnnouncer.reportTestResult(this, testTag,
+                true, "推荐《" + title + "》｜"
+                + RecoCard.appDisplayName(pkg)
+                + failNote + "｜已上面板，点卡上的"
+                + "「打开看看」进 App 搜这部剧");
+    }
+
+    /** v1350: 换一首/换一部备选走完后的补批请求（老卡
+     * 全貌＋要排除的标题；MR 的 sendMediaRecoRefill
+     * 托来）。新一批到了上新卡（主推＋新备选）；AI
+     * 没新的就把老卡带话留回来，卡永远不静默消失。 */
+    private static final class Refill {
+        String id = "";
+        String scene = "";
+        String name = "";
+        String keyword = "";
+        String text = "";
+        String style = "";
+        String pkg = "";
+        String directUri = "";
+        String directId = "";
+        String directIdKind = "";
+        String media = "";
+        String exclude = "";
+    }
+
+    /** v1340: 诊断随机推荐问询入口（ACTION_MEDIA_RECO_ASK：
+     * 诊断随机测试托来；与 handleMediaIdAsk 不同——
+     * 这条不带标题，标题由 AI 按风格＋常听/常看＋常
+     * 听歌手随机推荐出来）。 */
+    private void handleMediaRecoAsk(Intent intent) {
+        try {
+            String kind = intent.getStringExtra("kind");
+            String pkg = intent.getStringExtra("pkg");
+            String testTag =
+                    intent.getStringExtra("testTag");
+            Refill refill = null;
+            String refillId =
+                    intent.getStringExtra("refillId");
+            if (refillId != null && !refillId.isEmpty()) {
+                refill = new Refill();
+                refill.id = refillId;
+                refill.scene = refillStr(intent,
+                        "refillScene");
+                refill.name = refillStr(intent,
+                        "refillName");
+                refill.keyword = refillStr(intent,
+                        "refillKeyword");
+                refill.text = refillStr(intent,
+                        "refillText");
+                refill.style = refillStr(intent,
+                        "refillStyle");
+                refill.pkg = pkg == null ? "" : pkg;
+                refill.directUri = refillStr(intent,
+                        "refillDirectUri");
+                refill.directId = refillStr(intent,
+                        "refillDirectId");
+                refill.directIdKind = refillStr(intent,
+                        "refillDirectIdKind");
+                refill.media = refillStr(intent,
+                        "refillMedia");
+                refill.exclude = refillStr(intent,
+                        "refillExclude");
+            }
+            // v1351: 诊断兜底风格（视频诊断传悬疑犯罪）。
+            // v1352: 再带锚点剧（视频诊断传白夜追凶）。
+            String fallbackStyle =
+                    intent.getStringExtra("fallbackStyle");
+            String fallbackAnchor =
+                    intent.getStringExtra("fallbackAnchor");
+            requestMediaPlayReco(kind, pkg, testTag,
+                    refill, fallbackStyle == null
+                            ? "" : fallbackStyle,
+                    fallbackAnchor == null
+                            ? "" : fallbackAnchor);
+        } catch (Throwable t) {
+            FileLog.i("MediaPlay ask fail " + t);
+        }
+    }
+
+    private static String refillStr(Intent intent,
+            String key) {
+        String v = intent.getStringExtra(key);
+        return v == null ? "" : v;
+    }
+
+    /** v1340: 诊断随机推荐管线触发（后台跑；testTag
+     * 非空是诊断测试：v1344 起跑完上面板一张卡（跟真
+     * 实推荐卡一样），不再直接发链接播，结果回 testfb）。 */
+    private void requestMediaPlayReco(final String kind,
+            final String pkg, final String testTag) {
+        requestMediaPlayReco(kind, pkg, testTag, null);
+    }
+
+    /** v1350: 同上，带补批（换一首/换一部备选走完了，
+     * 找 AI 要新一批；v1351 起老卡没撤，任何一步走
+     * 不下去都把老卡留回来，卡永远不静默消失）。 */
+    private void requestMediaPlayReco(final String kind,
+            final String pkg, final String testTag,
+            final Refill refill) {
+        requestMediaPlayReco(kind, pkg, testTag, refill, "",
+                "");
+    }
+
+    /** v1351: 同上，再带诊断兜底风格（视频诊断传悬
+     * 疑犯罪；歌诊断传空）。
+     * v1352: 再带锚点剧（视频诊断传白夜追凶；歌诊
+     * 断传空）。 */
+    private void requestMediaPlayReco(final String kind,
+            final String pkg, final String testTag,
+            final Refill refill, final String fallbackStyle,
+            final String fallbackAnchor) {
+        if (kind == null || (!MediaPlay.KIND_SONG.equals(
+                kind) && !MediaPlay.KIND_VIDEO.equals(
+                kind))) {
+            if (refill != null) {
+                reofferRefillUnchanged(refill, kind);
+            }
+            reportMediaPlayTest(testTag, false,
+                    "没测成：kind 不对");
+            return;
+        }
+        String usePkg = pkg;
+        if ((usePkg == null || usePkg.isEmpty())
+                && refill != null) {
+            // v1350: 补批的卡可能没带包名（真实推荐卡
+            // 的 pkg 可空）——按诊断那路现场定平台。
+            usePkg = MediaPlay.KIND_SONG.equals(kind)
+                    ? RecoCard.pickMusicPkg(this, null)
+                    : RecoCard.videoAppPkg(this);
+        }
+        if (usePkg == null || usePkg.isEmpty()) {
+            if (refill != null) {
+                reofferRefillUnchanged(refill, kind);
+            }
+            reportMediaPlayTest(testTag, false,
+                    "没测成：没有推荐目标 App");
+            return;
+        }
+        if (!FeatureFlags.aiEnabled) {
+            FileLog.i("MediaPlay skip ai-off kind=" + kind);
+            if (refill != null) {
+                reofferRefillUnchanged(refill, kind);
+            }
+            reportMediaPlayTest(testTag, false,
+                    "没测成：AI 总开关关着");
+            return;
+        }
+        final Context appCtx = getApplicationContext();
+        final String fpkg = usePkg;
+        final String fanchor = fallbackAnchor;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                runMediaPlayRecoPipeline(appCtx, kind, fpkg,
+                        testTag, refill, fallbackStyle,
+                        fanchor);
+            }
+        }).start();
+    }
+
+    /** v1350: 补批走不下去（还没问 AI 就拦住了）——
+     * 老卡原样留回面板（文案不动），只记日志。 */
+    private void reofferRefillUnchanged(Refill refill,
+            String kind) {
+        try {
+            RecoCard.Card c = new RecoCard.Card();
+            c.id = refill.id;
+            c.scene = refill.scene;
+            c.kind = MediaPlay.KIND_SONG.equals(kind)
+                    ? MediaPlay.KIND_SONG
+                    : MediaPlay.KIND_VIDEO;
+            c.name = refill.name;
+            c.keyword = refill.keyword;
+            c.text = refill.text;
+            c.pkg = refill.pkg;
+            c.style = refill.style;
+            c.directUri = refill.directUri;
+            c.directId = refill.directId;
+            c.directIdKind = refill.directIdKind;
+            c.spares = "";
+            c.createdAt = System.currentTimeMillis();
+            RecoCard.offer(this, c);
+            FileLog.i("MediaPlay refill keep kind=" + kind
+                    + " id=" + refill.id);
+        } catch (Throwable t) {
+            FileLog.i("MediaPlay refill keep fail " + t);
+        }
+    }
+
+    /** v1350: 补批问了 AI 但没拿到新的一批——老卡带
+     * 话留回面板（今天同风格的新歌/新剧/新电影就
+     * 这一首/一部了），点「放」/「打开看看」照旧能
+     * 用（老卡的直放链接还在）。 */
+    private void reofferRefillNoMore(Context ctx,
+            Refill refill, String kind) {
+        try {
+            RecoCard.Card c = new RecoCard.Card();
+            c.id = refill.id;
+            c.scene = refill.scene;
+            c.kind = MediaPlay.KIND_SONG.equals(kind)
+                    ? MediaPlay.KIND_SONG
+                    : MediaPlay.KIND_VIDEO;
+            c.name = refill.name;
+            c.keyword = refill.keyword;
+            c.text = MediaPlay.noMoreMessage(kind,
+                    refill.media);
+            c.pkg = refill.pkg;
+            c.style = refill.style;
+            c.directUri = refill.directUri;
+            c.directId = refill.directId;
+            c.directIdKind = refill.directIdKind;
+            c.spares = "";
+            c.createdAt = System.currentTimeMillis();
+            RecoCard.offer(ctx, c);
+            FileLog.i("MediaPlay refill nomore kind=" + kind
+                    + " id=" + refill.id
+                    + " msg=" + c.text);
+        } catch (Throwable t) {
+            FileLog.i("MediaPlay refill nomore fail " + t);
+        }
+    }
+
+    /** v1350: 补批的排除清单——最近推荐过的＋老卡
+     * 跳过的那首/那部＋已备完那批的标题（新一批不再
+     * 重复推）。诊断那路（refill 空）只取最近推荐。 */
+    private static java.util.List<String> refillExclude(
+            Context ctx, String kind, Refill refill) {
+        java.util.List<String> out =
+                MediaPlay.lastRecoTitles(ctx, kind);
+        if (refill == null || refill.exclude == null
+                || refill.exclude.isEmpty()) {
+            return out;
+        }
+        for (String t : refill.exclude.split("\n")) {
+            t = t.trim();
+            if (!t.isEmpty() && !out.contains(t)) {
+                out.add(t);
+            }
+        }
+        return out;
+    }
+
+    /** v1340: 诊断随机推荐管线——AI 按风格＋常听/常
+     * 看＋常听歌手随机推荐一首/一部（标题＋歌手），
+     * 再走已知模板合成直放链接播。池子不参与（v1339
+     * 的池子脏，抽它就是打地鼠；wei 12:26–12:27 定
+     * 「本来就随机推荐」＋「拿常听的去让他推荐也可
+     * 以啊」＋「要么就推荐常听歌曲歌手的」）。① 模
+     * 板先行；② 锚点；③ 问 AI 推荐（分析通道，只
+     * 给标题＋歌手，不给 ID）；④ 拿歌名去网页播放
+     * 平台搜候选（见 WebIdLookup），再让 AI 从候选
+     * 里挑对的那一首、把 ID 填回来；⑤ 合成＋验＋
+     * 存＋上面板（v1344：诊断不再直接发播放，改上
+     * 面板一张跟真实推荐卡一样的卡，点卡才播；诊
+     * 断页只留结果记录）。
+     * v1343（wei 19:03 定「全部接入吧」＋19:07–
+     * 19:09 口径）：AI 给不出真 songmid（v1342 真
+     * 机实锤：同一首歌两次两个 songmid；Lemon 那
+     * 次 App 续了上一首晴天）——ID 改走网页查，不
+     * 再问 AI 要 ID（askMediaId/parseMediaId 这条
+     * 诊断推荐管线不再调，老卡「放」那路 v1344 起也
+     * 不调（两路都走网页查 ID＋AI 挑歌，askMediaId
+     * 已删）。查不到 ID 就报「没测成」、回落老路，
+     * 什么都不发（不编）。v1342：AI 推荐那路不过
+     * 滤标题（isSongTitleClean 只给歌池用）。
+     * v1350（wei 2026-12-20 02:32–02:33 定）：AI
+     * 一次多推——主推之外再多备 5 首/5 部（备选
+     * 跟卡走，换一首/换一部先从备选里顺延；备选
+     * 走完了托这条管线补新一批，refill 非空；AI
+     * 没新的就把老卡带话留回来，卡永远不静默消失）。 */
+    private void runMediaPlayRecoPipeline(Context ctx,
+            String kind, String pkg, String testTag,
+            Refill refill, String fallbackStyle,
+            String fallbackAnchor) {
+        String logHead = "kind=" + kind + " pkg=" + pkg;
+        // v1347: 毒 ID 缓存一次性清账（同上）。
+        MediaPlay.purgeMediaIdsOnce(ctx);
+        try {
+            // ① 模板。
+            TplRes tr = resolveMediaPlayTemplate(ctx, kind,
+                    pkg, testTag, logHead);
+            if (tr == null) return;
+            // ② 锚点：风格＋常听/常看＋常听歌手（歌才有）。
+            boolean song = MediaPlay.KIND_SONG.equals(kind);
+            MediaPlay.RecoCtx rc = MediaPlay.recoContext(
+                    ctx, song);
+            // v1350: 补批——风格以老卡那格为准（同风格
+            // 才叫换一首），不取当下归纳的首位。
+            if (refill != null && refill.style != null
+                    && !refill.style.isEmpty()) {
+                rc.topStyle = refill.style;
+                rc.concluded = true;
+            }
+            // v1351: 诊断兜底风格——归纳没结论、也没常
+            // 听/常看标题时，用诊断自带的风格（视频诊
+            // 断传悬疑犯罪，与剧测试同值）问 AI，不空
+            // 手问；补批不走这里（老卡自带风格，见上
+            // 面）。兜底也没有时才是真没数据，照旧
+            // noground。
+            if (refill == null
+                    && !rc.concluded && rc.titles.isEmpty()
+                    && fallbackStyle != null
+                    && !fallbackStyle.isEmpty()) {
+                rc.topStyle = fallbackStyle;
+                rc.concluded = true;
+                FileLog.i("MediaPlay reco fallback style="
+                        + fallbackStyle + " " + logHead);
+                // v1352: 兜底风格后面再拼一个具体剧名锚
+                // 点——光给风格词 AI 三次回 {}（06:24/
+                // 06:25/06:50 日志）：风格词后面没有具
+                // 体剧名可依。锚点剧是诊断自带的白夜追
+                // 凶（他看过的剧，与兜底风格同类）；歌
+                // 诊断不传锚点，anchorLine 留空。
+                if (fallbackAnchor != null
+                        && !fallbackAnchor.isEmpty()) {
+                    rc.anchorLine = MediaPlay.anchorLineFor(
+                            kind, fallbackAnchor,
+                            fallbackStyle, "剧");
+                    FileLog.i("MediaPlay reco anchor "
+                            + logHead + " anchor="
+                            + rc.anchorLine);
+                }
+            }
+            if (!rc.concluded && rc.titles.isEmpty()) {
+                FileLog.i("MediaPlay reco=noground "
+                        + logHead);
+                if (refill != null) {
+                    reofferRefillNoMore(ctx, refill, kind);
+                    return;
+                }
+                reportMediaPlayTest(testTag, false,
+                        "没测成：还没学出风格、也没有常听的"
+                        + (song ? "歌" : "剧") + "，没法推荐");
+                return;
+            }
+            if (song && rc.singers.isEmpty()) {
+                FileLog.i("MediaPlay reco=no-singers "
+                        + logHead);
+            }
+            // v1351: 补批锚点——标题空时把老卡自己的标
+            // 题拼进提示词（「像《白夜追凶》这样的悬
+            // 疑犯罪剧，再推一部」）；老卡标题已在排
+            // 除清单里，AI 不会重复推它。风格空时不
+            // 拼（拼不出那句）。
+            if (refill != null && rc.titles.isEmpty()
+                    && refill.name != null
+                    && !refill.name.isEmpty()
+                    && rc.topStyle != null
+                    && !rc.topStyle.isEmpty()) {
+                rc.anchorLine = MediaPlay.anchorLineFor(
+                        kind, refill.name, rc.topStyle,
+                        refill.media);
+            }
+            // ③ 问 AI 随机推荐一首/一部（v1343：只给
+            // 标题＋歌手，不给 ID；提示词里写明了系
+            // 统会拿歌名去平台搜 ID）。
+            // v1342：AI 推荐那路不过滤标题——
+            // isSongTitleClean 是 v1339 给脏歌池准备
+            // 的，歌池仍用它过滤（songPool）。
+            android.content.SharedPreferences aiPrefs =
+                    getSharedPreferences("flymebobo_ai",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            String apiKey = AiKey.decrypt(aiPrefs
+                    .getString("aiKey", ""));
+            String apiBase = aiPrefs.getString("aiBase",
+                    "https://api.deepseek.com");
+            String apiModel = aiPrefs.getString("aiModel",
+                    "deepseek-chat");
+            String prompt = MediaPlay.buildRecoPrompt(
+                    AiPrompts.get(this,
+                            AiPrompts.KEY_MEDIA_RECOMMEND,
+                            AiPrompts.MEDIA_RECOMMEND_DEFAULT),
+                    kind, rc, MediaPlay.idPlatformName(pkg),
+                    pkg, tr.wantIdKind,
+                    refillExclude(ctx, kind, refill));
+            String out = aiChatOnce(
+                    MultiApi.FN_ANALYSIS,
+                    multiBase("analysis", apiBase),
+                    multiKey("analysis", apiKey),
+                    multiModel("analysis", apiModel),
+                    prompt);
+            if (out == null) {
+                FileLog.i("MediaPlay reco miss no-reply "
+                        + logHead);
+                if (refill != null) {
+                    reofferRefillNoMore(ctx, refill, kind);
+                    return;
+                }
+                reportMediaPlayTest(testTag, false,
+                        "没测成：AI 没推荐出这首"
+                        + (song ? "歌" : "部剧"));
+                return;
+            }
+            MediaPlay.Reco reco =
+                    MediaPlay.parseMediaReco(out);
+            if (reco == null) {
+                // v1352: {} 有锚点和没锚点分开记——有锚
+                // 点还回 {}，说明锚点没起作用（不是没
+                // 给锚点）；没锚点回 {}，说明提示词里
+                // 仍没有可依的东西。
+                FileLog.i("MediaPlay reco bad " + logHead
+                        + " anchor=" + ((rc.anchorLine != null
+                                && !rc.anchorLine.isEmpty())
+                                ? "yes" : "no")
+                        + " reply=" + out);
+                if (refill != null) {
+                    reofferRefillNoMore(ctx, refill, kind);
+                    return;
+                }
+                reportMediaPlayTest(testTag, false,
+                        "没测成：AI 没推荐出这首"
+                        + (song ? "歌" : "部剧"));
+                return;
+            }
+            FileLog.i("MediaPlay reco " + logHead
+                    + " title=" + reco.title
+                    + (reco.singer != null
+                            && !reco.singer.isEmpty()
+                            ? " singer=" + reco.singer
+                            : "")
+                    + " spares=" + reco.spares.size());
+            // v1352: 批次下限——主推＋备选一共不到 5 个，
+            // 重问一次补足（wei 2026-12-20 06:54 定：
+            // 歌至少 5 首，剧/电影至少 5 部；备选本来
+            // 就是 5 个，这个下限就是主推＋至少 4 个
+            // 备选）。补问回来的主推也算备选并进去；
+            // 仍不够按实际有的上，不要编。重问预算与
+            // 下面的纠错重问各一次（最多 3 次 AI 调用）。
+            boolean correctReasked = false;
+            if (MediaPlay.batchShort(reco)) {
+                int have = MediaPlay.batchCount(reco);
+                java.util.List<String> exFill =
+                        refillExclude(ctx, kind, refill);
+                if (reco.title != null
+                        && !exFill.contains(reco.title)) {
+                    exFill.add(reco.title);
+                }
+                for (MediaPlay.Reco sp : reco.spares) {
+                    if (sp != null && sp.title != null
+                            && !sp.title.trim().isEmpty()
+                            && !exFill.contains(
+                                    sp.title.trim())) {
+                        exFill.add(sp.title.trim());
+                    }
+                }
+                String promptFill = MediaPlay.buildRecoPrompt(
+                        AiPrompts.get(this,
+                                AiPrompts.KEY_MEDIA_RECOMMEND,
+                                AiPrompts.MEDIA_RECOMMEND_DEFAULT),
+                        kind, rc, MediaPlay.idPlatformName(pkg),
+                        pkg, tr.wantIdKind, exFill)
+                        + "\n" + MediaPlay.batchFillLine(
+                                song, have);
+                String outFill = aiChatOnce(
+                        MultiApi.FN_ANALYSIS,
+                        multiBase("analysis", apiBase),
+                        multiKey("analysis", apiKey),
+                        multiModel("analysis", apiModel),
+                        promptFill);
+                MediaPlay.Reco extra = outFill == null ? null
+                        : MediaPlay.parseMediaReco(outFill);
+                if (extra != null) {
+                    int added = MediaPlay.mergeBatch(reco,
+                            extra);
+                    FileLog.i("MediaPlay reco batch-fill "
+                            + logHead + " have=" + have
+                            + " added=" + added
+                            + " total="
+                            + MediaPlay.batchCount(reco));
+                } else {
+                    FileLog.i("MediaPlay reco batch-short "
+                            + logHead + " have=" + have
+                            + " reply="
+                            + (outFill == null ? "null"
+                                    : outFill));
+                }
+            }
+            // v1350: 备选的标题也记进最近推荐（下一批
+            // 不再重复推同一首；先记备选、最后记主推，
+            // 主推留在最近推荐的队首）。
+            for (MediaPlay.Reco sp : reco.spares) {
+                if (sp != null) {
+                    MediaPlay.noteRecoTitle(ctx, kind,
+                            sp.title);
+                }
+            }
+            MediaPlay.noteRecoTitle(ctx, kind, reco.title);
+            // ④ ID：先查缓存（v1347 起只存播放证实过的
+            // ID），没有再去网页搜候选、让 AI 从候选里挑。
+            // v1352: 第一次挑不出时不立刻报 testTag（
+            // reportPick=false），先走下面的纠错重问；
+            // 纠错那次挑不出才报。挑歌校验本身不动（
+            // v1346 晴天教训：歌名＋歌手对不上绝不拼
+            // 链接）。
+            RecoIdRes idr = lookupRecoId(ctx, kind, pkg,
+                    reco, tr, rc.topStyle, refill, testTag,
+                    apiKey, apiBase, apiModel, logHead, false);
+            if (idr.cardDone) return;
+            if (idr.pickFail && !correctReasked) {
+                // v1352: 歌名＋歌手对不上（06:25 小恋曲
+                // 是徐良的、AI 说是本兮的，挑歌正确拒
+                // 了）——重问一次，带上风格＋歌手锚点
+                // 与纠错句，旧标题进排除清单（不重复推
+                // 它）。重问回来的新推荐再走一次第 ④
+                // 步；仍挑不出才报失败。
+                String oldTitle = reco.title;
+                String oldSinger = reco.singer;
+                java.util.List<String> exCorr =
+                        refillExclude(ctx, kind, refill);
+                if (oldTitle != null
+                        && !exCorr.contains(oldTitle)) {
+                    exCorr.add(oldTitle);
+                }
+                for (MediaPlay.Reco sp : reco.spares) {
+                    if (sp != null && sp.title != null
+                            && !sp.title.trim().isEmpty()
+                            && !exCorr.contains(
+                                    sp.title.trim())) {
+                        exCorr.add(sp.title.trim());
+                    }
+                }
+                String promptCorr = MediaPlay.buildRecoPrompt(
+                        AiPrompts.get(this,
+                                AiPrompts.KEY_MEDIA_RECOMMEND,
+                                AiPrompts.MEDIA_RECOMMEND_DEFAULT),
+                        kind, rc, MediaPlay.idPlatformName(pkg),
+                        pkg, tr.wantIdKind, exCorr)
+                        + "\n" + MediaPlay.correctPairLine(
+                                kind, oldTitle, oldSinger);
+                FileLog.i("MediaPlay reco repick " + logHead
+                        + " title=" + oldTitle
+                        + (oldSinger != null
+                                && !oldSinger.isEmpty()
+                                ? " singer=" + oldSinger
+                                : ""));
+                String outCorr = aiChatOnce(
+                        MultiApi.FN_ANALYSIS,
+                        multiBase("analysis", apiBase),
+                        multiKey("analysis", apiKey),
+                        multiModel("analysis", apiModel),
+                        promptCorr);
+                correctReasked = true;
+                MediaPlay.Reco reco2 = outCorr == null ? null
+                        : MediaPlay.parseMediaReco(outCorr);
+                if (reco2 == null) {
+                    FileLog.i("MediaPlay reco repick bad "
+                            + logHead
+                            + " anchor=" + ((rc.anchorLine != null
+                                    && !rc.anchorLine.isEmpty())
+                                    ? "yes" : "no")
+                            + " reply=" + outCorr);
+                    if (refill != null) {
+                        reofferRefillNoMore(ctx, refill, kind);
+                        return;
+                    }
+                    reportMediaPlayTest(testTag, false,
+                            "没测成：AI 没推荐出这首"
+                            + (song ? "歌" : "部剧"));
+                    return;
+                }
+                reco = reco2;
+                FileLog.i("MediaPlay reco repick ok "
+                        + logHead + " title=" + reco.title
+                        + (reco.singer != null
+                                && !reco.singer.isEmpty()
+                                ? " singer=" + reco.singer
+                                : "")
+                        + " spares=" + reco.spares.size());
+                for (MediaPlay.Reco sp : reco.spares) {
+                    if (sp != null) {
+                        MediaPlay.noteRecoTitle(ctx, kind,
+                                sp.title);
+                    }
+                }
+                MediaPlay.noteRecoTitle(ctx, kind, reco.title);
+                idr = lookupRecoId(ctx, kind, pkg, reco,
+                        tr, rc.topStyle, refill, testTag,
+                        apiKey, apiBase, apiModel, logHead,
+                        true);
+                if (idr.cardDone) return;
+            }
+            if (idr.pickFail) {
+                if (refill != null) {
+                    reofferRefillNoMore(ctx, refill, kind);
+                    return;
+                }
+                reportMediaPlayTest(testTag, false,
+                        "没测成：AI 没从搜索结果里挑出这首"
+                        + (song ? "歌" : "部剧") + "的 ID");
+                return;
+            }
+            MediaPlay.MediaId mid = idr.mid;
+            String id = idr.id;
+            String midKind = idr.midKind;
+            String idSrc = idr.idSrc;
+            // ⑤ 合成＋验＋存＋上面板（v1344：诊断不再直
+            // 接发播放，改上面板一张卡，点卡才播）。
+            finishMediaPlayRecoCard(ctx, kind, reco.title,
+                    pkg, testTag, tr, mid, id, midKind,
+                    idSrc,
+                    MediaPlay.encodeSpares(reco.spares,
+                            reco.media),
+                    rc.topStyle, refill);
+        } catch (Throwable t) {
+            FileLog.i("MediaPlay fail " + logHead + " " + t);
+            reportMediaPlayTest(testTag, false,
+                    "没测成：异常 " + t);
+        }
+    }
+
+    /** v1352: 推荐标题拿 ID 的结果（第 ④ 步抽出来，
+     * 供纠错重问复用）：mid/id/midKind/idSrc 是拿
+     * 到的 ID；cardDone 是已上搜索卡（02:30 回落口
+     * 径，管线到此为止）；pickFail 是网页有候选但
+     * 挑不出（歌名＋歌手对不上），调用方决定重问
+     * 还是报失败。 */
+    private static final class RecoIdRes {
+        MediaPlay.MediaId mid;
+        String id = "";
+        String midKind = "";
+        String idSrc = "";
+        boolean cardDone = false;
+        boolean pickFail = false;
+    }
+
+    /** v1352: 第 ④ 步（抽自 runMediaPlayRecoPipeline，
+     * 行为与日志不变）：先查缓存（v1347 起只存播放
+     * 证实过的 ID），没有再去网页搜候选、让 AI 从
+     * 候选里挑；网页搜不到走扣链接（v1349），再不
+     * 到走搜索卡（02:30 回落口径，cardDone）。挑不
+     * 出时 reportPick 为 true 才报 testTag（纠错重
+     * 问那次），为 false 只记 pick bad、不报（调用
+     * 方先重问）。 */
+    private RecoIdRes lookupRecoId(Context ctx, String kind,
+            String pkg, MediaPlay.Reco reco, TplRes tr,
+            String topStyle, Refill refill, String testTag,
+            String apiKey, String apiBase, String apiModel,
+            String logHead, boolean reportPick) {
+        RecoIdRes r = new RecoIdRes();
+        boolean song = MediaPlay.KIND_SONG.equals(kind);
+        try {
+            MediaPlay.MediaId mid = MediaPlay.getCachedId(
+                    ctx, kind, reco.title, pkg);
+            if (mid != null) {
+                r.mid = mid;
+                r.id = mid.id;
+                r.midKind = mid.idKind;
+                r.idSrc = "缓存的";
+                FileLog.i("MediaPlay id=cached kind=" + kind
+                        + " title=" + reco.title + " pkg="
+                        + pkg + " idKind=" + r.midKind);
+                return r;
+            }
+            WebIdLookup.LookupResult lr =
+                    WebIdLookup.search(reco.title,
+                            reco.singer, pkg, kind);
+            FileLog.i("MediaPlay id=web kind=" + kind
+                    + " title=" + reco.title + " pkg="
+                    + pkg + " route=" + lr.route
+                    + " http=" + lr.httpCode
+                    + " cands=" + lr.cands.size()
+                    + (lr.failWhy.isEmpty() ? ""
+                            : " why=" + lr.failWhy));
+            if (!lr.failWhy.isEmpty()) {
+                // v1349: 网页搜不到先扣链接（wei 02:28
+                // 定）——他打开过的封面地址、DDG 搜到
+                // 的封面地址里抠 ID；抠到就用。
+                mid = tryMediaPlayLinkRoute(ctx, kind,
+                        reco.title, reco.singer, pkg,
+                        logHead, apiKey, apiBase, apiModel,
+                        tr.wantIdKind);
+                if (mid == null) {
+                    // v1349: 链接也扣不到——按 02:30
+                    // 回落口径，直放不了至少回落到搜
+                    // 索：记一笔待办（他打开封面页时
+                    // 对上号），卡照样上、点卡进 App
+                    // 搜这部剧，不报「没测成」（v1348
+                    // 起 unsupported 那路已是搜索卡；
+                    // 本版 no-match/搜索失败也一样）。
+                    MediaPlay.noteLinkNeed(ctx, kind,
+                            pkg, reco.title);
+                    finishMediaPlayRecoSearchCard(
+                            ctx, kind, reco.title,
+                            pkg, testTag,
+                            linkFailNote(lr.failWhy,
+                                    song),
+                            MediaPlay.encodeSpares(
+                                    reco.spares,
+                                    reco.media),
+                            topStyle, refill);
+                    r.cardDone = true;
+                    return r;
+                }
+                r.mid = mid;
+                r.id = mid.id;
+                r.midKind = mid.idKind;
+                r.idSrc = "链接里扣的";
+                FileLog.i("MediaPlay id=link kind=" + kind
+                        + " title=" + reco.title + " pkg="
+                        + pkg + " id=" + r.id + " idKind="
+                        + r.midKind);
+                return r;
+            }
+            // v1349: 挑歌段抽到 pickMediaIdFromCandidates。
+            mid = pickMediaIdFromCandidates(kind,
+                    reco.title, reco.singer, lr,
+                    tr.wantIdKind, apiKey, apiBase,
+                    apiModel, logHead, testTag, reportPick);
+            if (mid == null) {
+                r.pickFail = true;
+                return r;
+            }
+            r.mid = mid;
+            r.id = mid.id;
+            r.midKind = mid.idKind;
+            r.idSrc = "平台查到的";
+            // v1347: 挑出 ID 先不缓存（同上：播对了才
+            // 缓存；播错了不留毒账）。
+            FileLog.i("MediaPlay id=pick kind=" + kind
+                    + " title=" + reco.title + " pkg="
+                    + pkg + " id=" + r.id + " idKind="
+                    + r.midKind + " src=" + lr.route);
+            return r;
+        } catch (Throwable t) {
+            FileLog.i("MediaPlay lookup fail " + logHead
+                    + " " + t);
+            r.pickFail = true;
+            return r;
+        }
+    }
+
+    /** v1337: 拿不准播放模板时，把声明列表拿去问 AI
+     * 分类（分析通道）。只留两种：搜索（探针已存的
+     * 为准，AI 的只在没有时补一条验过的）与直放（存
+     * 下来以后直接用）。返回分类结果，没有播放模板
+     * 回 null。日志记 AI 认出的两条与存成的模板。 */
+    private MediaPlay.Classify classifyDeeplinks(
+            Context ctx, String pkg,
+            java.util.List<MediaPlay.Declared> declared) {
+        try {
+            android.content.SharedPreferences aiPrefs =
+                    getSharedPreferences("flymebobo_ai",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            String apiKey = AiKey.decrypt(aiPrefs
+                    .getString("aiKey", ""));
+            String apiBase = aiPrefs.getString("aiBase",
+                    "https://api.deepseek.com");
+            String apiModel = aiPrefs.getString("aiModel",
+                    "deepseek-chat");
+            String prompt = AiPrompts.get(this,
+                    AiPrompts.KEY_DEEPLINK_CLASSIFY,
+                    AiPrompts.DEEPLINK_CLASSIFY_DEFAULT)
+                    + "\n平台："
+                    + RecoCard.appDisplayName(pkg)
+                    + "（" + pkg + "）\n声明的深链如下：\n"
+                    + MediaPlay.declaredToText(declared);
+            String out = aiChatOnce(
+                    MultiApi.FN_ANALYSIS,
+                    multiBase("analysis", apiBase),
+                    multiKey("analysis", apiKey),
+                    multiModel("analysis", apiModel),
+                    prompt);
+            if (out == null) {
+                FileLog.i("MediaPlay classify miss pkg="
+                        + pkg + " no-reply");
+                return null;
+            }
+            MediaPlay.Classify c =
+                    MediaPlay.parseClassifyReply(out);
+            if (c == null) {
+                FileLog.i("MediaPlay classify bad pkg="
+                        + pkg + " reply=" + out);
+                return null;
+            }
+            if (c.playTpl != null
+                    && !c.playTpl.isEmpty()) {
+                RootAppDb.savePlayTemplate(ctx, pkg,
+                        c.playTpl, c.playIdKind, "ai");
+            }
+            if (c.searchTpl != null
+                    && !c.searchTpl.isEmpty()) {
+                JSONObject e = RootAppDb.deepLinkEntry(ctx,
+                        pkg);
+                String kept = e == null ? ""
+                        : e.optString("uri", "");
+                if (kept.isEmpty()) {
+                    RootAppDb.saveSearchTemplateIfAbsent(
+                            ctx, pkg, c.searchTpl);
+                }
+            }
+            FileLog.i("MediaPlay classify ai pkg=" + pkg
+                    + " search=" + c.searchTpl + " play="
+                    + c.playTpl + " playIdKind="
+                    + c.playIdKind);
+            if (c.playTpl == null
+                    || c.playTpl.isEmpty()) {
+                return null;
+            }
+            return c;
+        } catch (Throwable t) {
+            FileLog.i("MediaPlay classify fail pkg=" + pkg
+                    + " " + t);
+            return null;
+        }
+    }
+
+    /** v1337: 诊断测试真的发直放链接播一次（App 进
+     * 程起 intent，NEW_TASK；打不开回 false）。 */
+    private boolean fireMediaPlayUri(Context ctx,
+            String uri, String pkg) {
+        try {
+            android.content.Intent it =
+                    new android.content.Intent(
+                            android.content.Intent
+                                    .ACTION_VIEW,
+                            android.net.Uri.parse(uri));
+            it.addFlags(android.content.Intent
+                    .FLAG_ACTIVITY_NEW_TASK);
+            if (pkg != null && !pkg.isEmpty()) {
+                it.setPackage(pkg);
+            }
+            ctx.startActivity(it);
+            return true;
+        } catch (Throwable t) {
+            FileLog.i("MediaPlay test fire fail uri=" + uri
+                    + " " + t);
+            return false;
+        }
+    }
+
+    /** v1337: 诊断测试回 testfb（生产路 testTag 为空，
+     * 不发）。 */
+    private void reportMediaPlayTest(String testTag,
+            boolean ok, String detail) {
+        if (testTag == null || testTag.isEmpty()) return;
+        try {
+            VoiceAnnouncer.reportTestResult(this, testTag,
+                    ok, detail);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -17317,16 +19060,28 @@ aiFastOverride.remove();
                             // v1271: 记下最近放歌的 App——
                             // 推荐歌卡「放」时没 session 就
                             // 拉这家（与当前音乐卡同口径）。
-                            try {
-                                getSharedPreferences(
-                                        "flymebobo_features",
-                                        MODE_PRIVATE).edit()
-                                        .putString(
-                                                "lastMusicPkg",
-                                                statusBarNotification
-                                                        .getPackageName())
-                                        .apply();
-                            } catch (Throwable ignored) {
+                            // v1351: 只记认识的音乐 App——
+                            // 任意带媒体会话的通知都会走到
+                            // 这里（Facebook 播视频也有
+                            // session），不 gate 就把非音乐
+                            // App 记成最近放歌的 App（2026-
+                            // 12-20 05:49 日志：Facebook 被
+                            // 记成 lastMusicPkg，诊断拿它当
+                            // 音乐平台、tpl=none）。
+                            if (RecoCard.isKnownMusicPkg(
+                                    statusBarNotification
+                                            .getPackageName())) {
+                                try {
+                                    getSharedPreferences(
+                                            "flymebobo_features",
+                                            MODE_PRIVATE).edit()
+                                            .putString(
+                                                    "lastMusicPkg",
+                                                    statusBarNotification
+                                                            .getPackageName())
+                                            .apply();
+                                } catch (Throwable ignored) {
+                                }
                             }
                             ensureMusicController();
                             if (this.musicListening) {

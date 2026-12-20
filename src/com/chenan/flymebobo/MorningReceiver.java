@@ -7560,14 +7560,26 @@ public class MorningReceiver extends BroadcastReceiver {
             c.keyword = intent.getStringExtra("keyword");
             c.text = intent.getStringExtra("text");
             c.style = intent.getStringExtra("style");
+            c.directUri = intent.getStringExtra("directUri");
+            c.directId = intent.getStringExtra("directId");
+            c.directIdKind =
+                    intent.getStringExtra("directIdKind");
+            c.spares = intent.getStringExtra("spares");
             if (c.scene == null) c.scene = "";
             if (c.kind == null) c.kind = "";
             if (c.name == null) c.name = "";
             if (c.pkg == null) c.pkg = "";
             if (c.keyword == null) c.keyword = "";
             if (c.style == null) c.style = "";
-            RecoCard.remove(ctx, c.id);
+            if (c.directUri == null) c.directUri = "";
+            if (c.directId == null) c.directId = "";
+            if (c.directIdKind == null) c.directIdKind = "";
+            if (c.spares == null) c.spares = "";
+            // v1351: 撤卡的动作各管各的（顶上统一先撤
+            // 已摘掉——「换一首/换一部」点下去不能先
+            // 撤卡，见下面各分支）。
             if ("dismiss".equals(act)) {
+                RecoCard.remove(ctx, c.id);
                 FileLog.i("RecoCard answer id=" + c.id
                         + " act=dismiss");
                 return;
@@ -7575,6 +7587,7 @@ public class MorningReceiver extends BroadcastReceiver {
             // v1329: 「不感兴趣」——风格踩一脚（下次
             // 同风格推荐变少），卡已撤。
             if ("dislike".equals(act)) {
+                RecoCard.remove(ctx, c.id);
                 if (!c.style.isEmpty()) {
                     StyleReco.noteFeedback(ctx, c.style,
                             false);
@@ -7583,20 +7596,47 @@ public class MorningReceiver extends BroadcastReceiver {
                         + " act=dislike style=" + c.style);
                 return;
             }
-            // v1329: 「换一首/换一部」——从今天的最
-            // 新清单里找下一个同风格、没听过/没看
-            // 过的；没有就不换（不编）。同一天的一
-            // 次推荐名额不重复消耗。
+            // v1350: 「换一首/换一部」——先从这张卡同批
+            // 多备的 5 首/5 部里取下一首（wei 2026-12-20
+            // 02:32 定「还是由 AI 推荐」、02:33 定「推
+            // 荐的时候就多备几首」、点「备 5 首」；备
+            // 选在卡上，点换不用现问 AI）。备选走完了
+            // 再找 AI 要新一批（托给 NS；v1351 起老
+            // 卡没撤，NS 负责上新卡再撤老卡；AI 也没新
+            // 的就把老卡带话留回来）。卡永远不静默消
+            // 失（v1329 那路
+            // nextPick 回空、卡直接没了，是这次修的
+            // 根因；StyleReco.nextPick 不再走这条路）。
             if ("next".equals(act)) {
                 if (!c.style.isEmpty()) {
                     String kind = "video".equals(c.kind)
                             ? StyleReco.KIND_DRAMA
                             : StyleReco.KIND_SONG;
-                    StyleReco.noteSkipped(ctx, kind,
-                            c.name);
-                    String next = StyleReco.nextPick(ctx,
-                            kind, c.style, c.name);
-                    if (next != null && !next.isEmpty()) {
+                    MediaPlay.SpareTake take =
+                            MediaPlay.takeSpare(c.spares);
+                    if (take != null && take.spare != null
+                            && take.spare.title != null
+                            && !take.spare.title.trim()
+                                    .isEmpty()) {
+                        String next =
+                                take.spare.title.trim();
+                        // v1352: 连点去重——同一张卡 2 分
+                        // 钟内取同一个备选第二次，直接跳
+                        // 过（06:24 连点两下取了两次「绿
+                        // 色」、上了两张一样的卡）；跳过
+                        // 时不记 skip、不上卡、不撤老卡。
+                        if (MediaPlay.isNextSwapDup(ctx,
+                                c.id, next)) {
+                            FileLog.i("RecoCard answer id="
+                                    + c.id
+                                    + " act=next dup-skip"
+                                    + " spare=" + next);
+                            return;
+                        }
+                        MediaPlay.markNextSwap(ctx, c.id,
+                                next);
+                        StyleReco.noteSkipped(ctx, kind,
+                                c.name);
                         RecoCard.Card nc =
                                 new RecoCard.Card();
                         nc.scene = c.scene;
@@ -7605,6 +7645,7 @@ public class MorningReceiver extends BroadcastReceiver {
                         nc.keyword = next;
                         nc.pkg = c.pkg;
                         nc.style = c.style;
+                        nc.spares = take.rest;
                         nc.createdAt = System
                                 .currentTimeMillis();
                         nc.id = "reco-" + c.scene + "-"
@@ -7620,17 +7661,58 @@ public class MorningReceiver extends BroadcastReceiver {
                                         + "》，还没听过，要不要"
                                         + "放来听听？";
                         RecoCard.offer(ctx, nc);
+                        // v1351: 新卡先上队，老卡再撤（同
+                        // 一个 handler 里换卡，不留空窗）。
+                        RecoCard.remove(ctx, c.id);
+                        // v1337: 换出来的歌/剧卡也触发直放管线
+                        // （托给 NS 执行；本进程不直接问 AI）。
+                        // v1350: 备选的歌手也带过去（网页查
+                        // ID 时当歌手锚点；视频没有歌手）。
+                        // 查不到 ID 卡照样在，点卡走现成的
+                        // 搜索回落（02:30 口径），不续播错歌。
+                        if ("song".equals(nc.kind)
+                                || "video".equals(nc.kind)) {
+                            sendMediaIdAsk(ctx, nc.kind,
+                                    nc.name,
+                                    take.spare.singer == null
+                                            ? ""
+                                            : take.spare.singer,
+                                    nc.pkg, null);
+                        }
                         FileLog.i("RecoCard answer id="
-                                + c.id + " act=next next="
-                                + next);
+                                + c.id + " act=next spare="
+                                + next + " left=" + take.left);
                     } else {
+                        // v1352: 补批那路也去重——备选空了
+                        // 连点两下会托 NS 问两次 AI、上两
+                        // 张补批卡；同上，2 分钟内同一张
+                        // 卡只托一次。
+                        if (MediaPlay.isNextSwapDup(ctx,
+                                c.id, "refill")) {
+                            FileLog.i("RecoCard answer id="
+                                    + c.id
+                                    + " act=next dup-skip"
+                                    + " refill");
+                            return;
+                        }
+                        MediaPlay.markNextSwap(ctx, c.id,
+                                "refill");
+                        sendMediaRecoRefill(ctx, c);
                         FileLog.i("RecoCard answer id="
-                                + c.id + " act=next none");
+                                + c.id + " act=next refill");
                     }
+                } else {
+                    // v1351: 风格空的卡点换——不撤卡（卡
+                    // 留在面板上），只记一行；面板只在
+                    // style 非空时显示换一首/换一部，正常
+                    // 点不到这里。
+                    FileLog.i("RecoCard answer id=" + c.id
+                            + " act=next no-style");
                 }
                 return;
             }
             if ("play".equals(act)) {
+                RecoCard.remove(ctx, c.id);
                 // v1290: 面板侧已走搜歌深链时这里只记账，
                 // 不再发 RECO_PLAY（不续队列按播放）。
                 boolean panelOpen = intent.getBooleanExtra(
@@ -7642,25 +7724,85 @@ public class MorningReceiver extends BroadcastReceiver {
                         StyleReco.noteFeedback(ctx, c.style,
                                 true);
                     }
+                    // v1347: 面板已发出卡自带的直放链接，
+                    // 武装播放证实（播对了才缓存这条 ID）。
+                    MediaPlay.armPlayConfirm(c.kind, c.name,
+                            c.pkg, c.directId, c.directIdKind,
+                            c.directUri);
+                    // v1353: 面板侧用的小窗值与窗口模式
+                    // 结果（随广播来；没有就回落到本进程
+                    // 静态值／空）——面板在 SystemUI 进程，
+                    // 它的日志到不了导出文件，这里是唯一
+                    // 能看见 mini 真值的行。
+                    boolean panelMini = intent.getBooleanExtra(
+                            "panelMini", FeatureFlags.miniwindow);
+                    String panelWin = intent.getStringExtra(
+                            "panelWin");
+                    if (panelWin == null) {
+                        panelWin = "";
+                    }
                     FileLog.i("RecoCard answer id=" + c.id
-                            + " act=play panelOpen deepLink");
+                            + " act=play panelOpen deepLink"
+                            + " mini=" + panelMini
+                            + " win=" + panelWin);
                     return;
                 }
                 // v1290: 面板没走深链时这里也先试一次搜
                 // 歌深链（resolveOpen，song 档；搜得到
                 // 就直接打开搜索页、不发 RECO_PLAY；搜不
                 // 到回落到原有前台拉起＋等 Session 按播放）。
-                RecoCard.OpenPlan p =
-                        RecoCard.resolveOpen(ctx, c);
-                if (p != null && "search".equals(p.mode)
-                        && p.uri != null && !p.uri.isEmpty()) {
-                    boolean ok = openRecoPlan(ctx, p, c, false);
+                // v1337: 直放档（resolveOpen 读到记下的直放
+                // 链接）与搜索档都先走深链；直放档直接播，
+                // 不续队列。
+                // v1345: 放也跟 miniwindow 设置走（wei
+                // 2026-12-19 20:20 定「全部统一」；v1334
+                // 的 false 全屏已撤）。面板没走深链时
+                // 这里补发。
+                // v1346: 卡自带的直放链接优先发（卡上没带
+                // 才走下面 resolveOpen 找链接账；23:06 那
+                // 次链接账读不到、回落续队列放了别的歌）。
+                if (c.directUri != null
+                        && !c.directUri.isEmpty()) {
+                    RecoCard.OpenPlan p2 =
+                            new RecoCard.OpenPlan();
+                    p2.mode = "direct";
+                    p2.uri = c.directUri;
+                    p2.pkg = c.pkg;
+                    p2.detail = "卡自带的直放链接";
+                    boolean ok = openRecoPlan(ctx, p2, c,
+                            FeatureFlags.miniwindow);
                     if (ok && !c.style.isEmpty()) {
                         StyleReco.noteFeedback(ctx, c.style,
                                 true);
                     }
                     FileLog.i("RecoCard answer id=" + c.id
-                            + " act=play deepLink mode=search"
+                            + " act=play deepLink mode=card-direct"
+                            + " ok=" + ok + " mini="
+                            + FeatureFlags.miniwindow);
+                    return;
+                }
+                RecoCard.OpenPlan p =
+                        RecoCard.resolveOpen(ctx, c);
+                // v1346: resolveOpen 查账留一行（下次再 miss
+                // 时日志里看得见 mode、有没有 uri、账里几条）。
+                FileLog.i("RecoCard answer id=" + c.id
+                        + " act=play resolveOpen mode="
+                        + (p == null ? "null" : p.mode)
+                        + " uriEmpty=" + (p == null
+                                || p.uri == null
+                                || p.uri.isEmpty())
+                        + " links=" + RecoCard.linkCount(ctx));
+                if (p != null && ("search".equals(p.mode)
+                        || "direct".equals(p.mode))
+                        && p.uri != null && !p.uri.isEmpty()) {
+                    boolean ok = openRecoPlan(ctx, p, c,
+                            FeatureFlags.miniwindow);
+                    if (ok && !c.style.isEmpty()) {
+                        StyleReco.noteFeedback(ctx, c.style,
+                                true);
+                    }
+                    FileLog.i("RecoCard answer id=" + c.id
+                            + " act=play deepLink mode=" + p.mode
                             + " ok=" + ok + " " + p.detail);
                     return;
                 }
@@ -7688,10 +7830,13 @@ public class MorningReceiver extends BroadcastReceiver {
                 }
                 boolean launched = panelDid;
                 if (!panelDid) {
-                    launched = launchAppPkg(ctx, pkg, false);
+                    // v1345: 补拉也跟 miniwindow 设置走。
+                    launched = launchAppPkg(ctx, pkg,
+                            FeatureFlags.miniwindow);
                     FileLog.i("RecoPlay fgLaunch pkg="
                             + pkg + " ok=" + launched
-                            + " via=app");
+                            + " via=app mini="
+                            + FeatureFlags.miniwindow);
                 }
                 Intent play = new Intent(
                         NotificationService.ACTION_RECO_PLAY);
@@ -7711,6 +7856,7 @@ public class MorningReceiver extends BroadcastReceiver {
                 return;
             }
             if ("open".equals(act)) {
+                RecoCard.remove(ctx, c.id);
                 RecoCard.OpenPlan p =
                         RecoCard.resolveOpen(ctx, c);
                 boolean panelOpen = intent.getBooleanExtra(
@@ -7722,6 +7868,12 @@ public class MorningReceiver extends BroadcastReceiver {
                     // 刷新一次用过的链接；搜索档无账
                     // 可记。不再重复打开。
                     ok = true;
+                    // v1347: 面板已发出直放/直达链接，武装
+                    // 播放证实（播对了才缓存这条 ID；搜索
+                    // 档没 ID，武装里提不到就不武装）。
+                    MediaPlay.armPlayConfirm(c.kind, c.name,
+                            c.pkg, c.directId, c.directIdKind,
+                            c.directUri);
                     // v1329: 点了「打开看看」＝接受了
                     // 这次风格推荐。
                     if (!c.style.isEmpty()) {
@@ -7733,10 +7885,41 @@ public class MorningReceiver extends BroadcastReceiver {
                         RecoCard.saveLink(ctx, c.name,
                                 c.kind, p.pkg, p.uri);
                     }
+                    // v1353: 面板侧用的小窗值与窗口模式
+                    // 结果（同 play 分支）。
+                    boolean panelMini = intent.getBooleanExtra(
+                            "panelMini", FeatureFlags.miniwindow);
+                    String panelWin = intent.getStringExtra(
+                            "panelWin");
+                    if (panelWin == null) {
+                        panelWin = "";
+                    }
                     FileLog.i("RecoCard answer id=" + c.id
                             + " act=open mode=" + p.mode
                             + " ok=" + ok + " panelOpen "
-                            + p.detail);
+                            + p.detail
+                            + " mini=" + panelMini
+                            + " win=" + panelWin);
+                } else if (c.directUri != null
+                        && !c.directUri.isEmpty()) {
+                    // v1346: 卡自带的直放链接优先发（同 play
+                    // 分支；视频卡「打开看看」也走这里）。
+                    RecoCard.OpenPlan p2 =
+                            new RecoCard.OpenPlan();
+                    p2.mode = "direct";
+                    p2.uri = c.directUri;
+                    p2.pkg = c.pkg;
+                    p2.detail = "卡自带的直放链接";
+                    ok = openRecoPlan(ctx, p2, c,
+                            FeatureFlags.miniwindow);
+                    if (ok && !c.style.isEmpty()) {
+                        StyleReco.noteFeedback(ctx, c.style,
+                                true);
+                    }
+                    FileLog.i("RecoCard answer id=" + c.id
+                            + " act=open mode=card-direct"
+                            + " ok=" + ok + " mini="
+                            + FeatureFlags.miniwindow);
                 } else {
                     ok = openRecoPlan(ctx, p, c,
                             FeatureFlags.miniwindow);
@@ -7750,6 +7933,7 @@ public class MorningReceiver extends BroadcastReceiver {
                 }
                 return;
             }
+            RecoCard.remove(ctx, c.id);
             FileLog.i("RecoCard answer id=" + c.id
                     + " act=" + act + " unknown");
         } catch (Throwable t) {
@@ -7790,6 +7974,12 @@ public class MorningReceiver extends BroadcastReceiver {
                                 && c != null) {
                             RecoCard.saveLink(ctx, c.name,
                                     c.kind, p.pkg, p.uri);
+                            // v1347: 直放链接发出，武装播放
+                            // 证实（播对了才缓存这条 ID；
+                            // 搜索档不走这里）。
+                            MediaPlay.armPlayConfirm(c.kind,
+                                    c.name, c.pkg, c.directId,
+                                    c.directIdKind, p.uri);
                         }
                         return true;
                     }
@@ -7871,6 +8061,221 @@ public class MorningReceiver extends BroadcastReceiver {
 * 手动点按不计节流、不写去重账，安静时段
 * 不拦手动测试，总开关与题材静默照常拦
 * （与触发检测组同口径）。 */
+/** v1340: 歌曲/视频直放随机测试（诊断页「立即测试」）。
+ * v1337–v1339 是从池子里随机抽一首他听过的歌/看过
+ * 的剧再问 ID；池子本来就脏（放歌记录里的署名行/
+ * 歌词句），抽它就是打地鼠。wei 12:26–12:27 定诊
+ * 断本来就是随机推荐（「本来就随机推荐」），改成
+ * 让 AI 按他现在的风格＋常听/常看＋常听歌手随机
+ * 推荐一首/一部（标题＋ID 一次给回来），托给 NS
+ * 跑完整管线（问 AI 推荐 → 合成直放链接 → 真发
+ * 出去播），结果由 NS 回 testfb。池子不再参与诊
+ * 断（真实推荐流还用它，v1339 的过滤还在）。 */
+/** v1351: 诊断视频兜底风格——诊断剧测试（recoTest
+ * drama）固定写悬疑犯罪（见下）；视频诊断（直接问
+ * AI 推荐那路）归纳没证据时用同一个值作锚点问 AI，
+ * 不空手问（2026-12-20 05:49 日志：视频诊断
+ * reco=noground、补批 AI 回 {}）。歌诊断没有对应
+ * 的测试风格，传空、没数据时照旧 noground。
+ * v1352: 诊断视频锚点剧——光给风格词不够，AI
+ * 三次回 {}（06:24/06:25/06:50 日志）：风格词
+ * 后面没有具体剧名可依。锚点用《白夜追凶》（剧
+ * 测试那路推荐过、他也点过，是他看过的剧；凡
+ * 人修仙传是修仙不是悬疑犯罪，配不上这个风格，
+ * 不作锚点）。 */
+private static final String DIAG_VIDEO_STYLE =
+        "悬疑犯罪";
+private static final String DIAG_VIDEO_ANCHOR =
+        "白夜追凶";
+
+private static void recoDirectPlayTest(Context ctx,
+        String kind, String testTag) {
+    try {
+        boolean song = "songplay".equals(kind);
+        String pkg = song
+                ? RecoCard.pickMusicPkg(ctx, null)
+                : RecoCard.videoAppPkg(ctx);
+        if (pkg == null || pkg.isEmpty()) {
+            VoiceAnnouncer.reportTestResult(ctx, testTag,
+                    false, "没测成：手机上没装认识的"
+                    + (song ? "音乐 App" : "视频 App"));
+            return;
+        }
+        if (song) {
+            sendMediaRecoAsk(ctx, "song", pkg, testTag);
+        } else {
+            // v1351: 视频诊断带兜底风格（与剧测试同值）。
+            // v1352: 再带锚点剧（光给风格词 AI 回 {}，
+            // 见 DIAG_VIDEO_ANCHOR）。
+            sendMediaRecoAsk(ctx, "video", pkg, testTag,
+                    DIAG_VIDEO_STYLE, DIAG_VIDEO_ANCHOR);
+        }
+    } catch (Throwable t) {
+        FileLog.i("MediaPlay test fail kind=" + kind
+                + " " + t);
+        try {
+            VoiceAnnouncer.reportTestResult(ctx, testTag,
+                    false, "没测成：异常 " + t);
+        } catch (Throwable ignored) {
+        }
+    }
+}
+
+/** v1348: 视频直放分平台测试——诊断页每家各一
+ * 行，点哪家测哪家：先验这家装没装（没装报没测
+ * 成，不托给 NS），装了托给 NS 跑完整管线（问 AI
+ * 推荐一部 → 网页搜 ID → 合成直放链接 → 上面板
+ * 一张卡；腾讯/芒果查 ID 不支持，卡上点开进 App
+ * 搜）。 */
+private static void recoDirectPlayTestPkg(Context ctx,
+        String pkg, String name, String testTag) {
+    try {
+        android.content.pm.PackageManager pm =
+                ctx.getPackageManager();
+        if (pm.getLaunchIntentForPackage(pkg) == null) {
+            VoiceAnnouncer.reportTestResult(ctx, testTag,
+                    false, "没测成：手机上没装" + name);
+            return;
+        }
+        // v1351: 视频诊断带兜底风格（与剧测试同值）。
+        // v1352: 再带锚点剧（见 DIAG_VIDEO_ANCHOR）。
+        sendMediaRecoAsk(ctx, "video", pkg, testTag,
+                DIAG_VIDEO_STYLE, DIAG_VIDEO_ANCHOR);
+    } catch (Throwable t) {
+        FileLog.i("MediaPlay test fail pkg=" + pkg
+                + " " + t);
+        try {
+            VoiceAnnouncer.reportTestResult(ctx, testTag,
+                    false, "没测成：异常 " + t);
+        } catch (Throwable ignored) {
+        }
+    }
+}
+
+/** v1340: 诊断随机推荐托给 NS（ACTION_MEDIA_RECO_ASK；
+ * 不带标题——标题由 NS 里 AI 按风格＋常听/常看＋
+ * 常听歌手随机推荐出来。仿 ACTION_SHOP_TITLE_ASK
+ * 同形）。 */
+private static void sendMediaRecoAsk(Context ctx,
+        String kind, String pkg, String testTag) {
+    sendMediaRecoAsk(ctx, kind, pkg, testTag, null);
+}
+
+/** v1351: 同上，带兜底风格——诊断归纳没结论、也
+ * 没有常听/常看标题时，NS 用这个风格问 AI，不空
+ * 手问（视频诊断传 DIAG_VIDEO_STYLE；歌诊断传
+ * 空）。 */
+private static void sendMediaRecoAsk(Context ctx,
+        String kind, String pkg, String testTag,
+        String fallbackStyle) {
+    sendMediaRecoAsk(ctx, kind, pkg, testTag,
+            fallbackStyle, null);
+}
+
+/** v1352: 同上，再带锚点剧——兜底风格后面没有具
+ * 体剧名可依时，NS 把锚点剧拼进提示词（视频诊
+ * 断传 DIAG_VIDEO_ANCHOR；歌诊断不传）。 */
+private static void sendMediaRecoAsk(Context ctx,
+        String kind, String pkg, String testTag,
+        String fallbackStyle, String fallbackAnchor) {
+    try {
+        android.content.Intent ask =
+                new android.content.Intent(
+                        NotificationService
+                                .ACTION_MEDIA_RECO_ASK);
+        ask.putExtra("kind", kind);
+        ask.putExtra("pkg", pkg);
+        if (testTag != null) {
+            ask.putExtra("testTag", testTag);
+        }
+        if (fallbackStyle != null
+                && !fallbackStyle.isEmpty()) {
+            ask.putExtra("fallbackStyle", fallbackStyle);
+        }
+        if (fallbackAnchor != null
+                && !fallbackAnchor.isEmpty()) {
+            ask.putExtra("fallbackAnchor", fallbackAnchor);
+        }
+        ctx.sendBroadcast(ask);
+        FileLog.i("MediaPlay reco ask kind=" + kind
+                + " pkg=" + pkg
+                + (testTag == null ? ""
+                        : " tag=" + testTag));
+    } catch (Throwable ignored) {
+    }
+}
+
+/** v1350: 备选走完了，找 AI 要新一批（同风格、同
+ * 平台；托给 NS 跑推荐管线）。v1351 起老卡没撤
+ * （点换时老卡留在面板上）——NS 负责：新一批到
+ * 了上新卡再撤老卡，AI 没新的就把老卡带话留回来
+ * （今天同风格的新歌就这一首了
+ * / 新剧 / 新电影就这一部了）。老卡全貌带过去，
+ * NS 才拼得回同一张卡；exclude 带上跳过的这首＋
+ * 已备完那批的标题，新一批不再重复。 */
+private static void sendMediaRecoRefill(Context ctx,
+        RecoCard.Card c) {
+    try {
+        android.content.Intent ask =
+                new android.content.Intent(
+                        NotificationService
+                                .ACTION_MEDIA_RECO_ASK);
+        ask.putExtra("kind", c.kind);
+        ask.putExtra("pkg", c.pkg);
+        ask.putExtra("refillId", c.id);
+        ask.putExtra("refillScene", c.scene);
+        ask.putExtra("refillName", c.name);
+        ask.putExtra("refillKeyword", c.keyword);
+        ask.putExtra("refillText", c.text);
+        ask.putExtra("refillStyle", c.style);
+        ask.putExtra("refillDirectUri", c.directUri);
+        ask.putExtra("refillDirectId", c.directId);
+        ask.putExtra("refillDirectIdKind", c.directIdKind);
+        MediaPlay.SpareBatch b =
+                MediaPlay.decodeSpares(c.spares);
+        ask.putExtra("refillMedia", b.media);
+        StringBuilder ex = new StringBuilder();
+        ex.append(c.name);
+        for (MediaPlay.Reco r : b.spares) {
+            if (r == null || r.title == null
+                    || r.title.trim().isEmpty()) continue;
+            ex.append('\n').append(r.title.trim());
+        }
+        ask.putExtra("refillExclude", ex.toString());
+        ctx.sendBroadcast(ask);
+        FileLog.i("MediaPlay reco refill kind=" + c.kind
+                + " pkg=" + c.pkg + " style=" + c.style);
+    } catch (Throwable ignored) {
+    }
+}
+
+/** v1337: 直放问询托给 NS（「换一首/换一部」用；仿
+ * ACTION_SHOP_TITLE_ASK 同形）。v1340：诊断随机测
+ * 试改走 sendMediaRecoAsk，不再托这条。 */
+private static void sendMediaIdAsk(Context ctx,
+        String kind, String title, String artist,
+        String pkg, String testTag) {
+    try {
+        android.content.Intent ask =
+                new android.content.Intent(
+                        NotificationService
+                                .ACTION_MEDIA_ID_ASK);
+        ask.putExtra("kind", kind);
+        ask.putExtra("title", title);
+        ask.putExtra("artist", artist);
+        ask.putExtra("pkg", pkg);
+        if (testTag != null) {
+            ask.putExtra("testTag", testTag);
+        }
+        ctx.sendBroadcast(ask);
+        FileLog.i("MediaPlay ask kind=" + kind
+                + " title=" + title + " pkg=" + pkg
+                + (testTag == null ? ""
+                        : " tag=" + testTag));
+    } catch (Throwable ignored) {
+    }
+}
+
 private static void recoTest(Context ctx,
 Intent intent) {
 String kind = intent.getStringExtra("kind");
@@ -7881,6 +8286,37 @@ boolean noDedup = intent.getBooleanExtra(
 EXTRA_DIAG_NODEDUP, false);
 if (kind == null) kind = "";
 if (testTag == null || testTag.isEmpty()) return;
+// v1337: 歌曲/视频直放随机测试——不走心语生成路：
+// 从池子里随机抽一首/一部（不写死），托给 NS 跑完
+// 整管线（问 AI 要 ID → 合成直放链接 → 上面板一
+// 张卡，点卡才播；v1344 起诊断不再直接发播放），
+// 结果由 NS 回 testfb。
+if ("songplay".equals(kind) || "videoplay".equals(kind)) {
+    recoDirectPlayTest(ctx, kind, testTag);
+    return;
+}
+// v1348: 视频直放分平台测试（诊断页每家各一行）。
+if ("videoplay_iqiyi".equals(kind)) {
+    recoDirectPlayTestPkg(ctx, "com.qiyi.video",
+            "爱奇艺", testTag);
+    return;
+}
+if ("videoplay_qqlive".equals(kind)) {
+    recoDirectPlayTestPkg(ctx, "com.tencent.qqlive",
+            "腾讯视频", testTag);
+    return;
+}
+if ("videoplay_youku".equals(kind)) {
+    recoDirectPlayTestPkg(ctx, "com.youku.phone",
+            "优酷", testTag);
+    return;
+}
+if ("videoplay_mango".equals(kind)) {
+    recoDirectPlayTestPkg(ctx,
+            "com.hunantv.imgo.activity", "芒果TV",
+            testTag);
+    return;
+}
 try {
 if (!xinyuGate(ctx)) {
 VoiceAnnouncer.reportTestResult(ctx,
@@ -7943,7 +8379,7 @@ recoName = "退后";
 material = ""
 + "追剧推荐：推荐《白夜追凶》这部剧。";
 recoName = "白夜追凶";
-style = "悬疑犯罪";
+style = DIAG_VIDEO_STYLE;
 } else if ("food".equals(kind)) {
 // v1329: 附近美食测试——现调一次高德周边餐饮
 // POI，按口味挑一家；没位置/没匹配到当场报
@@ -7960,8 +8396,42 @@ material = "到饭点了，他在公司附近。附近推荐："
 + pick[0];
 recoName = pick[1];
 recoApp = RecoCard.PKG_AMAP;
-} else if ("shop".equals(kind)
-|| "direct".equals(kind)) {
+} else if ("direct".equals(kind)) {
+// v1346: 第二次直达必须测直达——从记忆里挑一家已记
+// 下链接的店（23:11 两次都拿写死的「老街砂锅米线」
+// 跑搜索档，记忆里没它链接，直达那档一次没测到）。
+// 记忆里还没有可直达的店就不跑（不拿搜索卡充数）。
+org.json.JSONObject remembered = null;
+try {
+java.util.List<org.json.JSONObject> links =
+RecoCard.allLinks(ctx);
+for (org.json.JSONObject o : links) {
+if (o != null && "shop".equals(
+o.optString("kind", ""))) {
+remembered = o;
+break;
+}
+}
+} catch (Throwable ignored) {
+}
+if (remembered == null) {
+VoiceAnnouncer.reportTestResult(ctx,
+testTag, false,
+"没测成：记忆里还没有可直达的店，"
++ "先用一次再测");
+return;
+}
+shopKey = remembered.optString("name", "");
+recoApp = remembered.optString("pkg", "");
+if (shopKey.isEmpty() || recoApp.isEmpty()) {
+VoiceAnnouncer.reportTestResult(ctx,
+testTag, false,
+"没测成：记下的直达店缺名字或包名");
+return;
+}
+material = ""
++ "常去的店推荐：" + shopKey + "。";
+} else if ("shop".equals(kind)) {
 material = ""
 + "常去的店推荐：老街砂锅米线。";
 shopKey = "老街砂锅米线";

@@ -113,6 +113,13 @@ public final class StyleReco {
         /** 结论风格（空＝还在学）。 */
         public String topStyle = "";
         public int topShare = 0;
+        /** 没过 30% 结论线时的第一名（弱锚点；v1343：
+         * 风格在 30% 线上下抖动时——v1342 日志：18:55/
+         * 19:00 是空的，19:00:40 又是抒情流行 30%——
+         * 推荐提示词里留一个弱锚点，不至于整行消失；
+         * 结论仍以 concluded 为准，弱锚点只给推荐用）。 */
+        public String weakStyle = "";
+        public int weakShare = 0;
         public int topCount = 0;
         /** 第二风格（换口味用）。 */
         public String secondStyle = "";
@@ -623,6 +630,12 @@ public final class StyleReco {
             r.learningWhy = "听得最散，最高的"
                     + r.topStyle + "只占 " + r.topShare
                     + "%，未过 " + SHARE_MIN + "%";
+            // v1343: 没过线也把第一名留下来当弱锚点
+            // （推荐提示词用）；结论仍是不下（concluded
+            // 假），topStyle/topShare 照旧清空，别的
+            // 调用方只认 concluded，不受影响。
+            r.weakStyle = r.topStyle;
+            r.weakShare = r.topShare;
             r.topStyle = "";
             r.topShare = 0;
             return r;
@@ -944,6 +957,57 @@ public final class StyleReco {
                         out.add(e);
                     }
                 }
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    /** v1340: 已转正的常听/常看标题（干净真名）：只读
+     * 记忆本里已转正的习惯条目（H_LISTEN/H_WATCH），
+     * 标题去小类前缀；结论条目本身跳过；爱听/爱看
+     * 前缀的跳过。播放记录不进这里（脏标题的来源，
+     * 署名行与歌词句都从那里漏进来）。去重、上限
+     * 30 条；诊断随机推荐的提示词拿这份干净单子当
+     * 锚点。 */
+    public static List<String> confirmedHabitTitles(
+            Context ctx, boolean drama) {
+        List<String> out = new ArrayList<>();
+        if (ctx == null) return out;
+        try {
+            JSONObject mem = AiMemory.load(ctx);
+            if (mem == null) return out;
+            JSONArray habits = mem.optJSONArray("habits");
+            if (habits == null) return out;
+            String wantSub = drama ? MemorySub.H_WATCH
+                    : MemorySub.H_LISTEN;
+            String skipPrefix = drama ? "爱看" : "爱听";
+            Set<String> seen = new HashSet<>();
+            for (int i = 0; i < habits.length()
+                    && out.size() < 30; i++) {
+                JSONObject h = habits.optJSONObject(i);
+                if (h == null
+                        || !MemorySub.isConfirmed(h)) {
+                    continue;
+                }
+                String text = h.optString("text", "");
+                if (text.isEmpty()
+                        || !wantSub.equals(MemorySub.subOf(
+                                "habits", h, null, null))) {
+                    continue;
+                }
+                if (XinyuEnh.isStyleEntry(ctx,
+                        "habits", text)) {
+                    continue;
+                }
+                String bare = XinyuEnh.habitBareName(text);
+                if (bare.isEmpty()
+                        || bare.startsWith(skipPrefix)) {
+                    continue;
+                }
+                String n = XinyuEnh.normTitle(bare);
+                if (n.isEmpty() || !seen.add(n)) continue;
+                out.add(bare);
             }
         } catch (Throwable ignored) {
         }

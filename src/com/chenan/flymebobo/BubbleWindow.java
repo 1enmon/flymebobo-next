@@ -2168,6 +2168,11 @@ public class BubbleWindow {
     private long recoAt;
     private long recoSeq = -1;
     private String recoSuppressed;
+    // v1353: 最近一次卡片「放」/「打开看看」用的小窗
+    // 值与窗口模式结果（随广播带到 App 进程记日志，
+    // 面板在 SystemUI 进程、日志到不了导出文件）。
+    private boolean lastCardMini = true;
+    private String lastCardWin = "none";
     private String activeTodoText;
     private String activeTodoWhy;
     private boolean activeTodoWhyOpen;
@@ -5614,7 +5619,8 @@ public class BubbleWindow {
 
     /** 告知条点按：打开 App 直达 Ai 卡体检详情
      *  （MainActivity 侧 jumpHealth extra 落点 +
-     *  markSeen 降级闪请）。 */
+     *  markSeen 降级闪请）。
+     *  v1345：跟 miniwindow 设置走（全部统一）。 */
     private void openBorrowHealthDetail() {
         try {
             android.content.Intent i = app
@@ -5623,7 +5629,9 @@ public class BubbleWindow {
                             "com.chenan.flymebobo");
             if (i != null) {
                 i.putExtra("jumpHealth", true);
-                openIntent(i, false);
+                openIntent(i, FeatureFlags.miniwindow);
+                FileLog.i("Borrow open health mini="
+                        + FeatureFlags.miniwindow);
             }
         } catch (Throwable ignored) {
         }
@@ -16393,6 +16401,13 @@ public class BubbleWindow {
                 panelOpen = recoOpenDirect(c);
             } else if ("play".equals(act)) {
                 Context appCtx = impAppCtx();
+                // v1353: 点「放」那一刻现读小窗设置（镜像
+                // 文件优先，静态活值兜底——广播没同步时
+                // 静态值会陈旧）；窗口模式结果记下来，随
+                // 广播带到 App 进程记进日志。
+                boolean mini = FeatureFlags.miniwindowNow();
+                lastCardMini = mini;
+                lastCardWin = "none";
                 // v1290: 音乐推荐也走深链——先试搜歌深链
                 // （resolveOpen，song 档；搜得到就直接
                 // 进音乐 App 搜这首歌，不走 MediaSession
@@ -16403,9 +16418,44 @@ public class BubbleWindow {
                 boolean deepLinked = false;
                 boolean didSomething = false;
                 if (appCtx != null) {
+                    // v1346: 卡自带的直放链接优先发（wei
+                    // 2026-12-19 23:24 定：APP 能放，格式
+                    // 是对的；卡点「放」没发链接是链接账
+                    // 读不到——卡自己带上链接，直接发，
+                    // 不再经过 resolveOpen 找链接账）。
+                    if (c.directUri != null
+                            && !c.directUri.isEmpty()) {
+                        try {
+                            Intent it = new Intent(
+                                    Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(
+                                            c.directUri));
+                            // v1353: 深链 Intent 没 component，
+                            // 包名得由卡上带（c.pkg），不然
+                            // Flyme 小窗路拿不到包名直接跳过。
+                            if (openIntent(it, mini, c.pkg)) {
+                                deepLinked = true;
+                                didSomething = true;
+                                panelOpen = true;
+                                lastCardWin =
+                                        MiniWindow.lastOutcome;
+                                FileLog.i("RecoCard play"
+                                        + " deepLink mode=card-direct"
+                                        + " pkg=" + c.pkg
+                                        + " song=" + c.name
+                                        + " mini=" + mini
+                                        + " win=" + lastCardWin);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (!deepLinked) {
                     RecoCard.OpenPlan p =
                             RecoCard.resolveOpen(appCtx, c);
-                    if (p != null && "search".equals(p.mode)
+                    // v1337: 直放档（记下的直放链接）与搜索
+                    // 档都直接发深链；直放档直接播，不续队列。
+                    if (p != null && ("search".equals(p.mode)
+                            || "direct".equals(p.mode))
                             && p.uri != null
                             && !p.uri.isEmpty()) {
                         try {
@@ -16413,17 +16463,29 @@ public class BubbleWindow {
                                     Intent.ACTION_VIEW,
                                     android.net.Uri.parse(
                                             p.uri));
-                            if (openIntent(it, false)) {
+                            // v1345: 放也跟 miniwindow 设置走
+                            // （wei 2026-12-19 20:20 定「改成
+                            // 跟打开一样，跟小窗设置走」「全部
+                            // 统一」；v1334 的 false 全屏已撤）。
+                            // v1353: 包名由管线定（p.pkg），同
+                            // 上，不带包名 Flyme 小窗路跳过。
+                            if (openIntent(it, mini, p.pkg)) {
                                 deepLinked = true;
                                 didSomething = true;
                                 panelOpen = true;
+                                lastCardWin =
+                                        MiniWindow.lastOutcome;
                                 FileLog.i("RecoCard play"
-                                        + " deepLink mode=search"
+                                        + " deepLink mode="
+                                        + p.mode
                                         + " pkg=" + p.pkg
-                                        + " song=" + c.name);
+                                        + " song=" + c.name
+                                        + " mini=" + mini
+                                        + " win=" + lastCardWin);
                             }
                         } catch (Throwable ignored) {
                         }
+                    }
                     }
                 }
                 if (!deepLinked) {
@@ -16434,6 +16496,9 @@ public class BubbleWindow {
                             && pkg.equals(lightMusicData.pkg)) {
                         sendMusicControl("play", -1);
                         panelPlay = true;
+                        // v1353: 有 Session 直接按播放，没
+                        // 拉起新窗口。
+                        lastCardWin = "session";
                         FileLog.i("RecoCard play direct pkg="
                                 + pkg + " song=" + c.name
                                 + " session=current");
@@ -16452,15 +16517,23 @@ public class BubbleWindow {
                                     appCtx.getPackageManager()
                                     .getLaunchIntentForPackage(
                                             pkg);
-                            if (li != null
-                                    && openIntent(li, false)) {
-                                panelLaunched = true;
+                            // v1345: 兜底拉起也跟 miniwindow
+                            // 设置走（同上）。v1353: 包名由
+                            // pickMusicPkg 定，同上。
+                            if (li != null) {
+                                if (openIntent(li, mini, pkg)) {
+                                    panelLaunched = true;
+                                }
+                                lastCardWin =
+                                        MiniWindow.lastOutcome;
                             }
                         } catch (Throwable ignored) {
                         }
                         FileLog.i("RecoPlay fgLaunch pkg="
                                 + pkg + " ok=" + panelLaunched
-                                + " via=panel song=" + c.name);
+                                + " via=panel song=" + c.name
+                                + " mini=" + mini
+                                + " win=" + lastCardWin);
                     }
                     // v1284: 点「放」后仍自动收面板
                     // （v1280 规则）——放歌走 openIntent
@@ -16503,7 +16576,29 @@ public class BubbleWindow {
             // 一首/换一部靠它认卡）。
             i.putExtra("style", c.style == null ? ""
                     : c.style);
+            // v1346: 卡自带的直放链接也带过去（NS 侧重建
+            // 卡时接着用，面板没发时 NS 侧补发）。
+            i.putExtra("directUri", c.directUri == null ? ""
+                    : c.directUri);
+            // v1347: 直放链接对应的 ID 也带过去（NS 侧
+            // 发链接时武装播放证实，播对了才缓存）。
+            i.putExtra("directId", c.directId == null ? ""
+                    : c.directId);
+            i.putExtra("directIdKind",
+                    c.directIdKind == null ? ""
+                            : c.directIdKind);
+            // v1350: 同批多备的 5 首/5 部也带过去（换一首/
+            // 换一部先从这里取下一首；空＝备选已备完）。
+            i.putExtra("spares", c.spares == null ? ""
+                    : c.spares);
             i.putExtra("act", act);
+            // v1353: 面板侧用的小窗值与窗口模式结果带到
+            // App 进程（面板在 SystemUI 进程，日志到不
+            // 了导出文件；MorningReceiver 记进日志）。
+            if ("play".equals(act) || "open".equals(act)) {
+                i.putExtra("panelMini", lastCardMini);
+                i.putExtra("panelWin", lastCardWin);
+            }
             if (panelOpen) i.putExtra("panelOpen", true);
             if (panelPlay) i.putExtra("panelPlay", true);
             if (panelLaunched) {
@@ -16512,9 +16607,19 @@ public class BubbleWindow {
             app.sendBroadcast(i);
         } catch (Throwable ignored) {
         }
-        recoSuppressed = c.id;
-        recoCache = null;
-        recoAt = 0;
+        // v1351: 「换一首/换一部」不抑制、不清缓存
+        // ——卡要留在面板上等补批结果（备选直接换新
+        // 卡、补批到了上新卡、没新的老卡带话回来）；
+        // 抑制只给真正消费/丢弃卡的动作（放/打开看
+        // 看/不要/不感兴趣）。之前这里无条件抑制，
+        // 补批回来的同 id 老卡被 peek 拦住、面板上再
+        // 也看不见（2026-12-20 05:49 日志：
+        // recoSuppressed=reco-test-drama-…、peek=null）。
+        if (!"next".equals(act)) {
+            recoSuppressed = c.id;
+            recoCache = null;
+            recoAt = 0;
+        }
         rebuildLightPanelRows();
     }
 
@@ -16531,6 +16636,36 @@ public class BubbleWindow {
         try {
             Context appCtx = impAppCtx();
             if (appCtx == null || c == null) return false;
+            // v1353: 点「打开看看」那一刻现读小窗设置
+            // （同 play 分支：镜像文件优先，静态值兜底）。
+            boolean mini = FeatureFlags.miniwindowNow();
+            lastCardMini = mini;
+            lastCardWin = "none";
+            // v1346: 卡自带的直放链接优先发（同 play 分支；
+            // 视频卡「打开看看」也走这里）。
+            if (c.directUri != null
+                    && !c.directUri.isEmpty()) {
+                try {
+                    Intent it = new Intent(
+                            Intent.ACTION_VIEW,
+                            android.net.Uri.parse(c.directUri));
+                    // v1353: 包名由卡上带（c.pkg），同 play。
+                    if (openIntent(it, mini, c.pkg)) {
+                        lastCardWin = MiniWindow.lastOutcome;
+                        FileLog.i("RecoCard open direct mode=card-direct"
+                                + " pkg=" + c.pkg
+                                + " mini=" + mini
+                                + " win=" + lastCardWin
+                                + " card-carried link");
+                        return true;
+                    }
+                    FileLog.i("RecoCard open direct uri fail"
+                            + " mode=card-direct");
+                } catch (Throwable t) {
+                    FileLog.i("RecoCard open direct uri fail "
+                            + "card-direct " + t);
+                }
+            }
             RecoCard.OpenPlan p =
                     RecoCard.resolveOpen(appCtx, c);
             if (p == null || p.mode == null
@@ -16544,10 +16679,13 @@ public class BubbleWindow {
                     Intent it = new Intent(
                             Intent.ACTION_VIEW,
                             android.net.Uri.parse(p.uri));
-                    if (openIntent(it, FeatureFlags.miniwindow)) {
+                    // v1353: 包名由管线定（p.pkg），同 play。
+                    if (openIntent(it, mini, p.pkg)) {
+                        lastCardWin = MiniWindow.lastOutcome;
                         FileLog.i("RecoCard open direct mode="
                                 + p.mode + " pkg=" + p.pkg
-                                + " mini=" + FeatureFlags.miniwindow
+                                + " mini=" + mini
+                                + " win=" + lastCardWin
                                 + " " + p.detail);
                         return true;
                     }
@@ -16562,13 +16700,14 @@ public class BubbleWindow {
                 try {
                     Intent li = appCtx.getPackageManager()
                             .getLaunchIntentForPackage(p.pkg);
+                    // v1353: 包名由管线定（p.pkg），同 play。
                     if (li != null
-                            && openIntent(li,
-                                    FeatureFlags.miniwindow)) {
+                            && openIntent(li, mini, p.pkg)) {
+                        lastCardWin = MiniWindow.lastOutcome;
                         FileLog.i("RecoCard open direct "
                                 + "fallback launch pkg="
-                                + p.pkg + " mini="
-                                + FeatureFlags.miniwindow);
+                                + p.pkg + " mini=" + mini
+                                + " win=" + lastCardWin);
                         return true;
                     }
                 } catch (Throwable ignored) {
@@ -30634,7 +30773,8 @@ public class BubbleWindow {
 
     /** v1246: 点待办行进 App 记忆本待办列表——
      * XinyuEnhActivity 不导出，走启动意图 +
-     * jumpTodo 转发（与 jumpHealth 同款）。 */
+     * jumpTodo 转发（与 jumpHealth 同款）。
+     * v1345：跟 miniwindow 设置走（全部统一）。 */
     private void openTodoList() {
         try {
             android.content.Intent i = app
@@ -30643,7 +30783,9 @@ public class BubbleWindow {
                             "com.chenan.flymebobo");
             if (i != null) {
                 i.putExtra("jumpTodo", true);
-                openIntent(i, false);
+                openIntent(i, FeatureFlags.miniwindow);
+                FileLog.i("Todo open list mini="
+                        + FeatureFlags.miniwindow);
             }
         } catch (Throwable ignored) {
         }
@@ -40658,11 +40800,22 @@ public class BubbleWindow {
 
     private boolean openIntent(
             android.content.Intent intent, boolean freeform) {
+        return openIntent(intent, freeform, null);
+    }
+
+    /** v1353: 带目标包的打开——深链 Intent 没
+     * component，startActivity 自己推不出包名，
+     * Flyme 小窗路（prepareFlymeMiniWindow 要
+     * 非空包名）就被跳过、只剩标准 freeform 兜底；
+     * 调用方把卡上的包名传进来。 */
+    private boolean openIntent(
+            android.content.Intent intent, boolean freeform,
+            String targetPkg) {
         // v1334: 打开通道只有 MiniWindow 一份实现（原 body
         // 搬过去，一字不改：窗口模式打开＋失败回落裸拉起＋
         // 1.5 秒前台复核）。这里只剩面板收起。
         boolean ok = MiniWindow.startActivity(app, intent,
-                null, freeform);
+                targetPkg, freeform);
         if (ok) {
             // v1280: 打开 App 就自动收面板（wei 定：
             // 涉及打开 App 的都自动收）——成功分支

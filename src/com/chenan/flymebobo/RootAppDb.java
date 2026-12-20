@@ -2363,8 +2363,11 @@ public final class RootAppDb {
         }
     }
 
-    /** v1324: 存深链模板（带 Manifest 声明与来源）。
-     * from: manifest（打开时探到）/ link（记忆本真链接）。 */
+    /** v1337: 存深链模板（带 Manifest 声明与来源）。
+     * from: manifest（打开时探到）/ link（记忆本真链接）。
+     * v1337 改并入旧条目再写（原来整条 new 掉）：声明列
+     * 表 declared / 直放模板 playUri 等字段与搜索模板
+     * 同住一册，探针重存搜索模板时不许把它们清掉。 */
     private static void saveDeepLinkEx(Context ctx,
             String pkg, String scheme, String uriTpl,
             String host, String path, String from, long vc) {
@@ -2372,7 +2375,8 @@ public final class RootAppDb {
             SharedPreferences p = prefs(ctx);
             JSONObject links = new JSONObject(
                     p.getString(KEY_LINKS, "{}"));
-            JSONObject o = new JSONObject();
+            JSONObject o = links.optJSONObject(pkg);
+            if (o == null) o = new JSONObject();
             o.put("scheme", scheme);
             o.put("uri", uriTpl);
             o.put("ts", System.currentTimeMillis());
@@ -2383,6 +2387,193 @@ public final class RootAppDb {
             links.put(pkg, o);
             p.edit().putString(KEY_LINKS,
                     links.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1337: 往某包的深链条目里并入几个字段（旧字
+     * 段保留；条目不存在就新建）。搜索模板、声明列
+     * 表、直放模板三类字段同住一册，互不覆盖。 */
+    private static void mergeDeepLinkEntry(Context ctx,
+            String pkg, JSONObject patch) {
+        if (ctx == null || pkg == null || patch == null) {
+            return;
+        }
+        try {
+            SharedPreferences p = prefs(ctx);
+            JSONObject links = new JSONObject(
+                    p.getString(KEY_LINKS, "{}"));
+            JSONObject o = links.optJSONObject(pkg);
+            if (o == null) o = new JSONObject();
+            java.util.Iterator<String> it = patch.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                o.put(k, patch.opt(k));
+            }
+            links.put(pkg, o);
+            p.edit().putString(KEY_LINKS,
+                    links.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1337: 存某包的 Manifest 声明列表（供直放模
+     * 板挑选/AI 分类用；declaredVc 记下当时的版本，
+     * 版本变了声明可能变，读侧凭它判旧）。 */
+    public static void saveDeclaredLinks(Context ctx,
+            String pkg,
+            java.util.List<MediaPlay.Declared> list,
+            long vc) {
+        if (ctx == null || pkg == null || list == null) {
+            return;
+        }
+        try {
+            JSONObject patch = new JSONObject();
+            patch.put("declared",
+                    MediaPlay.declaredToJson(list));
+            if (vc >= 0) patch.put("declaredVc", vc);
+            mergeDeepLinkEntry(ctx, pkg, patch);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1337: 取某包的 Manifest 声明列表。存过的且
+     * 版本对得上就直接用；没有、版本变了、或读不到
+     * 存的，就现读一次 Manifest（与探针同一条读法）
+     * 并存下来；现读也失败时回落到存过的旧列表（有
+     * 总比没有强），都没有回空列表。 */
+    public static java.util.List<MediaPlay.Declared>
+            declaredLinks(Context ctx, String pkg) {
+        java.util.List<MediaPlay.Declared> out =
+                new java.util.ArrayList<>();
+        if (ctx == null || pkg == null) return out;
+        long vc = versionCodeOf(ctx, pkg);
+        try {
+            JSONObject e = deepLinkEntry(ctx, pkg);
+            if (e != null) {
+                String stored = e.optString("declared", "");
+                long storedVc = e.optLong("declaredVc", -1);
+                if (!stored.isEmpty() && storedVc == vc) {
+                    out = MediaPlay.declaredFromJson(
+                            stored);
+                    if (!out.isEmpty()) return out;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            byte[] manifest = readManifestBytes(ctx, pkg);
+            if (manifest != null) {
+                java.util.List<AxmlParser.Filter> filters =
+                        AxmlParser.parseManifest(manifest);
+                if (filters != null) {
+                    out = MediaPlay.declaredFromFilters(
+                            filters);
+                    if (!out.isEmpty()) {
+                        saveDeclaredLinks(ctx, pkg, out, vc);
+                        return out;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            JSONObject e = deepLinkEntry(ctx, pkg);
+            if (e != null) {
+                out = MediaPlay.declaredFromJson(
+                        e.optString("declared", ""));
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    /** v1337: 取某包存好的直放模板（{playUri,
+     * playIdKind, playSrc}；没有、或版本变了（模板
+     * 是旧版 Manifest 上认的）回 null，调用方重新
+     * 认）。 */
+    public static String[] playTemplate(Context ctx,
+            String pkg) {
+        if (ctx == null || pkg == null) return null;
+        try {
+            JSONObject e = deepLinkEntry(ctx, pkg);
+            if (e == null) return null;
+            String uri = e.optString("playUri", "").trim();
+            if (uri.isEmpty()
+                    || !uri.contains("{id}")) {
+                return null;
+            }
+            long vc = versionCodeOf(ctx, pkg);
+            long storedVc = e.optLong("playVc", -1);
+            if (storedVc >= 0 && storedVc != vc) {
+                return null;
+            }
+            return new String[]{uri,
+                    e.optString("playIdKind", ""),
+                    e.optString("playSrc", "")};
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** v1337: 存某包的直放模板（AI/直接挑认出的那
+     * 条，{id} 占位；playVc 记版本，版本变了作废重
+     * 认；不碰搜索模板与声明列表）。 */
+    public static void savePlayTemplate(Context ctx,
+            String pkg, String playUri, String idKind,
+            String src) {
+        if (ctx == null || pkg == null || playUri == null) {
+            return;
+        }
+        playUri = playUri.trim();
+        if (playUri.isEmpty()
+                || !playUri.contains("{id}")) {
+            return;
+        }
+        try {
+            JSONObject patch = new JSONObject();
+            patch.put("playUri", playUri);
+            patch.put("playIdKind",
+                    idKind == null ? "" : idKind);
+            patch.put("playSrc", src == null ? "" : src);
+            patch.put("playVc", versionCodeOf(ctx, pkg));
+            mergeDeepLinkEntry(ctx, pkg, patch);
+            FileLog.i("RootAppDb playTpl pkg=" + pkg
+                    + " src=" + src + " idKind=" + idKind
+                    + " tpl=" + playUri);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1337: AI 分类认出的搜索模板，只在该包还没
+     * 有探针存过的搜索模板时补一条（探针已存的为
+     * 准，永不覆盖；补之前先验解析——没人接手的
+     * 不存）。from 记 ai-classify，不算手动教。 */
+    public static void saveSearchTemplateIfAbsent(
+            Context ctx, String pkg, String tpl) {
+        if (ctx == null || pkg == null || tpl == null) {
+            return;
+        }
+        tpl = tpl.trim();
+        if (tpl.isEmpty() || !tpl.contains("{q}")) return;
+        try {
+            JSONObject e = deepLinkEntry(ctx, pkg);
+            if (e != null
+                    && !e.optString("uri", "").isEmpty()) {
+                return;
+            }
+            String probe = tpl.replace("{q}",
+                    java.net.URLEncoder.encode("测试",
+                            "UTF-8"));
+            if (!RecoCard.uriResolves(ctx, probe)) return;
+            int cut = tpl.indexOf("://");
+            if (cut <= 0) return;
+            String scheme = tpl.substring(0, cut);
+            saveDeepLinkEx(ctx, pkg, scheme, tpl, null,
+                    null, "ai-classify", versionCodeOf(ctx,
+                    pkg));
+            FileLog.i("RootAppDb searchTpl ai-fill pkg="
+                    + pkg + " tpl=" + tpl);
         } catch (Throwable ignored) {
         }
     }
@@ -2671,17 +2862,21 @@ public final class RootAppDb {
                 if (!uri.isEmpty()) return uri;
             }
         }
+        // v1336: 只有「ok」且存着模板的记录才短路；
+        // "none"/"fail" 一律重探——v1334 的错记
+        // "none" 否则永远拦住修复后的解析器（同版本
+        // 只探一次的旧门：QQ音乐 vc=12202000 已有错
+        // 记，v1335 下探针一次都没轮到它）。5 分钟
+        // 节流在 probeOnOpenInner 里，不动。
         JSONObject rec = probeRecord(ctx, pkg);
         if (canRecord && rec != null
-                && rec.optLong("vc", -1) == vc) {
-            if ("ok".equals(rec.optString("link", ""))) {
-                JSONObject e = deepLinkEntry(ctx, pkg);
-                if (e != null) {
-                    String uri = e.optString("uri", "");
-                    if (!uri.isEmpty()) return uri;
-                }
+                && rec.optLong("vc", -1) == vc
+                && "ok".equals(rec.optString("link", ""))) {
+            JSONObject e = deepLinkEntry(ctx, pkg);
+            if (e != null) {
+                String uri = e.optString("uri", "");
+                if (!uri.isEmpty()) return uri;
             }
-            return null;
         }
         List<String> schemes = new ArrayList<>();
         String firstHost = null;
@@ -2693,6 +2888,15 @@ public final class RootAppDb {
         if (manifest != null) {
             manifestRead = true;
             filters = AxmlParser.parseManifest(manifest);
+        }
+        // v1337: 读到 Manifest 就把声明列表存下来（直放
+        // 模板挑选/AI 分类用；与搜索模板同册，互不覆盖。
+        // 「ok」短路的包走不到这里，读声明时由
+        // declaredLinks() 现读现存）。
+        if (filters != null) {
+            saveDeclaredLinks(ctx, pkg,
+                    MediaPlay.declaredFromFilters(filters),
+                    vc);
         }
         if (filters != null) {
             for (AxmlParser.Filter f : filters) {
@@ -3240,6 +3444,30 @@ public final class RootAppDb {
                 String url = o.optString("url", "");
                 String pkg = o.optString("pkg", "");
                 if (url.isEmpty() || pkg.isEmpty()) continue;
+                // v1349: 封面地址重认（扣链接待办）——
+                // 这条链接记下时还没待办（或待办后记
+                // 的），现在有活的待办就按剧名重记一
+                // 遍；平台从地址本身认（账里记的 pkg
+                // 可能是浏览器），没有待办照旧走模板
+                // 推导。
+                MediaPlay.MediaId cm =
+                        MediaPlay.extractIdFromUrl(url);
+                if (cm != null) {
+                    String pkg2 =
+                            WebIdLookup.pkgForCoverUrl(url);
+                    if (pkg2 != null && !pkg2.isEmpty()) {
+                        String[] need = MediaPlay
+                                .takeLinkNeed(ctx, pkg2);
+                        if (need != null) {
+                            RecoCard.saveLink(ctx, need[1],
+                                    need[0], pkg2, url);
+                            FileLog.i("MediaPlay link "
+                                    + "learned pkg=" + pkg2
+                                    + " title=" + need[1]);
+                            continue;
+                        }
+                    }
+                }
                 // v1326: 手动教的守卫先查——已存手动模
                 // 板的包一律跳过并记一行；放 hasDeepLink
                 // 后面就永远走不到（手动档一定有模板）。
@@ -3304,15 +3532,36 @@ public final class RootAppDb {
                     + " reason=skipped-pkg");
             return;
         }
-        if (isSystemApp(ctx, pkg)) {
-            FileLog.i("FrameworkCapture skip pkg=" + pkg
-                    + " reason=system-app");
-            return;
-        }
+        // v1349: 封面地址先认（扣链接待办）——调用包
+        // 可能是浏览器（系统应用），但地址本身说明平台；
+        // 有活的待办就按剧名把地址记下来，跳过后面系
+        // 统应用那道门（只这条路 bypass，别的仍拦）。
         String clean = scrubUriForRecord(uri);
         if (clean == null) {
             FileLog.i("FrameworkCapture skip pkg=" + pkg
                     + " reason=scrubbed");
+            return;
+        }
+        MediaPlay.MediaId cm =
+                MediaPlay.extractIdFromUrl(clean);
+        if (cm != null) {
+            String pkg2 =
+                    WebIdLookup.pkgForCoverUrl(clean);
+            if (pkg2 != null && !pkg2.isEmpty()) {
+                String[] need =
+                        MediaPlay.takeLinkNeed(ctx, pkg2);
+                if (need != null) {
+                    RecoCard.saveLink(ctx, need[1],
+                            need[0], pkg2, clean);
+                    FileLog.i("MediaPlay link learned pkg="
+                            + pkg2 + " title=" + need[1]);
+                    return;
+                }
+            }
+        }
+        if (isSystemApp(ctx, pkg)) {
+            FileLog.i("FrameworkCapture skip pkg=" + pkg
+                    + " reason=system-app");
             return;
         }
         // ① 这一个东西的真链接（名字/类从链接本身取）。

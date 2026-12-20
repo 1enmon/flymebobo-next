@@ -81,15 +81,19 @@ public final class RecoCard {
         try {
             android.content.pm.PackageManager pm =
                     ctx.getPackageManager();
+            // v1351: want/last 只认 MUSIC_PKGS 表里的
+            // 音乐 App——lastMusicPkg 曾被 Facebook 视
+            // 频的媒体会话写进非音乐包名（2026-12-20
+            // 05:49 日志：诊断拿 com.facebook.aura 当
+            // 音乐平台，classify 回空、tpl=none）；非
+            // 音乐的 want/last 一律跳过、落到按表挑。
             if (want != null && !want.isEmpty()
+                    && isKnownMusicPkg(want)
                     && pm.getLaunchIntentForPackage(want)
                             != null) {
                 return want;
             }
-            String last = ctx.getSharedPreferences(
-                    "flymebobo_features",
-                    Context.MODE_PRIVATE).getString(
-                    "lastMusicPkg", "");
+            String last = readLastMusicPkg(ctx);
             if (last != null && !last.isEmpty()
                     && pm.getLaunchIntentForPackage(last)
                             != null) {
@@ -104,6 +108,32 @@ public final class RecoCard {
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    /** v1351: 读最近放歌的 App——只认 MUSIC_PKGS
+     * 表里的包名；账里已有的非音乐包名（毒值，如
+     * Facebook）当场清掉、不再返回（写入口见 NS
+     * 侧媒体会话那处，已加同表门控）。 */
+    public static String readLastMusicPkg(Context ctx) {
+        if (ctx == null) return "";
+        try {
+            android.content.SharedPreferences p =
+                    ctx.getSharedPreferences(
+                            "flymebobo_features",
+                            Context.MODE_PRIVATE);
+            String last = p.getString("lastMusicPkg", "");
+            if (last == null || last.isEmpty()) return "";
+            if (isKnownMusicPkg(last)) return last;
+            try {
+                p.edit().remove("lastMusicPkg").apply();
+            } catch (Throwable ignored) {
+            }
+            FileLog.i("RecoCard lastMusicPkg stale clear"
+                    + " pkg=" + last);
+            return "";
+        } catch (Throwable ignored) {
+        }
+        return "";
     }
 
     public static final String PKG_MEITUAN =
@@ -270,6 +300,26 @@ public final class RecoCard {
          * 系：这次按哪个风格推；空＝不是风格推荐，
          * 面板不显示换一首/不感兴趣）。 */
         public String style = "";
+        /** v1346: 卡自带的直放链接（歌/剧直放管线拼出
+         * 的链接、或记忆里已有的直达链接）。点「放」/
+         * 「打开看看」先发这条，不再经过链接账查找
+         * （23:06 那次链接账读不到、回落续队列放了
+         * 别的歌）。空＝没有，照旧走 resolveOpen。 */
+        public String directUri = "";
+        /** v1347: 卡自带的直放链接对应的 ID（与
+         * directUri 同源；点「放」发链接时武装播放
+         * 证实，会话报出同一首才把这条 ID 写进缓存。
+         * 记忆里直达链接那路没有 ID，空着，武装时
+         * 再从链接里反提）。 */
+        public String directId = "";
+        public String directIdKind = "";
+        /** v1350: 这张卡同批多备的 5 首/5 部（MediaPlay
+         * 编的串：第一行 media，余下每行 title \t
+         * singer）。换一首/换一部先从这里取下一首；
+         * 空＝这批已备完（或老卡本来就没有备选），
+         * 点换就找 AI 要新一批。跟 directUri 一起进
+         * 卡 JSON＋磁盘镜像，SystemUI 重启不丢。 */
+        public String spares = "";
     }
 
     public static final class OpenPlan {
@@ -304,6 +354,15 @@ public final class RecoCard {
             o.put("createdAt", c.createdAt);
             o.put("ts", c.ts);
             o.put("style", c.style == null ? "" : c.style);
+            o.put("directUri",
+                    c.directUri == null ? "" : c.directUri);
+            o.put("directId",
+                    c.directId == null ? "" : c.directId);
+            o.put("directIdKind",
+                    c.directIdKind == null
+                            ? "" : c.directIdKind);
+            o.put("spares",
+                    c.spares == null ? "" : c.spares);
             return o;
         } catch (Throwable t) {
             return new JSONObject();
@@ -323,6 +382,10 @@ public final class RecoCard {
         c.createdAt = o.optLong("createdAt", 0);
         c.ts = o.optLong("ts", 0);
         c.style = o.optString("style", "");
+        c.directUri = o.optString("directUri", "");
+        c.directId = o.optString("directId", "");
+        c.directIdKind = o.optString("directIdKind", "");
+        c.spares = o.optString("spares", "");
         if (c.id.isEmpty() || c.kind.isEmpty()) return null;
         return c;
     }
@@ -560,6 +623,106 @@ public final class RecoCard {
         }
     }
 
+    /** v1346: 给已进队的卡补上直放链接（真实推荐卡：
+     * 卡先上队、直放管线后台跑完才拼出链接，拼出后
+     * 调这里把链接写到队里同名同类同包的卡上；卡自
+     * 带链接后，点「放」/「打开看看」直接发卡上的链
+     * 接，不再经过链接账查找）。没匹配的卡不做事。
+     * 写队后 bumpSeq（镜像同步给面板侧读）。 */
+    public static void setDirectUri(Context ctx,
+            String kind, String name, String pkg,
+            String uri) {
+        if (ctx == null || uri == null || uri.isEmpty()
+                || name == null || name.isEmpty()) {
+            return;
+        }
+        try {
+            String nn = normalizeName(name);
+            JSONArray a = queue(ctx);
+            boolean changed = false;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                if (kind != null && !kind.isEmpty()
+                        && !kind.equals(
+                                o.optString("kind", ""))) {
+                    continue;
+                }
+                String on = normalizeName(
+                        o.optString("name", ""));
+                if (on.isEmpty()) continue;
+                if (!on.contains(nn) && !nn.contains(on)) {
+                    continue;
+                }
+                if (pkg != null && !pkg.isEmpty()
+                        && !pkg.equals(
+                                o.optString("pkg", ""))) {
+                    continue;
+                }
+                o.put("directUri", uri);
+                changed = true;
+            }
+            if (changed) {
+                saveQueue(ctx, a);
+                bumpSeq(ctx);
+                FileLog.i("RecoCard directUri set kind="
+                        + kind + " name=" + name
+                        + " pkg=" + pkg);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1347: 给已进队的卡补上直放链接对应的 ID
+     * （与 setDirectUri 同款匹配：同名同类同包；
+     * 点「放」发链接时武装播放证实，播对了才缓存
+     * 这条 ID）。没匹配的卡不做事。 */
+    public static void setDirectId(Context ctx,
+            String kind, String name, String pkg,
+            String id, String idKind) {
+        if (ctx == null || id == null || id.isEmpty()
+                || name == null || name.isEmpty()) {
+            return;
+        }
+        try {
+            String nn = normalizeName(name);
+            JSONArray a = queue(ctx);
+            boolean changed = false;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                if (kind != null && !kind.isEmpty()
+                        && !kind.equals(
+                                o.optString("kind", ""))) {
+                    continue;
+                }
+                String on = normalizeName(
+                        o.optString("name", ""));
+                if (on.isEmpty()) continue;
+                if (!on.contains(nn) && !nn.contains(on)) {
+                    continue;
+                }
+                if (pkg != null && !pkg.isEmpty()
+                        && !pkg.equals(
+                                o.optString("pkg", ""))) {
+                    continue;
+                }
+                o.put("directId", id);
+                o.put("directIdKind",
+                        idKind == null ? "" : idKind);
+                changed = true;
+            }
+            if (changed) {
+                saveQueue(ctx, a);
+                bumpSeq(ctx);
+                FileLog.i("RecoCard directId set kind="
+                        + kind + " name=" + name
+                        + " pkg=" + pkg + " id=" + id);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** v1273: 队列序号（面板侧凭它认出队变了，
      * 不用等 30 秒缓存过期再读队首）。offer /
      * remove 都 bump 一次（v1282: offerTest 已撤）。
@@ -609,6 +772,8 @@ public final class RecoCard {
                 JSONArray q = m.getJSONArray("queue");
                 mN = q.length();
                 long now = System.currentTimeMillis();
+                java.util.List<Card> cards =
+                        new java.util.ArrayList<>();
                 for (int i = 0; i < q.length(); i++) {
                     JSONObject o = q.optJSONObject(i);
                     // v1325: 队首按清过期后的算（只
@@ -617,11 +782,11 @@ public final class RecoCard {
                         continue;
                     }
                     Card c = cardFrom(o);
-                    if (c != null) {
-                        peekId = c.id;
-                        break;
-                    }
+                    if (c != null) cards.add(c);
                 }
+                // v1346: 与 peek() 同口径——测试卡优先露。
+                Card peeked = peekFromCards(cards);
+                if (peeked != null) peekId = peeked.id;
             } catch (Throwable ignored) {
             }
         }
@@ -654,16 +819,38 @@ public final class RecoCard {
         writeMirror(ctx);
     }
 
-    /** 队首未答的卡（面板一次只露一张）。 */
+    /** 队首未答的卡（面板一次只露一张）。v1346：队里
+     * 有测试卡时先露最新的一张测试卡（刚点的测试要立
+     * 刻看见，不排在旧 mention 卡后面）；没有测试卡
+     * 照旧露队首。 */
     public static Card peek(Context ctx) {
         if (ctx == null) return null;
         try {
             JSONArray a = queue(ctx);
+            java.util.List<Card> list =
+                    new java.util.ArrayList<>();
             for (int i = 0; i < a.length(); i++) {
                 Card c = cardFrom(a.optJSONObject(i));
-                if (c != null) return c;
+                if (c != null) list.add(c);
             }
+            return peekFromCards(list);
         } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** v1346: 从一张卡表里挑面板要露的那张——最新
+     * 的测试卡优先（队尾往前找第一张测试卡），没有
+     * 测试卡露队首。纯方法，供离线断言直接测。 */
+    public static Card peekFromCards(
+            java.util.List<Card> cards) {
+        if (cards == null || cards.isEmpty()) return null;
+        for (int i = cards.size() - 1; i >= 0; i--) {
+            Card c = cards.get(i);
+            if (c != null && isTestCard(c)) return c;
+        }
+        for (Card c : cards) {
+            if (c != null) return c;
         }
         return null;
     }
@@ -1012,12 +1199,17 @@ public final class RecoCard {
      * 的深链（那还是写死），交给 v1292 的自动检
      * 测去学，测通哪个就学哪个；没学到之前只打开
      * App。v1289 例外：视频 App 搜剧深链——哔哩
-     * 哔哩 bilibili://search?keyword=…已核实；爱奇
-     * 艺/腾讯视频/优酷/芒果TV 按同款 pattern 给候
-     * 选（scheme 已核实，search 路径是候选），
-     * resolveOpen 里运行时验（queryIntent-
-     * Activities 认不出就回落到只打开 App，不发
-     * 错链；两处打开通道本来就有失败回落）。 */
+     * 哔哩 bilibili://search?keyword=…已核实。v1348：
+     * 四家搜剧深链按反编译报告改成核实过的格式（以前
+     * 是按同款 pattern 猜的候选，三条都是错的：爱奇
+     * 艺 iqiyi://search 不存在，腾讯 tenvideo:// 是旧
+     * 式 scheme，优酷 youku://search 只开搜索页不带
+     * 关键词）。爱奇艺没有带关键词的搜索深链
+     * （iqiyi://mobile/search 只开搜索页，让用户自己
+     * 打字），返回它；其余三家带关键词。resolveOpen
+     * 里运行时验（queryIntentActivities 认不出就回落
+     * 到只打开 App，不发错链；两处打开通道本来就有
+     * 失败回落）。 */
     public static String searchUriFor(String pkg,
             String keyword) {
         if (pkg == null || keyword == null) return null;
@@ -1039,13 +1231,15 @@ public final class RecoCard {
                 return "bilibili://search?keyword=" + q;
             }
             if ("com.qiyi.video".equals(pkg)) {
-                return "iqiyi://search?keyword=" + q;
+                return "iqiyi://mobile/search";
             }
             if ("com.tencent.qqlive".equals(pkg)) {
-                return "tenvideo://search?keyword=" + q;
+                return "txvideo://v.qq.com/SearchPagerActivity"
+                        + "?redirectType=1&searchKey=" + q;
             }
             if ("com.youku.phone".equals(pkg)) {
-                return "youku://search?keyword=" + q;
+                return "youku://soku/searchresult?keyword="
+                        + q;
             }
             if ("com.hunantv.imgo.activity".equals(pkg)) {
                 return "imgotv://search?keyword=" + q;
@@ -1067,6 +1261,20 @@ public final class RecoCard {
             }
             if ("cn.kuwo.player".equals(pkg)) {
                 return "kuwo://search?keyword=" + q;
+            }
+            // v1349: 魅族音乐搜歌深链——meizu-music://
+            // search 只开搜索页、不带关键词（12.2.0
+            // 反编译已验）；没有关键词路也比续队列
+            // 强（wei 02:30 定：搜索在续队列前面，
+            // 续队列只是没有搜索路时的最后兜底）。
+            if ("com.meizu.media.music".equals(pkg)) {
+                return "meizu-music://search";
+            }
+            // v1349: 咪咕搜歌深链（七家反编译报告已
+            // 验：mgmusic://search-action?search_word=…）。
+            if ("cmccwm.mobilemusic".equals(pkg)) {
+                return "mgmusic://search-action?search_word="
+                        + q;
             }
         } catch (Throwable ignored) {
         }
@@ -1132,6 +1340,21 @@ public final class RecoCard {
         if ("cn.kuwo.player".equals(pkg)) return "酷我";
         if ("com.meizu.media.music".equals(pkg)) {
             return "魅族音乐";
+        }
+        if ("tv.danmaku.bili".equals(pkg)) {
+            return "哔哩哔哩";
+        }
+        if ("com.qiyi.video".equals(pkg)) {
+            return "爱奇艺";
+        }
+        if ("com.tencent.qqlive".equals(pkg)) {
+            return "腾讯视频";
+        }
+        if ("com.youku.phone".equals(pkg)) {
+            return "优酷";
+        }
+        if ("com.hunantv.imgo.activity".equals(pkg)) {
+            return "芒果TV";
         }
         return pkg;
     }
@@ -1281,6 +1504,25 @@ public final class RecoCard {
             return "com.xunmeng.pinduoduo";
         }
         if (u.contains("ele.me")) return "me.ele";
+        // v1349: 视频封面页地址 → 平台包（分享入
+        // 口与扣链接那路用；封面地址形见
+        // MediaPlay.extractIdFromUrl）。
+        if (u.contains("v.qq.com")) {
+            return "com.tencent.qqlive";
+        }
+        if (u.contains("mgtv.com")) {
+            return "com.hunantv.imgo.activity";
+        }
+        if (u.contains("youku.com")) {
+            return "com.youku.phone";
+        }
+        if (u.contains("bilibili.com")
+                || u.contains("b23.tv")) {
+            return "tv.danmaku.bili";
+        }
+        if (u.contains("iqiyi.com")) {
+            return "com.qiyi.video";
+        }
         return "";
     }
 
@@ -1326,10 +1568,19 @@ public final class RecoCard {
         if (name.isEmpty()) {
             name = appDisplayName(pkg);
         }
-        String kind = PKG_TAOBAO.equals(pkg)
+        // v1349: 视频平台封面页分享进来是 video 卡
+        // （扣链接那路按 kind=video 找链接；分享文字
+        // 里带剧名，saveLink 的 name 就是剧名）。
+        String kind = "com.tencent.qqlive".equals(pkg)
+                || "com.hunantv.imgo.activity".equals(pkg)
+                || "com.youku.phone".equals(pkg)
+                || "tv.danmaku.bili".equals(pkg)
+                || "com.qiyi.video".equals(pkg)
+                ? "video"
+                : (PKG_TAOBAO.equals(pkg)
                 || "com.jingdong.app.mall".equals(pkg)
                 || "com.xunmeng.pinduoduo".equals(pkg)
-                ? "item" : "shop";
+                ? "item" : "shop");
         if (saveLink(ctx, name, kind, pkg, url)) {
             return name;
         }

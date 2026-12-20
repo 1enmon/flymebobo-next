@@ -105,6 +105,28 @@ public final class AiPrompts {
     public static final String KEY_STYLE_AITAG =
             "aiStyleAiTagPrompt";
 
+    // v1337: 歌/视频 ID 查询提示词——推荐歌/剧时，
+    // 拿标题＋平台去问 AI（分析通道）要这首歌/这部
+    // 剧在该平台的 ID；认不出回空对象，不许编 ID。
+    public static final String KEY_MEDIA_ID =
+            "aiMediaIdPrompt";
+
+    // v1340: 随机推荐提示词——诊断随机测试让 AI 按
+    // 他现在的风格＋常听/常看＋常听歌手随机推荐一
+    // 首歌/一部剧。v1343（wei 19:07 定）：只给标题
+    // ＋歌手，不给 ID；ID 由系统拿歌名去平台网页搜
+    // 索查（见 WebIdLookup），绝不许 AI 编。
+    public static final String KEY_MEDIA_RECOMMEND =
+            "aiMediaRecommendPrompt";
+
+    // v1337: 深链分类提示词——拿不准播放模板时，
+    // 把某平台 Manifest 声明的深链列表拿去问 AI
+    // （分析通道），让 AI 认哪条是搜索、哪条是直
+    // 接播放、播放模板要的 ID 叫什么；只留这两
+    // 种，认不出播放就留空，不许硬拼。
+    public static final String KEY_DEEPLINK_CLASSIFY =
+            "aiDeeplinkClassifyPrompt";
+
     // v1315: 商家标题 AI 判定提示词——外卖/取件类
     // 通知原文经分析通道送 AI，由 AI 定三件事：是
     // 不是习惯、归哪个小类（常用APP/常买/常点）、
@@ -623,6 +645,85 @@ public final class AiPrompts {
             + "解释。只输出 JSON：{\\\"tags\\\":[{\\\"key\\\":"
             + "\\\"键\\\",\\\"style\\\":\\\"流行\\\"}]}，不要代码块、"
             + "不要解释。";
+
+    // v1337: 歌/视频 ID 查询默认词。只查 ID、不写话：
+    // 按歌名歌手（或剧名）＋平台，返回它在该平台的
+    // ID 与 ID 的叫法；认不出回空对象，宁可空着也
+    // 不许编一个假 ID、不要解释。
+    public static final String MEDIA_ID_DEFAULT =
+            "你是音乐/视频 ID 查询助手。用户要在某个 App "
+            + "里听一首歌或看一部视频，请返回它在那个平台"
+            + "的 ID。只输出 JSON，不要解释、不要编造："
+            + "{\\\"id\\\":\\\"…\\\",\\\"idKind\\\":"
+            + "\\\"…\\\"}。idKind 是这个 ID 在该平台的叫法"
+            + "，如 songmid、songid、bvid、avid、vid、rid、"
+            + "contentid。不知道这首歌/这部剧的 ID 就返回 "
+            + "{}，不要猜一个假 ID。";
+
+    // v1343: 随机推荐默认词（wei 2026-12-19 19:07 定）。
+    // 只推歌名＋歌手，不给 ID——ID 是系统的事（系统
+    // 会直接拿歌名去平台搜索这首歌的 ID），AI 的活只
+    // 到给歌名为止；这样 AI 就不会再现编一个 songmid
+    // 出来（v1342 真机实锤：同一首歌两次两个 songmid）。
+    // 输出 {"title","singer"}（视频无 singer），平台名
+    // 由调用方按平台填（见 MediaPlay.buildRecoPrompt）。
+    // v1350: 主推之外再多备 5 首/5 部（wei 2026-12-20
+    // 02:33 定「推荐的时候就多备几首」、点「备 5 首」；
+    // 剧/电影同数；备选形见 MediaPlay.recoExampleJson）。
+    public static final String MEDIA_RECOMMEND_DEFAULT =
+            "你是音乐/视频推荐助手。用户想随机听一首歌"
+            + "或看一部视频，请按他现在的风格与常听/"
+            + "常看随机推荐一首/一部，再多备 5 首/5 部"
+            + "同风格、他没听过/没看过的作备选。你只"
+            + "需要推荐歌名和歌手，不用给 ID；"
+            + "系统会直接拿歌名去平台搜索这首歌的 ID。"
+            + "只输出 JSON，不要解释、不要编造。";
+
+    // v1343: 挑歌提示词——模块拿歌名去网页播放平台
+    // 搜到一串候选结果（每条带标题、歌手、ID）后，
+    // 原样交给 AI，让 AI 从里面挑对的那一首、把它的
+    // ID 填回来（wei 2026-12-19 19:09 定，取代「模
+    // 块自己挑最佳匹配」）。硬约束：ID 只能从给你的
+    // 搜索结果里拿，搜不到就回 {}，绝不许自己编；
+    // 标题、歌手、ID 三者必须在同一条候选结果里对
+    // 得上才算数；只能挑，不能改 ID、不能凭空造 ID。
+    // 模块 AI 本身不上网——先把列表抓回来再让 AI 挑。
+    public static final String KEY_MEDIA_PICK =
+            "aiMediaPickPrompt";
+    public static final String MEDIA_PICK_DEFAULT =
+            "你是音乐/视频挑歌助手。下面是平台网页搜索"
+            + "返回的候选结果，每条带标题、歌手、ID。"
+            + "请从里面挑出标题和歌手都和推荐一致的那"
+            + "一条，把它的 ID 原样填回来。只输出 JSON，"
+            + "不要解释、不要编造：{\\\"title\\\":"
+            + "\\\"…\\\",\\\"id\\\":\\\"…\\\",\\\"idKind\\\":"
+            + "\\\"…\\\"}。"
+            + "ID 只能从上面给你的搜索结果里拿，搜不到、"
+            + "没有对得上的就回 {}，绝不许自己编一个 ID。"
+            + "标题、歌手、ID 三者必须在同一条候选结果里"
+            + "对得上才算数；只能挑，不能改 ID、不能凭空造 ID。";
+
+    // v1337: 深链分类默认词。只认、不写话：从一个 App
+    // Manifest 声明的深链列表里认出搜索与直接播放
+    // 各一条，搜索模板里关键词占位写 {q}，播放模板
+    // 里内容 ID 占位写 {id}，并写明播放模板要的 ID
+    // 叫什么；认不出播放链接就把 play 留空，不要硬
+    // 拼；搜索优先选 path 里带 search 的那条。
+    public static final String DEEPLINK_CLASSIFY_DEFAULT =
+            "你是一个 App 深链分类助手。下面是一个 App 在 "
+            + "Manifest 里声明的深链（scheme/host/path 列"
+            + "表）。请从中认出两条：一条是搜索链接（能带"
+            + "关键词搜内容），一条是直接播放链接（能带一"
+            + "个内容 ID 直接播放）。只输出 JSON，不要解释"
+            + "、不要编造：{\\\"search\\\":\\\"带 {q} 占位的"
+            + "搜索模板，如 scheme://host/path?q={q}\\\","
+            + "\\\"play\\\":\\\"带 {id} 占位的播放模板，如 "
+            + "scheme://host/path/{id} 或 scheme://host/"
+            + "path?param={id}\\\",\\\"playIdKind\\\":"
+            + "\\\"播放模板要的 ID 叫法，如 songmid、songid"
+            + "、bvid、vid\\\"}。认不出播放链接就把 play "
+            + "留空，不要硬拼。搜索链接优先选 path 里带 "
+            + "search 的那条。";
 
     // v1315: 商家标题 AI 判定默认词。只判、不写话。
     // 输入是一条外卖/取件类通知原文（或一条旧标题）

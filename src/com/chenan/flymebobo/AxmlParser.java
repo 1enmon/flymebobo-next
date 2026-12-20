@@ -260,7 +260,14 @@ public final class AxmlParser {
                 || attrCount > 256) {
             return null;
         }
-        int base = off + attrStart;
+        // v1335 修：attributeStart 是相对 attrExt 起点
+        // （chunk 内 +16，节点头 16 字节之后）的偏移，
+        // 不是相对 chunk 起点。之前写成 off + attrStart，
+        // 属性区读偏了 16 字节，全是错位垃圾，attrString
+        // 永远匹配不到 name/scheme/host，parseManifest
+        // 对任何 Manifest 都返回 0 个 filter，探针永远
+        // 报「Manifest 里没声明深链」（v1324 起一直坏）。
+        int base = off + 16 + attrStart;
         for (int i = 0; i < attrCount; i++) {
             int a = base + i * attrSize;
             int nameIdx = r.u32(a + 4);

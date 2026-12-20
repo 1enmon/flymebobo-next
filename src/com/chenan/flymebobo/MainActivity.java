@@ -20549,6 +20549,45 @@ public class MainActivity extends Activity {
                     "drama", "推荐剧 · 打开看看",
                     "打开视频 App 并搜「白夜追凶」",
                     "recotest_drama"));
+            // v1340: 歌曲/视频直放随机测试——每次点让 AI
+            // 按他现在的风格＋常听/常看＋常听歌手随机
+            // 推荐一首/一部（不从池子里抽；wei 12:26–
+            // 12:27 定「本来就随机推荐」），跑完整管线
+            // （问 AI 推荐 → 网页搜候选 → AI 挑 ID →
+            // 合成直放链接 → 真发出去播），结果回行下
+            // 反馈与日志（MediaPlay 行）。
+            // v1343（wei 19:07–19:09 定）：AI 只给歌名
+            // 和歌手，不用给 ID；模块拿歌名去网页播放
+            // 平台搜候选、让 AI 从候选里挑对的那一首
+            // 填回 ID，再合成直放链接、真的播出来。
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "songplay", "歌曲直放 · 随机测试",
+                    "按当前风格＋常听歌手随机推荐一首，AI 只给歌名和歌手，平台网页搜 ID、AI 从候选里挑对的填回来，合成直放链接、真的播出来",
+                    "recotest_songplay"));
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "videoplay", "视频直放 · 随机测试",
+                    "按当前风格＋常看随机推荐一部，AI 只给剧名，平台网页搜 ID、AI 从候选里挑对的填回来，合成直放链接、真的播出来",
+                    "recotest_videoplay"));
+            // v1348: 视频直放分平台测试——诊断页一个视频
+            // 入口只按 videoAppPkg 排第一的 App 测（他手
+            // 机上哔哩哔哩排第一，四家新平台永远轮不到），
+            // 每家各一行，点哪家测哪家（没装那家报没测成）。
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "videoplay_iqiyi", "视频直放 · 爱奇艺",
+                    "按当前风格＋常看随机推荐一部，爱奇艺网页搜 ID、AI 从候选里挑对的填回来，合成直放链接、真的播出来",
+                    "recotest_videoplay_iqiyi"));
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "videoplay_qqlive", "视频直放 · 腾讯视频",
+                    "按当前风格＋常看随机推荐一部，腾讯视频暂不支持网页查 ID，卡上点开进 App 搜这部剧",
+                    "recotest_videoplay_qqlive"));
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "videoplay_youku", "视频直放 · 优酷",
+                    "按当前风格＋常看随机推荐一部，优酷网页搜 ID、AI 从候选里挑对的填回来，合成直放链接、真的播出来",
+                    "recotest_videoplay_youku"));
+            recoTestFoldBlock.addView(buildRecoTestRow(
+                    "videoplay_mango", "视频直放 · 芒果TV",
+                    "按当前风格＋常看随机推荐一部，芒果TV暂不支持网页查 ID，卡上点开进 App 搜这部剧",
+                    "recotest_videoplay_mango"));
             recoTestFoldBlock.addView(buildRecoTestRow(
                     "food", "附近美食 · 导航",
                     "按口味挑一家附近的店，高德导航",

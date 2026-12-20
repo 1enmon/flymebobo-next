@@ -103,6 +103,10 @@ public final class AutoSetup {
         writeMarker(app, vc);
         FileLog.i("AutoSetup version change "
                 + marker + " -> " + vc);
+        // v1347: 毒 ID 缓存一次性清账（升版第一次跑；
+        // MediaPlay 里 flag 守卫，重复调是 no-op；
+        // 管线入口也调一次，双保险）。
+        MediaPlay.purgeMediaIdsOnce(app);
         if (sequenceRunning) {
             FileLog.i("AutoSetup sequence already"
                     + " running, skip");
