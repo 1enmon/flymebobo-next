@@ -468,6 +468,46 @@ public class AicyDirectTts {
      *  钩子抛错绝不许断播放。 */
     static volatile Runnable sPlayStartHook;
 
+    // v1354（wei 2026-12-20 定，预览「打开面板停止播
+    // 报预览」已点头）：面板打开停播——VoiceAnnouncer.
+    // onPanelOpened 调 requestStop()，本腿当场停。代
+    // 次制：每停一次 sStopSeq +1；synthesizeAndPlay-
+    // Inner 入口记下当刻代次，播途中代次变了即断流
+    // 回 ST_PLAYED_PARTIAL（已播过的算播过、没播的
+    // 不续，上层不回退防双声）。sCurrentTrack／sCur-
+    // rentConn：在播的轨与在读的 SSE 连接（建好即
+    // 记、finally 清）——requestStop 当场停轨＋断连
+    // 接，readLine 在 30 秒读超时里卡着也能立刻松
+    // 开；只停播放版，抓取版 synthesizeToBytes 不
+    // 出声、不走这套（主设备替副设备合成不受本机面
+    // 板影响）。
+    private static volatile long sStopSeq = 0;
+    private static volatile AudioTrack sCurrentTrack;
+    private static volatile java.net.HttpURLConnection
+            sCurrentConn;
+
+    /** v1354: 面板打开停播——代次 +1，并当场停掉
+     *  在播的轨、断开在读的 SSE 连接。任何线程可调；
+     *  没在播时只是代次 +1，下一次播放入口记新代次、
+     *  不受影响。 */
+    public static void requestStop() {
+        sStopSeq++;
+        AudioTrack t = sCurrentTrack;
+        if (t != null) {
+            try {
+                t.stop();
+            } catch (Throwable ignored) {
+            }
+        }
+        java.net.HttpURLConnection c = sCurrentConn;
+        if (c != null) {
+            try {
+                c.disconnect();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     /** v1177: 设备描述（type 名/产品名/#id），
      *  回执用——「声音到底钉到哪、最后从哪
      *  出」要能一眼认出设备。 */
@@ -743,6 +783,10 @@ public class AicyDirectTts {
             r.detail = "empty token";
             return r;
         }
+        // v1354: 本次播放的停播代次快照——播途中
+        // 面板打开（代次变）即断流；入口前已经停
+        // 过的不算（代次已记进快照）。
+        long stopSeq0 = sStopSeq;
         HttpURLConnection conn = null;
         AudioTrack track = null;
         AudioManager am = null;
@@ -764,6 +808,10 @@ public class AicyDirectTts {
             URL url = new URL(ENDPOINT);
             conn = (HttpURLConnection) url
                     .openConnection();
+            // v1354: 在读的连接记下来，面板打开时
+            // requestStop 当场断开（readLine 30 秒
+            // 读超时里卡着也能立刻松开）。
+            sCurrentConn = conn;
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
             conn.setRequestMethod("POST");
@@ -867,6 +915,15 @@ public class AicyDirectTts {
             // 无音频/失败时随结果带回打日志。
             StringBuilder rawHead = new StringBuilder();
             while ((line = br.readLine()) != null) {
+                // v1354: 播途中打开面板——断流（已播
+                // 过的算播过、没播的不续；finally 停
+                // 轨收声，上层不回退防双声）。
+                if (sStopSeq != stopSeq0) {
+                    r.status = ST_PLAYED_PARTIAL;
+                    r.stage = "play";
+                    r.detail = "panel-stop";
+                    return r;
+                }
                 if (rawHead.length() < 300) {
                     String t = line.trim();
                     if (!t.isEmpty()) {
@@ -926,6 +983,16 @@ public class AicyDirectTts {
                     continue;
                 }
                 if (track == null) {
+                    // v1354: 建轨前再对一次代次——建
+                    // 轨期间打开面板的，不开口直接断
+                    // 流（回 ST_PLAYED_PARTIAL，上层
+                    // 不回退）。
+                    if (sStopSeq != stopSeq0) {
+                        r.stage = "play";
+                        r.detail = "panel-stop";
+                        r.status = ST_PLAYED_PARTIAL;
+                        return r;
+                    }
                     track = newTrack();
                     if (track == null) {
                         r.stage = "play";
@@ -937,6 +1004,9 @@ public class AicyDirectTts {
                         return r;
                     }
                     track.play();
+                    // v1354: 在播的轨记下来，面板打
+                    // 开时 requestStop 当场停它。
+                    sCurrentTrack = track;
                     // v1309: 真开口——首块建轨即
                     // 播，钩子行标时间就是开口时
                     // 刻（在 Voice play 回执之前，
@@ -962,6 +1032,16 @@ public class AicyDirectTts {
                 r.stage = "play";
                 int off = 0;
                 while (off < pcm.length) {
+                    // v1354: 写轨途中打开面板——停喂
+                    // （requestStop 已当场停轨，这里
+                    // 是双保险；回 ST_PLAYED_PARTIAL，
+                    // 上层不回退）。
+                    if (sStopSeq != stopSeq0) {
+                        r.status = ST_PLAYED_PARTIAL;
+                        r.stage = "play";
+                        r.detail = "panel-stop";
+                        return r;
+                    }
                     int w = track.write(pcm, off,
                             pcm.length - off);
                     if (w < 0) {
@@ -989,7 +1069,17 @@ public class AicyDirectTts {
             // 写帧数再收尾（超时兜底见 drainTrack，
             // 超时不改判结果）。
             if (track != null && r.audioBytes > 0) {
-                drainTrack(track, r.audioBytes / 2);
+                drainTrack(track, r.audioBytes / 2,
+                        stopSeq0);
+            }
+            // v1354: 等尾音期间打开面板——尾巴没播
+            // 完，按断流算（不回退；finishPlay 的收
+            // 尾采样随之跳过，面板停播行即为准）。
+            if (sStopSeq != stopSeq0) {
+                r.status = ST_PLAYED_PARTIAL;
+                r.stage = "play";
+                r.detail = "panel-stop";
+                return r;
             }
             // v1177: 收尾采样（stop 在 finally、
             // 在此之后，采样必须赶在前面）。
@@ -1025,6 +1115,15 @@ public class AicyDirectTts {
             }
             return r;
         } finally {
+            // v1354: 在播记号随本次播放一起清（只清
+            // 自己那条轨／那条连接，串行交付不会撞
+            // 上别条；抓取版不用这套）。
+            if (sCurrentTrack == track) {
+                sCurrentTrack = null;
+            }
+            if (sCurrentConn == conn) {
+                sCurrentConn = null;
+            }
             if (track != null) {
                 try {
                     track.stop();
@@ -1057,7 +1156,7 @@ public class AicyDirectTts {
      *  长 + 2 秒兜底，超时/异常静默放弃（音频已写
      *  入，结果口径不变）。 */
     private static void drainTrack(AudioTrack track,
-            long totalFrames) {
+            long totalFrames, long stopSeq0) {
         try {
             long played0 = track
                     .getPlaybackHeadPosition()
@@ -1071,6 +1170,11 @@ public class AicyDirectTts {
                     + 2000;
             while (System.currentTimeMillis()
                     < deadline) {
+                // v1354: 等尾音期间打开面板——不等
+                // 播完，立刻回（requestStop 已停轨）。
+                if (sStopSeq != stopSeq0) {
+                    return;
+                }
                 long played = track
                         .getPlaybackHeadPosition()
                         & 0xffffffffL;

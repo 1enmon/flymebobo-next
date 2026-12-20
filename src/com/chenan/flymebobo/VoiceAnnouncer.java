@@ -349,6 +349,24 @@ public class VoiceAnnouncer {
     private static volatile boolean workerStarted;
     private static volatile Context appCtx;
 
+    // v1354（wei 2026-12-20 定，预览「打开面板停止播报预
+    // 览」已点头）：面板开着时不播报——打开面板立刻停掉
+    // 正在念的，面板开着时新来的不念也不排队补，关面板
+    // 后只念关后新来的（断掉的和面板开着时来的都不补
+    // 念）。sPanelOpen：面板是否开着（BubbleWindow 在
+    // 面板真挂上／真摘窗时置位／清位，与 lightPanel-
+    // Added 同点）。sPanelStopSeq：面板打开停播代次——
+    // 每开一次面板 +1；各播放腿在等／播途中拿它对账，
+    // 代次变了就中途停、不回退（不许落到下一条腿续念）。
+    private static volatile boolean sPanelOpen = false;
+    private static volatile long sPanelStopSeq = 0;
+    // v1354：系统腿文件路在播的 MediaPlayer（在播才
+    // 置位，finally 清）——面板打开时由 onPanelOpened
+    // 当场停掉（MediaPlayer.stop 不触发 onCompletion，
+    // 只停它闩等不满上限）。
+    private static volatile android.media.MediaPlayer
+            sCurrentSysMp;
+
     private static final ConcurrentHashMap<String, Long>
             RECENT = new ConcurrentHashMap<>();
     private static final AtomicLong REQ_SEQ = new AtomicLong();
@@ -8500,6 +8518,85 @@ public class VoiceAnnouncer {
     }
 
     /** 唯一入口：BubbleWindow 各节点事件处调用。 */
+    /** v1354: 面板打开——立刻停掉正在念的、清掉排队
+     *  的（BubbleWindow 在面板真挂上时调，与 light-
+     *  PanelAdded 同点；面板没真挂上的早退路不调）。
+     *  正在播的各腿按代次中途停（借道腿断 SSE＋停轨、
+     *  自带 Key／主设备腿分片等闩见代次变、系统腿停引
+     *  擎＋放闩），排队的当场清掉——关面板后不补念。
+     *  现有各门（总开关／范围／锁屏／耳机／静默／场
+     *  景）一字不动，本门是新增的一道、不替任何门。 */
+    public static void onPanelOpened() {
+        sPanelOpen = true;
+        sPanelStopSeq++;
+        int dropped = QUEUE.size();
+        QUEUE.clear();
+        AicyDirectTts.requestStop();
+        TextToSpeech engine = tts;
+        if (engine != null) {
+            try {
+                engine.stop();
+            } catch (Throwable ignored) {
+            }
+        }
+        android.media.MediaPlayer mp = sCurrentSysMp;
+        if (mp != null) {
+            try {
+                mp.stop();
+            } catch (Throwable ignored) {
+            }
+        }
+        // 系统腿 utterance 闩：engine.stop() 后 onDone
+        // 未必回调——在途闩都放掉，deliverSystemSpeak
+        // 不卡满上限才回（返回前再按代次判停、不记成
+        // 念完）；自带 Key／主设备腿的等闩不放（放了
+        // 会让它们接着去播 PCM），那两处改分片等、
+        // 见代次变自停。
+        for (CountDownLatch l : UTTER_LATCHES.values()) {
+            l.countDown();
+        }
+        log("Voice panel-open stop seq=" + sPanelStopSeq
+                + " dropped=" + dropped);
+    }
+
+    /** v1354: 面板关了——只放行关后新来的播报（Bubble-
+     *  Window 在面板真摘窗时调；断掉的和面板开着时来
+     *  的在 onPanelOpened 时已经清掉／停掉，这里不补
+     *  任何东西）。 */
+    public static void onPanelClosed() {
+        sPanelOpen = false;
+        log("Voice panel-closed seq=" + sPanelStopSeq);
+    }
+
+    /** v1354: 分片等闩——每 200ms 醒一次对面板停播
+     *  代次；代次变了即停。@return 0=闩放了，1=超时，
+     *  2=被面板停播打断。 */
+    private static int awaitPanelAware(
+            CountDownLatch latch, long waitMs,
+            long seq0) {
+        long deadline = System.currentTimeMillis()
+                + waitMs;
+        try {
+            while (true) {
+                long left = deadline
+                        - System.currentTimeMillis();
+                if (left <= 0) {
+                    return latch.getCount() == 0
+                            ? 0 : 1;
+                }
+                if (latch.await(Math.min(200L, left),
+                        TimeUnit.MILLISECONDS)) {
+                    return 0;
+                }
+                if (sPanelStopSeq != seq0) {
+                    return 2;
+                }
+            }
+        } catch (InterruptedException e) {
+            return sPanelStopSeq != seq0 ? 2 : 1;
+        }
+    }
+
     public static void speak(Context ctx, int node,
             String text) {
         speak(ctx, node, text, null);
@@ -8623,6 +8720,16 @@ public class VoiceAnnouncer {
                 reportTestBlock("没出声：锁屏门拦"
                         + "下（锁屏播报关着、当前锁屏"
                         + "中）");
+                return;
+            }
+            // v1354: 面板门——面板开着：不念、不排队
+            // 补（与锁屏门同口径；被本门丢的条目不占
+            // 去重名额，关面板后同文再来仍可念）。
+            if (sPanelOpen) {
+                log("Voice drop panel-open node="
+                        + nodeName(node));
+                reportTestBlock("没出声：面板开着，"
+                        + "播报已暂停");
                 return;
             }
             // v1029: 耳机门（与锁屏门同层、去重之
@@ -8814,6 +8921,15 @@ public class VoiceAnnouncer {
                 reportTestBlock("没出声：锁屏门拦"
                         + "下（锁屏播报关着、当前锁屏"
                         + "中）");
+                return;
+            }
+            // v1354: 面板门（与 speak() 同层同口径）——
+            // 面板开着：不念、不并进、不排队补。
+            if (sPanelOpen) {
+                log("Voice drop panel-open node="
+                        + nodeName(NODE_ARRIVAL));
+                reportTestBlock("没出声：面板开着，"
+                        + "播报已暂停");
                 return;
             }
             // v1029: 耳机门（与 speak() 同层同口径）。
@@ -9121,6 +9237,23 @@ public class VoiceAnnouncer {
                 }
                 continue;
             }
+            // v1354: 面板门交付前复查——入队时面板关
+            // 着、排队期间打开面板的，真正出声时再
+            // 问一次，别播了（在手这条不在 onPanel-
+            // Opened 清队列的范围内，必须在这里拦
+            // 下；试听条目被拦照常回结果）。
+            if (sPanelOpen) {
+                log("Voice panel-open drop"
+                        + " (at delivery) node="
+                        + nodeName(it.node));
+                if (it.testTag != null) {
+                    reportTestResult(appCtx,
+                            it.testTag, false,
+                            "没出声：面板开着，播报"
+                                    + "已暂停");
+                }
+                continue;
+            }
             // v1137: 出口回执 + 路由落实——旧版
             // effectiveOutlet 只供面板出口片显图
             // 标，交付链从来没问过它：门就算按到
@@ -9193,6 +9326,9 @@ public class VoiceAnnouncer {
                     cnOn = true;
                 }
             }
+            // v1354: 本条交付的停播代次快照——分片
+            // 循环按它对账，途中打开面板即停后续片。
+            final long deliverSeq0 = sPanelStopSeq;
             try {
                 lastPlayedMs = 0L;
                 lastPlayRouted = "";
@@ -9204,6 +9340,12 @@ public class VoiceAnnouncer {
                     // 后续片（时机闸门照常管）。
                     via = "none";
                     for (String chunk : it.chunks) {
+                        if (sPanelStopSeq != deliverSeq0) {
+                            log("Voice chunk stop"
+                                    + " panel-open node="
+                                    + nodeName(it.node));
+                            break;
+                        }
                         if (appCtx != null
                                 && (!tempSilenceGatePass(
                                         appCtx, it.node,
@@ -10336,6 +10478,22 @@ public class VoiceAnnouncer {
                                 };
                         AicyDirectTts.Result rr;
                         try {
+                            // v1354: 等证期间打开面板
+                            // ——证到了也不开口（回
+                            // partial，上层不回退防双
+                            // 声；代次对账在合成入口
+                            // 另做，播途中停由腿内断
+                            // 流）。
+                            if (sPanelOpen) {
+                                AicyDirectTts.Result pr =
+                                        new AicyDirectTts
+                                                .Result();
+                                pr.status = AicyDirectTts
+                                        .ST_PLAYED_PARTIAL;
+                                pr.detail = "panel-stop";
+                                logPlayReceipt(fit, pr);
+                                return pr;
+                            }
                             rr = AicyDirectTts
                                     .synthesizeAndPlay(
                                             ac, token,
@@ -10679,14 +10837,19 @@ public class VoiceAnnouncer {
         }
         long waitMs = isTest ? OWNKEY_TEST_WAIT_MS
                 : OWNKEY_WAIT_MS;
-        boolean done;
-        try {
-            done = w.latch.await(waitMs,
-                    TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            done = false;
-        }
+        // v1354: 分片等回执——等合成期间打开面板，
+        // 代次一变即停，不等满 25 秒、也不播回来的
+        // PCM（回 2 = 已处置、不回退防双声）。
+        long seq0 = sPanelStopSeq;
+        int aw = awaitPanelAware(w.latch, waitMs,
+                seq0);
         OWNKEY_PENDING.remove(id);
+        if (aw == 2) {
+            log("Voice panel-stop ownkey node="
+                    + nodeName(it.node));
+            return 2;
+        }
+        boolean done = aw == 0;
         if (!done) {
             // v1196: 超时具名两分——没接单回执 =
             // 接单口不在岗（通知监听未连/接收器未
@@ -10734,13 +10897,21 @@ public class VoiceAnnouncer {
             log("Tts src=ownkey why=ok-direct");
             return 1;
         }
+        // v1354: 合成期间打开面板——PCM 到了也不播
+        // （回 2 = 已处置、不回退防双声）。
+        if (sPanelStopSeq != seq0) {
+            log("Voice panel-stop ownkey node="
+                    + nodeName(it.node)
+                    + " (after synth)");
+            return 2;
+        }
         String[] step = new String[] {""};
         java.io.InputStream pin =
                 openPcm(ac, w.uri, w.path, step);
         int played = pin == null ? 0
                 : playPcmStream(ac, pin, w.bytes,
                         forceSpeaker,
-                        nodeName(it.node), step);
+                        nodeName(it.node), step, seq0);
         deletePcm(ac, w.uri, w.path);
         if (played == 1) {
             lastPlayedMs = w.bytes * 1000L
@@ -10924,14 +11095,19 @@ public class VoiceAnnouncer {
             log("Tts src=none why=primary-send-fail");
             return 0;
         }
-        boolean done;
-        try {
-            done = w.latch.await(PRIMARY_WAIT_MS,
-                    TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            done = false;
-        }
+        // v1354: 分片等回执——等委托合成期间打开面
+        // 板，代次一变即停，不等满 40 秒、也不播回
+        // 来的 PCM（回 2 = 已处置、不回退防双声）。
+        long seq0 = sPanelStopSeq;
+        int aw = awaitPanelAware(w.latch,
+                PRIMARY_WAIT_MS, seq0);
         PRIMARY_PENDING.remove(id);
+        if (aw == 2) {
+            log("Voice panel-stop primary node="
+                    + nodeName(it.node));
+            return 2;
+        }
+        boolean done = aw == 0;
         if (!done) {
             log("Tts src=none why=primary-timeout");
             return 0;
@@ -10941,13 +11117,21 @@ public class VoiceAnnouncer {
                     + " ms=" + w.ms);
             return 0;
         }
+        // v1354: 合成期间打开面板——PCM 到了也不播
+        // （回 2 = 已处置、不回退防双声）。
+        if (sPanelStopSeq != seq0) {
+            log("Voice panel-stop primary node="
+                    + nodeName(it.node)
+                    + " (after synth)");
+            return 2;
+        }
         String[] step = new String[] {""};
         java.io.InputStream pin =
                 openPcm(ac, w.uri, w.path, step);
         int played = pin == null ? 0
                 : playPcmStream(ac, pin, w.bytes,
                         forceSpeaker,
-                        nodeName(it.node), step);
+                        nodeName(it.node), step, seq0);
         deletePcm(ac, w.uri, w.path);
         long wall = System.currentTimeMillis() - t0;
         if (played == 1) {
@@ -11249,7 +11433,7 @@ public class VoiceAnnouncer {
     private static int playPcmStream(Context ctx,
             java.io.InputStream pin, long total,
             boolean forceSpeaker, String node,
-            String[] step) {
+            String[] step, long seq0) {
         if (ctx == null || pin == null) {
             step[0] = "open-none";
             return 0;
@@ -11419,6 +11603,15 @@ public class VoiceAnnouncer {
                 byte[] buf = new byte[8192];
                 int n;
                 while ((n = fis.read(buf)) > 0) {
+                    // v1354: 播 PCM 途中打开面板——
+                    // 停喂数据（回 2 = 已处置、不回
+                    // 退防双声；finally 里停轨收声）。
+                    if (sPanelStopSeq != seq0) {
+                        step[0] = "panel-stop";
+                        log("Voice panel-stop pcm"
+                                + " node=" + node);
+                        return 2;
+                    }
                     int off = 0;
                     while (off < n) {
                         int wn = track.write(buf, off,
@@ -11442,9 +11635,27 @@ public class VoiceAnnouncer {
                     Math.max(0L, remain) * 1000L
                             / (rate * 2L) + 300L);
             if (waitMs > 0) {
-                try {
-                    Thread.sleep(waitMs);
-                } catch (InterruptedException ignored) {
+                // v1354: 等尾音改分片睡——等的过程
+                // 中打开面板即停，不等满 45 秒。
+                long sleepEnd = System
+                        .currentTimeMillis() + waitMs;
+                while (System.currentTimeMillis()
+                        < sleepEnd) {
+                    if (sPanelStopSeq != seq0) {
+                        step[0] = "panel-stop";
+                        log("Voice panel-stop pcm"
+                                + " node=" + node
+                                + " (drain)");
+                        return 2;
+                    }
+                    try {
+                        Thread.sleep(Math.min(100L,
+                                sleepEnd - System
+                                        .currentTimeMillis()));
+                    } catch (InterruptedException
+                            ignored) {
+                        break;
+                    }
                 }
             }
             if (written == 0) {
@@ -11806,8 +12017,17 @@ public class VoiceAnnouncer {
      * （旧路逐值不变）。 */
     private static boolean deliverSystem(Item it,
             boolean forceSpeaker) {
+        long seq0 = sPanelStopSeq;
         if (forceSpeaker
-                && deliverSystemSpeakerFile(it)) {
+                && deliverSystemSpeakerFile(it, seq0)) {
+            return true;
+        }
+        // v1354: 文件路被面板停播打断——不回落引擎
+        // 直念（回 true = 已处置，不是不成功）。
+        if (sPanelStopSeq != seq0) {
+            log("Voice panel-stop system node="
+                    + nodeName(it.node)
+                    + " (no engine fallback)");
             return true;
         }
         return deliverSystemSpeak(it);
@@ -11820,7 +12040,7 @@ public class VoiceAnnouncer {
      * 直念。功耗统计时长按播放器实播间隔量
      * （与直念路 utterance 闩口径对齐）。 */
     private static boolean deliverSystemSpeakerFile(
-            Item it) {
+            Item it, long seq0) {
         Context ac = appCtx;
         if (ac == null) {
             return false;
@@ -11880,8 +12100,18 @@ public class VoiceAnnouncer {
                     / Math.max(0.5f,
                             FeatureFlags.voiceRate))
                     + 15000;
-            boolean synthDone = latch.await(capMs,
-                    TimeUnit.MILLISECONDS);
+            // v1354: 合成闩分片等——等合成期间打开面
+            // 板，代次一变即停（回 false，deliver-
+            // System 按代次拦住、不回落引擎直念）。
+            int saw = awaitPanelAware(latch, capMs,
+                    seq0);
+            if (saw == 2) {
+                log("Voice panel-stop system-file"
+                        + " node=" + nodeName(it.node)
+                        + " (synth)");
+                return false;
+            }
+            boolean synthDone = saw == 0;
             if (!synthDone || !f.exists()
                     || f.length() == 0) {
                 log("Voice outlet speaker-file synth"
@@ -11952,12 +12182,31 @@ public class VoiceAnnouncer {
                         }
                     });
             mp.prepare();
+            // v1354: 合成完、开播前再对一次代次——
+            // 合成期间打开面板的，文件到了也不播。
+            if (sPanelStopSeq != seq0) {
+                log("Voice panel-stop system-file"
+                        + " node=" + nodeName(it.node)
+                        + " (before play)");
+                return false;
+            }
             long playT0 = System.currentTimeMillis();
             mp.start();
+            // v1354: 在播的播放器记下来，面板打开时
+            // onPanelOpened 当场停它。
+            sCurrentSysMp = mp;
             long durMs = mp.getDuration();
             long capMs = durMs + 15000L;
-            playLatch.await(Math.max(capMs, 5000L),
-                    TimeUnit.MILLISECONDS);
+            // v1354: 播完闩分片等——播途中打开面板
+            // 即停，不等满上限。
+            int paw = awaitPanelAware(playLatch,
+                    Math.max(capMs, 5000L), seq0);
+            if (paw == 2) {
+                log("Voice panel-stop system-file"
+                        + " node=" + nodeName(it.node)
+                        + " (playing)");
+                return false;
+            }
             lastPlayedMs = System.currentTimeMillis()
                     - playT0;
             log("Voice via system-file node="
@@ -12008,6 +12257,11 @@ public class VoiceAnnouncer {
                     + " unforced)");
             return false;
         } finally {
+            // v1354: 在播记号随播放器一起清（只清自
+            // 己那台，串行交付不会撞上别条）。
+            if (sCurrentSysMp == mp) {
+                sCurrentSysMp = null;
+            }
             try {
                 mp.release();
             } catch (Throwable ignored) {
@@ -12035,6 +12289,9 @@ public class VoiceAnnouncer {
         if (ac == null) {
             return false;
         }
+        // v1354: 本条的停播代次快照——等引擎／等闩
+        // 途中打开面板即停。
+        long seq0 = sPanelStopSeq;
         ensureTts(ac);
         // 等引擎就绪（首次初始化是异步的），最多 5 秒。
         long deadline = System.currentTimeMillis() + 5000;
@@ -12045,6 +12302,14 @@ public class VoiceAnnouncer {
             } catch (InterruptedException e) {
                 break;
             }
+        }
+        // v1354: 等引擎期间打开面板——还没开口，
+        // 直接不念。
+        if (sPanelStopSeq != seq0) {
+            log("Voice panel-stop system node="
+                    + nodeName(it.node)
+                    + " (before speak)");
+            return false;
         }
         TextToSpeech engine = tts;
         if (engine == null || !ttsReady) {
@@ -12108,7 +12373,16 @@ public class VoiceAnnouncer {
                     / Math.max(0.5f,
                             FeatureFlags.voiceRate))
                     + 15000;
-            latch.await(capMs, TimeUnit.MILLISECONDS);
+            // v1354: 念完闩分片等——念途中打开面板，
+            // onPanelOpened 已停引擎＋放闩，这里见
+            // 代次变即停、不记成念完。
+            int aw = awaitPanelAware(latch, capMs,
+                    seq0);
+            if (aw == 2 || sPanelStopSeq != seq0) {
+                log("Voice panel-stop system node="
+                        + nodeName(it.node));
+                return false;
+            }
             // v1019: 闩释放 = 本条念完（或兜底超时，
             // 此时长偏大但只在引擎假死时发生）。
             lastPlayedMs = System.currentTimeMillis()

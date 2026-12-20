@@ -14740,6 +14740,11 @@ public class BubbleWindow {
         try {
             wm.addView(lightPanelRoot, lp);
             lightPanelAdded = true;
+            // v1354: 面板真挂上 = 打开——正在念的播
+            // 报立刻停、排队的清掉、面板开着不再念
+            // （wei 2026-12-20 定，预览已点头；早
+            // 退路没走到这儿的不调）。
+            VoiceAnnouncer.onPanelOpened();
             // v1019: 功耗统计——面板真挂上才记一次。
             PowerStats.notePanel();
         } catch (Throwable t) {
@@ -15673,6 +15678,11 @@ public class BubbleWindow {
         }
         if (removeOverlayView(lightPanelRoot, "lightpanel")) {
             lightPanelAdded = false;
+            // v1354: 面板真摘窗（无盒直摘路）= 关了——
+            // 只放行关后新来的播报，断掉的和面板开
+            // 着时来的都不补念（已在打开时停掉／清
+            // 掉，这里只开门）。
+            VoiceAnnouncer.onPanelClosed();
             lightPanelRoot = null;
             lightPanelBox = null;
             lightPanelLp = null;
@@ -15774,6 +15784,10 @@ public class BubbleWindow {
                 + " phase=close");
         if (removeOverlayView(root, "lightpanel")) {
             lightPanelAdded = false;
+            // v1354: 面板真摘窗（滑出落定／强制收尾）
+            // = 关了——只放行关后新来的播报，断掉的
+            // 和面板开着时来的都不补念。
+            VoiceAnnouncer.onPanelClosed();
             lightPanelRoot = null;
             lightPanelBox = null;
             lightPanelLp = null;
