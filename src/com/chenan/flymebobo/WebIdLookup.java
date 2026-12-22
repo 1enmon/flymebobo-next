@@ -15,12 +15,14 @@ import java.util.List;
  * （v1342 真机实锤：同一首歌两次两个 songmid、歌手
  * 也对不上；Lemon 那次 App 续了上一首晴天），ID 改
  * 走网页查。模块拿歌名去网页播放平台搜，拿到一串候
- * 选结果（每条带标题、歌手、ID），原样交给 AI，让
- * AI 从里面挑对的那一首、把它的 ID 填回来（wei 19:09
- * 定，取代「模块自己挑最佳匹配」；ID 只能从搜索结
- * 果里拿，搜不到回 {}，绝不许自己编；歌名、歌手、
- * ID 三者须在同一条候选结果里对得上；模块 AI 本身
- * 不上网——先把列表抓回来再让 AI 挑，项目既定原则）。
+ * 选结果（每条带标题、歌手、ID），本地从里面挑
+ * 对的那一首（v1355 起，wei 2026-12-22 定「本地负
+ * 责查询 id」；挑好的 ID 再交给 AI 核验一次，v1356，
+ * wei 同日定「本地挑选然后交给 ai 核验」「不做双
+ * 证」；ID 只能从搜索结果里拿，搜不到回 {}，绝不
+ * 许自己编；歌名、歌手、ID 三者须在同一条候选结
+ * 果里对得上；模块 AI 本身不上网——先把列表抓回
+ * 来再本地挑、AI 核验，项目既定原则）。
  * 七家音乐平台全接（QQ音乐/魅族、网易、酷狗、酷我、
  * 咪咕、苹果走 iTunes 公开接口、汽水待定）＋视频五家
  * （哔哩哔哩、爱奇艺、优酷有验证过的查 ID 路；腾讯
@@ -92,7 +94,7 @@ public final class WebIdLookup {
             + "AppleWebKit/537.36 (KHTML, like Gecko) "
             + "Chrome/120.0.0.0 Mobile Safari/537.36";
 
-    /** 一次返回几条候选（够 AI 挑，也够区分同名歌）。 */
+    /** 一次返回几条候选（够本地挑＋AI 核验，也够区分同名歌）。 */
     public static final int CANDIDATE_LIMIT = 3;
 
     // ---------- 候选结果 ----------
@@ -126,12 +128,14 @@ public final class WebIdLookup {
      * cands 空时 failWhy 写明原因（unsupported /
      * no-match / http-<码> / empty-title）。route 写
      * 明这次走的是哪条路（qq-shc / netease-search …），
-     * 调用方记 FileLog。 */
+     * attempts 写明这次抓了几次（v1357：B 站 412 重试
+     * 最多 3 次；别的路永远是 1），调用方记 FileLog。 */
     public static final class LookupResult {
         public List<Candidate> cands = new ArrayList<>();
         public String route = "";
         public String failWhy = "";
         public int httpCode = 0;
+        public int attempts = 1;
     }
 
     // ---------- 网络（可注入桩） ----------
@@ -239,8 +243,10 @@ public final class WebIdLookup {
     // ---------- 查 ID（入口） ----------
 
     /** 查 ID：拿歌名去网页播放平台搜，返回候选列表。
-     * 不挑最佳匹配——挑是 AI 的活（见 buildPickPrompt
-     * / parseMediaPick）。失败时 cands 为空、failWhy
+     * 不挑最佳匹配——挑是本地的活（见
+     * pickMediaIdLocally），v1356 起挑好的 ID 再交
+     * 给 AI 核验一次（见 buildVerifyPrompt /
+     * parseMediaVerify）。失败时 cands 为空、failWhy
      * 写明原因。后台线程调，别在主线程。 */
     public static LookupResult search(String title,
             String singer, String pkg, String kind) {
@@ -261,7 +267,7 @@ public final class WebIdLookup {
         if (fetcher == null) fetcher = new HttpFetcher();
         if (MediaPlay.KIND_VIDEO.equals(kind)) {
             if (PKG_BILI.equals(pkg)) {
-                return fetchParse(fetcher,
+                return fetchParseBiliRetry(fetcher,
                         biliSearchUrl(t),
                         "https://www.bilibili.com/",
                         null, "bili-search",
@@ -359,6 +365,41 @@ public final class WebIdLookup {
         }
         r.cands = parser.parse(f.body);
         if (r.cands.isEmpty()) r.failWhy = "no-match";
+        return r;
+    }
+
+    /** v1357: B 站搜 412 重试（只这条路）。412 是 B 站
+     * 反爬（request was banned），不是没搜到；单次大
+     * 概一半能过，拦几秒就放行（2026-12-22 早上 curl
+     * 复现：5 部剧 4 部第 3 次过，余罪 3 次都不过；
+     * v1355 真机 17 次 412）。412 就隔 2 秒再试，最
+     * 多 3 次；3 次都不过按老路回空（failWhy http-412
+     * 或 no-match），调用方照常回落搜索卡。attempts
+     * 写进结果里，调用方记进 id=web 那行。后台线程
+     * 调，别在主线程（sleep 2 秒）。 */
+    private static final int BILI_RETRY_MAX = 3;
+    private static final long BILI_RETRY_WAIT_MS = 2000;
+
+    private static LookupResult fetchParseBiliRetry(
+            Fetcher fetcher, String url, String referer,
+            String postBody, String route, Parser parser) {
+        LookupResult r = null;
+        for (int attempt = 1;
+                attempt <= BILI_RETRY_MAX; attempt++) {
+            r = fetchParse(fetcher, url, referer,
+                    postBody, route, parser);
+            r.attempts = attempt;
+            if (r.httpCode != 412
+                    || attempt >= BILI_RETRY_MAX) {
+                return r;
+            }
+            try {
+                Thread.sleep(BILI_RETRY_WAIT_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return r;
+            }
+        }
         return r;
     }
 
@@ -1041,25 +1082,10 @@ public final class WebIdLookup {
             }
         }
         if (hit == null) return null;
-        // v1346: 标题先去副标题再比对（官方歌名常带英文副
-        // 标题「地球儀 - Spinning Globe」，推荐标题只有主
-        // 名；23:11 那次 AI 挑对了 ID，校验因副标题拒了）。
-        // 去副标题后相等、或一边含另一边都算对得上（与
-        // findLink 同口径）。
-        String hitTitle = normKey(stripSubtitle(hit.title));
-        String wantTitleKey =
-                normKey(stripSubtitle(wantTitle));
-        if (hitTitle.isEmpty() || wantTitleKey.isEmpty()
-                || (!hitTitle.equals(wantTitleKey)
-                        && !hitTitle.contains(wantTitleKey)
-                        && !wantTitleKey.contains(hitTitle))) {
-            return null;
-        }
-        if (wantSinger != null
-                && !wantSinger.trim().isEmpty()
-                && hit.singer != null
-                && !hit.singer.trim().isEmpty()
-                && !singerMatch(hit.singer, wantSinger)) {
+        // v1355: 标题＋歌手校验抽到 candidateMatches
+        // （本地挑共用同一套，见 pickMediaIdLocally）。
+        if (!candidateMatches(hit, wantTitle,
+                wantSinger)) {
             return null;
         }
         MediaPlay.MediaId out = new MediaPlay.MediaId(
@@ -1069,6 +1095,110 @@ public final class WebIdLookup {
         out.id3 = hit.id3;
         out.idKind3 = hit.idKind3;
         return out;
+    }
+
+    /** v1356: 核验提示词——本地挑好的那一个候选交
+     * 给 AI 核验（只答 ok 是/否，不挑、不改 ID）。
+     * 拼法与 buildPickPrompt 的候选行同形，AI 看到
+     * 的是同一份数据形状。 */
+    static String buildVerifyPrompt(String base,
+            String kind, String title, String singer,
+            Candidate c) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(base == null ? "" : base.trim());
+        sb.append("\n推荐：");
+        sb.append("《").append(title).append("》");
+        if (MediaPlay.KIND_SONG.equals(kind)
+                && singer != null && !singer.isEmpty()) {
+            sb.append("，歌手：").append(singer);
+        }
+        sb.append("\n候选：标题：").append(c.title);
+        if (c.singer != null && !c.singer.isEmpty()) {
+            sb.append("，歌手：").append(c.singer);
+        }
+        sb.append("，ID（").append(c.idKind)
+                .append("）：").append(c.id);
+        return sb.toString();
+    }
+
+    /** v1356: 核验回复解析——只认 {"ok":true/false}
+     * 这一种；空回复、非 JSON、没 ok 键都回 null（调
+     * 用方按核验不过处理，换下一条推荐）。 */
+    static Boolean parseMediaVerify(String reply) {
+        if (reply == null) return null;
+        String s = MediaPlay.stripCodeFence(reply).trim();
+        if (s.isEmpty() || !s.startsWith("{")) return null;
+        int i = s.indexOf("\"ok\"");
+        if (i < 0) return null;
+        int c = s.indexOf(':', i + 4);
+        if (c < 0) return null;
+        String rest = s.substring(c + 1).trim();
+        if (rest.startsWith("true")) return Boolean.TRUE;
+        if (rest.startsWith("false")) return Boolean.FALSE;
+        return null;
+    }
+
+    /** 候选与推荐对得上（parseMediaPick 与本地挑共用
+     * 同一校验）：标题先去副标题再归一化比对（相等
+     * 或一边含另一边都算对得上；v1346，与 findLink
+     * 同口径）；歌：推荐歌手给了、候选歌手也给了时，
+     * 两边也必须对得上；剧：只认标题（候选歌手为空
+     * 时不拦；「第几集」后缀互含也算对得上）。 */
+    static boolean candidateMatches(Candidate c,
+            String wantTitle, String wantSinger) {
+        if (c == null) return false;
+        // v1346: 标题先去副标题再比对（官方歌名常带英文副
+        // 标题「地球儀 - Spinning Globe」，推荐标题只有主
+        // 名；23:11 那次 AI 挑对了 ID，校验因副标题拒了）。
+        // 去副标题后相等、或一边含另一边都算对得上（与
+        // findLink 同口径）。
+        String hitTitle = normKey(stripSubtitle(c.title));
+        String wantTitleKey =
+                normKey(stripSubtitle(wantTitle));
+        if (hitTitle.isEmpty() || wantTitleKey.isEmpty()
+                || (!hitTitle.equals(wantTitleKey)
+                        && !hitTitle.contains(wantTitleKey)
+                        && !wantTitleKey.contains(hitTitle))) {
+            return false;
+        }
+        if (wantSinger != null
+                && !wantSinger.trim().isEmpty()
+                && c.singer != null
+                && !c.singer.trim().isEmpty()
+                && !singerMatch(c.singer, wantSinger)) {
+            return false;
+        }
+        return true;
+    }
+
+    /** v1355: 本地挑 ID（不问 AI）——从候选里找第一条
+     * 与推荐对得上的（candidateMatches 同一套硬校
+     * 验），返回候选里的完整 ID（含苹果双 ID / 爱奇
+     * 艺三 ID）；没有回 null。通用路：只认候选列表，
+     * 不认平台——音乐七家（QQ/网易/酷狗/酷我/咪咕/
+     * Apple/汽水）、视频五家（哔哩哔哩/爱奇艺/腾讯/
+     * 优酷/芒果）同一套；搜不到候选时自然挑不出
+     * （调用方按对不上换下一个推荐）。 */
+    public static MediaPlay.MediaId pickMediaIdLocally(
+            List<Candidate> cands, String wantTitle,
+            String wantSinger) {
+        if (cands == null || cands.isEmpty()) return null;
+        for (Candidate c : cands) {
+            if (c == null || c.id == null
+                    || c.id.trim().isEmpty()) continue;
+            if (!candidateMatches(c, wantTitle,
+                    wantSinger)) {
+                continue;
+            }
+            MediaPlay.MediaId out = new MediaPlay.MediaId(
+                    c.id, c.idKind);
+            out.id2 = c.id2;
+            out.idKind2 = c.idKind2;
+            out.id3 = c.id3;
+            out.idKind3 = c.idKind3;
+            return out;
+        }
+        return null;
     }
 
     /** 歌手对得上：归一化后一边含另一边（候选歌手

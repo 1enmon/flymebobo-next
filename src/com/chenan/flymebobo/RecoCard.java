@@ -1338,6 +1338,15 @@ public final class RecoCard {
         }
         if ("com.kugou.android".equals(pkg)) return "酷狗";
         if ("cn.kuwo.player".equals(pkg)) return "酷我";
+        if ("cmccwm.mobilemusic".equals(pkg)) {
+            return "咪咕音乐";
+        }
+        if ("com.apple.android.music".equals(pkg)) {
+            return "Apple Music";
+        }
+        if ("com.luna.music".equals(pkg)) {
+            return "汽水音乐";
+        }
         if ("com.meizu.media.music".equals(pkg)) {
             return "魅族音乐";
         }

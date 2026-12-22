@@ -10372,65 +10372,134 @@ aiFastOverride.remove();
      * ——存好的直放模板直接用；没有就从声明里挑得准
      * 的直接用；拿不准就把声明列表拿去问 AI 分类，存
      * 下搜索＋直放两种；② ID——缓存里有直接用，没有
-     * 就去网页搜候选、让 AI 从候选里挑（v1344：老卡
-     * 「放」也不再直接问 AI 要 ID，AI 给不出真 ID；
-     * 与诊断推荐管线同一路）；③ 合成——模板＋ID 拼直
-     * 放链接，解析通过才记进 App 链接账（面板侧
-     * resolveOpen 即走 direct 档），不通过/拿不到一
-     * 律不存、回落到现在的搜索/续队列。 */
-    /** v1349: 从网页候选里让 AI 挑 ID（原两条管线
-     * 共用的挑歌段，抽出来——v1349 在 failWhy 分支
-     * 里先试扣链接，挑歌段改由 else 分支调；行为与
-     * 日志不变）。report=true 时挑不出报 testTag；
-     * report=false（扣链接那路调）只记日志、不报，
-     * 免得调用方回落搜索卡时报两遍。挑不出回 null
-     * （调用方直接 return）。 */
-    private MediaPlay.MediaId pickMediaIdFromCandidates(
+     * 就去网页搜候选、本地挑＋AI 核验（v1356，取代
+     * v1355 的双认；v1344：老卡「放」也不再直接问 AI
+     * 要 ID，AI 给不出真 ID；与诊断推荐管线同一路）；
+     * ③ 合成——模板＋ID 拼直放链接，解析通过才记进
+     * App 链接账（面板侧 resolveOpen 即走 direct 档），
+     * 不通过/拿不到一律不存、回落到现在的搜索/续队列。 */
+    /** v1349: 从网页候选里拿 ID（原两条管线共用
+     * 的挑歌段，抽出来——v1349 在 failWhy 分支里先
+     * 试扣链接，挑歌段改由 else 分支调；行为与日志
+     * 不变）。v1356: 不再让 AI 挑，改走本地挑＋AI
+     * 核验（见 pickMediaIdFromCandidates）。report=true
+     * 时拿不到报 testTag；report=false（扣链接那路
+     * 调）只记日志、不报，免得调用方回落搜索卡时报
+     * 两遍。拿不到回 PickRes（mid 空、failKind 写明
+     * 哪步掉的，调用方直接 return）。 */
+    /** v1356: 挑歌结果——mid 为空时 failKind 说明
+     * 哪一步掉的："nomatch"（搜到候选、本地没挑
+     * 上）、"verify"（本地挑上了、AI 核验没通过）。
+     * 搜索本身失败不走这里（调用方先看 lr.failWhy）。 */
+    private static final class PickRes {
+        MediaPlay.MediaId mid;
+        String failKind = "";
+    }
+
+    /** v1356: 从候选里拿 ID（诊断推荐管线、老卡
+     * 「放」、DDG 扣链接三路共用；v1355 的双认已
+     * 撤——wei 2026-12-22 01:42 定「本地挑选然后交
+     * 给 ai 核验」「不做双证」）。步骤：① 本地从候
+     * 选里挑（pickMediaIdLocally，共用校验：歌要标
+     * 题＋歌手都对得上，剧只认标题）；挑不上直接回
+     * 空、不问 AI。② 挑上的 ID 交 AI 核验一次（分
+     * 析通道，只答 ok 是/否；不挑、不改 ID）。③ 核
+     * 验通过回本地合成链接；不过（明确说 no、空回
+     * 复、解析不出、超时）回空、调用方换下一条推
+     * 荐。v1355 真机：AI 挑歌 20 次里 19 次回 {}，
+     * 双认一次都没通过（agree=yes 0 次），所以核
+     * 验只问一个 ID、对不对，不再让 AI 从一串候选
+     * 里挑。 */
+    private PickRes pickMediaIdFromCandidates(
             String kind, String title, String singer,
             WebIdLookup.LookupResult lr, String wantIdKind,
             String apiKey, String apiBase, String apiModel,
             String logHead, String testTag, boolean report) {
+        PickRes pr = new PickRes();
         boolean song = MediaPlay.KIND_SONG.equals(kind);
-        String pickPrompt = WebIdLookup.buildPickPrompt(
-                AiPrompts.get(this, AiPrompts.KEY_MEDIA_PICK,
-                        AiPrompts.MEDIA_PICK_DEFAULT),
-                kind, title, singer, lr.cands, wantIdKind);
-        String pickOut = aiChatOnce(
+        // ① 本地先挑（通用路：只认候选列表，音乐七
+        // 家、视频五家同一套）；挑不出就没法核验，
+        // 不再问 AI（省一次调用），直接回空。
+        MediaPlay.MediaId local =
+                WebIdLookup.pickMediaIdLocally(lr.cands,
+                        title, singer);
+        if (local == null) {
+            pr.failKind = "nomatch";
+            FileLog.i("MediaPlay verify local=miss "
+                    + "ai=skip " + logHead);
+            if (report) {
+                reportMediaPlayTest(testTag, false,
+                        "没测成：平台搜到的候选里没有这首"
+                        + (song ? "歌" : "部剧") + "的 ID");
+            }
+            return pr;
+        }
+        // ② AI 核验：只问这一个 ID 对不对。
+        String verifyPrompt = WebIdLookup
+                .buildVerifyPrompt(
+                        AiPrompts.get(this,
+                                AiPrompts.KEY_MEDIA_VERIFY,
+                                AiPrompts.MEDIA_VERIFY_DEFAULT),
+                        kind, title, singer,
+                        findVerifyCandidate(lr.cands,
+                                local));
+        String reply = aiChatOnce(
                 MultiApi.FN_ANALYSIS,
                 multiBase("analysis", apiBase),
                 multiKey("analysis", apiKey),
                 multiModel("analysis", apiModel),
-                pickPrompt);
-        if (pickOut == null) {
-            FileLog.i("MediaPlay pick miss "
-                    + "no-reply " + logHead);
+                verifyPrompt);
+        Boolean ok = WebIdLookup.parseMediaVerify(reply);
+        String aiVerdict = ok == null
+                ? (reply == null || reply.trim().isEmpty()
+                        ? "empty" : "unparseable")
+                : (ok ? "yes" : "no");
+        FileLog.i("MediaPlay verify local=" + local.id
+                + " ai=" + aiVerdict + " " + logHead);
+        if (ok == null || !ok) {
+            pr.failKind = "verify";
             if (report) {
                 reportMediaPlayTest(testTag, false,
-                        "没测成：AI 没从搜索结果里挑出这首"
+                        "没测成：AI 没核验通过这首"
                         + (song ? "歌" : "部剧") + "的 ID");
             }
-            return null;
+            return pr;
         }
-        MediaPlay.MediaId mid = WebIdLookup.parseMediaPick(
-                pickOut, lr.cands, title, singer);
-        if (mid == null) {
-            FileLog.i("MediaPlay pick bad "
-                    + logHead + " reply=" + pickOut);
-            if (report) {
-                reportMediaPlayTest(testTag, false,
-                        "没测成：AI 没从搜索结果里挑出这首"
-                        + (song ? "歌" : "部剧") + "的 ID");
+        pr.mid = local;
+        return pr;
+    }
+
+    /** v1356: 核验要的候选原文——本地挑出的 ID 在
+     * 候选里对应的那条（标题/歌手/ID 都原样给 AI
+     * 看）。找不到就按挑出的 ID 自己拼一条（只剩
+     * ID 可信，标题/歌手回填推荐值）。 */
+    private static WebIdLookup.Candidate
+            findVerifyCandidate(
+                    java.util.List<WebIdLookup.Candidate> cands,
+                    MediaPlay.MediaId local) {
+        if (cands != null) {
+            for (WebIdLookup.Candidate c : cands) {
+                if (c != null && local.id.equals(c.id)) {
+                    return c;
+                }
             }
-            return null;
         }
-        return mid;
+        WebIdLookup.Candidate c =
+                new WebIdLookup.Candidate("", "",
+                        local.id, local.idKind);
+        c.id2 = local.id2;
+        c.idKind2 = local.idKind2;
+        c.id3 = local.id3;
+        c.idKind3 = local.idKind3;
+        return c;
     }
 
     /** v1349: 扣链接查 ID（wei 02:28 定）——API/
      * 网页搜不到时再走这条，顺序：① 他打开过的
      * 链接（链接账里按剧名找封面地址，从地址里
      * 抠 ID）；② DDG 搜封面地址（只腾讯视频，
-     * curl 已验）→ 候选照旧让 AI 挑；③ AI 回包
+     * curl 已验）→ 候选照旧走本地挑＋AI 核验（v1356，
+     * 见 pickMediaIdFromCandidates）；③ AI 回包
      * 里带了封面地址（parseMediaPick 里认，见
      * WebIdLookup）。任一拿到都算 id=link；拿不
      * 到回 null（调用方回落到搜索卡，不编 ID）。
@@ -10474,12 +10543,13 @@ aiFastOverride.remove();
                         || lr.cands.isEmpty()) {
                     return null;
                 }
-                MediaPlay.MediaId m =
+                PickRes pr =
                         pickMediaIdFromCandidates(kind,
                                 title, singer, lr, wantIdKind,
                                 apiKey, apiBase, apiModel,
                                 logHead, "", false);
-                if (m == null) return null;
+                if (pr.mid == null) return null;
+                MediaPlay.MediaId m = pr.mid;
                 FileLog.i("MediaPlay id=link " + logHead
                         + " route=ddg id=" + m.id
                         + " idKind=" + m.idKind);
@@ -10532,8 +10602,9 @@ aiFastOverride.remove();
             // 实锤：编 songmid；凡人修仙传那次回 {}）。先
             // 查缓存（v1347 起只存播放证实过的 ID，播对
             // 了才写），没有再去网
-            // 页搜候选、让 AI 从候选里挑；查不到/挑不出
-            // 就回落（不发、不编），绝不回落到 AI 给 ID。
+            // 页搜候选、本地挑＋AI 核验（v1356）；查不到/
+            // 核验不过就回落（不发、不编），绝不回落到 AI
+            // 给 ID。
             // 与诊断推荐管线（runMediaPlayRecoPipeline
             // step ④）同一路，日志同形。）
             MediaPlay.MediaId mid = MediaPlay.getCachedId(
@@ -10564,6 +10635,7 @@ aiFastOverride.remove();
                 FileLog.i("MediaPlay id=web " + logHead
                         + " route=" + lr.route
                         + " http=" + lr.httpCode
+                        + " attempts=" + lr.attempts
                         + " cands=" + lr.cands.size()
                         + (lr.failWhy.isEmpty() ? ""
                                 : " why=" + lr.failWhy));
@@ -10613,11 +10685,12 @@ aiFastOverride.remove();
                     // v1349: 挑歌段抽到 pickMediaIdFromCandidates
                     // （行为与日志不变；挑不出已报 testTag，
                     // 调用方直接 return）。
-                    mid = pickMediaIdFromCandidates(kind,
-                            title, artist, lr, tr.wantIdKind,
-                            apiKey, apiBase, apiModel,
-                            logHead, testTag, true);
-                    if (mid == null) return;
+                    PickRes pr = pickMediaIdFromCandidates(
+                            kind, title, artist, lr,
+                            tr.wantIdKind, apiKey, apiBase,
+                            apiModel, logHead, testTag, true);
+                    if (pr.mid == null) return;
+                    mid = pr.mid;
                     id = mid.id;
                     midKind = mid.idKind;
                     idSrc = "平台查到的";
@@ -10901,6 +10974,22 @@ aiFastOverride.remove();
         }
         c.spares = sparesEncoded == null
                 ? "" : sparesEncoded;
+        // v1356: 补批上卡前的文本去重——新卡与面板上
+        // 那张标题完全一样就不上（两次点按各发一次
+        // 补批、AI 推回同一首时，第二张一样的卡不上，
+        // 老卡留着；wei 2026-12-22 定「除非文本全部
+        // 一样」才拦，点按本身不再拦，拦的是结果一
+        // 样的卡）。
+        if (refill != null) {
+            RecoCard.Card peek = RecoCard.peek(ctx);
+            if (peek != null && MediaPlay.sameRecoText(
+                    kind, title, peek.kind, peek.name)) {
+                FileLog.i("MediaPlay refill dup-skip "
+                        + "same-text kind=" + kind
+                        + " title=" + title + " pkg=" + pkg);
+                return;
+            }
+        }
         // v1346: 直放链接直接写卡上（点「放」先发这条，
         // 不再经过链接账查找——23:06 那次链接账读不到、
         // 回落续队列放了别的歌）。
@@ -10924,7 +11013,8 @@ aiFastOverride.remove();
                 + " spares=" + MediaPlay.decodeSpares(
                         sparesEncoded).spares.size());
         VoiceAnnouncer.reportTestResult(this, testTag,
-                true, "推荐《" + title + "》｜" + idSrc
+                true, "推荐《" + title + "》｜"
+                + RecoCard.appDisplayName(pkg) + idSrc
                 + " ID：" + id + "（" + midKind + "）｜"
                 + "合成链接：" + uri + "｜解析通过｜"
                 + "已上面板，点卡上的「放」来播");
@@ -10990,6 +11080,21 @@ aiFastOverride.remove();
         }
         c.spares = sparesEncoded == null
                 ? "" : sparesEncoded;
+        // v1356: 补批搜索卡也一样——新卡与面板上那张
+        // 标题完全一样就不上（同 finishMediaPlayRecoCard
+        // 那条；两次点按各发一次补批、都回落到同一首
+        // 时，第二张一样的卡不上，老卡留着）。
+        if (refill != null) {
+            RecoCard.Card peek = RecoCard.peek(ctx);
+            if (peek != null && MediaPlay.sameRecoText(
+                    kind, title, peek.kind, peek.name)) {
+                FileLog.i("MediaPlay refill dup-skip "
+                        + "same-text search-card kind="
+                        + kind + " title=" + title
+                        + " pkg=" + pkg);
+                return;
+            }
+        }
         RecoCard.offer(ctx, c);
         // v1351: 补批新卡已上，老卡撤掉（同上；搜索卡
         // 也是新一批，老卡不撤会滞留在后面）。
@@ -11262,10 +11367,10 @@ aiFastOverride.remove();
      * 次 App 续了上一首晴天）——ID 改走网页查，不
      * 再问 AI 要 ID（askMediaId/parseMediaId 这条
      * 诊断推荐管线不再调，老卡「放」那路 v1344 起也
-     * 不调（两路都走网页查 ID＋AI 挑歌，askMediaId
-     * 已删）。查不到 ID 就报「没测成」、回落老路，
-     * 什么都不发（不编）。v1342：AI 推荐那路不过
-     * 滤标题（isSongTitleClean 只给歌池用）。
+     * 不调（两路都走网页查 ID＋本地挑＋AI 核验，
+     * askMediaId 已删）。查不到 ID 就报「没测成」、
+     * 回落老路，什么都不发（不编）。v1342：AI 推荐
+     * 那路不过滤标题（isSongTitleClean 只给歌池用）。
      * v1350（wei 2026-12-20 02:32–02:33 定）：AI
      * 一次多推——主推之外再多备 5 首/5 部（备选
      * 跟卡走，换一首/换一部先从备选里顺延；备选
@@ -11489,24 +11594,23 @@ aiFastOverride.remove();
                 }
             }
             MediaPlay.noteRecoTitle(ctx, kind, reco.title);
-            // ④ ID：先查缓存（v1347 起只存播放证实过的
-            // ID），没有再去网页搜候选、让 AI 从候选里挑。
-            // v1352: 第一次挑不出时不立刻报 testTag（
-            // reportPick=false），先走下面的纠错重问；
-            // 纠错那次挑不出才报。挑歌校验本身不动（
-            // v1346 晴天教训：歌名＋歌手对不上绝不拼
-            // 链接）。
-            RecoIdRes idr = lookupRecoId(ctx, kind, pkg,
-                    reco, tr, rc.topStyle, refill, testTag,
-                    apiKey, apiBase, apiModel, logHead, false);
-            if (idr.cardDone) return;
-            if (idr.pickFail && !correctReasked) {
+            // ④ ID（v1355 凑批，v1356 改核验）：主推、
+            // 备选依次过第 ④ 步（缓存→网页搜→本地挑＋
+            // AI 核验），凑满 5 个核验通过的才算一批；
+            // 一个都没认上才走下面的纠错重问。挑歌校验
+            // 本身不动（v1346 晴天教训：歌名＋歌手对不
+            // 上绝不拼链接）。
+            VerifiedBatch vb = collectVerifiedRecos(ctx,
+                    kind, pkg, reco, tr, rc.topStyle,
+                    refill, testTag, apiKey, apiBase,
+                    apiModel, logHead);
+            if (vb.recos.isEmpty() && !correctReasked) {
                 // v1352: 歌名＋歌手对不上（06:25 小恋曲
                 // 是徐良的、AI 说是本兮的，挑歌正确拒
                 // 了）——重问一次，带上风格＋歌手锚点
                 // 与纠错句，旧标题进排除清单（不重复推
                 // 它）。重问回来的新推荐再走一次第 ④
-                // 步；仍挑不出才报失败。
+                // 步（同上凑批）；仍一个都认不上才回落。
                 String oldTitle = reco.title;
                 String oldSinger = reco.singer;
                 java.util.List<String> exCorr =
@@ -11577,33 +11681,75 @@ aiFastOverride.remove();
                     }
                 }
                 MediaPlay.noteRecoTitle(ctx, kind, reco.title);
-                idr = lookupRecoId(ctx, kind, pkg, reco,
-                        tr, rc.topStyle, refill, testTag,
-                        apiKey, apiBase, apiModel, logHead,
-                        true);
-                if (idr.cardDone) return;
+                vb = collectVerifiedRecos(ctx, kind, pkg,
+                        reco, tr, rc.topStyle, refill,
+                        testTag, apiKey, apiBase, apiModel,
+                        logHead);
             }
-            if (idr.pickFail) {
+            if (vb.recos.isEmpty()) {
+                // v1355: 一个都没认上——按 02:30 回落
+                // 口径上搜索卡（卡上写明原因；补批那路
+                // 老卡留着带话，不上搜索卡）。
                 if (refill != null) {
                     reofferRefillNoMore(ctx, refill, kind);
                     return;
                 }
-                reportMediaPlayTest(testTag, false,
-                        "没测成：AI 没从搜索结果里挑出这首"
-                        + (song ? "歌" : "部剧") + "的 ID");
+                MediaPlay.noteLinkNeed(ctx, kind, pkg,
+                        reco.title);
+                // v1356: 回落卡上的原因句分三路——网页
+                // 搜不到（failWhy）、搜到候选本地没挑
+                // 上（nomatch）、本地挑上 AI 核验没通
+                // 过（verify）。v1355 那句「AI 和本地
+                // 没认到同一个 ID」是双认的说法，已撤。
+                String failNote;
+                if (vb.lastFailWhy != null
+                        && !vb.lastFailWhy.isEmpty()) {
+                    failNote = linkFailNote(vb.lastFailWhy,
+                            song);
+                } else if ("verify".equals(
+                        vb.lastFailKind)) {
+                    failNote = "平台搜到的候选 AI 核验没通过这首"
+                            + (song ? "歌" : "部剧") + "的 ID";
+                } else if ("nomatch".equals(
+                        vb.lastFailKind)) {
+                    failNote = "平台搜到的候选里没有这首"
+                            + (song ? "歌" : "部剧") + "的 ID";
+                } else {
+                    failNote = "平台搜索失败";
+                }
+                finishMediaPlayRecoSearchCard(ctx, kind,
+                        reco.title, pkg, testTag, failNote,
+                        MediaPlay.encodeSpares(reco.spares,
+                                reco.media),
+                        rc.topStyle, refill);
                 return;
             }
+            // 主推＝第一个认上的，备选＝后面认上的（凑
+            // 满 5 个或已试完；备选点下去再过一次核验，
+            // 见 runMediaPlayPipeline）。备选不带 media
+            // （剧/电影那格跟主推那批走）。
+            MediaPlay.Reco mainReco = vb.recos.get(0);
+            RecoIdRes idr = vb.idrs.get(0);
+            java.util.List<MediaPlay.Reco> vSpares =
+                    new java.util.ArrayList<>();
+            for (int i = 1; i < vb.recos.size(); i++) {
+                vSpares.add(vb.recos.get(i));
+            }
+            String batchMedia = mainReco.media != null
+                    && !mainReco.media.isEmpty()
+                    ? mainReco.media : reco.media;
             MediaPlay.MediaId mid = idr.mid;
             String id = idr.id;
             String midKind = idr.midKind;
             String idSrc = idr.idSrc;
             // ⑤ 合成＋验＋存＋上面板（v1344：诊断不再直
             // 接发播放，改上面板一张卡，点卡才播）。
-            finishMediaPlayRecoCard(ctx, kind, reco.title,
+            finishMediaPlayRecoCard(ctx, kind,
+                    mainReco.title,
                     pkg, testTag, tr, mid, id, midKind,
                     idSrc,
-                    MediaPlay.encodeSpares(reco.spares,
-                            reco.media),
+                    MediaPlay.encodeSpares(vSpares,
+                            batchMedia),
                     rc.topStyle, refill);
         } catch (Throwable t) {
             FileLog.i("MediaPlay fail " + logHead + " " + t);
@@ -11614,34 +11760,111 @@ aiFastOverride.remove();
 
     /** v1352: 推荐标题拿 ID 的结果（第 ④ 步抽出来，
      * 供纠错重问复用）：mid/id/midKind/idSrc 是拿
-     * 到的 ID；cardDone 是已上搜索卡（02:30 回落口
-     * 径，管线到此为止）；pickFail 是网页有候选但
-     * 挑不出（歌名＋歌手对不上），调用方决定重问
-     * 还是报失败。 */
+     * 到的 ID；pickFail 是网页有候选但挑不出（歌名＋
+     * 歌手对不上），调用方决定重问还是报失败。
+     * v1355: cardDone 已撤——搜索卡不再由第 ④ 步
+     * 直接上，改由管线末尾统一回落（先换下一个推
+     * 荐）；failWhy 是网页搜不到时的原因
+     * （unsupported / no-match / http-<码>；空＝搜
+     * 到了候选、是本地没挑上（failKind=nomatch）或
+     * AI 核验没通过（failKind=verify），调用方据此
+     * 定回落卡上的原因句。 */
     private static final class RecoIdRes {
         MediaPlay.MediaId mid;
         String id = "";
         String midKind = "";
         String idSrc = "";
-        boolean cardDone = false;
         boolean pickFail = false;
+        String failWhy = "";
+        String failKind = "";
     }
 
-    /** v1352: 第 ④ 步（抽自 runMediaPlayRecoPipeline，
-     * 行为与日志不变）：先查缓存（v1347 起只存播放
-     * 证实过的 ID），没有再去网页搜候选、让 AI 从
-     * 候选里挑；网页搜不到走扣链接（v1349），再不
-     * 到走搜索卡（02:30 回落口径，cardDone）。挑不
-     * 出时 reportPick 为 true 才报 testTag（纠错重
-     * 问那次），为 false 只记 pick bad、不报（调用
-     * 方先重问）。 */
+    /** v1355: 一批里凑出来的核验通过项（主推＋备选，
+     * 顺序即推荐顺序；lastFailWhy 是最后一次网页搜
+     * 不到的原因，空＝搜到了候选、是本地没挑上或核
+     * 验没通过，见 lastFailKind）。v1356: 「双认通
+     * 过」改称「核验通过」（双认已撤，见
+     * pickMediaIdFromCandidates）。 */
+    private static final class VerifiedBatch {
+        java.util.List<MediaPlay.Reco> recos =
+                new java.util.ArrayList<>();
+        java.util.List<RecoIdRes> idrs =
+                new java.util.ArrayList<>();
+        String lastFailWhy = "";
+        String lastFailKind = "";
+    }
+
+    /** v1355: 一批推荐里凑核验通过的——主推、备选依次
+     * 过第 ④ 步（lookupRecoId：缓存→网页搜→本地挑＋
+     * AI 核验，v1356），通过的按顺序收进出表（第一个当主
+     * 推，后面当备选），凑满 5 个或试完即停；全不过
+     * 两表为空。reportPick 一律 false（不报 testTag：
+     * 换推荐时不报，调用方只在末尾定去向）。 */
+    private VerifiedBatch collectVerifiedRecos(Context ctx,
+            String kind, String pkg, MediaPlay.Reco batch,
+            TplRes tr, String topStyle, Refill refill,
+            String testTag, String apiKey, String apiBase,
+            String apiModel, String logHead) {
+        VerifiedBatch vb = new VerifiedBatch();
+        if (batch == null) return vb;
+        java.util.List<MediaPlay.Reco> tries =
+                new java.util.ArrayList<>();
+        tries.add(batch);
+        for (MediaPlay.Reco sp : batch.spares) {
+            if (sp != null) tries.add(sp);
+        }
+        for (MediaPlay.Reco cand : tries) {
+            if (vb.recos.size() >= 5) break;
+            if (cand == null || cand.title == null
+                    || cand.title.trim().isEmpty()) {
+                continue;
+            }
+            RecoIdRes one = lookupRecoId(ctx, kind, pkg,
+                    cand, tr, topStyle, refill, testTag,
+                    apiKey, apiBase, apiModel, logHead,
+                    false);
+            if (one.pickFail) {
+                if (one.failWhy != null
+                        && !one.failWhy.isEmpty()) {
+                    vb.lastFailWhy = one.failWhy;
+                }
+                if (one.failKind != null
+                        && !one.failKind.isEmpty()) {
+                    vb.lastFailKind = one.failKind;
+                }
+                FileLog.i("MediaPlay reco swap " + logHead
+                        + " drop=" + cand.title
+                        + (cand.singer != null
+                                && !cand.singer.isEmpty()
+                                ? " singer=" + cand.singer
+                                : ""));
+                continue;
+            }
+            vb.recos.add(cand);
+            vb.idrs.add(one);
+            FileLog.i("MediaPlay reco verified "
+                    + logHead + " title=" + cand.title
+                    + " id=" + one.id + " src="
+                    + one.idSrc + " count="
+                    + vb.recos.size());
+        }
+        return vb;
+    }
+
+    /** v1352: 第 ④ 步（抽自 runMediaPlayRecoPipeline）：
+     * 先查缓存（v1347 起只存播放证实过的 ID），没有
+     * 再去网页搜候选、本地挑＋AI 核验（v1356，取代
+     * v1355 的双认）；网页搜不到走扣链接（v1349），
+     * 再不到回 pickFail（不直接上搜索卡——02:30 回
+     * 落口径挪到管线末尾，调用方先换下一个推荐）。
+     * 挑不出时 reportPick 为 true 才报 testTag，为
+     * false 只记日志、不报（调用方先换推荐/重问）。 */
     private RecoIdRes lookupRecoId(Context ctx, String kind,
             String pkg, MediaPlay.Reco reco, TplRes tr,
             String topStyle, Refill refill, String testTag,
             String apiKey, String apiBase, String apiModel,
             String logHead, boolean reportPick) {
         RecoIdRes r = new RecoIdRes();
-        boolean song = MediaPlay.KIND_SONG.equals(kind);
         try {
             MediaPlay.MediaId mid = MediaPlay.getCachedId(
                     ctx, kind, reco.title, pkg);
@@ -11662,6 +11885,7 @@ aiFastOverride.remove();
                     + " title=" + reco.title + " pkg="
                     + pkg + " route=" + lr.route
                     + " http=" + lr.httpCode
+                    + " attempts=" + lr.attempts
                     + " cands=" + lr.cands.size()
                     + (lr.failWhy.isEmpty() ? ""
                             : " why=" + lr.failWhy));
@@ -11674,25 +11898,16 @@ aiFastOverride.remove();
                         logHead, apiKey, apiBase, apiModel,
                         tr.wantIdKind);
                 if (mid == null) {
-                    // v1349: 链接也扣不到——按 02:30
-                    // 回落口径，直放不了至少回落到搜
-                    // 索：记一笔待办（他打开封面页时
-                    // 对上号），卡照样上、点卡进 App
-                    // 搜这部剧，不报「没测成」（v1348
-                    // 起 unsupported 那路已是搜索卡；
-                    // 本版 no-match/搜索失败也一样）。
-                    MediaPlay.noteLinkNeed(ctx, kind,
-                            pkg, reco.title);
-                    finishMediaPlayRecoSearchCard(
-                            ctx, kind, reco.title,
-                            pkg, testTag,
-                            linkFailNote(lr.failWhy,
-                                    song),
-                            MediaPlay.encodeSpares(
-                                    reco.spares,
-                                    reco.media),
-                            topStyle, refill);
-                    r.cardDone = true;
+                    // v1355: 链接也扣不到——不再这里直
+                    // 接上搜索卡（02:30 回落口径挪到管
+                    // 线末尾：先换下一个推荐，全部认不
+                    // 上才回落）。网易那路搜不到候选也
+                    // 按对不上走（本地自然挑不出）。原
+                    // 因记在 failWhy 里，调用方定回落卡
+                    // 上的原因句；待办（linkNeed）也挪
+                    // 到末尾只记一次。
+                    r.pickFail = true;
+                    r.failWhy = lr.failWhy;
                     return r;
                 }
                 r.mid = mid;
@@ -11706,14 +11921,16 @@ aiFastOverride.remove();
                 return r;
             }
             // v1349: 挑歌段抽到 pickMediaIdFromCandidates。
-            mid = pickMediaIdFromCandidates(kind,
+            PickRes pr = pickMediaIdFromCandidates(kind,
                     reco.title, reco.singer, lr,
                     tr.wantIdKind, apiKey, apiBase,
                     apiModel, logHead, testTag, reportPick);
-            if (mid == null) {
+            if (pr.mid == null) {
                 r.pickFail = true;
+                r.failKind = pr.failKind;
                 return r;
             }
+            mid = pr.mid;
             r.mid = mid;
             r.id = mid.id;
             r.midKind = mid.idKind;

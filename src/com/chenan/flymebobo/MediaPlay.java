@@ -79,12 +79,11 @@ import java.util.Set;
  * 改走网页查：AI 只推歌名＋歌手，不用给 ID（提示
  * 词里写明：系统会直接拿歌名去平台搜索这首歌的
  * ID）；模块拿歌名去网页播放平台搜，拿到一串候
- * 选结果原样交给 AI，让 AI 从里面挑对的那一首、
- * 把它的 ID 填回来（wei 19:09 定，取代「模块自己
- * 挑最佳匹配」；ID 只能从搜索结果里拿，搜不到回
- * {}，绝不许自己编；歌名、歌手、ID 三者须在同一
- * 条候选里对得上；模块 AI 本身不上网——先把列表
- * 抓回来再让 AI 挑）。七家音乐平台全接搜歌接口
+ * 选结果本地挑对的那一首（v1355 起；挑好的 ID 再
+ * 交给 AI 核验一次，v1356；ID 只能从搜索结果里拿，
+ * 搜不到回 {}，绝不许自己编；歌名、歌手、ID 三者
+ * 须在同一条候选里对得上；模块 AI 本身不上网——
+ * 先把列表抓回来再本地挑、AI 核验）。七家音乐平台全接搜歌接口
  * 查 ID（QQ音乐/魅族、网易、酷狗、酷我、咪咕、
  * 苹果走 iTunes 公开接口、汽水待定）＋视频哔哩
  * 哔哩（见 WebIdLookup）；查不到回落老路（搜歌
@@ -1873,6 +1872,30 @@ public final class MediaPlay {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    /** v1356: 换卡文本比对（纯逻辑）——新卡与面板
+     * 上那张（或点按的那张）是不是同一张：同类＋
+     * 标题归一化后完全相等才算一样。wei 2026-12-22
+     * 定「除非文本全部一样」才拦：v1352 的 2 分钟
+     * 同卡同备选改走这条——点按本身不再拦，只拦
+     * 结果一样的卡。注：卡上不存歌手字段，这一步
+     * 只比（种类＋标题）；歌名＋歌手双锚仍在挑歌
+     * 校验（candidateMatches）里，换卡这一步不重
+     * 比歌手。 */
+    static boolean sameRecoText(String kind,
+            String title, String otherKind,
+            String otherTitle) {
+        if (kind == null || otherKind == null
+                || !kind.equals(otherKind)) {
+            return false;
+        }
+        if (title == null || otherTitle == null) {
+            return false;
+        }
+        String a = WebIdLookup.normKey(title);
+        String b = WebIdLookup.normKey(otherTitle);
+        return !a.isEmpty() && a.equals(b);
     }
 
     /** v1351: 补批锚点行（纯逻辑）：老卡自己的标

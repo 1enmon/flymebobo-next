@@ -7620,21 +7620,29 @@ public class MorningReceiver extends BroadcastReceiver {
                                     .isEmpty()) {
                         String next =
                                 take.spare.title.trim();
-                        // v1352: 连点去重——同一张卡 2 分
-                        // 钟内取同一个备选第二次，直接跳
-                        // 过（06:24 连点两下取了两次「绿
-                        // 色」、上了两张一样的卡）；跳过
-                        // 时不记 skip、不上卡、不撤老卡。
-                        if (MediaPlay.isNextSwapDup(ctx,
-                                c.id, next)) {
-                            FileLog.i("RecoCard answer id="
-                                    + c.id
-                                    + " act=next dup-skip"
-                                    + " spare=" + next);
+                        // v1356: 文本去重（wei 2026-12-22
+                        // 定「除非文本全部一样」）——新卡
+                        // 与面板上那张（peek）标题完全一
+                        // 样才跳过，不一样就放行。v1352
+                        // 的 2 分钟同卡同备选已撤：v1355
+                        // 真机 01:35 连点 7 下换一部，后
+                        // 5 下全被它拦了。点按本身不再拦，
+                        // 拦的是结果一样的卡（v1351 那次
+                        // 连点两下取了两次「绿色」：第二
+                        // 张「绿色」和面板上那张一样，所
+                        // 以拦；备选不一样就轮着换）。
+                        RecoCard.Card peek =
+                                RecoCard.peek(ctx);
+                        if (peek != null
+                                && MediaPlay.sameRecoText(
+                                        c.kind, next,
+                                        peek.kind,
+                                        peek.name)) {
+                            FileLog.i("RecoCard answer id=" + c.id
+                                    + " act=next dup-skip same-text spare="
+                                    + next);
                             return;
                         }
-                        MediaPlay.markNextSwap(ctx, c.id,
-                                next);
                         StyleReco.noteSkipped(ctx, kind,
                                 c.name);
                         RecoCard.Card nc =
@@ -7683,20 +7691,16 @@ public class MorningReceiver extends BroadcastReceiver {
                                 + c.id + " act=next spare="
                                 + next + " left=" + take.left);
                     } else {
-                        // v1352: 补批那路也去重——备选空了
-                        // 连点两下会托 NS 问两次 AI、上两
-                        // 张补批卡；同上，2 分钟内同一张
-                        // 卡只托一次。
-                        if (MediaPlay.isNextSwapDup(ctx,
-                                c.id, "refill")) {
-                            FileLog.i("RecoCard answer id="
-                                    + c.id
-                                    + " act=next dup-skip"
-                                    + " refill");
-                            return;
-                        }
-                        MediaPlay.markNextSwap(ctx, c.id,
-                                "refill");
+                        // v1356: 补批那路点按不再去重——
+                        // v1352 的 2 分钟同卡「refill」已
+                        // 撤（v1355 真机：点换一部第二下
+                        // 走补批、后面 5 下全被拦）。两次
+                        // 点按各托一次 NS；NS 上卡前按文
+                        // 本比对，推回同一首/同一部时第
+                        // 二张一样的卡不上（见 NS
+                        // finishMediaPlayRecoCard /
+                        // finishMediaPlayRecoSearchCard），
+                        // 老卡留着。
                         sendMediaRecoRefill(ctx, c);
                         FileLog.i("RecoCard answer id="
                                 + c.id + " act=next refill");
@@ -8126,9 +8130,12 @@ private static void recoDirectPlayTest(Context ctx,
  * 成，不托给 NS），装了托给 NS 跑完整管线（问 AI
  * 推荐一部 → 网页搜 ID → 合成直放链接 → 上面板
  * 一张卡；腾讯/芒果查 ID 不支持，卡上点开进 App
- * 搜）。 */
+ * 搜）。v1356: 音乐也分平台（同形）：kind="song"
+ * 时不带兜底风格/锚点（与通用歌曲诊断同路），kind
+ * 的值是 sendMediaRecoAsk 要的 "song"/"video"。 */
 private static void recoDirectPlayTestPkg(Context ctx,
-        String pkg, String name, String testTag) {
+        String kind, String pkg, String name,
+        String testTag) {
     try {
         android.content.pm.PackageManager pm =
                 ctx.getPackageManager();
@@ -8137,10 +8144,14 @@ private static void recoDirectPlayTestPkg(Context ctx,
                     false, "没测成：手机上没装" + name);
             return;
         }
-        // v1351: 视频诊断带兜底风格（与剧测试同值）。
-        // v1352: 再带锚点剧（见 DIAG_VIDEO_ANCHOR）。
-        sendMediaRecoAsk(ctx, "video", pkg, testTag,
-                DIAG_VIDEO_STYLE, DIAG_VIDEO_ANCHOR);
+        if ("song".equals(kind)) {
+            sendMediaRecoAsk(ctx, "song", pkg, testTag);
+        } else {
+            // v1351: 视频诊断带兜底风格（与剧测试同值）。
+            // v1352: 再带锚点剧（见 DIAG_VIDEO_ANCHOR）。
+            sendMediaRecoAsk(ctx, "video", pkg, testTag,
+                    DIAG_VIDEO_STYLE, DIAG_VIDEO_ANCHOR);
+        }
     } catch (Throwable t) {
         FileLog.i("MediaPlay test fail pkg=" + pkg
                 + " " + t);
@@ -8297,24 +8308,66 @@ if ("songplay".equals(kind) || "videoplay".equals(kind)) {
 }
 // v1348: 视频直放分平台测试（诊断页每家各一行）。
 if ("videoplay_iqiyi".equals(kind)) {
-    recoDirectPlayTestPkg(ctx, "com.qiyi.video",
-            "爱奇艺", testTag);
+    recoDirectPlayTestPkg(ctx, "video",
+            "com.qiyi.video", "爱奇艺", testTag);
     return;
 }
 if ("videoplay_qqlive".equals(kind)) {
-    recoDirectPlayTestPkg(ctx, "com.tencent.qqlive",
-            "腾讯视频", testTag);
+    recoDirectPlayTestPkg(ctx, "video",
+            "com.tencent.qqlive", "腾讯视频", testTag);
     return;
 }
 if ("videoplay_youku".equals(kind)) {
-    recoDirectPlayTestPkg(ctx, "com.youku.phone",
-            "优酷", testTag);
+    recoDirectPlayTestPkg(ctx, "video",
+            "com.youku.phone", "优酷", testTag);
     return;
 }
 if ("videoplay_mango".equals(kind)) {
-    recoDirectPlayTestPkg(ctx,
+    recoDirectPlayTestPkg(ctx, "video",
             "com.hunantv.imgo.activity", "芒果TV",
             testTag);
+    return;
+}
+// v1356: 音乐直放分平台测试（诊断页每家各一行，
+ // 照视频分平台那行的样子；点哪家测哪家，走同一
+ // 套歌曲直放管线：风格推荐 → 该平台网页搜候选 →
+ // 本地挑 ID → AI 核验 → 过了合成链接上卡）。
+if ("songplay_meizu".equals(kind)) {
+    recoDirectPlayTestPkg(ctx, "song",
+            "com.meizu.media.music", "QQ音乐/魅族音乐",
+            testTag);
+    return;
+}
+if ("songplay_netease".equals(kind)) {
+    recoDirectPlayTestPkg(ctx, "song",
+            "com.netease.cloudmusic", "网易云音乐",
+            testTag);
+    return;
+}
+if ("songplay_kugou".equals(kind)) {
+    recoDirectPlayTestPkg(ctx, "song",
+            "com.kugou.android", "酷狗音乐", testTag);
+    return;
+}
+if ("songplay_kuwo".equals(kind)) {
+    recoDirectPlayTestPkg(ctx, "song",
+            "cn.kuwo.player", "酷我音乐", testTag);
+    return;
+}
+if ("songplay_migu".equals(kind)) {
+    recoDirectPlayTestPkg(ctx, "song",
+            "cmccwm.mobilemusic", "咪咕音乐", testTag);
+    return;
+}
+if ("songplay_apple".equals(kind)) {
+    recoDirectPlayTestPkg(ctx, "song",
+            "com.apple.android.music", "Apple Music",
+            testTag);
+    return;
+}
+if ("songplay_qishui".equals(kind)) {
+    recoDirectPlayTestPkg(ctx, "song",
+            "com.luna.music", "汽水音乐", testTag);
     return;
 }
 try {
