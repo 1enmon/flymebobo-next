@@ -37,8 +37,9 @@ import javax.crypto.spec.SecretKeySpec;
  * 读到的缓存继续工作，功能不停摆。
  *
  * 「数据走主设备」模式（v1155 起无独立开关、
- * 启停跟安全开关：安全关 + 本机是从设备即启
- * 用）：从设备的全部数据服务委托主设备执行——
+ * 启停跟安全开关；v1358 安全开关取消，改跟 AI
+ * 总开关：AI 开 + 本机是从设备即启用）：从设备
+ * 的全部数据服务委托主设备执行——
  * 天气全段查询（fetchByLatLon 成品 + 逐小时）
  * 与 AI 生成类请求（aiChatOnce / aicyAsk 两个收
  * 口）都发给主设备，主设备用自己的通道与钥匙产
@@ -257,11 +258,12 @@ public class CfgShare {
             // v1151: 安全区「副设备数据走主设备」
             // 门（预览定稿）。v1153: 只读安全开关。
             // v1155: wei 改定——LanSync 页的拨动开
-            // 关行整行摘除，启停直接跟安全开关：安
-            // 全关（开放）+ 本机是从设备 = 委托启
-            // 用；安全开（防护）= 委托整件停（天
-            // 气/AI 委托同经此口），副设备走自己
-            // 的通道。lanDataViaPrimary 键退役。
+            // 关行整行摘除，启停直接跟安全开关。
+            // v1358: 安全开关取消，改跟 AI 总开关
+            // （AI 开 + 本机是从设备 = 委托启用；
+            // AI 关 = 委托整件停，天气/AI 委托同经
+            // 此口），副设备走自己的通道。lan-
+            // DataViaPrimary 键退役。
             if (secBlocked(ctx, "secDataVia")) {
                 return false;
             }
@@ -273,27 +275,16 @@ public class CfgShare {
 
     /** v1151: 安全区门。v1153: 逐项撤掉、只读安
      * 全开关（安全开 = 拦）。v1155: 判定收敛到
-     * FeatureFlags.safetyMasterEffective（全树
-     * 唯一口径：已落盘读落盘、未落盘按九项承接
-     * 推导）——此前这里只读裸 prefs、无承接推
-     * 导，升级后 MainActivity 物化落盘前与 NS
-     * 侧 FeatureFlags 的内存态承接值分叉（那正
-     * 是 v1153 真机「横幅开放、功能行/委托却按
-     * 锁死走」的一半病灶）。读不到按不拦的
-     * fail-open 只留给真异常路径。itemKey 仅作
-     * 调用点标注、不参与判定。 */
+     * 全树唯一口径。
+     * v1358（wei 2026-12-23：安全开关取消，AI
+     * 总开关开了默认全部给予）：门改读 AI 总开
+     * 关——AI 关 = 拦（敏感项不共享）、AI 开 =
+     * 放行。读不到按不拦的 fail-open 只留给真异
+     * 常路径。itemKey 仅作调用点标注、不参与判
+     * 定。 */
     private static boolean secBlocked(Context ctx,
             String itemKey) {
-        try {
-            SharedPreferences f = ctx
-                    .getSharedPreferences(
-                            "flymebobo_features",
-                            Context.MODE_PRIVATE);
-            return FeatureFlags
-                    .safetyMasterEffective(f);
-        } catch (Throwable t) {
-            return false;
-        }
+        return !FeatureFlags.aiEnabled;
     }
 
     public static boolean isServing() {
@@ -331,7 +322,8 @@ public class CfgShare {
     }
 
     /** v1156: 把「数据走主设备」的启用态（从设
-     *  备＋安全关，dataViaPrimary 的值）经
+     *  备＋AI 开，dataViaPrimary 的值；v1358 安全
+     *  开关取消）经
      *  SettingsStore 镜像递给 SystemUI 的 Voice-
      *  Announcer（它凭 FeatureFlags.ttsViaPrimary
      *  决定播报先走委托腿）。链路在不在由接单侧
@@ -379,8 +371,9 @@ public class CfgShare {
                 Context ctx = appCtx;
                 if (ctx != null) {
                     // v1156: 委托启用态变化（选主设
-                    // 备/安全开关拨动）3 秒内同步进
-                    // 镜像，VoiceAnnouncer 跟得上。
+                    // 备/AI 总开关拨动；v1358 安全开关
+                    // 取消）3 秒内同步进镜像，Voice-
+                    // Announcer 跟得上。
                     syncViaMirror(ctx, "watch");
                 }
                 if (ctx == null || !LanSync.isRunning()) {
@@ -691,7 +684,8 @@ public class CfgShare {
                         .wxFlavor(ctx));
                 // v1151: 安全区「配置共享（含钥匙过
                 // 局域网）」门（主设备侧）。v1153:
-                // 只读安全开关——安全开时，共享包只
+                // 只读安全开关。v1358: 安全开关取消，
+                // 改跟 AI 总开关——AI 关时，共享包只
                 // 带配置口径（flavor），两把钥匙留
                 // 空不出本机。
                 boolean keysBlocked = secBlocked(ctx,

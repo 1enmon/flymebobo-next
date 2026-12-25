@@ -490,6 +490,25 @@ public final class RecoCard {
         });
     }
 
+    /** v1367: 队变了（可见的卡换了）→ 通知面板进程
+     * 重刷。notify 排在 MIRROR_WRITER 队尾：镜像写
+     * 是异步单线程，notify 必须在写任务之后执行，
+     * 否则面板重读到的还是旧镜像（旧 seq）。只给可
+     * 见变化的四处调（offer/remove/setSparesById/
+     * swapMainById）；setDirectUri/setDirectId 只补
+     * 链接、卡面不变，不调（下次可见变化的 push 会
+     * 把链接一起带过去）。 */
+    private static void notifyPanelChanged(Context ctx) {
+        final Context appCtx = ctx == null ? null
+                : ctx.getApplicationContext();
+        MIRROR_WRITER.execute(new Runnable() {
+            @Override
+            public void run() {
+                MorningReceiver.notifyRecoChanged(appCtx);
+            }
+        });
+    }
+
     /** v1278: App 链接记忆的磁盘镜像（与队列镜像
      * 同口径）——面板跑在 SystemUI 进程，读不到
      * App 的私有 prefs（flymebobo_applinks），
@@ -616,6 +635,7 @@ public final class RecoCard {
             kept.put(cardJson(c));
             saveQueue(ctx, kept);
             bumpSeq(ctx);
+            notifyPanelChanged(ctx);
             FileLog.i("RecoCard offer kind=" + c.kind
                     + " name=" + c.name + " id=" + c.id);
         } catch (Throwable t) {
@@ -718,6 +738,104 @@ public final class RecoCard {
                 FileLog.i("RecoCard directId set kind="
                         + kind + " name=" + name
                         + " pkg=" + pkg + " id=" + id);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1359: 按 id 找队里的卡（备选写回、主推换位用）。 */
+    public static Card findById(Context ctx, String id) {
+        if (ctx == null || id == null || id.isEmpty()) {
+            return null;
+        }
+        try {
+            JSONArray a = queue(ctx);
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                if (id.equals(o.optString("id", ""))) {
+                    return cardFrom(o);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /** v1359: 给已进队的卡补上备选（与 setDirectUri 同款
+     * 写队＋bumpSeq；卡不在队里不做事）。 */
+    public static void setSparesById(Context ctx,
+            String cardId, String sparesEncoded) {
+        if (ctx == null || cardId == null
+                || cardId.isEmpty()) return;
+        try {
+            JSONArray a = queue(ctx);
+            boolean changed = false;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                if (!cardId.equals(o.optString("id", ""))) {
+                    continue;
+                }
+                o.put("spares", sparesEncoded == null
+                        ? "" : sparesEncoded);
+                changed = true;
+            }
+            if (changed) {
+                saveQueue(ctx, a);
+                bumpSeq(ctx);
+                notifyPanelChanged(ctx);
+                FileLog.i("RecoCard spares set id=" + cardId
+                        + " count=" + MediaPlay.decodeSpares(
+                                sparesEncoded).spares.size());
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1359: 换卡主推（卡自己的主推核验不过时，换成第
+     * 一首核验过的备选：名字/文案/链接/ID/备选一起换，
+     * 卡 id 不变，面板上还是同一张卡）。 */
+    public static void swapMainById(Context ctx,
+            String cardId, String newName, String newText,
+            String directUri, String directId,
+            String directIdKind, String sparesEncoded) {
+        if (ctx == null || cardId == null
+                || cardId.isEmpty()
+                || newName == null || newName.isEmpty()) {
+            return;
+        }
+        try {
+            JSONArray a = queue(ctx);
+            boolean changed = false;
+            String old = "";
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                if (!cardId.equals(o.optString("id", ""))) {
+                    continue;
+                }
+                old = o.optString("name", "");
+                o.put("name", newName);
+                o.put("keyword", newName);
+                o.put("text", newText == null ? "" : newText);
+                o.put("directUri",
+                        directUri == null ? "" : directUri);
+                o.put("directId",
+                        directId == null ? "" : directId);
+                o.put("directIdKind",
+                        directIdKind == null
+                                ? "" : directIdKind);
+                o.put("spares", sparesEncoded == null
+                        ? "" : sparesEncoded);
+                changed = true;
+            }
+            if (changed) {
+                saveQueue(ctx, a);
+                bumpSeq(ctx);
+                notifyPanelChanged(ctx);
+                FileLog.i("RecoCard main swap id=" + cardId
+                        + " old=" + old + " new=" + newName);
             }
         } catch (Throwable ignored) {
         }
@@ -855,6 +973,30 @@ public final class RecoCard {
         return null;
     }
 
+    /** v1367: 「正在换…」状态判定（纯方法，供离线
+     * 断言直接测）：点换后旧卡快照（id/名/文案）
+     * 与当前卡全一样、且在 120 秒内（与补批在途
+     * TTL 同值），才算还在换——新卡到了（id/名/
+     * 文案任一变了）或超时就恢复。备选只写回（id/
+     * 名/文案都不变）不算换完，仍显示正在换。 */
+    public static boolean swapPending(String pendId,
+            String pendName, String pendText, long pendAt,
+            Card c, long now) {
+        if (pendId == null || pendId.isEmpty()
+                || c == null || c.id == null) return false;
+        if (!pendId.equals(c.id)) return false;
+        if (!sameStr(pendName, c.name)) return false;
+        if (!sameStr(pendText, c.text)) return false;
+        if (now < pendAt) return false;
+        if (now - pendAt >= 120000L) return false;
+        return true;
+    }
+
+    /** v1367: 空安全的字符串相等（两边都空算相等）。 */
+    private static boolean sameStr(String a, String b) {
+        return a == null ? b == null : a.equals(b);
+    }
+
     /** v1282: 队里有没有这张卡（诊断真路测试报
      * 结果时核验：offer() 之后队里认得到这张卡
      * 才算进队）。 */
@@ -903,6 +1045,7 @@ public final class RecoCard {
             if (kept.length() != a.length()) {
                 saveQueue(ctx, kept);
                 bumpSeq(ctx);
+                notifyPanelChanged(ctx);
                 FileLog.i("RecoCard remove id=" + id);
             }
         } catch (Throwable ignored) {

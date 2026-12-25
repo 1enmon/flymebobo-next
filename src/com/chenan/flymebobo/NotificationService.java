@@ -74,6 +74,10 @@ public class NotificationService extends NotificationListenerService {
     public static final String ACTION_LYRIC_LISTEN = "com.chenan.flymebobo.LYRIC_LISTEN";
     public static final String ACTION_AI_ANALYZE = "com.chenan.flymebobo.AI_ANALYZE";
     public static final String ACTION_AI_RESULT = "com.chenan.flymebobo.AI_RESULT";
+    // v1364: 账本核验触发（MorningReceiver 扫描完
+    // 有新条目进核验队时发；本进程收到后跑
+    // runLedgerVerify）。
+    public static final String ACTION_LEDGER_VERIFY = "com.chenan.flymebobo.LEDGER_VERIFY";
     // v1096: 验证码 AI 兜底（隐秘开关 aiVcode-
     // Fallback）——BW 本地提码没提出、红线谓词命
     // 中时经 ASK 托本进程送当前 AI 通道提取一
@@ -84,10 +88,10 @@ public class NotificationService extends NotificationListenerService {
     public static final String ACTION_VCODE_AI_RESULT = "com.chenan.flymebobo.VCODE_AI_RESULT";
     // v1304: 码/号 AI 校对（BW 发问、本进程执行、
     // 结果经 RESULT 回 BW 落纠正/撤卡）。与验证码
-    // 兜底 v1096 同口径：摘要行通道、AI 总开关 +
-    // 安全开关双查、回包字段逐字找回才作数。日志
-    // 只记 verdict/种类/改了哪些字段名，绝不落
-    // 码/号明文。
+    // 兜底 v1096 同口径：摘要行通道、只查 AI 总开
+    // 关（v1358：安全开关取消）、回包字段逐字找
+    // 回才作数。日志只记 verdict/种类/改了哪些字
+    // 段名，绝不落码/号明文。
     public static final String ACTION_INFO_PROOFREAD_ASK = "com.chenan.flymebobo.INFO_PROOFREAD_ASK";
     public static final String ACTION_INFO_PROOFREAD_RESULT = "com.chenan.flymebobo.INFO_PROOFREAD_RESULT";
     // v1315: 商家标题 AI 判定（MorningReceiver 商家
@@ -3795,6 +3799,12 @@ public class NotificationService extends NotificationListenerService {
             runSelfLearnJudge();
         } catch (Throwable ignored) {
         }
+        // v1364: 账本核验——服务启动时把上轮剩下
+        // 的核验队排空（里面有空队/在跑 guard）。
+        try {
+            runLedgerVerify();
+        } catch (Throwable ignored) {
+        }
         // v1330: 歌剧风格 AI 补标（信号词认不出、缓
         // 存里没有的歌/剧送分析通道补标）——init 时
         // 触发一次（里面有空队 guard，不重复跑）。
@@ -3812,6 +3822,15 @@ public class NotificationService extends NotificationListenerService {
         // 审计线程收尾再接上）。
         try {
             runUnifyMigrate1316();
+        } catch (Throwable ignored) {
+        }
+        // v1361: 同类合并一次性扫一遍（美团/美团外卖、同一首歌两条，里面有已跑 guard）＋转正间隔扫尾（到期该转的直接转正）。
+        try {
+            XinyuEnh.dedupeExistingOnce(this);
+        } catch (Throwable ignored) {
+        }
+        try {
+            XinyuEnh.confirmDue(this);
         } catch (Throwable ignored) {
         }
         // v990(P5): 下载判定规则线上层（延迟 + 每日
@@ -4334,6 +4353,37 @@ public class NotificationService extends NotificationListenerService {
                 }
             }
         } catch (Throwable th12) {
+        }
+        // v1364: 账本核验触发接收（MorningReceiver
+        // 扫描完发；同 v1096 的注册姿势）。
+        try {
+            IntentFilter ledgerFilter =
+                    new IntentFilter(ACTION_LEDGER_VERIFY);
+            BroadcastReceiver ledgerReceiver =
+                    new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context,
+                        Intent intent) {
+                    if (intent != null) {
+                        NotificationService.this
+                                .runLedgerVerify();
+                    }
+                }
+            };
+            try {
+                Context.class.getMethod("registerReceiver",
+                        BroadcastReceiver.class,
+                        IntentFilter.class, Integer.TYPE)
+                        .invoke(this, ledgerReceiver,
+                                ledgerFilter, 2);
+            } catch (Throwable thl1) {
+                try {
+                    registerReceiver(ledgerReceiver,
+                            ledgerFilter);
+                } catch (Throwable thl2) {
+                }
+            }
+        } catch (Throwable thl3) {
         }
         // v1096: 验证码 AI 兜底问询接收（BW 发问、
         // 本进程执行；同 AI_ANALYZE 的注册姿势）。
@@ -6116,6 +6166,7 @@ AiPrompts.WX_ADVICE_DEFAULT))
 ? "\n这是待办跟进提醒：自然说清办什么、为什么这时候提、截止什么时候；不要编完成状态。"
 : "")
 + relMat[0]
++ "\n" + XinyuTime.timeBlock()
 + XinyuEnh.feedbackPrompt(this)
 + "\n（以" + who + "的身份说。）";
 String r = rowAsk(MultiApi.FN_XINYU, useAicy,
@@ -6124,6 +6175,27 @@ multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
 apiKey,
 multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
 String t = cleanNudgeReply(r);
+// v1365: 本地兜底校验——说错钟点重生成一次，再错不上。
+int saidHour = XinyuTime.wrongHour(t);
+if (t != null && saidHour >= 0) {
+FileLog.i("Xinyu time-guard retry"
++ " trigger=scene scene=" + scene
++ " said=" + saidHour);
+r = rowAsk(MultiApi.FN_XINYU, useAicy,
+"你是" + who + "，只输出正文。",
+multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+apiKey,
+multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
+t = cleanNudgeReply(r);
+saidHour = XinyuTime.wrongHour(t);
+if (t != null && saidHour >= 0) {
+FileLog.i("Xinyu time-guard drop"
++ " trigger=scene scene=" + scene
++ " said=" + saidHour);
+t = null;
+r = null;
+}
+}
 if (t == null) {
 places.edit().putLong(
 "sceneDeclinedAt_" + scene,
@@ -6605,6 +6677,20 @@ RecoCard.offer(this, c);
 // 卡走这里，店/东西/导航卡不触发。
 if ("song".equals(c.kind) || "video".equals(c.kind)) {
     requestMediaPlayId(c.kind, c.name, "", c.pkg, null);
+}
+// v1359: 带风格的歌/视频推荐卡后台再补一批备选——
+// 心语直接上的听歌卡以前没有备选（2026-12-23
+// 真机：春が灯り卡 15 下换一首全走补批，每下各
+// 发一批）。备选核验通过后写回队里这张卡，换
+// 一首先走备选。没风格的 mention 卡不走这里
+// （本方法只造带风格的推荐卡）；诊断测试卡
+// （recoRealTest）备选由管线给，也不走这里。
+if (!recoRealTest
+        && ("song".equals(c.kind)
+                || "video".equals(c.kind))
+        && c.style != null && !c.style.isEmpty()) {
+    requestMediaPlaySpares(c.kind, c.pkg, c.style,
+            c.id, c.name);
 }
 return c;
 } catch (Throwable t) {
@@ -7552,8 +7638,10 @@ String who = name.isEmpty()
 ? "贴身助理" : "「" + name + "」";
 aiFastOverride.set(Boolean.FALSE);
 String r;
+// v1365: prompt 提到 try 外——兜底校验重生成时还要用它。
+String prompt = null;
 try {
-String prompt = "\n"
+prompt = "\n"
 + withPersonaName(AiPrompts.get(this,
 AiPrompts.KEY_XINYU,
 AiPrompts.XINYU_DEFAULT))
@@ -7563,6 +7651,7 @@ AiPrompts.KEY_HOME_GREET,
 AiPrompts.HOME_GREET_DEFAULT))
 + "\n素材（都是事实，只许用这些，不许编造）："
 + mat
++ "\n" + XinyuTime.timeBlock()
 + "\n（以" + who + "的身份说。）";
 r = rowAsk(MultiApi.FN_XINYU, useAicy,
 "你是" + who + "，只输出正文。",
@@ -7574,6 +7663,32 @@ multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
 aiFastOverride.remove();
 }
 String t = cleanNudgeReply(r);
+// v1365: 本地兜底校验——说错钟点重生成一次，再错不上。
+int saidHour = XinyuTime.wrongHour(t);
+if (t != null && saidHour >= 0) {
+FileLog.i("Xinyu time-guard retry"
++ " trigger=home form=" + form
++ " said=" + saidHour);
+aiFastOverride.set(Boolean.FALSE);
+try {
+r = rowAsk(MultiApi.FN_XINYU, useAicy,
+"你是" + who + "，只输出正文。",
+multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+apiKey,
+multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
+} finally {
+aiFastOverride.remove();
+}
+t = cleanNudgeReply(r);
+saidHour = XinyuTime.wrongHour(t);
+if (t != null && saidHour >= 0) {
+FileLog.i("Xinyu time-guard drop"
++ " trigger=home form=" + form
++ " said=" + saidHour);
+t = null;
+r = null;
+}
+}
 if (t == null || t.length() > 80) {
 FileLog.i("Home greet gen fail why="
 + (r == null ? "ai-fail"
@@ -7680,6 +7795,7 @@ AiPrompts.SEVERE_WX_DEFAULT))
 + "\n台风级恶劣天气预警（已"
 + "判定成立，原文）："
 + mj[1]
++ "\n" + XinyuTime.timeBlock()
 + "\n（以" + who
 + "的身份说，要让他立刻重视。）";
 String r = rowAsk(MultiApi.FN_XINYU, useAicy,
@@ -7688,6 +7804,25 @@ multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
 apiKey,
 multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
 String t = cleanNudgeReply(r);
+// v1365: 本地兜底校验——说错钟点重生成一次，再错
+// 就用判定原句（喊醒优先于措辞）。
+int saidHour = XinyuTime.wrongHour(t);
+if (t != null && saidHour >= 0) {
+FileLog.i("Xinyu time-guard retry"
++ " trigger=urgent said=" + saidHour);
+r = rowAsk(MultiApi.FN_XINYU, useAicy,
+"你是" + who + "，只输出正文。",
+multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+apiKey,
+multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
+t = cleanNudgeReply(r);
+saidHour = XinyuTime.wrongHour(t);
+if (t != null && saidHour >= 0) {
+FileLog.i("Xinyu time-guard drop"
++ " trigger=urgent said=" + saidHour);
+t = null;
+}
+}
 if (t == null) {
 // urgent 兜底：主词没出句就用判定原
 // 句本身（那是 AI 判定过的预警句、
@@ -7893,7 +8028,10 @@ aiFastOverride.remove();
                     + relMat[0]
                     + "\n今天到现在的通知流水：\n"
                     + blob
-                    + "\n现在是傍晚。"
+                    // v1365: 硬编码的「现在是傍晚。」撤掉——
+                    // 巡检不是只在傍晚跑，时间写死就是
+                    // 另一个编钟点的口子；改成生成时刻现算。
+                    + "\n" + XinyuTime.timeBlock()
                     + "\n【心语主词】\n"
                     + withPersonaName(AiPrompts.get(this,
                             AiPrompts.KEY_XINYU,
@@ -7915,6 +8053,28 @@ aiFastOverride.remove();
                 // JSON 回包别整坨上药丸）；拆不开就
                 // 当没这回事，不闪、不打扰。
                 String t = cleanNudgeReply(r);
+                // v1365: 本地兜底校验——说错钟点重生成一次，再错不上。
+                int saidHour = XinyuTime.wrongHour(t);
+                if (t != null && saidHour >= 0) {
+                    FileLog.i("Xinyu time-guard retry"
+                            + " trigger=scene scene=patrol"
+                            + " said=" + saidHour);
+                    r = rowAsk(MultiApi.FN_XINYU,
+                            useAicy,
+                            "你是" + who
+                                    + "，只输出正文。",
+                            multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+                            apiKey,
+                            multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
+                    t = cleanNudgeReply(r);
+                    saidHour = XinyuTime.wrongHour(t);
+                    if (t != null && saidHour >= 0) {
+                        FileLog.i("Xinyu time-guard drop"
+                                + " trigger=scene scene=patrol"
+                                + " said=" + saidHour);
+                        t = null;
+                    }
+                }
                 if (t != null) {
                     android.content.Intent out =
                             new android.content.Intent(
@@ -8137,6 +8297,7 @@ aiFastOverride.remove();
                             AiPrompts.WORKOFF_DEFAULT))
                     + "\n【素材】下班前：\n" + mat
                     + relMat[0]
+                    + "\n" + XinyuTime.timeBlock()
                     + XinyuEnh.feedbackPrompt(this)
                     + "\n（以" + who + "的身份说。）";
             String r = rowAsk(MultiApi.FN_XINYU,
@@ -8156,6 +8317,28 @@ aiFastOverride.remove();
                 return;
             }
             String t = cleanNudgeReply(r);
+            // v1365: 本地兜底校验——说错钟点重生成一次，再错不上。
+            int saidHour = XinyuTime.wrongHour(t);
+            if (t != null && saidHour >= 0) {
+                FileLog.i("Xinyu time-guard retry"
+                        + " trigger=scene scene=workoff"
+                        + " said=" + saidHour);
+                r = rowAsk(MultiApi.FN_XINYU,
+                        useAicy,
+                        "你是" + who
+                                + "，只输出正文。",
+                        multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+                        apiKey,
+                        multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
+                t = cleanNudgeReply(r);
+                saidHour = XinyuTime.wrongHour(t);
+                if (t != null && saidHour >= 0) {
+                    FileLog.i("Xinyu time-guard drop"
+                            + " trigger=scene scene=workoff"
+                            + " said=" + saidHour);
+                    t = null;
+                }
+            }
             if (t == null) {
                 places.edit().putLong(
                         "workRemindDeclinedAt",
@@ -8699,6 +8882,7 @@ aiFastOverride.remove();
                             AiPrompts.KEY_WX_ADVICE,
                             AiPrompts.WX_ADVICE_DEFAULT))
                     + "\n\n" + mat.toString()
+                    + "\n" + XinyuTime.timeBlock()
                     + "\n（以" + who + "的身份说。）";
             String r = rowAsk(MultiApi.FN_ANALYSIS, useAicy,
                     "你是" + who + "，只输出正文。",
@@ -8894,6 +9078,12 @@ aiFastOverride.remove();
                     + withPersonaName(AiPrompts.get(this,
                             briefKey, briefDef))
                     + "\n\n" + mat.toString()
+                    // v1365: 润色也带具体时间 + 不许编
+                    // （预览 Q2 口径）。只改提示词，不做
+                    // 本地兜底校验——润色是改写给定的本
+                    // 地句，句里的时间来自素材，polishCheck
+                    // 已守数字；素材时间按原文说。
+                    + "\n" + XinyuTime.timeBlock()
                     + "\n（以" + who + "的身份说。）";
             String r = rowAskTimed(MultiApi.FN_SUMMARY,
                     useAicy,
@@ -9264,8 +9454,12 @@ aiFastOverride.remove();
                     in.getStringExtra("trip");
             final String matNotif =
                     in.getStringExtra("summary");
-            appendTodayPart(blob, "现在时段",
-                    in.getStringExtra("period"));
+            // v1365: 提示词带具体时间（19:07 说成
+            // 十点多、22:18 说成九点多：只给时段「晚
+            // 上」不给几点，AI 自己编钟点）。生成时
+            // 刻现算，时段 extra 不再用。
+            appendTodayPart(blob, "现在时间",
+                    XinyuTime.nowText());
             appendTodayPart(blob, "天气", matWeather);
             appendTodayPart(blob, "最近的行程", matTrip);
             appendTodayPart(blob, "待取件",
@@ -9383,7 +9577,11 @@ aiFastOverride.remove();
                 }
             } catch (Throwable ignored) {
             }
-            String prompt = blob.toString() + relMat[0]
+            String prompt = blob.toString()
+                    // v1365: 不许编时间的规矩放 prompt 里、
+                    // 不放 blob——blob 还喂待办提取和关系
+                    // 素材，指令句不该进那两处。
+                    + XinyuTime.timeRule() + "\n" + relMat[0]
                     + "\n【心语主词】\n"
                     + withPersonaName(AiPrompts.get(this,
                             AiPrompts.KEY_XINYU,
@@ -9402,6 +9600,29 @@ aiFastOverride.remove();
                     apiKey,
                     multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
             String t = cleanTodayLineReply(r);
+            // v1365: 本地兜底校验——说错钟点重生成
+            // 一次，再错不上（预览 Q1 口径：重生成
+            // 一次，再错就不上）。
+            int saidHour = XinyuTime.wrongHour(t);
+            if (t != null && saidHour >= 0) {
+                FileLog.i("Xinyu time-guard retry"
+                        + " trigger=idle said=" + saidHour);
+                r = rowAsk(MultiApi.FN_XINYU,
+                        useAicy,
+                        "你是" + who
+                                + "，只输出正文。",
+                        multiBase("xinyu", aiPrefs.getString("aiBase", "https://api.deepseek.com")),
+                        apiKey,
+                        multiModel("xinyu", aiPrefs.getString("aiModel", "deepseek-chat")), prompt);
+                t = cleanTodayLineReply(r);
+                saidHour = XinyuTime.wrongHour(t);
+                if (t != null && saidHour >= 0) {
+                    FileLog.i("Xinyu time-guard drop"
+                            + " trigger=idle said=" + saidHour);
+                    t = null;
+                    r = null;
+                }
+            }
             if (t != null) {
                 out.putExtra("ok", true);
                 out.putExtra("text", t);
@@ -10120,6 +10341,517 @@ aiFastOverride.remove();
         }
     }
 
+    // 账本核验（分析通道）。
+    // ------------------------------------------------
+
+    private volatile boolean mLedgerVerifyRunning = false;
+
+    /** v1364: 账本核验执行——核验队里的候选逐批
+     * （每批 ≤5 条、最多 3 轮）送分析通道校验：商
+     * 家、金额、付款平台、分类逐项核，AI 判重合
+     * （金额、商家、付款时间三项全部一样才叫重
+     * 合）。AI 总开关关着不跑（队里等着，下次触
+     * 发再跑）；AI 没回/回包解析失败，整批进待确
+     * 认（不直接记、也不丢）；运行中 guard 防重
+     * 入；NS init 与扫描完有新条目时触发。 */
+    private void runLedgerVerify() {
+        if (!FeatureFlags.aiEnabled) {
+            FileLog.i("LedgerNotify verify skip ai-off");
+            return;
+        }
+        if (mLedgerVerifyRunning) return;
+        mLedgerVerifyRunning = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    android.content.SharedPreferences
+                            aiPrefs = getSharedPreferences(
+                                    "flymebobo_ai",
+                                    android.content.Context
+                                            .MODE_PRIVATE);
+                    final String apiKey = AiKey.decrypt(
+                            aiPrefs.getString("aiKey", ""));
+                    final String apiBase = aiPrefs
+                            .getString("aiBase",
+                                    "https://api.deepseek.com");
+                    final String apiModel = aiPrefs
+                            .getString("aiModel",
+                                    "deepseek-chat");
+                    for (int round = 0; round < 3; round++) {
+                        java.util.List<org.json.JSONObject>
+                                batch = LedgerVerify.peekQueue(
+                                        NotificationService.this,
+                                        5);
+                        if (batch.isEmpty()) break;
+                        // 每条附可能重合的已有账目
+                        // （同金额、近 30 天、最多 5 条，
+                        // 不附整本账）供 AI 判重合。
+                        java.util.List<java.util.List<
+                                MoneyLedger.Entry>> cands =
+                                new java.util.ArrayList<>();
+                        for (org.json.JSONObject o : batch) {
+                            boolean exp = o.optInt("kind",
+                                    LedgerNotify.KIND_EXPENSE)
+                                    == LedgerNotify
+                                            .KIND_EXPENSE;
+                            cands.add(MoneyLedger
+                                    .findSameAmount(
+                                            NotificationService
+                                                    .this,
+                                            o.optDouble(
+                                                    "amount",
+                                                    0),
+                                            exp, 5));
+                        }
+                        String prompt =
+                                buildLedgerVerifyPrompt(
+                                        batch, cands);
+                        if (prompt.isEmpty()) break;
+                        String out = aiChatOnce(
+                                MultiApi.FN_ANALYSIS,
+                                multiBase("analysis",
+                                        apiBase),
+                                multiKey("analysis",
+                                        apiKey),
+                                multiModel("analysis",
+                                        apiModel),
+                                prompt);
+                        if (out == null) {
+                            FileLog.i("LedgerNotify verify no-reply n="
+                                    + batch.size());
+                            for (org.json.JSONObject o
+                                    : batch) {
+                                LedgerVerify.toPending(
+                                        NotificationService
+                                                .this, o,
+                                        "ai-no-reply");
+                                LedgerVerify.removeFromQueue(
+                                        NotificationService
+                                                .this,
+                                        o.optString("id", ""));
+                            }
+                            break;
+                        }
+                        org.json.JSONArray decisions =
+                                parseLedgerDecisions(out);
+                        if (decisions == null) {
+                            FileLog.i("LedgerNotify verify bad json");
+                            for (org.json.JSONObject o
+                                    : batch) {
+                                LedgerVerify.toPending(
+                                        NotificationService
+                                                .this, o,
+                                        "ai-bad-json");
+                                LedgerVerify.removeFromQueue(
+                                        NotificationService
+                                                .this,
+                                        o.optString("id", ""));
+                            }
+                            break;
+                        }
+                        applyLedgerVerdicts(batch, cands,
+                                decisions);
+                        FileLog.i("LedgerNotify verify round="
+                                + round + " n="
+                                + batch.size());
+                    }
+                } catch (Throwable t) {
+                    FileLog.i("LedgerNotify verify fail "
+                            + t);
+                } finally {
+                    mLedgerVerifyRunning = false;
+                }
+            }
+        }).start();
+    }
+
+    /** v1364: 核验提示词组装（候选 JSON 数组 + 每
+     * 条的可能重合已有账目 + KEY_LEDGER_VERIFY
+     * 默认词）。 */
+    private String buildLedgerVerifyPrompt(
+            java.util.List<org.json.JSONObject> batch,
+            java.util.List<java.util.List<
+                    MoneyLedger.Entry>> cands) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append(AiPrompts.get(this,
+                    AiPrompts.KEY_LEDGER_VERIFY,
+                    AiPrompts.LEDGER_VERIFY_DEFAULT));
+            sb.append("\n候选如下（JSON 数组，每条有 "
+                    + "原文 title/text、本地识别结果与可"
+                    + "能重合的已有账目 dupCands）：\n");
+            org.json.JSONArray arr =
+                    new org.json.JSONArray();
+            for (int idx = 0; idx < batch.size(); idx++) {
+                org.json.JSONObject o = batch.get(idx);
+                org.json.JSONObject c =
+                        new org.json.JSONObject();
+                c.put("i", idx);
+                c.put("pkg", o.optString("pkg", ""));
+                c.put("label", o.optString("label", ""));
+                c.put("title", o.optString("title", ""));
+                c.put("text", o.optString("text", ""));
+                c.put("amount", o.optDouble("amount", 0));
+                c.put("shop", o.optString("shop", ""));
+                c.put("shopBad", o.optString("shopBad", ""));
+                c.put("shopPlaceholder",
+                        o.optBoolean("shopPlaceholder",
+                                false));
+                c.put("pay", o.optString("pay", ""));
+                c.put("payTimeMs",
+                        o.optLong("payTimeMs", -1));
+                c.put("payTimeMissing",
+                        o.optBoolean("payTimeMissing",
+                                true));
+                c.put("kind", o.optInt("kind",
+                        LedgerNotify.KIND_EXPENSE));
+                c.put("refund", o.optBoolean("refund",
+                        false));
+                c.put("category",
+                        o.optString("category", "其他"));
+                c.put("src", o.optString("src", ""));
+                org.json.JSONArray dc =
+                        new org.json.JSONArray();
+                java.util.List<MoneyLedger.Entry> cl =
+                        cands.get(idx);
+                for (int j = 0; j < cl.size(); j++) {
+                    MoneyLedger.Entry e = cl.get(j);
+                    org.json.JSONObject d =
+                            new org.json.JSONObject();
+                    d.put("j", j);
+                    d.put("shop", e.shop);
+                    d.put("shopPlaceholder",
+                            e.shopPlaceholder);
+                    d.put("amount", e.amount);
+                    d.put("channel", e.channel);
+                    d.put("ts", e.ts);
+                    d.put("date", e.date);
+                    d.put("src", e.src);
+                    dc.put(d);
+                }
+                c.put("dupCands", dc);
+                arr.put(c);
+            }
+            sb.append(arr.toString());
+            return sb.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** v1364: 核验回包取 JSON 数组（裸数组，容忍
+     * 前后杂字）。 */
+    private org.json.JSONArray parseLedgerDecisions(
+            String out) {
+        try {
+            if (out == null) return null;
+            int l = out.indexOf('[');
+            int r = out.lastIndexOf(']');
+            if (l < 0 || r <= l) return null;
+            return new org.json.JSONArray(
+                    out.substring(l, r + 1));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** v1364: 核验裁决落账——每条裁决四种去向：
+     * 直接记 / 纠正后记 / 待你确认 / 不记（见预
+     * 览）。重合时留信息最全的那条：新条目更全
+     * 且旧条目不全（店名是垃圾或付款平台未知）
+     * 才替换旧条目，否则丢新条目；退款只另记一
+     * 笔收入、原支出不动。 */
+    private void applyLedgerVerdicts(
+            java.util.List<org.json.JSONObject> batch,
+            java.util.List<java.util.List<
+                    MoneyLedger.Entry>> cands,
+            org.json.JSONArray decisions) {
+        try {
+            for (int d = 0; d < decisions.length(); d++) {
+                org.json.JSONObject v =
+                        decisions.optJSONObject(d);
+                if (v == null) continue;
+                int i = v.optInt("i", -1);
+                if (i < 0 || i >= batch.size()) continue;
+                org.json.JSONObject o = batch.get(i);
+                String id = o.optString("id", "");
+                double localAmt =
+                        o.optDouble("amount", 0);
+                String localShop =
+                        o.optString("shop", "");
+                String localPay = o.optString("pay", "");
+                String localCat =
+                        o.optString("category", "其他");
+                int localKind = o.optInt("kind",
+                        LedgerNotify.KIND_EXPENSE);
+                boolean localRefund =
+                        o.optBoolean("refund", false);
+                long payTimeMs =
+                        o.optLong("payTimeMs", -1);
+                long recTs = payTimeMs > 0
+                        ? payTimeMs
+                        : o.optLong("notifyTs", 0);
+                String reason = v.optString("reason", "");
+                java.util.List<MoneyLedger.Entry> cl =
+                        cands.get(i);
+                // 1) 不是交易：丢。
+                if (!v.optBoolean("trade", true)) {
+                    FileLog.i("LedgerNotify local="
+                            + LedgerNotify.statusName(
+                                    o.optInt("status", 0))
+                            + " ai=not-trade drop="
+                            + reason + " amt=" + localAmt
+                            + " shop=" + localShop
+                            + " pkg=" + o.optString("pkg",
+                                    ""));
+                    LedgerVerify.removeFromQueue(this, id);
+                    continue;
+                }
+                // 2) AI 判重合：留信息最全的那条。
+                // v1366: 占位店名不算“全”——真店名那
+                // 条优先（预览待定第 6 条）；两条都是占
+                // 位时留先记的那条（信息一样全）。
+                if (v.optBoolean("dup", false)) {
+                    int dupWith = v.optInt("dupWith", -1);
+                    MoneyLedger.Entry old = null;
+                    if (dupWith >= 0
+                            && dupWith < cl.size()) {
+                        old = cl.get(dupWith);
+                    }
+                    String aiShop =
+                            v.optString("shop", "");
+                    String aiPay = v.optString("pay", "");
+                    boolean newPlaceholder =
+                            LedgerNotify.isPlaceholderShop(
+                                    aiShop,
+                                    o.optString("pkg", ""),
+                                    o.optString("label", ""),
+                                    o.optString("text", ""),
+                                    LedgerNotify.smsPackage);
+                    boolean newFull =
+                            !newPlaceholder
+                                    && LedgerNotify.isValidShop(
+                                            aiShop)
+                                    && aiPay != null
+                                    && !aiPay.isEmpty();
+                    boolean oldFull = old != null
+                            && !old.shopPlaceholder
+                            && LedgerNotify.isValidShop(
+                                    old.shop)
+                            && old.channel != null
+                            && !old.channel.isEmpty()
+                            && !"其他".equals(old.channel);
+                    if (old != null && newFull && !oldFull) {
+                        // 新条目更全：删旧的不全条目、
+                        // 再记新的这条。
+                        boolean exp = localKind
+                                == LedgerNotify.KIND_EXPENSE;
+                        MoneyLedger.removeEntry(this, exp,
+                                old.ts, old.amount,
+                                old.shop);
+                        recordLedgerVerified(o, v, recTs);
+                        FileLog.i("LedgerNotify dedup=ai-hit"
+                                + " amt=" + localAmt
+                                + " shop=" + aiShop
+                                + " payTime=same keep=new"
+                                + " drop=old-"
+                                + old.src);
+                    } else {
+                        FileLog.i("LedgerNotify dedup=ai-hit"
+                                + " amt=" + localAmt
+                                + " shop=" + localShop
+                                + " payTime=same keep="
+                                + (old == null ? "existing"
+                                        : "existing-"
+                                                + old.src)
+                                + " drop=" + o.optString(
+                                        "src", ""));
+                    }
+                    LedgerVerify.removeFromQueue(this, id);
+                    continue;
+                }
+                // 3) 没判重合、但有同金额候选：时间
+                // 不一样才没重合，留痕（预览示例 4）。
+                if (!cl.isEmpty()) {
+                    FileLog.i("LedgerNotify dedup=ai-miss"
+                            + " reason=time-diff amt="
+                            + localAmt + " shop="
+                            + localShop);
+                }
+                // 4) v1366: 没店名不进待确认——AI 确认
+                // 是交易、店名空着时按发通知的平台名
+                // 填，付款方式没写也按发通知的平台记；
+                // 只在 AI 明确 hold、或退款挂不上原支
+                // 出时才待确认（预览例 6、例 8）。
+                String aiShop = v.optString("shop", "");
+                String aiPay = v.optString("pay", "");
+                String effShop = LedgerNotify.effectiveShop(
+                        aiShop, localShop,
+                        o.optString("pkg", ""),
+                        o.optString("label", ""),
+                        o.optString("text", ""),
+                        LedgerNotify.smsPackage);
+                String effPay = (aiPay != null
+                        && !aiPay.isEmpty()) ? aiPay
+                        : localPay;
+                if (effPay == null || effPay.isEmpty()) {
+                    effPay = LedgerNotify.PAY_OTHER;
+                }
+                if (v.optBoolean("hold", false)) {
+                    String holdReason = reason.isEmpty()
+                            ? "ai-hold" : reason;
+                    LedgerVerify.toPending(this, o,
+                            holdReason);
+                    FileLog.i("LedgerNotify verify hold"
+                            + " reason=" + holdReason
+                            + " amt=" + localAmt
+                            + " shop=" + localShop);
+                    LedgerVerify.removeFromQueue(this, id);
+                    continue;
+                }
+                // 退款必须挂回原支出：店名是占位或空
+                // 着挂不上，先待确认（预览例 8）。
+                if (localRefund
+                        && (effShop == null
+                                || effShop.isEmpty()
+                                || LedgerNotify.isPlaceholderShop(
+                                        effShop,
+                                        o.optString("pkg",
+                                                ""),
+                                        o.optString("label",
+                                                ""),
+                                        o.optString("text",
+                                                ""),
+                                        LedgerNotify.smsPackage))) {
+                    LedgerVerify.toPending(this, o,
+                            "refund-shop-unknown");
+                    FileLog.i("LedgerNotify verify hold"
+                            + " reason=refund-shop-unknown"
+                            + " amt=" + localAmt
+                            + " shop=" + localShop);
+                    LedgerVerify.removeFromQueue(this, id);
+                    continue;
+                }
+                // 5) 直接记 / 纠正后记。
+                recordLedgerVerified(o, v, recTs);
+                String aiCat = v.optString("category", "");
+                if (aiCat == null || aiCat.isEmpty()) {
+                    aiCat = localCat;
+                }
+                // v1366: 日志里写实际记账的店名/平台；
+                // 占位店名后标“(平台名兜底)”（预览例 2
+                // 的日志写法）。
+                String logShop = effShop
+                        + (LedgerNotify.isPlaceholderShop(
+                                effShop,
+                                o.optString("pkg", ""),
+                                o.optString("label", ""),
+                                o.optString("text", ""),
+                                LedgerNotify.smsPackage)
+                                ? "(平台名兜底)" : "");
+                FileLog.i("LedgerNotify local="
+                        + LedgerNotify.statusName(
+                                o.optInt("status", 0))
+                        + " ai=ok shop=" + logShop
+                        + " amt=" + v.optDouble("amount",
+                                localAmt)
+                        + " pay=" + effPay
+                        + " cat=" + aiCat);
+                LedgerVerify.removeFromQueue(this, id);
+            }
+        } catch (Throwable t) {
+            FileLog.i("LedgerNotify verify apply fail "
+                    + t);
+        }
+    }
+
+    /** v1364: 按 AI 裁决记一笔账（支出/收入；退款
+     * 记收入、purpose「退款」，原支出不动、只在
+     * src 里挂一句原支出出处）。金额/商家/平台/
+     * 分类以 AI 为准，AI 没给的用本地识别值兜底；
+     * 分类只认六类之一，否则用本地分类。 */
+    private void recordLedgerVerified(
+            org.json.JSONObject o,
+            org.json.JSONObject v, long recTs) {
+        try {
+            double amt = v.optDouble("amount",
+                    o.optDouble("amount", 0));
+            if (amt <= 0) amt = o.optDouble("amount", 0);
+            // v1366: 没店名写平台名——AI 没给、本地
+            // 也没有时，按发通知的平台名填，不留空。
+            String shop = LedgerNotify.effectiveShop(
+                    v.optString("shop", ""),
+                    o.optString("shop", ""),
+                    o.optString("pkg", ""),
+                    o.optString("label", ""),
+                    o.optString("text", ""),
+                    LedgerNotify.smsPackage);
+            boolean shopPlaceholder =
+                    LedgerNotify.isPlaceholderShop(shop,
+                            o.optString("pkg", ""),
+                            o.optString("label", ""),
+                            o.optString("text", ""),
+                            LedgerNotify.smsPackage);
+            String pay = v.optString("pay",
+                    o.optString("pay", ""));
+            if (pay == null || pay.isEmpty()) {
+                pay = o.optString("pay", "");
+            }
+            // v1366: 付款方式还没写就按发通知的平台
+            // 记（other 兜底），不拦账。
+            if (pay == null || pay.isEmpty()) {
+                pay = LedgerNotify.PAY_OTHER;
+            }
+            String channel = LedgerNotify.payDisplay(pay);
+            String src = o.optString("src", "");
+            int kind = v.optInt("kind",
+                    o.optInt("kind",
+                            LedgerNotify.KIND_EXPENSE));
+            boolean refund = v.optBoolean("refund",
+                    o.optBoolean("refund", false));
+            String amtText = "¥" + amt;
+            if (kind == LedgerNotify.KIND_EXPENSE) {
+                String cat = v.optString("category",
+                        o.optString("category", "其他"));
+                if (!LedgerNotify.isLedgerCategory(cat)) {
+                    cat = o.optString("category", "其他");
+                }
+                if (!LedgerNotify.isLedgerCategory(cat)) {
+                    cat = "其他";
+                }
+                MoneyLedger.recordExpenseVerified(this,
+                        amt, amtText, shop, recTs, src,
+                        channel, cat, shopPlaceholder);
+            } else {
+                String type = refund ? "退款"
+                        : MemorySub.deriveIncomeType(
+                                o.optString("text", ""));
+                String recSrc = src;
+                if (refund) {
+                    // 退款挂回原支出：找同金额同店
+                    // 的原支出，src 里挂一句出处。
+                    java.util.List<MoneyLedger.Entry>
+                            olds = MoneyLedger
+                            .findSameAmount(this, amt,
+                                    true, 5);
+                    for (MoneyLedger.Entry e : olds) {
+                        if (shop.equals(e.shop)) {
+                            recSrc = src + "·原支出："
+                                    + e.shop + " "
+                                    + e.date;
+                            break;
+                        }
+                    }
+                }
+                MoneyLedger.recordIncomeVerified(this,
+                        amt, amtText, shop, recTs, recSrc,
+                        channel, type, shopPlaceholder);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** v1315: 回包取 decisions 数组（{"decisions":
      * [...]}，容忍前后杂字）。 */
     private org.json.JSONArray parseDecisions(
@@ -10366,6 +11098,45 @@ aiFastOverride.remove();
                         pkg, testTag);
             }
         }, "mediaplay-1337").start();
+    }
+
+    /** v1359: 歌/视频推荐卡后台补备选（心语直接上的听
+     * 歌卡以前没有备选：2026-12-23 真机，春が灯り卡
+     * 15 下换一首全走补批）。卡先上队、话照常说；备
+     * 选在后台跑（AI 按卡的风格推一批 → 本地挑＋AI
+     * 核验，v1356 同路），核验通过的写回队里这张卡。
+     * 主推核验不过时换成第一首核验过的备选（见
+     * runMediaPlaySpares）。只带风格的歌/视频推荐卡
+     * 走这里；mention 卡没风格不走；诊断测试卡备选
+     * 由管线给，不走。 */
+    private void requestMediaPlaySpares(final String kind,
+            final String pkg, final String style,
+            final String cardId, final String cardTitle) {
+        if (kind == null || (!MediaPlay.KIND_SONG.equals(kind)
+                && !MediaPlay.KIND_VIDEO.equals(kind))) {
+            return;
+        }
+        if (cardId == null || cardId.isEmpty()
+                || cardTitle == null
+                || cardTitle.trim().isEmpty()
+                || pkg == null || pkg.isEmpty()
+                || style == null || style.isEmpty()) {
+            return;
+        }
+        if (!FeatureFlags.aiEnabled) {
+            FileLog.i("MediaPlay spares skip ai-off kind="
+                    + kind + " title=" + cardTitle);
+            return;
+        }
+        final Context appCtx = getApplicationContext();
+        final String t = cardTitle.trim();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                runMediaPlaySpares(appCtx, kind, pkg, style,
+                        cardId, t);
+            }
+        }, "mediaplay-spares-1359").start();
     }
 
     /** v1337: 直放管线本体（后台线程）。三步：① 模板
@@ -10716,6 +11487,255 @@ aiFastOverride.remove();
             FileLog.i("MediaPlay fail " + logHead + " " + t);
             reportMediaPlayTest(testTag, false,
                     "没测成：异常 " + t);
+        }
+    }
+
+    /** v1359: 补备选本体（后台线程，见
+     * requestMediaPlaySpares）。AI 按卡的风格推一批
+     * （主推＋备选，v1350 同口径；不到 5 个重问一次
+     * 补足，v1352 同口径，仍不够按实际有的上，不编；
+     * 纠错重问不做——备选一批没认上，卡就留着没备
+     * 选，换一首照旧走补批），再走本地挑＋AI 核验
+     * （v1356 同路，collectVerifiedRecos），核验通
+     * 过的写回队里这张卡。主推已有直放链接时只写备
+     * 选；主推还没链接时自己验一次主推——核验过了
+     * 写链接＋备选，核验不过换成第一首核验过的备选
+     * （卡 id 不变，面板上还是同一张卡）。单标题那
+     * 路与备选线程可能同时验主推（多一次网页搜＋AI
+     * 核验，两边写同一条链接，无害；备选线程只在写
+     * 回时链接仍空才验主推，通常单标题那路 2–3 秒
+     * 先跑完）。 */
+    private void runMediaPlaySpares(Context ctx,
+            String kind, String pkg, String style,
+            String cardId, String cardTitle) {
+        String logHead = "kind=" + kind + " title="
+                + cardTitle + " pkg=" + pkg;
+        MediaPlay.purgeMediaIdsOnce(ctx);
+        try {
+            TplRes tr = resolveMediaPlayTemplate(ctx, kind,
+                    pkg, "", logHead);
+            if (tr == null) return;
+            boolean song = MediaPlay.KIND_SONG.equals(kind);
+            MediaPlay.RecoCtx rc = MediaPlay.recoContext(
+                    ctx, song);
+            // v1350: 风格以卡那格为准（同风格才叫备选）。
+            rc.topStyle = style;
+            rc.concluded = true;
+            java.util.List<String> exclude =
+                    refillExclude(ctx, kind, null);
+            if (!exclude.contains(cardTitle)) {
+                exclude.add(cardTitle);
+            }
+            android.content.SharedPreferences aiPrefs =
+                    getSharedPreferences("flymebobo_ai",
+                            android.content.Context
+                                    .MODE_PRIVATE);
+            String apiKey = AiKey.decrypt(aiPrefs
+                    .getString("aiKey", ""));
+            String apiBase = aiPrefs.getString("aiBase",
+                    "https://api.deepseek.com");
+            String apiModel = aiPrefs.getString("aiModel",
+                    "deepseek-chat");
+            String prompt = MediaPlay.buildRecoPrompt(
+                    AiPrompts.get(this,
+                            AiPrompts.KEY_MEDIA_RECOMMEND,
+                            AiPrompts.MEDIA_RECOMMEND_DEFAULT),
+                    kind, rc, MediaPlay.idPlatformName(pkg),
+                    pkg, tr.wantIdKind, exclude);
+            String out = aiChatOnce(
+                    MultiApi.FN_ANALYSIS,
+                    multiBase("analysis", apiBase),
+                    multiKey("analysis", apiKey),
+                    multiModel("analysis", apiModel),
+                    prompt);
+            if (out == null) {
+                FileLog.i("MediaPlay spares miss no-reply "
+                        + logHead);
+                return;
+            }
+            MediaPlay.Reco reco =
+                    MediaPlay.parseMediaReco(out);
+            if (reco == null) {
+                FileLog.i("MediaPlay spares bad " + logHead
+                        + " reply=" + out);
+                return;
+            }
+            FileLog.i("MediaPlay spares reco " + logHead
+                    + " title=" + reco.title
+                    + " spares=" + reco.spares.size());
+            // v1352 批次下限：主推＋备选不到 5 个重问
+            // 一次补足（与管线同口径；仍不够按实际有
+            // 的上，不编）。纠错重问不做——备选一批
+            // 没认上，卡就留着没备选，换一首照旧走补批。
+            if (MediaPlay.batchShort(reco)) {
+                int have = MediaPlay.batchCount(reco);
+                java.util.List<String> exFill =
+                        refillExclude(ctx, kind, null);
+                if (!exFill.contains(cardTitle)) {
+                    exFill.add(cardTitle);
+                }
+                if (reco.title != null
+                        && !reco.title.trim().isEmpty()
+                        && !exFill.contains(reco.title.trim())) {
+                    exFill.add(reco.title.trim());
+                }
+                for (MediaPlay.Reco sp : reco.spares) {
+                    if (sp != null && sp.title != null
+                            && !sp.title.trim().isEmpty()
+                            && !exFill.contains(
+                                    sp.title.trim())) {
+                        exFill.add(sp.title.trim());
+                    }
+                }
+                String promptFill = MediaPlay.buildRecoPrompt(
+                        AiPrompts.get(this,
+                                AiPrompts.KEY_MEDIA_RECOMMEND,
+                                AiPrompts.MEDIA_RECOMMEND_DEFAULT),
+                        kind, rc, MediaPlay.idPlatformName(pkg),
+                        pkg, tr.wantIdKind, exFill)
+                        + "\n"
+                        + MediaPlay.batchFillLine(song, have);
+                String outFill = aiChatOnce(
+                        MultiApi.FN_ANALYSIS,
+                        multiBase("analysis", apiBase),
+                        multiKey("analysis", apiKey),
+                        multiModel("analysis", apiModel),
+                        promptFill);
+                MediaPlay.Reco extra = outFill == null ? null
+                        : MediaPlay.parseMediaReco(outFill);
+                if (extra != null) {
+                    int added = MediaPlay.mergeBatch(reco,
+                            extra);
+                    FileLog.i("MediaPlay spares batch-fill "
+                            + logHead + " have=" + have
+                            + " added=" + added
+                            + " total="
+                            + MediaPlay.batchCount(reco));
+                } else {
+                    FileLog.i("MediaPlay spares batch-short "
+                            + logHead + " have=" + have
+                            + " reply=" + (outFill == null
+                                    ? "null" : outFill));
+                }
+            }
+            for (MediaPlay.Reco sp : reco.spares) {
+                if (sp != null) {
+                    MediaPlay.noteRecoTitle(ctx, kind,
+                            sp.title);
+                }
+            }
+            MediaPlay.noteRecoTitle(ctx, kind, reco.title);
+            VerifiedBatch vb = collectVerifiedRecos(ctx,
+                    kind, pkg, reco, tr, style, null, "",
+                    apiKey, apiBase, apiModel, logHead);
+            if (vb.recos.isEmpty()) {
+                FileLog.i("MediaPlay spares none " + logHead
+                        + " lastFailKind=" + vb.lastFailKind);
+                return;
+            }
+            // 卡自己的标题不算备选；最多 5 首/5 部。
+            java.util.List<MediaPlay.Reco> spares =
+                    MediaPlay.filterSparesForCard(vb.recos,
+                            kind, cardTitle, 5);
+            String batchMedia = reco.media;
+            RecoCard.Card card =
+                    RecoCard.findById(ctx, cardId);
+            if (card == null) {
+                FileLog.i("MediaPlay spares skip gone id="
+                        + cardId + " " + logHead);
+                return;
+            }
+            if (card.directUri != null
+                    && !card.directUri.isEmpty()) {
+                // 主推已有直放链接（单标题那路已跑完）：
+                // 只写备选。
+                RecoCard.setSparesById(ctx, cardId,
+                        MediaPlay.encodeSpares(spares,
+                                batchMedia));
+                FileLog.i("MediaPlay spares attach "
+                        + logHead + " count=" + spares.size());
+                return;
+            }
+            // 主推还没链接：单标题那路没跑完或核验没
+            // 过——这里自己验一次主推（与单标题那路
+            // 同一次查询，重复一次调用换一次确定性）。
+            MediaPlay.Reco mainReco =
+                    new MediaPlay.Reco(cardTitle, null);
+            RecoIdRes mainRes = lookupRecoId(ctx, kind, pkg,
+                    mainReco, tr, style, null, "", apiKey,
+                    apiBase, apiModel, logHead, false);
+            if (!mainRes.pickFail) {
+                String uri = composeAndSaveMediaPlay(ctx,
+                        kind, cardTitle, pkg, "", tr,
+                        mainRes.mid, mainRes.id,
+                        mainRes.midKind);
+                if (uri != null) {
+                    RecoCard.setSparesById(ctx, cardId,
+                            MediaPlay.encodeSpares(spares,
+                                    batchMedia));
+                    FileLog.i("MediaPlay spares attach "
+                            + logHead + " main=verified"
+                            + " count=" + spares.size());
+                } else {
+                    FileLog.i("MediaPlay spares attach fail "
+                            + logHead + " compose=null");
+                }
+                return;
+            }
+            // 主推核验不过（春が灯り 07:35:20 那次就
+            // 是 ai=no）：换成第一首核验过的备选，不
+            // 留在核验不过的主推上；剩下的备选跟过去。
+            if (spares.isEmpty()) {
+                FileLog.i("MediaPlay spares swap none "
+                        + logHead + " mainFailKind="
+                        + mainRes.failKind);
+                return;
+            }
+            MediaPlay.Reco first = spares.get(0);
+            RecoIdRes firstRes = null;
+            for (int i = 0; i < vb.recos.size(); i++) {
+                if (MediaPlay.sameRecoText(kind,
+                        vb.recos.get(i).title, kind,
+                        first.title)) {
+                    firstRes = vb.idrs.get(i);
+                    break;
+                }
+            }
+            if (firstRes == null || firstRes.mid == null) {
+                FileLog.i("MediaPlay spares swap miss "
+                        + logHead + " title=" + first.title);
+                return;
+            }
+            String uri = composeAndSaveMediaPlay(ctx, kind,
+                    first.title, pkg, "", tr, firstRes.mid,
+                    firstRes.id, firstRes.midKind);
+            if (uri == null) {
+                FileLog.i("MediaPlay spares swap fail "
+                        + logHead + " compose=null");
+                return;
+            }
+            java.util.List<MediaPlay.Reco> rest =
+                    new java.util.ArrayList<>();
+            for (int i = 1; i < spares.size(); i++) {
+                rest.add(spares.get(i));
+            }
+            String swapText = song
+                    ? "换一首「" + style + "」风格的：《"
+                            + first.title + "》，还没听过，"
+                            + "要不要放来听听？"
+                    : "换一部「" + style + "」类型的：《"
+                            + first.title + "》，要不要打开"
+                            + "看看？";
+            RecoCard.swapMainById(ctx, cardId, first.title,
+                    swapText, uri, firstRes.id,
+                    firstRes.midKind,
+                    MediaPlay.encodeSpares(rest, batchMedia));
+            FileLog.i("MediaPlay spares swap " + logHead
+                    + " new=" + first.title
+                    + " rest=" + rest.size());
+        } catch (Throwable t) {
+            FileLog.i("MediaPlay spares fail " + logHead
+                    + " " + t);
         }
     }
 
@@ -11136,14 +12156,16 @@ aiFastOverride.remove();
      * 这条不带标题，标题由 AI 按风格＋常听/常看＋常
      * 听歌手随机推荐出来）。 */
     private void handleMediaRecoAsk(Intent intent) {
+        // v1359: refillId 放 try 外面——catch 里清在途
+        // 记录也要用它。
+        String refillId = "";
         try {
             String kind = intent.getStringExtra("kind");
             String pkg = intent.getStringExtra("pkg");
             String testTag =
                     intent.getStringExtra("testTag");
             Refill refill = null;
-            String refillId =
-                    intent.getStringExtra("refillId");
+            refillId = intent.getStringExtra("refillId");
             if (refillId != null && !refillId.isEmpty()) {
                 refill = new Refill();
                 refill.id = refillId;
@@ -11182,6 +12204,12 @@ aiFastOverride.remove();
                             ? "" : fallbackAnchor);
         } catch (Throwable t) {
             FileLog.i("MediaPlay ask fail " + t);
+            // v1359: 问询没发出去也清在途记录（否则
+            // 120 秒内再点都被拦）。
+            if (refillId != null && !refillId.isEmpty()) {
+                MediaPlay.clearRefillInflight(this,
+                        refillId);
+            }
         }
     }
 
@@ -11222,6 +12250,10 @@ aiFastOverride.remove();
                 kind))) {
             if (refill != null) {
                 reofferRefillUnchanged(refill, kind);
+                // v1359: 补批没发出去，清在途记录（否
+                // 则 120 秒内再点都被拦）。
+                MediaPlay.clearRefillInflight(this,
+                        refill.id);
             }
             reportMediaPlayTest(testTag, false,
                     "没测成：kind 不对");
@@ -11239,6 +12271,9 @@ aiFastOverride.remove();
         if (usePkg == null || usePkg.isEmpty()) {
             if (refill != null) {
                 reofferRefillUnchanged(refill, kind);
+                // v1359: 补批没发出去，清在途记录。
+                MediaPlay.clearRefillInflight(this,
+                        refill.id);
             }
             reportMediaPlayTest(testTag, false,
                     "没测成：没有推荐目标 App");
@@ -11248,6 +12283,9 @@ aiFastOverride.remove();
             FileLog.i("MediaPlay skip ai-off kind=" + kind);
             if (refill != null) {
                 reofferRefillUnchanged(refill, kind);
+                // v1359: 补批没发出去，清在途记录。
+                MediaPlay.clearRefillInflight(this,
+                        refill.id);
             }
             reportMediaPlayTest(testTag, false,
                     "没测成：AI 总开关关着");
@@ -11259,9 +12297,18 @@ aiFastOverride.remove();
         new Thread(new Runnable() {
             @Override
             public void run() {
-                runMediaPlayRecoPipeline(appCtx, kind, fpkg,
-                        testTag, refill, fallbackStyle,
-                        fanchor);
+                try {
+                    runMediaPlayRecoPipeline(appCtx, kind,
+                            fpkg, testTag, refill,
+                            fallbackStyle, fanchor);
+                } finally {
+                    // v1359: 补批跑完（成/败/异常都算）
+                    // 清在途记录，后面再点能再发一批。
+                    if (refill != null) {
+                        MediaPlay.clearRefillInflight(
+                                appCtx, refill.id);
+                    }
+                }
             }
         }).start();
     }
@@ -14936,14 +15983,16 @@ aiFastOverride.remove();
         final String key = intent.getStringExtra("key");
         final String title = intent.getStringExtra("title");
         final String text = intent.getStringExtra("text");
+        // v1358: 本地结果（本地提出的码，没有就是空
+        // 串），AI 对照原文核验、不是从头提取。
+        final String localCode = intent.getStringExtra("code");
         if (key == null || text == null || text.isEmpty()) {
             return;
         }
-        // v1155: 同 BubbleWindow.maybeAskAiVcode
-        // ——兜底开关行已摘除，启停只跟安全开关
-        // （安全关 = 启用）+ AI 总开关。
-        if (!FeatureFlags.aiEnabled
-                || FeatureFlags.safetyMaster) {
+        // v1358: 门只剩 AI 总开关（wei 2026-12-23：
+        // AI 总开关开了默认全部给予，安全开关取消、
+        // 不再拦核验）。
+        if (!FeatureFlags.aiEnabled) {
             FileLog.i("VcodeAi skip off");
             return;
         }
@@ -14963,18 +16012,30 @@ aiFastOverride.remove();
             @Override
             public void run() {
                 try {
+                    // v1358: 核验式提示词（wei 2026-12-23：
+                    // 验证码以后和其他一样，本地识别后交
+                    // 由 AI 校验）——把本地结果摆出来，AI
+                    // 对照完整原文判断：本地的码对不对、
+                    // 原文里到底有没有验证码；回的码必须
+                    // 是原文里逐字出现过的。
+                    String localShown = (localCode != null
+                            && !localCode.isEmpty())
+                            ? localCode : "无";
                     String userText = "下面是一条通知，"
-                            + "本地规则没能提出其中的验"
-                            + "证码。请只输出一个 JSON "
-                            + "对象：{\"code\":\"验证码\"}"
-                            + "；验证码是通知里出现的 "
-                            + "4 到 8 位数字（也可能是数"
-                            + "字与字母混合），必须逐字"
-                            + "照抄通知原文里出现过的字"
-                            + "符串，不要编造、不要补位"
-                            + "；确实没有验证码就输出 "
-                            + "{\"code\":\"\"}。通知如下"
-                            + "：\n" + body;
+                            + "本地规则提出来的验证码是「"
+                            + localShown + "」。请对照通知原"
+                            + "文判断：这条通知里到底有没有"
+                            + "验证码？本地的码对不对？只输"
+                            + "出一个 JSON 对象：{\"code\":"
+                            + "\"验证码\"}；返回的码必须是"
+                            + "通知原文里逐字出现过的字符"
+                            + "串，不要编造、不要补位；本地"
+                            + "的码是对的就原样返回它，本地"
+                            + "的码不对但原文里有正确的码就"
+                            + "返回正确的码；根本没有验证码"
+                            + "、或本地的码不对且原文里没有"
+                            + "正确的码，就输出 {\"code\":"
+                            + "\"\"}。通知如下：\n" + body;
                     String out = aiChatOnce(
                             MultiApi.FN_ANALYSIS,
                             multiBase("analysis", apiBase),
@@ -15029,7 +16090,25 @@ aiFastOverride.remove();
                             shape = false;
                         }
                     }
+                    if (code != null && code.isEmpty()) {
+                        // v1358: AI 明确回空码 = 拒收（这
+                        // 条通知里没有验证码，或本地的码
+                        // 不对且原文里没有正确的码）——把
+                        // 空码回执发回去，BW 侧清本地码。
+                        FileLog.i("VcodeAi reject via=" + via);
+                        android.content.Intent ri =
+                                new android.content.Intent(
+                                        ACTION_VCODE_AI_RESULT);
+                        ri.putExtra("key", key);
+                        ri.putExtra("code", "");
+                        ri.setPackage("com.android.systemui");
+                        sendBroadcast(ri);
+                        return;
+                    }
                     if (!shape) {
+                        // v1358: AI 回了码但形态/逐字找回
+                        // 不过——没根据的答案，不算拒收，
+                        // 不清本地码，静默跳过。
                         FileLog.i("VcodeAi miss via="
                                 + via);
                         return;
@@ -15054,17 +16133,17 @@ aiFastOverride.remove();
      * （主路），AI 只做校对：对照原文检查本地提
      * 出来的码/号对不对，对了就过，错了按原文纠
      * 正，原文里找不到依据的就不要、不要硬编。
-     * 门与通道口径与验证码兜底 v1096 同路：AI 总开
-     * 关 + 安全开关双查；v1315 改走分析行配置
-     * （aicy 选档时其内部先借道、失败且有 Key 才
-     * 回退 Key；byok 选档时直走 Key），超时同其
-     * 既有口径。纯干活提示词、不套人设。回包的每
-     * 个码/号字段都须在原文里逐字找回来（归一化
-     * 后逐字对上）才作数，防模型编造；纠正全被
-     * 拦掉时 verdict 回落为 ok（本地照旧）。AI 总
-     * 开关关 / 通道不可用一律静默跳过，不报错不
-     * 打扰。日志只记 verdict/种类/改了哪些字段名
-     * 与通道，绝不落码/号明文。 */
+     * 门与通道口径与验证码兜底 v1096 同路：只查 AI
+     * 总开关（v1358：安全开关取消）；v1315 改走
+     * 分析行配置（aicy 选档时其内部先借道、失败
+     * 且有 Key 才回退 Key；byok 选档时直走 Key），
+     * 超时同其既有口径。纯干活提示词、不套人设。
+     * 回包的每个码/号字段都须在原文里逐字找回来
+     * （归一化后逐字对上）才作数，防模型编造；纠
+     * 正全被拦掉时 verdict 回落为 ok（本地照旧）。
+     * AI 总开关关 / 通道不可用一律静默跳过，不报
+     * 错不打扰。日志只记 verdict/种类/改了哪些字
+     * 段名与通道，绝不落码/号明文。 */
     private void handleInfoProofreadAsk(
             final android.content.Intent intent) {
         final String key = intent.getStringExtra("key");
@@ -15082,8 +16161,7 @@ aiFastOverride.remove();
         if (key == null || text == null || text.isEmpty()) {
             return;
         }
-        if (!FeatureFlags.aiEnabled
-                || FeatureFlags.safetyMaster) {
+        if (!FeatureFlags.aiEnabled) {
             FileLog.i("InfoProofread skip off");
             return;
         }
@@ -15794,6 +16872,12 @@ aiFastOverride.remove();
                     }
                     final String[] relMatFinal = relMat;
                     String prompt = instr + relMat[0]
+                            // v1365: 摘要也带具体时间 + 不许编
+                            // （预览 Q2 口径：一处改法多处用）。
+                            // 只改提示词，不做本地兜底校验——
+                            // 摘要里的时间多是引用通知原文，
+                            // 错钟点那套「说现在」句式不适用。
+                            + "\n" + XinyuTime.timeBlock()
                             + (sevWx.isEmpty() ? ""
                                     : "\n当前有一条恶劣天气"
                                             + "提醒（供参考：如"
@@ -18487,6 +19571,12 @@ aiFastOverride.remove();
                             if (!split2[1].isEmpty()) {
                                 sb.append("(本地已识别为 ").append(split2[1]).append("，请核对)");
                             }
+                            // v1358: 本地已提的码也发过去
+                            // （第 6 段，没有就是空串），AI
+                            // 对照完整原文核验本地结果用。
+                            if (split2.length >= 6 && !split2[5].isEmpty()) {
+                                sb.append("(本地已提码 ").append(split2[5]).append("，请核对)");
+                            }
                             sb.append(" 标题：").append(split2[2]).append(" 正文：").append(split2[3]).append("\n");
                         }
                     }
@@ -18660,10 +19750,12 @@ aiFastOverride.remove();
                 return;
             }
             // v1151: 安全区「陌生来电黄页查询」门
-            // （预览定稿）。v1153: 只读安全开关——
-            // 安全开时整件不查（号码不出设备）；安
-            // 全关 = 全开。
-            if (FeatureFlags.safetyMaster) {
+            // （预览定稿）。v1153: 只读安全开关。
+            // v1358（wei 2026-12-23：安全开关取消，
+            // AI 总开关开了默认全部给予）：门改读
+            // AI 总开关——AI 关时整件不查（号码不
+            // 出设备）；AI 开 = 全开。
+            if (!FeatureFlags.aiEnabled) {
                 return;
             }
             Bundle ex = notification.extras;
@@ -18720,13 +19812,15 @@ aiFastOverride.remove();
             }
             // 通讯录命中 → 照原姓名逻辑，不查不播。
             // v1151: 这次读取归安全区「通讯录与通话
-            // 记录读取」管。v1153: 只读安全开关——
-            // 安全开时跳过读取（号码照常走黄页：黄
-            // 页门只发号码本身、不发通讯录内容，两
-            // 门同读安全开关、各自落点不变）。
+            // 记录读取」管。v1153: 只读安全开关。
+            // v1358（wei 2026-12-23：安全开关取消，
+            // AI 总开关开了默认全部给予）：门改读
+            // AI 总开关（号码照常走黄页：黄页门只
+            // 发号码本身、不发通讯录内容，两门同读
+            // AI 总开关、各自落点不变）。
             android.database.Cursor cur = null;
             try {
-                if (!FeatureFlags.safetyMaster) {
+                if (FeatureFlags.aiEnabled) {
                 android.net.Uri uri = android.net.Uri
                         .withAppendedPath(
                                 android.provider.ContactsContract

@@ -655,9 +655,6 @@ public class MainActivity extends Activity {
     // 后，逐项开关/行登记表（secItemSwitches /
     // secItemRowsMap）一并退役；新增承接注记行
     // 引用（v1151 逐项全开承接为开放时显形）。
-    private View secOffBanner;
-    private TextView secZoneLabel; // v1203 安全区状态标
-    private View secInheritNote;
     // v991: 语音播报子开关的开关视图——总开关
     // （voiceAnnounce）关时置灰联动
     // （refreshVoiceLinkage；buildSwitch 按键登记）。
@@ -995,7 +992,6 @@ public class MainActivity extends Activity {
     // v1151: 安全区 10 秒风险告知确认后回拨开关的
     // 一次性放行键名（同 aiRiskAgreed 口径，按键
     // 名放行、回拨后立即清空）。
-    private String secRiskPassedKey;
     // v701: 摘要显示三档 chips（id → chip）。
     private final java.util.Map<String, TextView> aiShowChips =
             new java.util.HashMap<>();
@@ -1303,10 +1299,8 @@ public class MainActivity extends Activity {
         // v1153: 安全开关的一次性存量承接物化
         // （同 FeatureFlags.load 的内存态口径落
         // 盘半边）。
-        try {
-            migrateSecGateIfNeeded();
-        } catch (Throwable ignored) {
-        }
+        // v1358: 安全开关取消（wei 2026-12-23），
+        // 存量承接物化 migrateSecGateIfNeeded 整段摘除。
         // v345: QQ 免费听开关已去掉，永远打开，不再写它的默认值/同步状态。
         // v335 开关记忆：只给还没有保存过的开关写各自的默认值，
         // 已保存的开关一律不动——更新 App 不会改动当前开关状态。
@@ -6917,7 +6911,7 @@ public class MainActivity extends Activity {
         String aiRiskBody = "一、数据会离开你的手机\n"
                 + "开启后，被收纳通知的标题和正文会发送到你填写的 AI 服务商（默认 DeepSeek）处理，用于生成摘要、标签和信息卡核对；开启昨日回顾的 AI 写作后，昨天的通知流水（标题与正文）也会发送给它整理成回顾，范围与剔除规则同上；开启待办提取 / 主动提醒后，通知流水与记忆本内容也会发送给它摘待办、挑提醒。通知可能包含聊天内容、账单金额、行程信息等个人内容；发送后受服务商隐私政策约束，其留存与使用本模块无法控制。另外，通知的标题与正文会在本机留存一份按日流水（仅本机保存，7 天自动清除），用于昨日回顾的本地统计。\n\n"
                 + "二、这些内容默认不会发送\n"
-                + "验证码、校验码类通知，以及带验证码 / 取件码的条目，默认永不发送给 AI。只有你本人关掉「数据与关于」的安全开关（全功能开放）、又在 Ai 卡打开「验证码 AI 兜底」后，本地没认出的验证码类通知文本才会发送到你所选的 AI 通道提取一次；取件码条目不走这一路。安全开关开着（防护状态）时，验证码类通知一律不发送。\n\n"
+                + "验证码、校验码类通知，以及带验证码 / 取件码的条目，默认不发送给 AI。打开 AI 助手总开关后，本地识别出的票务、行程、快递、取件码与验证码会连同完整原文一起发送到你所选的 AI 通道核验一次——AI 只做核对：本地的结果对了就过、错了按原文纠正、没依据的撤掉；验证码与取件码的码本身不会写进记忆本、不会学成标签、不会出现在日志里。\n\n"
                 + "三、Key 与费用\n"
                 + "API Key 只加密储存在本机（系统密钥库托管），不会上传到模块作者的任何服务器。调用 AI 服务产生的费用由你与服务商结算；Key 请妥善保管、勿泄露，保管责任在你本人。\n\n"
                 + "四、结果仅供参考（免责）\n"
@@ -7081,261 +7075,6 @@ public class MainActivity extends Activity {
         dlg.show();
     }
 
-    /** v1151: 安全区风险门键。v1153: 九逐项撤
-     * 掉后只剩安全开关一个键。 */
-    private static boolean isSecGateKey(String key) {
-        return "safetyMaster".equals(key);
-    }
-
-    /** v1151: 安全区逐项的能力名（与安全区行标
-     * 题、安全区副文案、风险段三处同名）。 */
-    private static String secItemName(String key) {
-        // v1184: 清单只撤「AI 素材外送」一名（九
-        // 类变八类），其余八名原样。
-        if ("secVcodeAi".equals(key)) {
-            return "验证码 AI 兜底";
-        }
-        if ("secVcodeSpeak".equals(key)) {
-            return "验证码播报广播";
-        }
-        if ("secCallerId".equals(key)) {
-            return "陌生来电黄页查询";
-        }
-        if ("secDataVia".equals(key)) {
-            return "副设备数据走主设备";
-        }
-        if ("secContacts".equals(key)) {
-            return "通讯录与通话记录读取";
-        }
-        if ("secLocation".equals(key)) {
-            return "位置采样学习";
-        }
-        if ("secUsage".equals(key)) {
-            return "使用情况·日历·音乐采样";
-        }
-        return "配置共享（含钥匙过局域网）";
-    }
-
-    /** v1151: 弹窗标题（预览定稿格式：逐项＝
-     * 「<能力名> · 开启前请确认」；总闸＝「关
-     * 闭安全开关？」）。 */
-    private static String secRiskTitle(String key) {
-        if ("safetyMaster".equals(key)) {
-            return "关闭安全开关？";
-        }
-        return secItemName(key) + " · 开启前请确认";
-    }
-
-    /** v1151: 弹窗确认钮文案（预览定稿：逐项
-     * 「我已了解，开启」；总闸「我已了解，关
-     * 闭防护」；倒计时中后缀「（还剩 N 秒）」
-     * 由弹窗逻辑拼）。 */
-    private static String secConfirmLabel(String key) {
-        return "safetyMaster".equals(key)
-                ? "我已了解，关闭防护"
-                : "我已了解，开启";
-    }
-
-    /** v1151: 安全区风险文案——预览定稿原文
-     * （space shu-ju-yu-guan-yu-an-quan-kai-
-     * guan-yu-you-xiang-jie-ru-yu-lan，九段逐
-     * 项 + 总闸一段，逐字沿用、不概括改写）。
-     * v1153: 逐项开关撤掉后，弹窗只用总闸一段
-     * （沿用定稿）；九段逐项文案按 wei 定保留
-     * 在此（风险告知清单陈述不变、只是开关合
-     * 并），不再逐项触发。
-     * v1184: wei 定版——清单只撤「AI 素材外
-     * 送」一段（九段变八段），总闸一段与其余
-     * 七段逐字不动。 */
-    private static String secRiskBody(String key) {
-        if ("safetyMaster".equals(key)) {
-            return "安全开关是防护总开关：开着时，敏感能力（验证码、共享、采样等）要先在安全区逐项开启、并看完风险告知才能用。关掉它，等于撤掉这层防护——全部敏感能力不再逐项把关，功能页的对应开关会全部出现、可以直接使用，风险告知也不会再逐项弹。请只在你完全明白每项能力会把什么数据送到哪里时，才关闭它。随时可以重新打开，防护即刻恢复。";
-        }
-        if ("secVcodeAi".equals(key)) {
-            return "开启后，本地没能提出、又像验证码的短信或通知内容，会被送到你所选的 AI 通道做一次提取。验证码属于敏感信息：它将离开你的设备、经过你所选 AI 服务商的服务器。提取出的验证码仍不会写进记忆本与日志。本地能提出的验证码永远先走本地、不会送出。不开启此项，此功能在任何页面都不会出现。";
-        }
-        if ("secVcodeSpeak".equals(key)) {
-            return "开启后，验证码可以经语音播报或广播送出——播报可能被旁人听见，广播可能被其他应用收到，验证码因此不再只留在本机。不开启此项（默认），验证码不走播报与广播通道，功能页也不会出现对应开关。请只在你确认周围环境与接收方都可信时开启。";
-        }
-        if ("secCallerId".equals(key)) {
-            return "开启后，陌生来电响铃时，来电号码本身会被发给第三方黄页源，用来查询机构身份与标记。只发号码，不发通讯录内容；号码将离开你的设备、经过该黄页源的服务器。查不到时不编造结果。不开启此项，不做黄页查询，功能页也不会出现对应开关。";
-        }
-        if ("secDataVia".equals(key)) {
-            return "开启后，副设备的数据服务请求（天气查询、AI 生成素材）会经局域网发给你选定的主设备，由主设备代为执行，成品再回传副设备。数据只在你自己的两台设备之间过局域网，不发往其他服务器。不开启此项，副设备走自己的通道，功能页也不会出现对应开关。";
-        }
-        if ("secContacts".equals(key)) {
-            return "开启后，轻气泡会在本机读取通讯录与通话记录，用于黄页查询时排除联系人、记录未接来电台账、学习常联系人。读取本身不出设备；这些信息是否外送，由外送组的开关另行决定。不开启此项，不读取通讯录与通话记录，相关功能页也不会出现对应开关。";
-        }
-        if ("secLocation".equals(key)) {
-            return "开启后，轻气泡会在本机采样位置，学习『家／工作／常去地点』。记忆本只存地名、不存坐标，采样数据不送 AI。不开启此项，不做位置采样学习，功能页也不会出现对应开关。";
-        }
-        if ("secUsage".equals(key)) {
-            return "开启后，轻气泡会在本机读取应用使用情况、日历与音乐播放信息，喂给记忆本与心语的素材整理。采样本身不出设备；整理出的素材是否送 AI，由外送组的开关另行决定。不开启此项，不做这类采样，功能页也不会出现对应开关。";
-        }
-        // v1267: 发布味去彩云——风险告知里不提彩
-        // 云钥匙（发布味没有）；自用味原样。
-        if (FeatureFlags.RELEASE_FLAVOR) {
-            return "开启后，你的配置会连同高德钥匙，经局域网交给你选定的主设备，过程过同步口令认证并加密。钥匙只在你自己的设备之间流动，永不进日志。不开启此项，配置与钥匙不离开本机，功能页也不会出现对应开关。";
-        } else {
-            return "开启后，你的配置会连同彩云、高德钥匙，经局域网交给你选定的主设备，过程过同步口令认证并加密。钥匙只在你自己的设备之间流动，永不进日志。不开启此项，配置与钥匙不离开本机，功能页也不会出现对应开关。";
-        }
-    }
-
-    /** v1151: 安全区强制 10 秒风险告知（wei 定）。
-     * v1153: 只剩关闭安全开关（撤防护、全功能开
-     * 放）前弹总闸一段；倒计时内确认钮置灰、到
-     * 0 才可点；取消 = 不变更。确认后置一次性放
-     * 行键并回拨开关走正常拨动流程。与 v916 取消
-     * 倒计时的 AI 告知书互不影响（那是另一道门、
-     * 口径各自独立）。 */
-    private void showSecRiskDialog(final String key,
-            final View switchView) {
-        final android.app.Dialog dlg =
-                new android.app.Dialog(this);
-        android.widget.LinearLayout box =
-                new android.widget.LinearLayout(this);
-        box.setOrientation(
-                android.widget.LinearLayout.VERTICAL);
-        box.setPadding(dp(20), dp(18), dp(20), dp(16));
-        android.graphics.drawable.GradientDrawable bg =
-                new android.graphics.drawable
-                        .GradientDrawable();
-        bg.setColor(Color.WHITE);
-        bg.setCornerRadius(dp(20));
-        box.setBackground(bg);
-        TextView title = new TextView(this);
-        title.setText(secRiskTitle(key));
-        title.setTextSize(16);
-        title.setTextColor(L_INK);
-        title.getPaint().setFakeBoldText(true);
-        box.addView(title);
-        android.widget.ScrollView scroll =
-                new android.widget.ScrollView(this);
-        TextView body = new TextView(this);
-        body.setText(secRiskBody(key));
-        body.setTextSize(13.5f);
-        body.setTextColor(L_BODY);
-        body.setLineSpacing(dp(3), 1f);
-        scroll.addView(body);
-        android.widget.LinearLayout.LayoutParams scrollLp =
-                new android.widget.LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        dp(220));
-        scrollLp.topMargin = dp(10);
-        scroll.setLayoutParams(scrollLp);
-        box.addView(scroll);
-        android.widget.LinearLayout row =
-                new android.widget.LinearLayout(this);
-        row.setOrientation(
-                android.widget.LinearLayout.HORIZONTAL);
-        android.widget.LinearLayout.LayoutParams rowLp =
-                new android.widget.LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.topMargin = dp(14);
-        row.setLayoutParams(rowLp);
-        android.widget.Button cancel =
-                new android.widget.Button(this);
-        cancel.setText("取消");
-        cancel.setTextSize(14);
-        cancel.setTextColor(L_SUB);
-        cancel.setBackground(null);
-        android.widget.LinearLayout.LayoutParams cLp =
-                new android.widget.LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
-                        1f);
-        cancel.setLayoutParams(cLp);
-        row.addView(cancel);
-        final android.widget.Button agree =
-                new android.widget.Button(this);
-        agree.setTextSize(14);
-        agree.setTextColor(Color.WHITE);
-        final android.graphics.drawable.GradientDrawable
-                aBg = new android.graphics.drawable
-                        .GradientDrawable();
-        aBg.setCornerRadius(dp(10));
-        aBg.setColor(Color.rgb(203, 213, 225));
-        agree.setBackground(aBg);
-        agree.setEnabled(false);
-        // v1151 预览定稿：确认钮文案逐项「我已了
-        // 解，开启」/ 总闸「我已了解，关闭防
-        // 护」，倒计时中后缀「（还剩 N 秒）」。
-        final String confirmBase = secConfirmLabel(key);
-        agree.setText(confirmBase + "（还剩 10 秒）");
-        android.widget.LinearLayout.LayoutParams aLp =
-                new android.widget.LinearLayout.LayoutParams(
-                        0, ViewGroup.LayoutParams.WRAP_CONTENT,
-                        2f);
-        agree.setLayoutParams(aLp);
-        row.addView(agree);
-        box.addView(row);
-        dlg.setContentView(box);
-        android.view.Window win = dlg.getWindow();
-        if (win != null) {
-            win.setBackgroundDrawable(
-                    new android.graphics.drawable
-                            .ColorDrawable(
-                                    Color.TRANSPARENT));
-            android.view.WindowManager.LayoutParams wlp =
-                    win.getAttributes();
-            wlp.width = ViewGroup.LayoutParams
-                    .MATCH_PARENT;
-            wlp.gravity = Gravity.BOTTOM;
-            win.setAttributes(wlp);
-            win.setDimAmount(0.45f);
-        }
-        final android.os.Handler cdHandler =
-                new android.os.Handler(
-                        android.os.Looper.getMainLooper());
-        final int[] remain = new int[]{10};
-        final Runnable[] tick = new Runnable[1];
-        tick[0] = new Runnable() {
-            @Override
-            public void run() {
-                remain[0]--;
-                if (remain[0] <= 0) {
-                    agree.setEnabled(true);
-                    agree.setText(confirmBase);
-                    aBg.setColor(L_ACCENT);
-                    return;
-                }
-                agree.setText(confirmBase + "（还剩 "
-                        + remain[0] + " 秒）");
-                cdHandler.postDelayed(tick[0], 1000);
-            }
-        };
-        cdHandler.postDelayed(tick[0], 1000);
-        dlg.setOnDismissListener(
-                new android.content.DialogInterface
-                        .OnDismissListener() {
-                    @Override
-                    public void onDismiss(
-                            android.content.DialogInterface d) {
-                        cdHandler.removeCallbacksAndMessages(
-                                null);
-                    }
-                });
-        cancel.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dlg.dismiss();
-                if (overviewRestartFeedback != null) {
-                    overviewRestartFeedback.setText(
-                            "已取消重启");
-                }
-            }
-        });
-        agree.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                secRiskPassedKey = key;
-                dlg.dismiss();
-                switchView.performClick();
-                secRiskPassedKey = null;
-            }
-        });
-        dlg.show();
-    }
 
     private View buildAiCard() {
         LinearLayout card = newColorCard(
@@ -7758,12 +7497,12 @@ public class MainActivity extends Activity {
         // v1096: 验证码 AI 兜底。v1151 曾作两级显
         // 形行、v1153 改安全开关显形。v1155: wei
         // 改定——开关行整行摘除（连同行下风险小
-        // 字），启停直接跟安全开关走：安全关（开
-        // 放）= 启用、安全开（防护）= 停用，消费
-        // 点在 BubbleWindow.maybeAskAiVcode 与
-        // NotificationService.handleVcodeAiAsk
-        // 只读 FeatureFlags.safetyMaster（+AI 总
-        // 开关）。aiVcodeFallback 键自此退役。
+        // 字），启停直接跟安全开关走。v1358: 安全
+        // 开关取消，启停只跟 AI 总开关走（AI 开 =
+        // 启用，本地识别后交由 AI 校验；AI 关 = 停
+        // 用），消费点在 BubbleWindow.maybeAsk-
+        // AiVcode 与 NotificationService.handle-
+        // VcodeAiAsk。aiVcodeFallback 键自此退役。
         // v908: 提示词按钮挪去「记忆与提示词」组后，本
         // 行与下方语义打标之间补一条发丝线（原靠按钮
         // 的间距分隔）。
@@ -15529,7 +15268,7 @@ public class MainActivity extends Activity {
         }
         if (readVcodeRow1252 != null) {
             addSearch("验证码播报", "声音 › 念什么",
-                    "验证码 播报 念码 安全",
+                    "验证码 播报 念码",
                     readVcodeRow1252, null);
         }
         // v1256: 「详细程度」组改名「普通通知」（整页
@@ -15885,7 +15624,6 @@ public class MainActivity extends Activity {
     private TextView sixOutletVal;
     private TextView sixSceneVal;
     private TextView sixPowerVal;
-    private TextView sixSecVal;
     private TextView sixHomeVerdictVal;
     private SegControl sixRuleSeg;
     private final java.util.Map<String, View> sixSceneRows =
@@ -16704,12 +16442,6 @@ public class MainActivity extends Activity {
         // v1320: 回首页时刷新心语反馈卡（换下一条/收起）。
         refreshFeedbackCard1320();
         refreshVerdictSnapLines();
-        if (sixSecVal != null) {
-            boolean sec = isOn("safetyMaster");
-            sixSecVal.setText(sec ? "防护中" : "已开放");
-            sixSecVal.setTextColor(sec ? PILL_TEAL
-                    : Color.rgb(199, 116, 20));
-        }
         if (sixRunHint != null) {
             StringBuilder sb = new StringBuilder();
             sb.append(isOn("notif") ? "通知气泡开着"
@@ -16896,7 +16628,7 @@ public class MainActivity extends Activity {
                  {"ai", "persona", "AI 形象",
                         null}},
                 // 我的 6
-                {{"me", "safety", "安全", "防护总开关"},
+                {{"me", "safety", "安全", "学习与隐私 · 应用数据库"},
                  // v1314：局域网同步与配置共享合成一个入口（wei
                  // 2026-12-18 20:46 定：一个入口、里面两组分开）——
                  // 原「局域网同步」「配置共享」两行撤掉，只留这一行；
@@ -17242,8 +16974,6 @@ public class MainActivity extends Activity {
         sixPowerVal = new TextView(this);
         sixPowerVal.setText("—");
         pwCard.addView(sixKv("今日估算", sixPowerVal, true));
-        sixSecVal = new TextView(this);
-        pwCard.addView(sixKv("安全开关", sixSecVal, false));
         home.addView(pwCard);
         // 设置分类入口（两列）
         TextView catTitle = sixText("设置分类", 17, L_INK,
@@ -17815,30 +17545,17 @@ public class MainActivity extends Activity {
 
         // 我的：数据卡拆分
         ViewGroup data = (ViewGroup) sixDataCard;
-        sixAddByTitle("safety", data, "安全开关");
-        sixAddByTitle("safety", data,
-                "安全已关、全功能开放——八类敏感能力整体开放，"
-                        + "功能页对应开关全部出现。");
-        sixAddByTitle("safety", data,
-                "面板、播报、本地整理照常工作。");
+        // v1358: 安全区整块取消（wei 2026-12-23），
+        // 「安全开关」行、关态横幅与注记三处摘取随
+        // 之摘除（源行已不在 buildDataCard 里）。
         // v1292: 学习与隐私修回来——v1288 只把它加
         // 进 buildDataCard，没 sixAdd 到任何子页，
         // 安全子页上从来没出现过（根因：分卡时漏了
         // 这一行）。标题与 buildDataCard 里那行完
         // 全一致，sixExtract 按标题原样摘。
         sixAddByTitle("safety", data, "学习与隐私");
-        LinearLayout riskRow = flatNavRow("风险告知",
-                null);
-        riskRow.addView(flatChevron());
-        riskRow.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                SettingsUi.showConfirm(MainActivity.this,
-                        "风险告知", secRiskBody("safetyMaster"),
-                        "知道了", false, null);
-            }
-        });
-        sixAdd("safety", riskRow);
+        // v1358: 安全开关取消（wei 2026-12-23），
+        // 「风险告知」行（安全开关总闸文案）随之摘除。
         // v1292: 自动检测应用数据库入口——必须用
         // sixAdd 直接加到安全子页（别只进
         // buildDataCard，否则重蹈学习与隐私的覆
@@ -18503,12 +18220,13 @@ public class MainActivity extends Activity {
         searchTargets.put("remindVoiceHeadphoneDevice",
                 voiceHpDeviceRowV);
         // v1096: 验证码播报。v1155: wei 改定——
-        // 开关行整行摘除，启停直接跟安全开关走：
-        // 安全关（开放）= 验证码与普通通知同等待
-        // 遇播报、安全开（防护）= 整条不念；消费
-        // 点在 BubbleWindow.speakArrival 与
-        // VoiceAnnouncer 只读 safetyMaster。
-        // voiceVcodeSpeak 键自此退役。
+        // 开关行整行摘除，启停直接跟安全开关走。
+        // v1358: 安全开关取消，启停只跟验证码播报
+        // 开关自己走：开 = 验证码与普通通知同等待
+        // 遇播报、关 = 整条不念；消费点在 Bubble-
+        // Window.speakArrival 与 VoiceAnnouncer
+        // 只读 readVcode。voiceVcodeSpeak 键自此
+        // 退役。
         voiceFoldBlock.addView(hairline());
         View voiceArrivalRow = buildSubSwitch(new Feature(
                 "voiceScopeArrival", "播报普通通知",
@@ -19119,30 +18837,6 @@ public class MainActivity extends Activity {
      * （buildPanelCard 构建）。
      * v844: wei 令删除 GitHub 备份功能——行、展开区
      * 与整套逻辑全删，本地导入导出保留。 */
-    /** v1151: 安全开关关 → 关态横幅显形；开 →
-     * 隐藏。v1153: 逐项撤掉后只剩横幅与承接注
-     * 记两行的显隐（注记 = 承接开放且未被用户
-     * 亲手改动过时才显）。 */
-    private void refreshSecZoneState() {
-        boolean master = isOn("safetyMaster");
-        if (secZoneLabel != null) {
-            secZoneLabel.setText(master
-                    ? "安全 · 防护中" : "安全 · 已开放");
-        }
-        if (secOffBanner != null) {
-            secOffBanner.setVisibility(master
-                    ? View.GONE : View.VISIBLE);
-        }
-        if (secInheritNote != null) {
-            boolean inherited = prefs != null
-                    && prefs.getBoolean(
-                            "safetyOpenInherited", false);
-            secInheritNote.setVisibility(!master
-                    && inherited
-                    ? View.VISIBLE : View.GONE);
-        }
-    }
-
     /** v1314：局域网同步与共享一页（我的 › 局域网同步与共享）。一页
      * 两组分开：第一组数据同步（原局域网页全量），第二组配置共享
      * （原 LanSyncActivity 配置共享段 + 通知镜像行）。行直接 sixAdd 到
@@ -19764,69 +19458,11 @@ public class MainActivity extends Activity {
     private View buildDataCard() {
         LinearLayout card = flatCard();
         card.setPadding(dp(16), dp(6), dp(16), dp(6));
-        // v1151: 安全区（wei 定，预览定稿）——本卡
-        // 卡首第一块，既有六行在它下面原样保留。
-        // v1153: wei 改定，九项逐项全部撤掉、叠成
-        // 一个安全开关：一级显形——安全开（默认）
-        // = 防护状态，九类敏感能力整体锁定（功能
-        // 页不显形、消费点不放行）；安全关 = 先过
-        // 10 秒风险告知（总闸定稿文案）、确认后整
-        // 体开放、全显形可用；关→开恢复防护不弹
-        // 告知。功能页各开关自己的日常口径不变。
-        // v1184: wei 定版——安全开关只摘「AI 素
-        // 材外送」一类（九类变八类），本区文案除
-        // 关态横幅的类数外逐字不动。
-        TextView secLabel = new TextView(this);
-        secLabel.setText("安全");
-        secLabel.setTextSize(14.5f);
-        secLabel.setTextColor(L_INK);
-        secZoneLabel = secLabel;
-        secLabel.getPaint().setFakeBoldText(true);
-        LinearLayout.LayoutParams secLabelLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        secLabelLp.topMargin = dp(10);
-        secLabelLp.bottomMargin = dp(2);
-        secLabel.setLayoutParams(secLabelLp);
-        card.addView(secLabel);
-        View safetyMasterRow = buildSubSwitch(new Feature(
-                "safetyMaster", "安全开关",
-                "防护总开关：开着，敏感能力整体锁定；关掉，全功能开放",
-                "", Color.rgb(220, 38, 38), "盾", true,
-                null));
-        card.addView(safetyMasterRow);
-        searchTargets.put("safetymaster", safetyMasterRow);
-        // 关态横幅（防护开时隐藏）。
-        TextView secBanner = new TextView(this);
-        secBanner.setText("安全已关、全功能开放——八类敏感能力整体开放，功能页对应开关全部出现。");
-        secBanner.setTextSize(12.5f);
-        secBanner.setTextColor(Color.rgb(154, 92, 13));
-        secBanner.setBackground(SettingsUi.rounded(
-                SettingsUi.AMBER_BG, dp(12)));
-        secBanner.setPadding(dp(12), dp(10), dp(12),
-                dp(10));
-        LinearLayout.LayoutParams secBannerLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        secBannerLp.topMargin = dp(4);
-        secBannerLp.bottomMargin = dp(2);
-        secBanner.setLayoutParams(secBannerLp);
-        secOffBanner = secBanner;
-        card.addView(secBanner);
-        TextView secNote = new TextView(this);
-        secNote.setText("面板、播报、本地整理照常工作。");
-        secNote.setTextSize(12);
-        secNote.setTextColor(L_SUB);
-        LinearLayout.LayoutParams secNoteLp =
-                new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT);
-        secNoteLp.topMargin = dp(8);
-        secNoteLp.bottomMargin = dp(4);
-        secNote.setLayoutParams(secNoteLp);
-        card.addView(secNote);
+        // v1358: 安全区整块取消（wei 2026-12-23
+        // 「取消我的里面的的安全开关」）——安全开
+        // 关行、关态横幅与注记一并摘除；本卡卡首改
+        // 从学习与隐私起。原 v1151/v1153/v1184 安
+        // 全区文案随之作废。
         // v1288: 学习与隐私搬进「我的 › 数据·安全·
         // 关于 › 安全」——顶栏三分段全撤后，学习
         // 与隐私只从这里进（直达 XinyuEnhActivity
@@ -19848,7 +19484,6 @@ public class MainActivity extends Activity {
         });
         card.addView(learnRow);
         searchTargets.put("learnprivacy", learnRow);
-        refreshSecZoneState();
         card.addView(hairline());
         // 导出配置（本地文件，系统文件选择器存出）。
         LinearLayout exportRow = flatNavRow("出", "导出配置",
@@ -21851,48 +21486,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** v1153: 安全开关的一次性存量承接物化（覆
-     * 盖 v1151 的 migrateSecGateIfNeeded）：①
-     * safetyMaster 已落盘 → 恒零动作（用户亲手
-     * 拨过或导入恢复过，以落盘为准）；② 未落盘
-     * 且 v1151 九项逐项在 prefs 里的有效值全开
-     * （两验证码项缺键时以 v1096 解锁标记兜底、
-     * 与 FeatureFlags.load 同口径）→ 把
-     * safetyMaster=false 与来源标记
-     * safetyOpenInherited=true 一起落盘——已开
-     * 放的能力不因升级凭空锁死，安全区灰字注
-     * 明来源；用户亲手拨过安全开关后标记清除
-     * （buildSwitch 拨动分支）。内存态承接在
-     * FeatureFlags.load 已先行，本处只补落盘，
-     * 让 UI 的 isOn 与各进程静态同口径。 */
-    private void migrateSecGateIfNeeded() {
-        SharedPreferences sp = getSharedPreferences(
-                "flymebobo_features", MODE_PRIVATE);
-        if (sp.contains("safetyMaster")) {
-            return;
-        }
-        boolean legacy = sp.getBoolean(
-                "vcodeSecretUnlocked", false);
-        boolean allOpen = sp.getBoolean(
-                "secAiOut", false)
-                && sp.getBoolean("secVcodeAi", legacy)
-                && sp.getBoolean("secVcodeSpeak", legacy)
-                && sp.getBoolean("secCallerId", false)
-                && sp.getBoolean("secDataVia", false)
-                && sp.getBoolean("secContacts", false)
-                && sp.getBoolean("secLocation", false)
-                && sp.getBoolean("secUsage", false)
-                && sp.getBoolean("secCfgKeys", false);
-        if (!allOpen) {
-            return;
-        }
-        sp.edit().putBoolean("safetyOpenInherited",
-                true).commit();
-        setFeatureFlag("safetyMaster", false);
-        FileLog.i("Light safetyMaster migrated"
-                + " off (v1151 all nine open)");
-    }
-
     /** v1314：原 v1081 lanSyncOn() 已摘——唯一调用方（总览卡配置
      * 共享入口行）随合并撤掉；通知镜像现值改由 isOn("lanSync")
      * 直读（见 refreshSyncLinkage）。 */
@@ -21968,11 +21561,11 @@ public class MainActivity extends Activity {
     /** 导出：后台组装载荷（ConfigBackup 带 Key 自检）
      * → 系统文件选择器（CREATE_DOCUMENT）选位置存。 */
     /** v1151: 导出先弹逐项选择（wei 定：永远逐
-     * 项由用户自己选——安全开关关、全功能开放也
-     * 不预授权导出）。三段：普通设置 / 皮肤与外
-     * 观默认勾，敏感段（安全区与验证码开关状态 +
-     * 高德 Key 密文）默认不勾、亲手勾了才进文
-     * 件；AI Key 与自定义天气接口地址永不进文
+     * 项由用户自己选——功能全开也不预授权导出；
+     * v1358 安全开关取消）。三段：普通设置 / 皮肤
+     * 与外观默认勾，敏感段（安全区与验证码开关状
+     * 态 + 高德 Key 密文）默认不勾、亲手勾了才进
+     * 文件；AI Key 与自定义天气接口地址永不进文
      * 件（弹窗里明写）。 */
     private void startExportConfig() {
         final android.app.Dialog dlg =
@@ -23178,17 +22771,6 @@ public class MainActivity extends Activity {
                     showAiMasterOffDialog(v);
                     return;
                 }
-                // v1151: 安全区风险门（wei 定）。
-                // v1153: 只剩安全开关由开→关（撤防
-                // 护、全功能开放）先过总闸 10 秒风
-                // 险告知，确认才真关（取消即不关）；
-                // 关→开（恢复防护）不拦、无摩擦。
-                if (isSecGateKey(f.key)
-                        && !f.key.equals(secRiskPassedKey)
-                        && isOn(f.key)) {
-                    showSecRiskDialog(f.key, v);
-                    return;
-                }
                 boolean now = !isOn(f.key);
                 // v343: commit() 同步落盘——apply() 异步，拨完立刻杀进程会丢，
                 // 下次打开开关就回到旧值。
@@ -23239,20 +22821,6 @@ public class MainActivity extends Activity {
                 // PrivacyMask 本来就是总开关 AND 子开关）。
                 if ("mask".equals(f.key)) {
                     refreshMaskLinkage();
-                }
-                // v1151: 安全开关拨动后，关态横幅即
-                // 时跟随。v1153: 亲手拨动即清承接标
-                // 记（状态自此归用户本人，不再是迁
-                // 移来的），注记行随 refresh 收起。
-                if ("safetyMaster".equals(f.key)) {
-                    if (prefs.getBoolean(
-                            "safetyOpenInherited",
-                            false)) {
-                        prefs.edit().putBoolean(
-                                "safetyOpenInherited",
-                                false).commit();
-                    }
-                    refreshSecZoneState();
                 }
                 // v1307：多端同步总开关——拨动后联动
                 // 刷新（另一边置灰/副文案/计数）+ 副
@@ -23590,11 +23158,8 @@ public class MainActivity extends Activity {
         // 隐秘功能会默认开，与 wei 定版相反）。
         if ("aiVcodeFallback".equals(key)) return false;
         if ("voiceVcodeSpeak".equals(key)) return false;
-        // v1151: 安全开关（行直建于「数据与关
-        // 于」安全区、不在 FEATURES 表里，同口径
-        // 钉死）：默认开 = 防护状态。v1153: 九逐
-        // 项键退役，本处逐项默认一并摘除。
-        if ("safetyMaster".equals(key)) return true;
+        // v1358: 安全开关已取消（wei 2026-12-23），
+        // 本处默认特判随之摘除。
         // v877: 通知叠加默认关（行直建、不在
         // FEATURES 表里——不特判会落到函数尾的
         // 默认 true，开关会默认开，与 wei 定的
@@ -23774,8 +23339,9 @@ public class MainActivity extends Activity {
      * （从「通知 › 播报与震动」挪来，震动整套已摘）——
      * 只念重要的总开关（默认关；关 = 全部都念）+ 四类
      * 开关 + 普通固定行；验证码播报开关（默认开；开
-     * 且安全关时念专档句，关着不念，安全开照旧整条
-     * 不念）。开关走 buildSubSwitch（落盘 + 备份 +
+     * 时念专档句，关着不念；v1358 安全开关取消、只
+     * 剩本开关自己说了算）。开关走 buildSubSwitch
+     * （落盘 + 备份 +
      * FEATURE_TOGGLE 广播，改完马上生效）。
      * v1252: 组标题风格统一（只做分组说明、不跟行重
      * 名）：「通知播报」→「重要度分级」，「验证码播
@@ -23854,7 +23420,7 @@ public class MainActivity extends Activity {
         vcodeGroup.addView(vcodeSub);
         final View vcodeRow = buildSubSwitch(new Feature(
                 "readVcode", "验证码播报",
-                "开着：安全关时念「你的验证码是」逐位拆开；关着不念。安全开着时整条不念。",
+                "开着：念「你的验证码是」逐位拆开；关着不念。",
                 "", Color.rgb(59, 130, 246), "码", true, null));
         readVcodeRow1252 = vcodeRow;
         vcodeGroup.addView(vcodeRow);

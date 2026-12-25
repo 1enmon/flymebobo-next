@@ -93,16 +93,11 @@ public class UsageFacts {
             // v1151: 安全区「使用情况·日历·音乐采
             // 样」门——防护开且逐项未开时不采（读
             // 口在 MemoryFacts 另有同门兜底）。
-            try {
-                android.content.SharedPreferences sf =
-                        ctx.getSharedPreferences(
-                                "flymebobo_features",
-                                Context.MODE_PRIVATE);
-                if (FeatureFlags
-                        .safetyMasterEffective(sf)) {
-                    return;
-                }
-            } catch (Throwable ignored) {
+            // v1358（wei 2026-12-23：安全开关取消，
+            // AI 总开关开了默认全部给予）：门改读
+            // AI 总开关——AI 关时采样整件停。
+            if (!FeatureFlags.aiEnabled) {
+                return;
             }
             String target = ydayStr();
             String existing = SettingsStore

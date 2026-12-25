@@ -670,10 +670,11 @@ public class LanSyncActivity extends Activity {
             // v1151/v1153: 本处原有「数据走主设备」
             // 拨动开关行（显形跟安全开关）。v1155:
             // wei 改定——开关行整行摘除，启停直接
-            // 跟安全开关走：安全关（开放）+ 本机是
-            // 从设备 = 委托启用，判定收口在
-            // CfgShare.dataViaPrimary。上面的「主
-            // 设备」选择行是选择不是开关、保留。
+            // 跟安全开关走。v1358: 安全开关取消，改
+            // 跟 AI 总开关走：AI 开 + 本机是从设备
+            // = 委托启用，判定收口在 CfgShare.
+            // dataViaPrimary。上面的「主设备」选择
+            // 行是选择不是开关、保留。
             dynamicBox.addView(card);
             TextView note = new TextView(this);
             note.setText("共享段在从设备上只读（要改在"

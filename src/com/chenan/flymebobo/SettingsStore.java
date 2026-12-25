@@ -862,7 +862,8 @@ public class SettingsStore {
      *  行原样。用途：VoiceAnnouncer 在 SystemUI
      *  进程凭 FeatureFlags.ttsViaPrimary 决定播报
      *  先走主设备委托腿；启用态由 App 进程的
-     *  CfgShare 算好（从设备＋安全关）递来，
+     *  CfgShare 算好（从设备＋AI 开；v1358 安全
+     *  开关取消）递来，
      *  SystemUI 不猜。调用方：CfgShare attach 与
      *  watcher 变化沿（src=attach/watch）、
      *  PrimaryTts 注册时（src=ns）。 */

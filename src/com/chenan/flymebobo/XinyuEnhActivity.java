@@ -502,6 +502,11 @@ public class XinyuEnhActivity extends Activity {
     }
 
     private void buildMemory() {
+        // v1361: 同类合并一次性扫一遍（里面有已跑 guard，不重复跑）——放这里是怕刚装完 SystemUI 还没重启、NS 初始化那路还没跑，用户一打开这页就该看到并好的条目。
+        try {
+            XinyuEnh.dedupeExistingOnce(this);
+        } catch (Throwable ignored) {
+        }
         // v1246: 过期待办销账（App 进程侧也跑一遍，
         // 与昨日线 digestFire 互为兜底，只跑一次）。
         XinyuPeopleTodo.migrateStale1246(this);
@@ -633,12 +638,15 @@ public class XinyuEnhActivity extends Activity {
             String state = p.stopped ? "已停推"
                     : (tent ? "暂定 · 待确认" : "已转正");
             String since = fmtSince1247(me.since);
-            p.meta = "来源 "
-                    + displaySrc1247(XinyuEnh.sourceOf(
+            // v1361: 并过条目的来源行同时保留各来源与日期（来源里已带日期，不再补 since）。
+            String merged = XinyuEnh.mergedSourceLine(
+                    this, me.group, me.text);
+            String mid = !merged.isEmpty() ? merged
+                    : displaySrc1247(XinyuEnh.sourceOf(
                             this, me.group, me.text))
                     + (since == null || since.isEmpty()
-                            ? "" : " · " + since)
-                    + " · " + state;
+                            ? "" : " · " + since);
+            p.meta = "来源 " + mid + " · " + state;
             out.add(p);
         }
         // 同文只显示一条（归一化标题去重，记忆本
@@ -3369,11 +3377,16 @@ public class XinyuEnhActivity extends Activity {
     private String memEvidence1247(MemEntry me,
             JSONObject meta) {
         StringBuilder sb = new StringBuilder();
-        sb.append("来源 ").append(displaySrc1247(
+        // v1361: 并过条目来源行同时保留各来源与日期（已带日期，不再补「某日记下」）。
+        String merged = XinyuEnh.mergedSourceLine(
+                this, me.group, me.text);
+        sb.append("来源 ").append(!merged.isEmpty()
+                ? merged : displaySrc1247(
                 XinyuEnh.sourceOf(this, me.group, me.text)));
         String f = fmtSince1247(me.since);
-        if (!f.isEmpty()) sb.append(" · ").append(f)
-                .append("记下");
+        if (merged.isEmpty() && !f.isEmpty()) {
+            sb.append(" · ").append(f).append("记下");
+        }
         int obs = meta == null ? 0 : meta.optInt("obs", 0);
         if (obs > 1) {
             sb.append(" · 已出现 ").append(obs)
@@ -4453,6 +4466,10 @@ public class XinyuEnhActivity extends Activity {
         moneyLine.setTextColor(SUB);
         moneyLine.setPadding(0, dp(2), 0, dp(8));
         box.addView(moneyLine);
+        // v1364: 待确认的账（AI 没定下来的先放这
+        // 里，点一下再进账；不算进本月金额。旧的垃
+        // 圾店名条目也在这里列出来等他确认了再改）。
+        buildLedgerPending1364();
         boolean out = "out".equals(ledgerTab1247);
         java.util.List<MoneyLedger.Entry> rows = out
                 ? MoneyLedger.expenses(this)
@@ -4581,6 +4598,332 @@ public class XinyuEnhActivity extends Activity {
         if (weekly != null) box.addView(weekly);
     }
 
+    /** v1364: 待确认的账——两部分：① AI 核验完说不
+     * 清的（商家/付款平台原文里没有、或 AI 没回），
+     * 点“确认记账”才进账（不算进本月金额，直到确
+     * 认）；② 已在账本里的旧垃圾店名条目（“已扣
+     * 费”“点击领取”这类），点一行改店名，不自动
+     * 改、也不删。两部分都空时什么都不画。 */
+    private void buildLedgerPending1364() {
+        java.util.List<JSONObject> pending =
+                LedgerVerify.pendingItems(this);
+        java.util.List<MoneyLedger.Entry> garbageExp =
+                new ArrayList<>();
+        java.util.List<MoneyLedger.Entry> garbageInc =
+                new ArrayList<>();
+        for (MoneyLedger.Entry e
+                : MoneyLedger.expenses(this)) {
+            // v1366: 平台名占位不是垃圾店名，不列进
+            // 来改（“美团”是按规则填的，不是错）。
+            if (!e.shopPlaceholder
+                    && LedgerNotify.isGarbageShop(e.shop)) {
+                garbageExp.add(e);
+            }
+        }
+        for (MoneyLedger.Entry e
+                : MoneyLedger.incomes(this)) {
+            // v1366: 平台名占位不是垃圾店名，不列进
+            // 来改（“美团”是按规则填的，不是错）。
+            if (!e.shopPlaceholder
+                    && LedgerNotify.isGarbageShop(e.shop)) {
+                garbageInc.add(e);
+            }
+        }
+        if (pending.isEmpty() && garbageExp.isEmpty()
+                && garbageInc.isEmpty()) return;
+        TextView head = new TextView(this);
+        head.setText("待确认的账");
+        head.setTextSize(15);
+        head.setTextColor(INK);
+        head.setTypeface(Typeface.DEFAULT,
+                Typeface.BOLD);
+        head.setPadding(0, dp(4), 0, dp(2));
+        box.addView(head);
+        TextView sub = new TextView(this);
+        sub.setText("AI 没定下来的先放这里，点一下再"
+                + "进账；不算进本月金额。");
+        sub.setTextSize(12);
+        sub.setTextColor(MUTED);
+        sub.setPadding(0, 0, 0, dp(8));
+        box.addView(sub);
+        for (int i = pending.size() - 1; i >= 0; i--) {
+            final JSONObject o = pending.get(i);
+            final String id = o.optString("id", "");
+            final boolean exp = o.optInt("kind",
+                    LedgerNotify.KIND_EXPENSE)
+                    == LedgerNotify.KIND_EXPENSE;
+            final boolean refund = o.optBoolean("refund",
+                    false);
+            String shop = o.optString("shop", "");
+            final double amt = o.optDouble("amount", 0);
+            LinearLayout card = entryShell1247();
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            TextView t = new TextView(this);
+            t.setText(shop.isEmpty() ? "商家未确认" : shop);
+            t.setTextSize(16.5f);
+            t.setTextColor(INK);
+            t.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            top.addView(t, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView amtV = new TextView(this);
+            amtV.setText((exp ? "−¥" : "+¥")
+                    + String.format(Locale.US, "%,.2f",
+                            amt));
+            amtV.setTextSize(17);
+            amtV.setTextColor(exp ? TAG_RED : TEAL_D);
+            amtV.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            top.addView(amtV);
+            card.addView(top);
+            String reason = pendingReasonText1364(
+                    o.optString("pendingReason", ""));
+            String pay = LedgerNotify.payDisplay(
+                    o.optString("pay", ""));
+            TextView src = new TextView(this);
+            src.setText("来源 " + o.optString("src", "")
+                    + " · 付款平台 " + pay
+                    + " · " + (exp
+                            ? o.optString("category", "其他")
+                            : (refund ? "退款" : "收入"))
+                    + " · " + reason);
+            src.setTextSize(12);
+            src.setTextColor(MUTED);
+            src.setPadding(0, dp(7), 0, dp(10));
+            card.addView(src);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            TextView ok = new TextView(this);
+            ok.setText("确认记账");
+            ok.setTextSize(14);
+            ok.setTextColor(Color.WHITE);
+            ok.setTypeface(Typeface.DEFAULT,
+                    Typeface.BOLD);
+            ok.setGravity(Gravity.CENTER);
+            ok.setPadding(dp(10), dp(9), dp(10), dp(9));
+            GradientDrawable okBg = new GradientDrawable();
+            okBg.setColor(TEAL_D);
+            okBg.setCornerRadius(dp(10));
+            ok.setBackground(okBg);
+            ok.setOnClickListener(
+                    new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    confirmPendingLedger1364(id);
+                }
+            });
+            row.addView(ok, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView drop = new TextView(this);
+            drop.setText("丢弃");
+            drop.setTextSize(14);
+            drop.setTextColor(INK);
+            drop.setGravity(Gravity.CENTER);
+            drop.setPadding(dp(10), dp(9), dp(10), dp(9));
+            GradientDrawable drBg = new GradientDrawable();
+            drBg.setColor(Color.WHITE);
+            drBg.setCornerRadius(dp(10));
+            drBg.setStroke(1, Color.rgb(223, 231, 240));
+            drop.setBackground(drBg);
+            LinearLayout.LayoutParams dlp =
+                    new LinearLayout.LayoutParams(0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f);
+            dlp.leftMargin = dp(8);
+            drop.setOnClickListener(
+                    new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    LedgerVerify.removePending(
+                            XinyuEnhActivity.this, id);
+                    FileLog.i("LedgerNotify pending drop"
+                            + " id=" + id);
+                    render();
+                }
+            });
+            row.addView(drop, dlp);
+            card.addView(row);
+            box.addView(card);
+        }
+        if (!garbageExp.isEmpty() || !garbageInc.isEmpty()) {
+            TextView gLab = new TextView(this);
+            gLab.setText("店名不对的老账（点一行改店名）");
+            gLab.setTextSize(12.5f);
+            gLab.setTextColor(SUB);
+            gLab.setPadding(0, dp(6), 0, dp(6));
+            box.addView(gLab);
+            for (int i = garbageExp.size() - 1; i >= 0;
+                    i--) {
+                addGarbageCard1364(garbageExp.get(i), true);
+            }
+            for (int i = garbageInc.size() - 1; i >= 0;
+                    i--) {
+                addGarbageCard1364(garbageInc.get(i), false);
+            }
+        }
+    }
+
+    /** v1364: 一条旧垃圾店名卡片（点开改名弹层）。 */
+    private void addGarbageCard1364(
+            final MoneyLedger.Entry e, final boolean exp) {
+        LinearLayout card = entryShell1247();
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(e.shop.isEmpty() ? "（店名是空的）"
+                : e.shop);
+        t.setTextSize(16.5f);
+        t.setTextColor(INK);
+        t.setTypeface(Typeface.DEFAULT,
+                Typeface.BOLD);
+        top.addView(t,
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams
+                                .WRAP_CONTENT, 1f));
+        TextView amtV = new TextView(this);
+        amtV.setText("¥" + e.amountText);
+        amtV.setTextSize(17);
+        amtV.setTextColor(INK);
+        amtV.setTypeface(Typeface.DEFAULT,
+                Typeface.BOLD);
+        top.addView(amtV);
+        card.addView(top);
+        TextView src = new TextView(this);
+        src.setText("来源 " + e.src
+                + (e.date == null || e.date.isEmpty()
+                        ? "" : " · " + e.date));
+        src.setTextSize(12);
+        src.setTextColor(MUTED);
+        src.setPadding(0, dp(7), 0, 0);
+        card.addView(src);
+        card.setOnClickListener(
+                new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openFixShopSheet1364(e, exp);
+            }
+        });
+        box.addView(card);
+    }
+
+    /** v1364: 待确认原因码翻成人话。 */
+    private String pendingReasonText1364(String reason) {
+        if ("ai-no-reply".equals(reason)) {
+            return "AI 没回，等你确认";
+        }
+        if ("ai-bad-json".equals(reason)) {
+            return "AI 回包看不懂，等你确认";
+        }
+        if ("shop-unknown".equals(reason)) {
+            return "商家原文里没有";
+        }
+        if ("pay-unknown".equals(reason)) {
+            return "付款平台原文里没有";
+        }
+        if (reason == null || reason.isEmpty()) {
+            return "AI 没法确认";
+        }
+        return reason;
+    }
+
+    /** v1364: 待确认条目“确认记账”——取出后按核
+     * 验流程记账（付款平台与分类用条目里已有的；
+     * 收入类型退款记「退款」）；不管记没记上（完
+     * 全相同那道守卫拦下的也算），都从待确认里
+     * 拿掉，不留着反复确认。 */
+    private void confirmPendingLedger1364(String id) {
+        JSONObject o = LedgerVerify.takePending(this, id);
+        if (o == null) {
+            render();
+            return;
+        }
+        double amt = o.optDouble("amount", 0);
+        String shop = o.optString("shop", "");
+        // v1366: 店名空着时按发通知的平台名填
+        // （预览例 6：确认是付款后，店名写“微信支
+        // 付”直接记，不拿 shopBad 里的按钮字当店
+        // 名）。
+        boolean shopPlaceholder = false;
+        if (shop == null || shop.isEmpty()) {
+            shop = LedgerNotify.platformNameOf(
+                    o.optString("pkg", ""),
+                    o.optString("label", ""),
+                    o.optString("text", ""),
+                    LedgerNotify.smsPackage);
+            shopPlaceholder =
+                    LedgerNotify.isPlaceholderShop(shop,
+                            o.optString("pkg", ""),
+                            o.optString("label", ""),
+                            o.optString("text", ""),
+                            LedgerNotify.smsPackage);
+        }
+        String pay = o.optString("pay", "");
+        String channel = LedgerNotify.payDisplay(pay);
+        String src = o.optString("src", "");
+        long recTs = o.optLong("payTimeMs", -1);
+        if (recTs <= 0) recTs = o.optLong("notifyTs", 0);
+        int kind = o.optInt("kind",
+                LedgerNotify.KIND_EXPENSE);
+        boolean refund = o.optBoolean("refund", false);
+        boolean ok;
+        if (kind == LedgerNotify.KIND_EXPENSE) {
+            String cat = o.optString("category", "其他");
+            if (!LedgerNotify.isLedgerCategory(cat)) {
+                cat = "其他";
+            }
+            ok = MoneyLedger.recordExpenseVerified(this,
+                    amt, "¥" + amt, shop, recTs, src,
+                    channel, cat, shopPlaceholder);
+        } else {
+            String type = refund ? "退款"
+                    : MemorySub.deriveIncomeType(
+                            o.optString("text", ""));
+            ok = MoneyLedger.recordIncomeVerified(this,
+                    amt, "¥" + amt, shop, recTs, src,
+                    channel, type, shopPlaceholder);
+        }
+        FileLog.i("LedgerNotify pending confirm id=" + id
+                + " recorded=" + ok + " amt=" + amt
+                + " shop=" + shop);
+        render();
+    }
+
+    /** v1364: 旧垃圾店名改名弹层（复用底部弹层）——
+     * 输入框预填当前店名，保存后只改这一条的店
+     * 名，金额/时间/来源不动。 */
+    private void openFixShopSheet1364(
+            final MoneyLedger.Entry e, final boolean exp) {
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.addView(sheetLabel1247(
+                "这条的店名不对，改成："));
+        final EditText in = sheetInput1247("店名");
+        in.setText(e.shop == null ? "" : e.shop);
+        in.setSelection(in.getText().length());
+        content.addView(in);
+        final android.app.Dialog d =
+                openSheet1247(content);
+        content.addView(sheetActions1247(d, "保存店名",
+                new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String ns = in.getText().toString().trim();
+                if (ns.isEmpty()) return;
+                boolean ok = MoneyLedger.updateShop(
+                        XinyuEnhActivity.this, exp, e.ts,
+                        e.amount, ns);
+                FileLog.i("LedgerNotify fix-shop"
+                        + " recorded=" + ok + " amt="
+                        + e.amount + " shop=" + ns);
+                d.dismiss();
+                render();
+            }
+        }));
+    }
+
     /** 账本行挂钩：支出行找标题里含店名的习惯；
      * 退款行挂钩原支出。不硬凑，没有就不写。 */
     private String ledgerLink1247(MoneyLedger.Entry e,
@@ -4652,10 +4995,10 @@ public class XinyuEnhActivity extends Activity {
         String[] values;
         if (isChannel) {
             values = out
-                    ? new String[]{"全部", "美团", "微信",
-                            "支付宝", "银行卡", "现金", "线下扫码"}
+                    ? new String[]{"全部", "银行卡", "支付宝",
+                            "微信"}
                     : new String[]{"全部", "银行卡", "微信",
-                            "支付宝", "现金"};
+                            "支付宝"};
         } else {
             values = out
                     ? new String[]{"全部", "餐饮", "出行",

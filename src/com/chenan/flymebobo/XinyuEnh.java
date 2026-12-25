@@ -546,6 +546,252 @@ prefs(ctx).edit().putString("memMeta",
 meta.toString()).apply();
 }
 
+// ---------- v1361: 转正间隔门 ----------
+
+/** v1361: 转正间隔门——通知来的条目从暂定转已转正，不能同一个时间点连转多条，两次转正之间起码隔 1 小时，到了时间直接转正、不用他点。单独成册 flymebobo_confirm_gate，不混进别的 prefs：只存 lastConfirmTs（上次转正时间）与 pendingConfirms（待转正队列，每条 {id, due}）。 */
+private static final String GATE_PREFS =
+"flymebobo_confirm_gate";
+private static final long CONFIRM_GATE_MS = 3600000L;
+private static final String GATE_KEY_LAST =
+"lastConfirmTs";
+private static final String GATE_KEY_QUEUE =
+"pendingConfirms";
+private static final String GATE_KEY_DEDUPE =
+"dedupeDone1361";
+
+private static android.content.SharedPreferences
+gatePrefs(Context ctx) {
+return ctx.getSharedPreferences(GATE_PREFS,
+android.content.Context.MODE_PRIVATE);
+}
+
+/** v1361: 上次转正时间（从没转过返回 0）。 */
+public static long lastConfirmTs(Context ctx) {
+if (ctx == null) return 0;
+try {
+return gatePrefs(ctx).getLong(GATE_KEY_LAST, 0);
+} catch (Throwable ignored) {
+return 0;
+}
+}
+
+private static void setLastConfirmTs(Context ctx,
+long ts) {
+if (ctx == null) return;
+try {
+gatePrefs(ctx).edit().putLong(GATE_KEY_LAST,
+ts).apply();
+} catch (Throwable ignored) {
+}
+}
+
+/** v1361: 读待转正队列（[{id, due}]，按入队顺序，
+* due 本来就是上次转正＋1 小时、只往后走）。 */
+private static JSONArray loadConfirmQueue(
+Context ctx) {
+if (ctx == null) return new JSONArray();
+try {
+String s = gatePrefs(ctx).getString(
+GATE_KEY_QUEUE, "[]");
+if (s == null || s.isEmpty()) return new JSONArray();
+return new JSONArray(s);
+} catch (Throwable ignored) {
+return new JSONArray();
+}
+}
+
+private static void saveConfirmQueue(Context ctx,
+JSONArray q) {
+if (ctx == null) return;
+try {
+gatePrefs(ctx).edit().putString(GATE_KEY_QUEUE,
+q == null ? "[]" : q.toString()).apply();
+} catch (Throwable ignored) {
+}
+}
+
+/** v1361: 转正放行——距上次转正≥1 小时就放行并更新上次时间；不足就留在暂定、进队等上次转正＋1 小时。返回 true=当场转。 */
+public static boolean tryConfirmNow(Context ctx,
+String memId) {
+if (ctx == null || memId == null
+|| memId.isEmpty()) return true;
+try {
+long now = System.currentTimeMillis();
+long last = lastConfirmTs(ctx);
+if (now - last >= CONFIRM_GATE_MS) {
+setLastConfirmTs(ctx, now);
+FileLog.i("XinyuEnh confirm gate allow id="
++ memId);
+return true;
+}
+JSONArray q = loadConfirmQueue(ctx);
+boolean has = false;
+for (int i = 0; i < q.length(); i++) {
+JSONObject e = q.optJSONObject(i);
+if (e != null && memId.equals(
+e.optString("id", ""))) {
+has = true;
+break;
+}
+}
+if (!has) {
+JSONObject e = new JSONObject();
+e.put("id", memId);
+e.put("due", last + CONFIRM_GATE_MS);
+q.put(e);
+saveConfirmQueue(ctx, q);
+}
+FileLog.i("XinyuEnh confirm gate queued id="
++ memId + " due=" + (last + CONFIRM_GATE_MS));
+return false;
+} catch (Throwable ignored) {
+return true;
+}
+}
+
+/** v1361: 补转扫尾——按到期的先后翻，每翻一条上次时间前进 1 小时，下一条接着等；一次只翻一条（翻完即停）。在 applyJudgeResult 批尾与 NS 初始化时跑。 */
+public static void confirmDue(Context ctx) {
+if (ctx == null) return;
+try {
+long now = System.currentTimeMillis();
+long last = lastConfirmTs(ctx);
+while (true) {
+JSONArray q = loadConfirmQueue(ctx);
+if (q.length() == 0) return;
+// 取 due 最早的一条（队列按入队顺序，due 只往后走，一般就是队首）。
+int pick = -1;
+long pickDue = Long.MAX_VALUE;
+for (int i = 0; i < q.length(); i++) {
+JSONObject e = q.optJSONObject(i);
+if (e == null) continue;
+String id = e.optString("id", "");
+if (id.isEmpty()) continue;
+long due = e.optLong("due", 0);
+if (due < pickDue) {
+pickDue = due;
+pick = i;
+}
+}
+if (pick < 0) return;
+JSONObject e = q.optJSONObject(pick);
+String id = e.optString("id", "");
+JSONObject meta = memMeta(ctx);
+JSONObject m = meta.optJSONObject(id);
+if (m == null
+|| !"tentative".equals(m.optString("status"))) {
+// 已转正 / 已删：出队，不翻，接着看下一条。
+q.remove(pick);
+saveConfirmQueue(ctx, q);
+continue;
+}
+if (now < pickDue
+|| now - last < CONFIRM_GATE_MS) {
+// 还没到时间，或离上次转正不足 1 小时：接着等。
+return;
+}
+m.put("status", "confirmed");
+m.put("ts", now);
+meta.put(id, m);
+saveMemMeta(ctx, meta);
+q.remove(pick);
+saveConfirmQueue(ctx, q);
+setLastConfirmTs(ctx, now);
+FileLog.i("XinyuEnh memory confirmed due id=" + id);
+return;
+}
+} catch (Throwable ignored) {
+}
+}
+
+// ---------- v1361: 来源日期账 ----------
+
+/** v1361: 来源日期账——并过条目的每个来源记它那条的 since 日期，存在元数据 srcDates（[{src, date, ts}]，按 ts 升序）。src 为空也记（展示时按「早先记下的」）。 */
+private static void noteSrcDate(JSONObject m,
+String src, String date, long tsMs) {
+if (m == null) return;
+try {
+JSONArray sd = m.optJSONArray("srcDates");
+if (sd == null) sd = new JSONArray();
+String s = src == null ? "" : src;
+for (int i = 0; i < sd.length(); i++) {
+JSONObject e = sd.optJSONObject(i);
+if (e != null && s.equals(e.optString("src", ""))) {
+return;
+}
+}
+JSONObject e = new JSONObject();
+e.put("src", s);
+e.put("date", date == null ? "" : date);
+e.put("ts", tsMs);
+sd.put(e);
+m.put("srcDates", sd);
+} catch (Throwable ignored) {
+}
+}
+
+/** v1361: 来源显示名（与 XinyuEnhActivity.displaySrc1247 同口径：空或「来源未标注」都显示「早先记下的」）。 */
+private static String displaySrc(String src) {
+if (src == null || src.isEmpty()) return "早先记下的";
+if (src.contains("来源未标注")) return "早先记下的";
+return src;
+}
+
+/** v1361: yyyy-MM-dd → M月d日（转不出来原样返回）。 */
+private static String fmtDateCn(String date) {
+if (date == null || date.isEmpty()) return "";
+try {
+java.util.Date d =
+new java.text.SimpleDateFormat("yyyy-MM-dd",
+java.util.Locale.US).parse(date);
+if (d == null) return date;
+return new java.text.SimpleDateFormat("M月d日",
+java.util.Locale.CHINA).format(d);
+} catch (Throwable ignored) {
+return date;
+}
+}
+
+/** v1361: 并过条目的来源行——多来源各带日期（「早先记下的·12月16日 ＋ 美团外卖通知·12月18日」），没并过（来源不足两条）返回空串，调用方走老样子。 */
+public static String mergedSourceLine(Context ctx,
+String group, String text) {
+if (ctx == null || group == null || text == null) {
+return "";
+}
+try {
+JSONObject m = metaOf(ctx, group, text);
+if (m == null) return "";
+JSONArray sd = m.optJSONArray("srcDates");
+if (sd == null || sd.length() < 2) return "";
+java.util.List<JSONObject> list =
+new java.util.ArrayList<>();
+for (int i = 0; i < sd.length(); i++) {
+JSONObject e = sd.optJSONObject(i);
+if (e != null) list.add(e);
+}
+if (list.size() < 2) return "";
+java.util.Collections.sort(list,
+new java.util.Comparator<JSONObject>() {
+@Override public int compare(JSONObject a,
+JSONObject b) {
+long x = a.optLong("ts", 0);
+long y = b.optLong("ts", 0);
+return x < y ? -1 : (x > y ? 1 : 0);
+}
+});
+StringBuilder sb = new StringBuilder();
+for (int i = 0; i < list.size(); i++) {
+JSONObject e = list.get(i);
+if (i > 0) sb.append(" ＋ ");
+sb.append(displaySrc(e.optString("src", "")));
+String d = fmtDateCn(e.optString("date", ""));
+if (!d.isEmpty()) sb.append("·").append(d);
+}
+return sb.toString();
+} catch (Throwable ignored) {
+return "";
+}
+}
+
 /** 条目状态：confirmed 已转正 / tentative 暂定
 * 观察中。无元数据的存量条目按已转正（早先记
 * 下的，不追溯降级）。 */
@@ -614,10 +860,17 @@ m.optString("status"))) {
 int obs = m.optInt("obs", 1) + 1;
 m.put("obs", obs);
 if (obs >= 3) {
+// v1361: 转正间隔门——不足 1 小时不翻，留暂定等扫尾补转。
+if (tryConfirmNow(ctx, id)) {
 m.put("status", "confirmed");
 FileLog.i("XinyuEnh memory"
 + " confirmed group="
 + group);
+} else {
+FileLog.i("XinyuEnh memory"
++ " confirm queued group="
++ group);
+}
 }
 }
 m.put("ts", System.currentTimeMillis());
@@ -700,9 +953,42 @@ return t.substring(p.length()).trim();
 return t;
 }
 
+/** v1361: 同类别名表——不同叫法、同一东西（美团外卖就是美团），归一到同一个名字，以后同类并法也走这张表。{小类，别名，归一后}。 */
+private static final String[][] HABIT_ALIASES = {
+{"常用APP", "美团外卖", "美团"},
+};
+
+/** v1361: 别名归一（只在对应小类里生效）。 */
+public static String aliasBareName(String bare, String sub) {
+if (bare == null) return "";
+String b = bare.trim();
+if (b.isEmpty()) return b;
+for (String[] a : HABIT_ALIASES) {
+if (a.length < 3) continue;
+if (a[0].equals(sub) && a[1].equals(b)) return a[2];
+}
+return b;
+}
+
+/** v1361: 歌名去尾巴歌手——「歌名 - 歌手」「歌名（歌手）」都只留歌名，同一首歌只留一条。 */
+public static String stripSongSinger(String bare) {
+if (bare == null) return "";
+String t = bare.trim();
+int cut = t.indexOf(" - ");
+if (cut > 0) t = t.substring(0, cut).trim();
+if (t.endsWith("）") || t.endsWith(")")) {
+int open = Math.max(t.lastIndexOf("（"),
+t.lastIndexOf("("));
+if (open > 0) t = t.substring(0, open).trim();
+}
+return t;
+}
+
 /** v1316: 习惯标题规范形——小类前缀＋干净名字。
 * 常用APP 用「常用APP：」，其余小类用「小类：」。
-* 没小类、派生不出小类的原样返回。 */
+* 没小类、派生不出小类的原样返回。
+* v1361: 规范时先走别名归一（美团外卖→美团），
+* 常听的歌名再去尾巴歌手（同一首歌只留一条）。 */
 public static String canonicalHabitTitle(String title,
 String sub) {
 if (title == null) return "";
@@ -714,6 +1000,9 @@ s = MemorySub.subOfText("habits", t);
 }
 if (s.isEmpty()) return t;
 String bare = habitBareName(t);
+if (bare.isEmpty()) return t;
+bare = aliasBareName(bare, s);
+if ("常听".equals(s)) bare = stripSongSinger(bare);
 if (bare.isEmpty()) return t;
 if ("常用APP".equals(s)) return "常用APP：" + bare;
 return s + "：" + bare;
@@ -894,8 +1183,12 @@ boolean memChanged = false;
 for (int i = 0; i < arr.length(); i++) {
 JSONObject e = arr.optJSONObject(i);
 if (e == null) continue;
-if (!norm.equals(normTitle(
-e.optString("text", "")))) continue;
+// v1361: 合并比较先按归一化标题比（常听去歌手、常用APP 走别名，脏标题的老条目也能对上干净名）。
+String eNorm = "habits".equals(g)
+? normTitle(canonicalHabitTitle(
+e.optString("text", ""), e.optString("sub", "")))
+: normTitle(e.optString("text", ""));
+if (!norm.equals(eNorm)) continue;
 String oldText = e.optString("text", "");
 String oldId = memId(g, oldText);
 String newId = memId(g, t);
@@ -923,11 +1216,28 @@ has = true;
 if (!has) srcs.put(source);
 }
 m.put("srcs", srcs);
+// v1361: 来源日期账——并条后来源行同时保留各来源与日期（先记老条目自己的来源与 since，再记这次新来的来源）。
+noteSrcDate(m, m.optString("src", ""),
+e.optString("since", ""),
+sinceMs(e.optString("since", "")));
+if (source != null && !source.isEmpty()
+&& !"judge".equals(source)
+&& !source.equals(m.optString("src", ""))) {
+noteSrcDate(m, source, todayOf(0),
+System.currentTimeMillis());
+}
 if ("tentative".equals(m.optString("status"))
 && (obs >= 3 || srcs.length() >= 2)) {
+// v1361: 转正间隔门——不足 1 小时不翻，留暂定等扫尾补转；风格结论（origin=style）不受门限制，直接转、不占间隔。
+if ("style".equals(origin)
+|| tryConfirmNow(ctx, newId)) {
 m.put("status", "confirmed");
 FileLog.i("XinyuEnh memory confirmed"
 + " group=" + g);
+} else {
+FileLog.i("XinyuEnh memory confirm queued"
++ " group=" + g);
+}
 }
 if (m.optString("ugroup", "").isEmpty()
 && isValidUgroup(domain)) {
@@ -1012,8 +1322,12 @@ JSONObject meta = memMeta(ctx);
 for (int i = 0; i < arr.length(); i++) {
 JSONObject e = arr.optJSONObject(i);
 if (e == null) continue;
-if (!norm.equals(normTitle(
-e.optString("text", "")))) continue;
+// v1361: 合并比较先按归一化标题比（常听去歌手、常用APP 走别名，脏标题的老条目也能对上干净名）。
+String eNorm = "habits".equals(group)
+? normTitle(canonicalHabitTitle(
+e.optString("text", ""), e.optString("sub", "")))
+: normTitle(e.optString("text", ""));
+if (!norm.equals(eNorm)) continue;
 String oldText = e.optString("text", "");
 String oldId = memId(group, oldText);
 String newId = memId(group, t);
@@ -1043,10 +1357,26 @@ if (!has) ms.put(s);
 }
 }
 m.put("srcs", ms);
-boolean confirmed = "confirmed".equals(
-m.optString("status"))
+// v1361: 来源日期账——并条后来源行同时保留各来源与日期。
+noteSrcDate(m, m.optString("src", ""),
+e.optString("since", ""),
+sinceMs(e.optString("since", "")));
+if (origin != null && !origin.isEmpty()
+&& !origin.equals(m.optString("src", ""))) {
+noteSrcDate(m, origin, todayOf(lastSeen),
+lastSeen > 0 ? lastSeen
+: System.currentTimeMillis());
+}
+boolean wasConfirmed = "confirmed".equals(
+m.optString("status"));
+boolean confirmed = wasConfirmed
 || "confirmed".equals(p.optString("status"))
 || obs >= 3 || ms.length() >= 2;
+// v1361: 转正间隔门——本来已转正的不动，新翻的才过门；不足 1 小时留暂定等扫尾补转。
+if (confirmed && !wasConfirmed
+&& !tryConfirmNow(ctx, newId)) {
+confirmed = false;
+}
 m.put("status", confirmed ? "confirmed"
 : "tentative");
 if (m.optString("ugroup", "").isEmpty()
@@ -1076,10 +1406,6 @@ arr.put(e);
 AiMemory.save(ctx, mem);
 JSONObject m = new JSONObject();
 m.put("src", origin);
-boolean confirmed = "confirmed".equals(
-p.optString("status")) || evidence >= 3;
-m.put("status", confirmed ? "confirmed"
-: "tentative");
 m.put("obs", evidence);
 m.put("ts", lastSeen > 0 ? lastSeen
 : System.currentTimeMillis());
@@ -1091,9 +1417,14 @@ String s = srcs.optString(j, "");
 if (!s.isEmpty()) ms.put(s);
 }
 }
-if (ms.length() >= 2) {
-m.put("status", "confirmed");
-}
+// v1361: 转正间隔门——新条目生来就够格转正的也过门；不足 1 小时先生暂定、进队等扫尾补转。
+boolean wouldConfirm = "confirmed".equals(
+p.optString("status")) || evidence >= 3
+|| ms.length() >= 2;
+boolean confirmed = wouldConfirm
+&& tryConfirmNow(ctx, memId(group, t));
+m.put("status", confirmed ? "confirmed"
+: "tentative");
 m.put("srcs", ms);
 m.put("fromSelf", true);
 meta.put(memId(group, t), m);
@@ -1101,6 +1432,174 @@ saveMemMeta(ctx, meta);
 return 2;
 } catch (Throwable th) {
 return 0;
+}
+}
+
+/** v1361: 一次性并掉记忆本里已有的重复条目（美团/美团外卖、同一首歌两条）：同归一化标题只留一条，obs 相加、来源并集（含各来源日期）、留较早的 since、有一方已转正即转正；被并掉的条目与元数据删掉。只跑一次（旗在 flymebobo_confirm_gate），跑完才落旗。 */
+public static void dedupeExistingOnce(Context ctx) {
+if (ctx == null) return;
+try {
+android.content.SharedPreferences gp = gatePrefs(ctx);
+if (gp.getBoolean(GATE_KEY_DEDUPE, false)) return;
+JSONObject mem = AiMemory.load(ctx);
+JSONArray arr = mem.optJSONArray("habits");
+if (arr == null) {
+gp.edit().putBoolean(GATE_KEY_DEDUPE,
+true).apply();
+return;
+}
+JSONObject meta = memMeta(ctx);
+java.util.Map<String, java.util.List<Integer>> groups =
+new java.util.LinkedHashMap<>();
+for (int i = 0; i < arr.length(); i++) {
+JSONObject e = arr.optJSONObject(i);
+if (e == null) continue;
+String t = e.optString("text", "");
+if (t.isEmpty()) continue;
+String key = normTitle(canonicalHabitTitle(t,
+e.optString("sub", "")));
+java.util.List<Integer> g = groups.get(key);
+if (g == null) {
+g = new java.util.ArrayList<>();
+groups.put(key, g);
+}
+g.add(i);
+}
+int merged = 0;
+java.util.Set<Integer> removeIdx =
+new java.util.HashSet<>();
+for (java.util.Map.Entry<String,
+java.util.List<Integer>> en : groups.entrySet()) {
+java.util.List<Integer> idxs = en.getValue();
+if (idxs.size() < 2) continue;
+String key = en.getKey();
+int keep = idxs.get(0);
+for (int idx : idxs) {
+JSONObject e = arr.optJSONObject(idx);
+if (e != null && key.equals(normTitle(
+e.optString("text", "")))) {
+keep = idx;
+break;
+}
+}
+JSONObject ke = arr.optJSONObject(keep);
+if (ke == null) continue;
+String keepText = ke.optString("text", "");
+String keepSince = ke.optString("since", "");
+JSONObject km = meta.optJSONObject(
+memId("habits", keepText));
+if (km == null) {
+km = new JSONObject();
+km.put("status", "confirmed");
+km.put("obs", 0);
+}
+// 目标 id 下若另有元数据（条目已删剩的），先并进来。
+JSONObject kmFinal = meta.optJSONObject(
+memId("habits", key));
+if (kmFinal != null && kmFinal != km) {
+km.put("obs", km.optInt("obs", 0)
++ kmFinal.optInt("obs", 0));
+if ("confirmed".equals(
+kmFinal.optString("status"))) {
+km.put("status", "confirmed");
+}
+JSONArray fs = kmFinal.optJSONArray("srcs");
+if (fs != null) {
+JSONArray cs = km.optJSONArray("srcs");
+if (cs == null) cs = new JSONArray();
+for (int j = 0; j < fs.length(); j++) {
+String s = fs.optString(j, "");
+if (s.isEmpty()) continue;
+boolean has = false;
+for (int k = 0; k < cs.length(); k++) {
+if (s.equals(cs.optString(k))) {
+has = true;
+break;
+}
+}
+if (!has) cs.put(s);
+}
+km.put("srcs", cs);
+}
+}
+int obs = km.optInt("obs", 0);
+boolean confirmed = "confirmed".equals(
+km.optString("status"));
+JSONArray srcs = km.optJSONArray("srcs");
+if (srcs == null) srcs = new JSONArray();
+long keepTs = km.optLong("ts", 0);
+noteSrcDate(km, km.optString("src", ""),
+keepSince, sinceMs(keepSince));
+for (int idx : idxs) {
+if (idx == keep) continue;
+JSONObject e = arr.optJSONObject(idx);
+if (e == null) continue;
+String ot = e.optString("text", "");
+JSONObject om = meta.optJSONObject(
+memId("habits", ot));
+if (om != null) {
+obs += om.optInt("obs", 0);
+if ("confirmed".equals(om.optString("status"))) {
+confirmed = true;
+}
+JSONArray os = om.optJSONArray("srcs");
+if (os != null) {
+for (int j = 0; j < os.length(); j++) {
+String s = os.optString(j, "");
+if (s.isEmpty()) continue;
+boolean has = false;
+for (int k = 0; k < srcs.length(); k++) {
+if (s.equals(srcs.optString(k))) {
+has = true;
+break;
+}
+}
+if (!has) srcs.put(s);
+}
+}
+noteSrcDate(km, om.optString("src", ""),
+e.optString("since", ""),
+sinceMs(e.optString("since", "")));
+long ots = om.optLong("ts", 0);
+if (ots > keepTs) keepTs = ots;
+meta.remove(memId("habits", ot));
+}
+String osince = e.optString("since", "");
+if (!osince.isEmpty() && (keepSince.isEmpty()
+|| osince.compareTo(keepSince) < 0)) {
+keepSince = osince;
+}
+removeIdx.add(idx);
+merged++;
+}
+km.put("obs", obs);
+km.put("srcs", srcs);
+km.put("status", confirmed ? "confirmed"
+: "tentative");
+if (keepTs > 0) km.put("ts", keepTs);
+if (!keepText.equals(key)) {
+ke.put("text", key);
+meta.remove(memId("habits", keepText));
+}
+meta.put(memId("habits", key), km);
+ke.put("since", keepSince);
+}
+if (!removeIdx.isEmpty()) {
+JSONArray next = new JSONArray();
+for (int i = 0; i < arr.length(); i++) {
+if (removeIdx.contains(i)) continue;
+JSONObject e = arr.optJSONObject(i);
+if (e == null) continue;
+next.put(e);
+}
+mem.put("habits", next);
+AiMemory.save(ctx, mem);
+}
+saveMemMeta(ctx, meta);
+gp.edit().putBoolean(GATE_KEY_DEDUPE, true).apply();
+FileLog.i("XinyuEnh dedupe1361 merged=" + merged);
+} catch (Throwable th) {
+FileLog.i("XinyuEnh dedupe1361 fail " + th);
 }
 }
 

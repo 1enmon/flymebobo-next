@@ -1898,6 +1898,183 @@ public final class MediaPlay {
         return !a.isEmpty() && a.equals(b);
     }
 
+    /** v1359: 备选过滤（纯逻辑）——卡自己的标题不算
+     * 备选（换一首不换回同一首），同标题归一化去重，
+     * 最多留 max 条。verified 是核验通过的顺序表。 */
+    static java.util.List<Reco> filterSparesForCard(
+            java.util.List<Reco> verified, String kind,
+            String cardTitle, int max) {
+        java.util.List<Reco> out =
+                new java.util.ArrayList<>();
+        if (verified == null || max <= 0) return out;
+        java.util.Set<String> seen =
+                new java.util.HashSet<>();
+        for (Reco r : verified) {
+            if (r == null || r.title == null
+                    || r.title.trim().isEmpty()) continue;
+            if (sameRecoText(kind, r.title, kind,
+                    cardTitle)) continue;
+            String nk = WebIdLookup.normKey(r.title);
+            if (nk.isEmpty() || !seen.add(nk)) continue;
+            out.add(r);
+            if (out.size() >= max) break;
+        }
+        return out;
+    }
+
+    /** v1359: 补批在途记录（跨进程走 SettingsStore 稳健
+     * 读写，与 nextswap 同口径）。2026-12-23 真机：
+     * 春が灯り卡 15 下换一首各发一批补批，一起回来把
+     * 3 张卡队挤满、全被扔了——补批在路上时再点不另
+     * 发一批。记录行：卡 id \t 毫秒时间戳；120 秒超时
+     * （一次补批约 14 秒，顶格算进重试也够；超时后
+     * 旧记录失效，下次点按可再发）。 */
+    static final long REFILL_INFLIGHT_TTL_MS = 120000L;
+    static final String REFILL_INFLIGHT_PATH =
+            "/sdcard/flymebobo/flymebobo_refillinflight.txt";
+
+    static String refillInflightLine(String cardId,
+            long nowMs) {
+        if (cardId == null || cardId.trim().isEmpty()) {
+            return "";
+        }
+        return urlEnc(cardId.trim()) + "\t" + nowMs;
+    }
+
+    static boolean refillInflightFresh(String line,
+            String cardId, long nowMs) {
+        if (line == null || line.isEmpty()
+                || cardId == null || cardId.isEmpty()) {
+            return false;
+        }
+        try {
+            String[] p = line.split("\t", -1);
+            if (p.length < 2) return false;
+            if (!urlEnc(cardId.trim()).equals(p[0])) {
+                return false;
+            }
+            long ts = Long.parseLong(p[1].trim());
+            if (ts <= 0 || ts > nowMs) return false;
+            return nowMs - ts < REFILL_INFLIGHT_TTL_MS;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    static String refillInflightPrune(String content,
+            long nowMs) {
+        StringBuilder sb = new StringBuilder();
+        if (content == null || content.isEmpty()) {
+            return "";
+        }
+        for (String ln : content.split("\n", -1)) {
+            if (ln == null || ln.isEmpty()) continue;
+            String[] p = ln.split("\t", -1);
+            if (p.length < 2) continue;
+            long ts;
+            try {
+                ts = Long.parseLong(p[1].trim());
+            } catch (Throwable ignored) {
+                continue;
+            }
+            if (ts <= 0 || ts > nowMs
+                    || nowMs - ts >= REFILL_INFLIGHT_TTL_MS) {
+                continue;
+            }
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(ln);
+        }
+        return sb.toString();
+    }
+
+    /** v1359: 这张卡的补批是不是在路上。 */
+    static boolean isRefillInflight(Context ctx,
+            String cardId) {
+        if (ctx == null || cardId == null
+                || cardId.isEmpty()) return false;
+        try {
+            String s = SettingsStore.readTextRobust(
+                    REFILL_INFLIGHT_PATH);
+            if (s == null || s.isEmpty()) return false;
+            long now = System.currentTimeMillis();
+            for (String ln : s.split("\n", -1)) {
+                if (refillInflightFresh(ln, cardId, now)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** v1359: 记一笔补批在途（同卡旧行先清掉，一次
+     * 只留一条）。写失败只记日志，不拦换卡。 */
+    static void markRefillInflight(Context ctx,
+            String cardId) {
+        if (ctx == null || cardId == null
+                || cardId.isEmpty()) return;
+        try {
+            long now = System.currentTimeMillis();
+            String s = SettingsStore.readTextRobust(
+                    REFILL_INFLIGHT_PATH);
+            String kept = refillInflightPrune(s, now);
+            StringBuilder sb = new StringBuilder();
+            for (String ln : kept.split("\n", -1)) {
+                if (ln == null || ln.isEmpty()) continue;
+                String[] p = ln.split("\t", -1);
+                if (p.length >= 1
+                        && urlEnc(cardId.trim()).equals(p[0])) {
+                    continue;
+                }
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(ln);
+            }
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(refillInflightLine(cardId, now));
+            boolean ok = SettingsStore.writeTextRobust(
+                    ctx, new java.io.File(REFILL_INFLIGHT_PATH),
+                    sb.toString());
+            if (!ok) {
+                FileLog.i("MediaPlay refill-inflight write "
+                        + "fail card=" + cardId);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1359: 清掉这张卡的补批在途记录（补批跑完、
+     * 没发出去、超时都走这里；记录没了下次点按可
+     * 再发一批）。 */
+    static void clearRefillInflight(Context ctx,
+            String cardId) {
+        if (ctx == null || cardId == null
+                || cardId.isEmpty()) return;
+        try {
+            String s = SettingsStore.readTextRobust(
+                    REFILL_INFLIGHT_PATH);
+            if (s == null || s.isEmpty()) return;
+            StringBuilder sb = new StringBuilder();
+            for (String ln : s.split("\n", -1)) {
+                if (ln == null || ln.isEmpty()) continue;
+                String[] p = ln.split("\t", -1);
+                if (p.length >= 1
+                        && urlEnc(cardId.trim()).equals(p[0])) {
+                    continue;
+                }
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(ln);
+            }
+            String next = sb.toString();
+            if (!next.equals(s)) {
+                SettingsStore.writeTextRobust(ctx,
+                        new java.io.File(REFILL_INFLIGHT_PATH),
+                        next);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** v1351: 补批锚点行（纯逻辑）：老卡自己的标
      * 题＋风格拼一句「像《X》这样的<S>剧/电影/歌，
      * 再推一部/一首」——老卡标题已在排除清单里

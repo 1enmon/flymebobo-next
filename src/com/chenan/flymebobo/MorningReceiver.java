@@ -95,6 +95,12 @@ public class MorningReceiver extends BroadcastReceiver {
     // 一轮 prep、不等定时轮询、不等下次开面板。
     public static final String ACTION_TODO_CHANGED =
             "com.chenan.flymebobo.TODO_CHANGED";
+    // v1367: 推荐卡队变了（补批新卡到了 / 备选写回 /
+    // 主推换位 / 卡撤了）后 App 进程通知面板进程立
+    // 即重刷展示位，不等下次开面板（10:03 换一首
+    // 三下没换的根因：队变了没人告诉面板）。
+    public static final String ACTION_RECO_CHANGED =
+            "com.chenan.flymebobo.RECO_CHANGED";
     // v1226: 关系主动询问（面板内卡片点选）答复
     // 回 App 进程落账：teach/block/snooze。
     public static final String ACTION_RELATION_ACTION =
@@ -1044,6 +1050,22 @@ public class MorningReceiver extends BroadcastReceiver {
     public static void notifyTodoChanged(Context ctx) {
         try {
             Intent i = new Intent(ACTION_TODO_CHANGED);
+            i.setPackage("com.android.systemui");
+            ctx.sendBroadcast(i);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1367: 推荐卡队变了 → 通知面板进程立即重刷
+     * 展示位（面板开着当场换，不等下次开面板）。
+     * 发往 SystemUI（XposedEntry 侧接）。调用方是
+     * RecoCard（队变四处：offer/remove/setSparesById/
+     * swapMainById），notify 排在镜像写任务之后，
+     * 面板重读到的是落盘后的新队（见 RecoCard.
+     * notifyPanelChanged）。 */
+    public static void notifyRecoChanged(Context ctx) {
+        try {
+            Intent i = new Intent(ACTION_RECO_CHANGED);
             i.setPackage("com.android.systemui");
             ctx.sendBroadcast(i);
         } catch (Throwable ignored) {
@@ -4120,16 +4142,11 @@ public class MorningReceiver extends BroadcastReceiver {
         // 采、地名不学）。上方到家边沿戳不归采样、
         // 照常发（判定引擎的证据收集是功能判定、
         // 不是学习素材，不归此门）。
-        try {
-            android.content.SharedPreferences secFeats =
-                    ctx.getSharedPreferences(
-                            "flymebobo_features",
-                            Context.MODE_PRIVATE);
-            if (FeatureFlags.safetyMasterEffective(
-                    secFeats)) {
-                return;
-            }
-        } catch (Throwable ignored) {
+        // v1358（wei 2026-12-23：安全开关取消，
+        // AI 总开关开了默认全部给予）：门改读 AI
+        // 总开关——AI 关时采样学习整件停。
+        if (!FeatureFlags.aiEnabled) {
+            return;
         }
         try {
             if (!hasLocPerm(ctx)) {
@@ -7585,16 +7602,24 @@ public class MorningReceiver extends BroadcastReceiver {
                 return;
             }
             // v1329: 「不感兴趣」——风格踩一脚（下次
-            // 同风格推荐变少），卡已撤。
+            // 同风格推荐变少）。
+            // v1367: 不感兴趣也实时换下一首（预览规则
+            // ④）：先记负反馈，再走与换一首同一条前进
+            // 路（备选里取 / 备选走完补批）；卡不撤、
+            // 面板不空着（10:03 那次点了不喜欢卡直
+            // 接撤了，补批随后因卡没了被跳过）。没风
+            // 格的卡照旧撤卡（面板只在 style 非空时
+            // 显示不感兴趣，正常点不到这里）。
             if ("dislike".equals(act)) {
-                RecoCard.remove(ctx, c.id);
                 if (!c.style.isEmpty()) {
                     StyleReco.noteFeedback(ctx, c.style,
                             false);
+                } else {
+                    RecoCard.remove(ctx, c.id);
+                    FileLog.i("RecoCard answer id=" + c.id
+                            + " act=dislike style=" + c.style);
+                    return;
                 }
-                FileLog.i("RecoCard answer id=" + c.id
-                        + " act=dislike style=" + c.style);
-                return;
             }
             // v1350: 「换一首/换一部」——先从这张卡同批
             // 多备的 5 首/5 部里取下一首（wei 2026-12-20
@@ -7607,7 +7632,7 @@ public class MorningReceiver extends BroadcastReceiver {
             // 失（v1329 那路
             // nextPick 回空、卡直接没了，是这次修的
             // 根因；StyleReco.nextPick 不再走这条路）。
-            if ("next".equals(act)) {
+            if ("next".equals(act) || "dislike".equals(act)) {
                 if (!c.style.isEmpty()) {
                     String kind = "video".equals(c.kind)
                             ? StyleReco.KIND_DRAMA
@@ -7639,7 +7664,9 @@ public class MorningReceiver extends BroadcastReceiver {
                                         peek.kind,
                                         peek.name)) {
                             FileLog.i("RecoCard answer id=" + c.id
-                                    + " act=next dup-skip same-text spare="
+                                    + ("dislike".equals(act)
+                                    ? " act=dislike dup-skip same-text spare="
+                                    : " act=next dup-skip same-text spare=")
                                     + next);
                             return;
                         }
@@ -7688,7 +7715,9 @@ public class MorningReceiver extends BroadcastReceiver {
                                     nc.pkg, null);
                         }
                         FileLog.i("RecoCard answer id="
-                                + c.id + " act=next spare="
+                                + c.id + ("dislike".equals(act)
+                                    ? " act=dislike spare="
+                                    : " act=next spare=")
                                 + next + " left=" + take.left);
                     } else {
                         // v1356: 补批那路点按不再去重——
@@ -7701,9 +7730,30 @@ public class MorningReceiver extends BroadcastReceiver {
                         // finishMediaPlayRecoCard /
                         // finishMediaPlayRecoSearchCard），
                         // 老卡留着。
+                        // v1359: 补批在路上的时候再点不
+                        // 另发一批（2026-12-23 真机：15
+                        // 下换一首各发一批，一起回来把
+                        // 3 张卡队挤满、全被扔了）。在途
+                        // 记录按卡记（见 MediaPlay 补批
+                        // 在途记录，120 秒超时）；只拦补
+                        // 批，不拦备选（备选那路在上面已
+                        // 经走了）。
+                        if (MediaPlay.isRefillInflight(
+                                ctx, c.id)) {
+                            FileLog.i("RecoCard answer id="
+                                    + c.id
+                                    + ("dislike".equals(act)
+                                    ? " act=dislike refill-inflight"
+                                    : " act=next refill-inflight"));
+                            return;
+                        }
+                        MediaPlay.markRefillInflight(ctx,
+                                c.id);
                         sendMediaRecoRefill(ctx, c);
                         FileLog.i("RecoCard answer id="
-                                + c.id + " act=next refill");
+                                + c.id + ("dislike".equals(act)
+                                    ? " act=dislike refill"
+                                    : " act=next refill"));
                     }
                 } else {
                     // v1351: 风格空的卡点换——不撤卡（卡
@@ -7711,7 +7761,9 @@ public class MorningReceiver extends BroadcastReceiver {
                     // style 非空时显示换一首/换一部，正常
                     // 点不到这里。
                     FileLog.i("RecoCard answer id=" + c.id
-                            + " act=next no-style");
+                            + ("dislike".equals(act)
+                                    ? " act=dislike no-style"
+                                    : " act=next no-style"));
                 }
                 return;
             }
@@ -14248,6 +14300,26 @@ places.edit().putLong("ledgerScanAt", now)
 // 学错习惯摘除、支出补记）：放扫描前跑，跑过落旗。
 migrateShopHabits1246(ctx, places);
 MoneyLedger.ensureBooks(ctx);
+// v1364: 默认短信 App 包名（银行卡靠短信那路认
+// 包用，运行时取，不用新权限）。
+try {
+LedgerNotify.setSmsPackage(
+android.provider.Telephony.Sms
+.getDefaultSmsPackage(ctx));
+} catch (Throwable ignored) {
+}
+// v1364: 一次性补记——装包后第一轮扫描把过去 7 天
+// 的付款/入账通知逐行进核验队（水位线已过那 7 天，
+// 前向扫描看不到；补记与前向共用同一本地识别、
+// 同一核验队，不直接进账）。旗名 ledgerBackfill1363Done
+// 不改名——wei 手机上它已是 true，改名会让补记
+// 重跑、把旧条目重新排队。
+if (!places.getBoolean("ledgerBackfill1363Done",
+false)) {
+backfillLedgerPayments(ctx);
+places.edit().putBoolean("ledgerBackfill1363Done",
+true).apply();
+}
 long wm = places.getLong("ledgerWatermark", 0);
 if (wm == 0) {
 wm = now - 7L * 86400000L;
@@ -14337,6 +14409,20 @@ FileLog.i("Xinyu ledger scan new=" + added
 + people.length() + " shops="
 + shops.length() + " watch="
 + watch.length());
+// v1364: 本轮有新条目进了核验队，叫
+// NotificationService 起来校验（显式发给 SystemUI
+// 进程，v840 口径；服务没在跑时它下次启动自排队）。
+if (sLedgerVerifyQueued1364) {
+sLedgerVerifyQueued1364 = false;
+try {
+android.content.Intent lv =
+new android.content.Intent(
+NotificationService.ACTION_LEDGER_VERIFY);
+lv.setPackage("com.android.systemui");
+ctx.sendBroadcast(lv);
+} catch (Throwable ignored) {
+}
+}
 } catch (Throwable t) {
 FileLog.i("Xinyu ledger scan fail " + t);
 }
@@ -14927,16 +15013,9 @@ noteShopSample(s, title, text);
 ledgerEvent(s, ts, 20L * 3600000L);
 added++;
 }
-// 付款金额分流去支出账（习惯侧不带金额）。
-if (both.contains("付款") || both.contains("支付")) {
-String payAmt = amountOf(both);
-double payVal = amountVal(payAmt);
-if (payVal > 0) {
-MoneyLedger.recordExpense(ctx, payVal, payAmt,
-shop.isEmpty() ? "美团外卖" : shop,
-ts, "美团外卖付款通知");
-}
-}
+// v1363: 美团不再进支出账（预览口径：付款渠道
+// 只记银行卡/支付宝/微信；美团习惯侧只学店名，
+// 金额不记）。旧的美团记录不动。
 } else {
 String stem = stemOf(title);
 stem = stripAmount(stem);
@@ -14964,6 +15043,16 @@ added++;
 }
 }
 }
+// —— v1364: 统一通知记账管线（预览
+// zhang-ben-tong-zhi-he-yan-yu-lan） ——
+// 不按平台分路：任何 App 的付款/收款/退款通知
+// 都进同一条管线；本地识别后入核验队、等 AI
+// 校验完再进账。美团那路上面已排除在习惯学习
+// 外，这里不排除——美团通知也进管线，AI 判重
+// 合时跟微信/支付宝那条合并、只记一条。
+// v1363 的直接记账与 5 分钟窗口去重整件撤掉。
+ledgerNotifyCandidate(ctx, pkg, label, title, text,
+ts);
 // —— 追更与新歌 ——
 String followName = "";
 String followKind = "";
@@ -15045,18 +15134,12 @@ android.database.Cursor cur = null;
 try {
 // v1151: 安全区「通讯录与通话记录读取」门
 // （预览定稿）。v1153: 逐项撤掉、只读安全
-// 开关——安全开时不读通话记录：未接台账与
-// 常联系人学习本轮不合并（既有台账原样保
-// 留、不清）。
-try {
-android.content.SharedPreferences secFeats =
-ctx.getSharedPreferences(
-"flymebobo_features",
-Context.MODE_PRIVATE);
-if (FeatureFlags.safetyMasterEffective(secFeats)) {
+// v1358（wei 2026-12-23：安全开关取消，AI 总
+// 开关开了默认全部给予）：门改读 AI 总开关——
+// AI 关时不读通话记录：未接台账与常联系人学习
+// 本轮不合并（既有台账原样保留、不清）。
+if (!FeatureFlags.aiEnabled) {
 return;
-}
-} catch (Throwable ignored) {
 }
 if (ctx.checkSelfPermission(
 "android.permission.READ_CALL_LOG")
@@ -15493,7 +15576,7 @@ shops.toString()).apply();
 if (habitsChanged) {
 AiMemory.save(ctx, mem);
 }
-backfillTakeoutExpenses(ctx);
+backfillLedgerPayments(ctx);
 places.edit().putBoolean("shopHabit1246Done",
 true).apply();
 FileLog.i("Xinyu shop habit 1246 migration done");
@@ -15503,14 +15586,73 @@ FileLog.i("Xinyu shop habit 1246 migration fail "
 }
 }
 
-/** v1246: 支出补记——过去 7 天流水里的美团外卖
-* 付款逐行进支出账；recordExpense 按 ts+金额+
-* 店名去重，与前向分流重跑不重复记。 */
-private static void backfillTakeoutExpenses(Context ctx) {
+/** v1364: 本轮扫描有新条目进了核验队（进程内标
+* 志；扫描结束时由 scanLedgers 发广播叫
+* NotificationService 起来校验——扫描每 3 小时
+* 一轮，核验不等人手点）。 */
+private static volatile boolean sLedgerVerifyQueued1364 =
+        false;
+
+/** v1364: 统一通知记账管线入口（前向分流与补记
+* 共用）——本地识别一条通知，识别完的进核验队
+* 等 AI 校验；不是付款通知返回 false（调用方当
+* 没这回事）；金额缺失、内部转账不进队（金额缺
+* 失不硬记、内部转账不进收支账）；券提醒标
+* suspect 照样进队、AI 判完再决定丢不丢。返回
+* true 表示已入队。 */
+private static boolean ledgerNotifyCandidate(Context ctx,
+        String pkg, String label, String title,
+        String text, long ts) {
+    try {
+        LedgerNotify.Local loc = LedgerNotify.recognize(
+                pkg, label, title, text, ts,
+                LedgerNotify.smsPackage);
+        if (loc == null) return false;
+        if (loc.status == LedgerNotify.LOCAL_NO_AMOUNT) {
+            FileLog.i("LedgerNotify local=no-amount skip"
+                    + " pkg=" + pkg);
+            return false;
+        }
+        if (loc.status == LedgerNotify.LOCAL_SKIP) {
+            FileLog.i("LedgerNotify local=skip"
+                    + " internal-transfer pkg=" + pkg);
+            return false;
+        }
+        org.json.JSONObject item =
+                LedgerVerify.itemFromLocal(loc, pkg, label,
+                        title, text, ts);
+        if (item == null) return false;
+        if (!LedgerVerify.enqueue(ctx, item)) {
+            return false;
+        }
+        sLedgerVerifyQueued1364 = true;
+        FileLog.i("LedgerNotify local="
+                + LedgerNotify.statusName(loc.status)
+                + " shop=" + loc.shop
+                + (loc.shopBad.isEmpty() ? ""
+                        : " shopBad=" + loc.shopBad)
+                + " amt=" + loc.amount
+                + " pay=" + loc.pay
+                + " payTimeMissing=" + loc.payTimeMissing
+                + " cat=" + loc.category
+                + " pkg=" + pkg);
+        return true;
+    } catch (Throwable ignored) {
+        return false;
+    }
+}
+
+/** v1364: 支出/收入补记——过去 7 天流水里的付款与
+* 入账通知逐行进核验队；与前向分流共用
+* LedgerNotify.recognize，不直接进账，等 AI 校验
+* 完再记。美团通知也进队（预览口径：不按平台分
+* 路，AI 判重合时合并）。 */
+private static void backfillLedgerPayments(Context ctx) {
 try {
 long now = System.currentTimeMillis();
 SimpleDateFormat df = new SimpleDateFormat(
 "yyyy-MM-dd", Locale.US);
+int added = 0;
 for (int back = 0; back < 7; back++) {
 String ds = df.format(new java.util.Date(
 now - back * 86400000L));
@@ -15522,7 +15664,6 @@ for (String line: all.split("\\n")) {
 if (line.isEmpty()) continue;
 String[] p = line.split("\\u0001", -1);
 if (p.length < 6) continue;
-if (!"com.sankuai.meituan".equals(p[1])) continue;
 if ("1".equals(p[5])) continue;
 long ts;
 try {
@@ -15530,19 +15671,22 @@ ts = Long.parseLong(p[0]);
 } catch (Throwable t) {
 continue;
 }
-String both = p[3] + " " + p[4];
-if (!isMeituanTakeout(p[1], both)) continue;
-if (!both.contains("付款")
-&& !both.contains("支付")) continue;
-String amt = amountOf(both);
-double val = amountVal(amt);
-if (val <= 0) continue;
-String shop = cleanTakeoutShop(p[3], p[4]);
-MoneyLedger.recordExpense(ctx, val, amt,
-shop.isEmpty() ? "美团外卖" : shop,
-ts, "美团外卖付款通知");
+LedgerNotify.Local loc =
+LedgerNotify.recognize(p[1], p[2], p[3], p[4],
+ts, LedgerNotify.smsPackage);
+if (loc == null) continue;
+if (loc.status == LedgerNotify.LOCAL_SKIP) continue;
+if (loc.status == LedgerNotify.LOCAL_NO_AMOUNT) {
+continue;
+}
+org.json.JSONObject item =
+LedgerVerify.itemFromLocal(loc, p[1], p[2],
+p[3], p[4], ts);
+if (item == null) continue;
+if (LedgerVerify.enqueue(ctx, item)) added++;
 }
 }
+FileLog.i("Xinyu ledger backfill1363 queued=" + added);
 } catch (Throwable ignored) {
 }
 }

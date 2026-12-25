@@ -367,6 +367,11 @@ public final class SelfSupplement {
         } catch (Throwable t) {
             FileLog.i("SelfSupp judge apply fail " + t);
         }
+        // v1361: 转正间隔扫尾——到期该转的直接转正（不弹卡、不问他）。
+        try {
+            XinyuEnh.confirmDue(ctx);
+        } catch (Throwable ignored) {
+        }
     }
 
     /** v1315: 候选队读（AiKey 加密，与 points 同

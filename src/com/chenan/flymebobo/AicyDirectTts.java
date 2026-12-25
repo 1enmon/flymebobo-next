@@ -1104,6 +1104,17 @@ public class AicyDirectTts {
         } catch (Throwable t) {
             Log.i("flymebobo", "AicyDirectTts fail "
                     + t);
+            // v1362: 面板停播打断（requestStop 断连）
+            // 不是真失败——代次变了说明是开面板取
+            // 消的，单独报 panel-stop，上层不记失
+            // 败、不标 down、不回落；收尾采样也跳
+            // 过（与播途中各断流点同口径）。
+            if (sStopSeq != stopSeq0) {
+                r.status = ST_PLAYED_PARTIAL;
+                r.stage = "play";
+                r.detail = "panel-stop";
+                return r;
+            }
             if (track != null) {
                 finishPlay(r, track, am);
             }

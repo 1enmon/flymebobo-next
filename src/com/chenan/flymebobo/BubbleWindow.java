@@ -2168,6 +2168,15 @@ public class BubbleWindow {
     private long recoAt;
     private long recoSeq = -1;
     private String recoSuppressed;
+    // v1367: 换一首/换一部/不感兴趣点下去的旧卡快
+    // 照（id/名/文案＋点按时间）——补批在路上时按
+    // 它判定「正在换…」（见 RecoCard.swapPending）；新
+    // 卡到了（id/名/文案任一变了）或 120 秒超时
+    // （与补批在途 TTL 同值）就恢复。
+    private String recoSwapPendingId;
+    private String recoSwapPendingName;
+    private String recoSwapPendingText;
+    private long recoSwapPendingAt;
     // v1353: 最近一次卡片「放」/「打开看看」用的小窗
     // 值与窗口模式结果（随广播带到 App 进程记日志，
     // 面板在 SystemUI 进程、日志到不了导出文件）。
@@ -7381,21 +7390,20 @@ public class BubbleWindow {
         handler.postDelayed(r, 250);
     }
 
-    /** v1096: 验证码 AI 兜底发问（隐秘开关
-     * aiVcodeFallback 开 + AI 总开关开才发）：本
-     * 地提码没提出、红线谓词 looksLikeOcrVcode
-     * 判像验证码类，才把标题 + 全文托 NS 送当前
-     * 所选 AI 通道提取一次。同 key 只问一次。日
-     * 志只记 key，绝不落码明文。 */
+    /** v1096: 验证码 AI 兜底发问。v1358（wei
+     * 2026-12-23「验证码以后和其他一样」）：验
+     * 证码走标准核验管线——AI 总开关开着，本地
+     * 识别后交由 AI 校验一次（本地提没提出来都
+     * 问；红线谓词 looksLikeOcrVcode 判像验证码
+     * 类才问），发完整原文 + 本地结果，AI 的判
+     * 断为准（空码 = 拒收、清本地码；非空码须逐
+     * 字找回才作数）。同 key 只问一次。日志只记
+     * key，绝不落码明文。 */
     private void maybeAskAiVcode(NotifData data) {
-        // v1151: 安全区门控。v1153: 逐项撤掉、
-        // 只读安全开关。v1155: wei 改定——功能行
-        // 开关整行摘除，启停直接跟安全开关：安全
-        // 开（防护）时不问；安全关（开放）= 功能
-        // 启用、照常发问（AI 总开关仍是 AI 层总
-        // 闸、不算本功能的第二层开关）。
-        if (FeatureFlags.safetyMaster
-                || !FeatureFlags.aiEnabled
+        // v1358: 门只剩 AI 总开关（wei 2026-12-23：
+        // AI 总开关开了默认全部给予，安全开关取消、
+        // 不再拦核验）。
+        if (!FeatureFlags.aiEnabled
                 || data.key == null) {
             return;
         }
@@ -7421,6 +7429,11 @@ public class BubbleWindow {
             intent.putExtra("title",
                     data.title != null ? data.title : "");
             intent.putExtra("text", data.fullText());
+            // v1358: 把本地结果一起发过去（本地提
+            // 出的码，没有就是空串），AI 对照原文
+            // 核验、不是从头提取。
+            intent.putExtra("code",
+                    data.code != null ? data.code : "");
             app.sendBroadcast(intent);
             FileLog.i("VcodeAi ask key=" + data.key);
         } catch (Throwable ignored) {
@@ -7428,17 +7441,21 @@ public class BubbleWindow {
     }
 
     /** v1096: 验证码 AI 兜底结果回填（XposedEntry
-     * 收到 ACTION_VCODE_AI_RESULT 后调）：栈里还
-     * 在、且本地仍没码的条目才收——落码后与本地
-     * 码完全同一下游（自动复制走 autoCopyVerify-
-     * Code 同一门；码药丸 / 面板码条目随重建与刷
-     * 新出）。等待期间若已被本地解析成信息卡，
-     * 码类不进信息卡（红线不变），当场摘卡。日
-     * 志不落码明文。 */
+     * 收到 ACTION_VCODE_AI_RESULT 后调）。v1358
+     * （wei 2026-12-23）：核验回执——空码 = AI
+     * 拒收（本地码清掉）；非空码与本地码一致 =
+     * 核验通过（不动，不重抄、不重念）；非空码
+     * 与本地码不同 = 按原文纠正（重抄剪贴板、
+     * 按验证码播报开关补念）；本地没码时照旧落
+     * 码（与本地码完全同一下游）。等待期间若已
+     * 被本地解析成信息卡，码类不进信息卡（红线
+     * 不变），当场摘卡。日志不落码明文。 */
     public void onVcodeAiResult(final String key,
             final String code) {
-        if (key == null || code == null
-                || code.isEmpty()) {
+        // v1358: 空码也是回执（AI 拒收），要进
+        // 来清本地码；只有 key/code 双空（没回执）
+        // 才不处理。
+        if (key == null || code == null) {
             return;
         }
         handler.post(new Runnable() {
@@ -7451,11 +7468,39 @@ public class BubbleWindow {
                         break;
                     }
                 }
-                if (hit == null || hit.code != null) {
+                if (hit == null) {
                     FileLog.i("VcodeAi applied none"
-                            + " (gone or local)");
+                            + " (gone)");
                     return;
                 }
+                if (code.isEmpty()) {
+                    // v1358: AI 拒收——本地码没依据，
+                    // 清掉（同校对拒收口径）。
+                    if (hit.code != null) {
+                        hit.code = null;
+                        hit.codeLabel = null;
+                        hit.isPickupCode = false;
+                        FileLog.i("VcodeAi reject key="
+                                + key);
+                        if (lightPanelAdded
+                                && !lightPanelRecallMode) {
+                            rebuildLightPanelRows();
+                        }
+                        refreshLightDot();
+                    } else {
+                        FileLog.i("VcodeAi reject none key="
+                                + key);
+                    }
+                    return;
+                }
+                if (hit.code != null
+                        && hit.code.equals(code)) {
+                    // v1358: AI 核验通过，本地码是对
+                    // 的——不动，不重抄、不重念。
+                    FileLog.i("VcodeAi verified key=" + key);
+                    return;
+                }
+                boolean correcting = hit.code != null;
                 hit.code = code;
                 hit.codeLabel = "验证码";
                 hit.isPickupCode = false;
@@ -7463,19 +7508,20 @@ public class BubbleWindow {
                     removeInfoCardForKey(key);
                 }
                 autoCopyVerifyCode(code);
-                FileLog.i("VcodeAi applied hit");
+                FileLog.i(correcting
+                        ? "VcodeAi corrected key=" + key
+                        : "VcodeAi applied hit");
                 // v1209 wei 总规「语音播报开着所有都
                 // 念」：本地没认出、AI 兜底认出的码
                 // 原不补念，现补念专档句（与本地认
-                // 出同句同口）；安全开不念（漏斗红
-                // 线再兜一遍），回执不写码本身。
+                // 出同句同口）；回执不写码本身。
                 // v1245: AI 兜底认出的码同口径——不走
-                // 播报选择分级，只看验证码播报开关 +
-                // 安全开关（安全优先）；开关关着不补
-                // 念。到达那一下因码未知按分级判过，
-                // 这里只补念、不补别的。
-                if (!FeatureFlags.safetyMaster
-                        && FeatureFlags.readVcode) {
+                // 播报选择分级，只看验证码播报开关；
+                // v1358: 安全开关取消，只剩验证码播
+                // 报开关自己说了算。开关关着不补念。
+                // 到达那一下因码未知按分级判过，这
+                // 里只补念、不补别的。
+                if (FeatureFlags.readVcode) {
                     FileLog.i("Voice vcode-ai speak pkg="
                             + hit.pkg);
                     VoiceAnnouncer.speak(app,
@@ -7483,7 +7529,7 @@ public class BubbleWindow {
                             vcodeSpeakText(code), hit);
                 } else {
                     FileLog.i("Voice vcode-ai skip"
-                            + " (vcode off or safety on) pkg="
+                            + " (vcode off) pkg="
                             + hit.pkg);
                 }
                 refreshLightDot();
@@ -7500,8 +7546,9 @@ public class BubbleWindow {
      * 返回 true = 校对已占下这条通知（已问 / 已问
      * 过 / v605 或验证码兜底已占先），调用方不再
      * 排 v605；返回 false = 校对不适用（没东西可
-     * 校 / 种类不在范围 / AI 总开关关 / 安全开），
-     * 调用方回落 queueInfoAiCheck，行为不变。
+     * 校 / 种类不在范围 / AI 总开关关），调用方
+     * 回落 queueInfoAiCheck，行为不变。v1358:
+     * 安全开关取消，门只剩 AI 总开关。
      * 一条通知最多一次 AI：同 key 只问一次；v605
      * 已核对过（lightInfoAiChecked）或验证码兜底
      * 已问过（lightVcodeAiAsked）的，校对让路；
@@ -7536,11 +7583,10 @@ public class BubbleWindow {
                 lightProofreadAsked.clear();
             }
         }
-        // 门：AI 总开关开 + 安全关（跟验证码兜底
-        // v1096 同口径；安全开着默认不外送，本地
-        // 结果直接用）。
-        if (FeatureFlags.safetyMaster
-                || !FeatureFlags.aiEnabled) {
+        // v1358: 门只剩 AI 总开关（wei 2026-12-23：
+        // AI 总开关开了默认全部给予，安全开关取消、
+        // 不再拦核验）。
+        if (!FeatureFlags.aiEnabled) {
             return false;
         }
         lightInfoAiPending.remove(d.key);
@@ -7569,10 +7615,9 @@ public class BubbleWindow {
                     hasCard ? card.eventTime : 0L);
             intent.putExtra("title",
                     d.title != null ? d.title : "");
+            // v1358: 发完整原文（wei 2026-12-23「ai
+            // 校验必须发完整文本给他」），不截断。
             String full = d.fullText();
-            if (full != null && full.length() > 2000) {
-                full = full.substring(0, 2000);
-            }
             intent.putExtra("text", full != null ? full : "");
             app.sendBroadcast(intent);
             FileLog.i("InfoProofread ask key=" + d.key
@@ -7695,14 +7740,6 @@ public class BubbleWindow {
             }
             return;
         }
-        // 种类对不上只记日志、不翻本地的卡（v605 旧例）。
-        if (card != null && aiKind != null
-                && !aiKind.isEmpty()
-                && !aiKind.equals(card.kind)) {
-            FileLog.i("InfoProofread disagree kind local="
-                    + card.kind + " ai=" + aiKind
-                    + " key=" + key);
-        }
         boolean correct = "correct".equals(verdict);
         StringBuilder changed = new StringBuilder();
         InfoParse.Card oldSnap = null;
@@ -7718,6 +7755,23 @@ public class BubbleWindow {
             oldSnap.eventTime = card.eventTime;
             oldSnap.endTime = card.endTime;
             oldId = card.id;
+        }
+        // v1358: 种类对不上以 AI 为准（wei 2026-12-23：
+        // 本地识别后交由 AI 校验，AI 的判断为准）——
+        // AI 的种类是已知种类才改本地卡（id/fp 跟着
+        // 换前缀，尾部重 key 逻辑照旧）；AI 给了不
+        // 认识的种类只记日志、不翻卡。放在 oldSnap
+        // 之后，oldId 仍是改前的 id。
+        if (card != null && aiKind != null
+                && !aiKind.isEmpty()
+                && !aiKind.equals(card.kind)) {
+            FileLog.i("InfoProofread disagree kind local="
+                    + card.kind + " ai=" + aiKind
+                    + " key=" + key);
+            if (InfoParse.isKnownInfoKind(aiKind)) {
+                InfoParse.rekeyInfoCardKind(card, aiKind);
+                changed.append("kind,");
+            }
         }
         if (correct) {
             // 码：只纠正已有的本地码（本地没码时不
@@ -8652,23 +8706,23 @@ public class BubbleWindow {
     }
 
     /** v605: 信息卡 AI 兜底+核对排队（wei 定：开了
-     * AI 就启用，本地+AI 同时核对）。红线同 AI 组
-     * 包：带码条目与含验证码字样的永不外送。3 秒防
-     * 抖批发；同 key@postTime 只核对一次。 */
+     * AI 就启用，本地+AI 同时核对）。3 秒防抖批
+     * 发；同 key@postTime 只核对一次。
+     * v1358（wei 2026-12-23「验证码以后和其他一
+     * 样」）：带码条目与含验证码字样的通知也进批
+     * 量核验——带码的进，验证码文本也进；核验要
+     * 同时收到本地识别结果（种类＋码）与完整原文
+     * （见 sendInfoAiRequest），AI 的种类判断为
+     * 准。旧「带码条目与含验证码字样的永不外送」
+     * 红线自此废止。 */
     private void queueInfoAiCheck(NotifData d) {
         if (!FeatureFlags.aiEnabled
                 || !FeatureFlags.infoCards
-                || d == null || d.key == null
-                || d.code != null) {
+                || d == null || d.key == null) {
             return;
         }
         String sig = d.key + "@" + d.postTime;
         if (lightInfoAiChecked.contains(sig)) {
-            return;
-        }
-        String hay = (d.title == null ? "" : d.title)
-                + (d.fullText() == null ? "" : d.fullText());
-        if (hay.contains("验证码") || hay.contains("校验码")) {
             return;
         }
         lightInfoAiPending.put(d.key, d);
@@ -8702,17 +8756,21 @@ public class BubbleWindow {
             InfoParse.Card cur = id != null
                     ? lightInfoCards.get(id) : null;
             String t = d.title == null ? "" : d.title;
+            // v1358: 正文发完整（wei 2026-12-23「ai
+            // 校验必须发完整文本给他」），不截断。
             String x = d.fullText() == null
                     ? "" : d.fullText();
-            if (x.length() > 220) {
-                x = x.substring(0, 220);
-            }
             blob.append(d.key).append('\u0001')
                     .append(cur != null ? cur.kind : "")
                     .append('\u0001')
                     .append(t).append('\u0001')
                     .append(x).append('\u0001')
                     .append(d.pkg == null ? "" : d.pkg)
+                    .append('\u0001')
+                    // v1358: 第 6 段 = 本地已提的码
+                    // （没有就是空串），AI 对照原文核
+                    // 验本地结果用。
+                    .append(d.code == null ? "" : d.code)
                     .append('\n');
             lightInfoAiChecked.add(d.key + "@" + d.postTime);
             n++;
@@ -8736,9 +8794,12 @@ public class BubbleWindow {
      * 每行：key\u0001kind\u0001title\u0001sub\u0001eventMillis
      * \u0001copyText。处置口径：本地没认出而 AI 认
      * 出 → 补卡（标 AI 识别）；本地已认出 → AI 只补
-     * 本地缺的事件时间（提醒跟着排），种类对不上只
-     * 记日志不翻本地的卡（本地规则对已知格式是确
-     * 定性的，AI 会看错）。 */
+     * 本地缺的事件时间（提醒跟着排）。
+     * v1358（wei 2026-12-23：AI 的判断为准）：种
+     * 类对不上 → 本地卡种类改成 AI 的（id/fp 跟
+     * 着换前缀）；AI 判 none → 本地卡撤掉（同校
+     * 对拒收口径）。旧「种类对不上只记日志不翻
+     * 本地的卡」口径自此废止。 */
     public void onAiInfoResult(String blob) {
         if (blob == null || blob.isEmpty()) {
             return;
@@ -8816,9 +8877,18 @@ public class BubbleWindow {
                     ? lightInfoCards.get(id) : null;
             if ("none".equals(kind)) {
                 if (cur != null) {
+                    // v1358: AI 判 none = 本地卡没依据，
+                    // 撤卡（同校对拒收口径）。
+                    lightInfoCards.remove(cur.id);
+                    lightInfoKeyToId.remove(key);
+                    if (cur.eventTime > 0) {
+                        sendInfoRemind(false, cur);
+                    }
+                    sendInfoCalendar(false, cur);
                     FileLog.i("Light info ai disagree(none)"
                             + " local=" + cur.kind
                             + " key=" + key);
+                    changed = true;
                 }
                 continue;
             }
@@ -8909,9 +8979,37 @@ public class BubbleWindow {
                 }
                 changed = true;
             } else if (!kind.equals(cur.kind)) {
+                // v1358: AI 判的种类为准，本地卡种类
+                // 改成 AI 的（id/fp 跟着换前缀；旧 id
+                // 条目摘掉、映射改指新 id）。
+                String oldKind = cur.kind;
+                String oldId = cur.id;
+                InfoParse.rekeyInfoCardKind(cur, kind);
+                if (cur.id != null && !cur.id.equals(oldId)) {
+                    lightInfoCards.remove(oldId);
+                    lightInfoCards.put(cur.id, cur);
+                    lightInfoKeyToId.put(key, cur.id);
+                }
                 FileLog.i("Light info ai disagree kind"
-                        + " local=" + cur.kind + " ai=" + kind
+                        + " local=" + oldKind + " ai=" + kind
                         + " key=" + key);
+                if (cur.eventTime <= 0 && ev > 0) {
+                    cur.eventTime = ev;
+                    FileLog.i("Light info ai fill time kind="
+                            + kind + " key=" + key);
+                    if (FeatureFlags.infoRemind
+                            && ("train".equals(kind)
+                                    || "flight".equals(kind)
+                                    || "movie".equals(kind)
+                                    || "show".equals(kind)
+                                    || "bus".equals(kind)
+                                    || "ticket".equals(kind)
+                                    || "meeting".equals(kind))) {
+                        sendInfoRemind(true, cur);
+                    }
+                    sendInfoCalendar(true, cur);
+                }
+                changed = true;
             } else if (cur.eventTime <= 0 && ev > 0) {
                 cur.eventTime = ev;
                 FileLog.i("Light info ai fill time kind="
@@ -16625,14 +16723,31 @@ public class BubbleWindow {
         // ——卡要留在面板上等补批结果（备选直接换新
         // 卡、补批到了上新卡、没新的老卡带话回来）；
         // 抑制只给真正消费/丢弃卡的动作（放/打开看
-        // 看/不要/不感兴趣）。之前这里无条件抑制，
+        // 看/不要）。之前这里无条件抑制，
         // 补批回来的同 id 老卡被 peek 拦住、面板上再
         // 也看不见（2026-12-20 05:49 日志：
         // recoSuppressed=reco-test-drama-…、peek=null）。
-        if (!"next".equals(act)) {
+        // v1367: 不感兴趣也一样不抑制——它现在走与换
+        // 一首同一条前进路（备选里取 / 备选走完补批），
+        // 补批也可能把同 id 老卡带话留回来。
+        if (!"next".equals(act) && !"dislike".equals(act)) {
             recoSuppressed = c.id;
             recoCache = null;
             recoAt = 0;
+        }
+        // v1367: 换一首/换一部/不感兴趣——旧卡快照留
+        // 着等补批结果（按钮显示「正在换…」，见
+        // buildRecoCard）；其它动作清掉快照。
+        if ("next".equals(act) || "dislike".equals(act)) {
+            recoSwapPendingId = c.id;
+            recoSwapPendingName = c.name;
+            recoSwapPendingText = c.text;
+            recoSwapPendingAt = System.currentTimeMillis();
+        } else {
+            recoSwapPendingId = null;
+            recoSwapPendingName = null;
+            recoSwapPendingText = null;
+            recoSwapPendingAt = 0;
         }
         rebuildLightPanelRows();
     }
@@ -16984,6 +17099,13 @@ public class BubbleWindow {
         final boolean isStyle = c.style != null
                 && !c.style.isEmpty()
                 && (isSong || isVideo);
+        // v1367: 正在换——点换后补批在路上时，旧卡留
+        // 着，换一首/换一部按钮显示「正在换…」且不
+        // 可点（不感兴趣也一样）；放照常可用。
+        final boolean swapping = RecoCard.swapPending(
+                recoSwapPendingId, recoSwapPendingName,
+                recoSwapPendingText, recoSwapPendingAt,
+                c, System.currentTimeMillis());
         String[][] btns = isStyle
                 ? new String[][]{
                         {isSong ? "play" : "open",
@@ -16999,7 +17121,17 @@ public class BubbleWindow {
             final String act = btns[i][0];
             android.widget.TextView b =
                     new android.widget.TextView(app);
-            b.setText(btns[i][1]);
+            String label = btns[i][1];
+            boolean disabled = false;
+            if (swapping) {
+                if ("next".equals(act)) {
+                    label = "正在换…";
+                    disabled = true;
+                } else if ("dislike".equals(act)) {
+                    disabled = true;
+                }
+            }
+            b.setText(label);
             b.setTextSize(12.5f);
             b.setGravity(Gravity.CENTER);
             b.setPadding(dp(4), dp(7), dp(4), dp(7));
@@ -17026,6 +17158,10 @@ public class BubbleWindow {
                                     .WRAP_CONTENT, 1f);
             if (i > 0) blp.leftMargin = dp(8);
             b.setLayoutParams(blp);
+            if (disabled) {
+                b.setEnabled(false);
+                b.setAlpha(0.55f);
+            }
             b.setOnClickListener(
                     new View.OnClickListener() {
                 @Override
@@ -22837,10 +22973,11 @@ public class BubbleWindow {
                 && !d.isPickupCode) {
             // v1245: 验证码 carve-out——不走播报选择
             // 的分级（supersede v1244「验证码按普通
-            // 对待」的口径），只看验证码播报开关 +
-            // 安全开关（安全开照旧整条不念，安全优先）。
-            return FeatureFlags.readVcode
-                    && !FeatureFlags.safetyMaster;
+            // 对待」的口径），只看验证码播报开关。
+            // v1358: 安全开关取消，验证码播报开关自
+            // 己说了算（wei 2026-12-23「开关显现出
+            // 来」「给用户自行决定要不要播报」）。
+            return FeatureFlags.readVcode;
         }
         return impReadIsCodeBypass(d)
                 || impReadWillRead(impReadGrade(d));
@@ -28299,15 +28436,16 @@ public class BubbleWindow {
      * 且非打码状态才连内容一起报，打码时永不带。 */
     private String msgRemindLabel(NotifData d) {
         // v1188: 验证码专档（wei 点定「这个验证码
-        // 就算消息提醒里面的」）——安全关时验证码
-        // 优先组专档句：先于带内容分支（不许把短
-        // 信原文截一段带出来念）、也先于「给你发
-        // 消息了」分支；药丸显示与 NODE_MSG 语音
-        // 共用本组词，念的看的一字不差。安全开不
-        // 进本支——组词维持现状不带码、语音侧红线
-        // 照旧；取件码不进本支。
+        // 就算消息提醒里面的」）——验证码播报开关
+        // 开时验证码优先组专档句：先于带内容分支
+        // （不许把短信原文截一段带出来念）、也先
+        // 于「给你发消息了」分支；药丸显示与
+        // NODE_MSG 语音共用本组词，念的看的一字不
+        // 差。开关关不进本支——组词维持现状不带码、
+        // 语音侧红线照旧；取件码不进本支。v1358:
+        // 安全开关取消，门只剩验证码播报开关。
         if (d.code != null && !d.isPickupCode
-                && !FeatureFlags.safetyMaster) {
+                && FeatureFlags.readVcode) {
             return vcodeSpeakText(d.code);
         }
         String[] parts = msgSenderParts(d);
@@ -28333,21 +28471,15 @@ public class BubbleWindow {
         // 等待遇走下面各档组词（wei 定「开了就跟
         // 正常通知一样」）；关时维持现行整条不念。
         // v1155: wei 改定——开关行整行摘除，启停
-        // 直接跟安全开关：安全关（开放）= 不拦截；
-        // 安全开（防护）= 整条不念。
-        // v1188: wei 改定——安全关不再落普通三档
+        // 直接跟安全开关。v1358: 安全开关取消，拦
+        // 截只跟验证码播报开关（开 = 不拦截、走专
+        // 档句；关 = 整条不念）。
+        // v1188: wei 改定——开关开时不再落普通三档
         // 组词，改走紧随其后的验证码专档句（与消
-        // 息提醒 msgRemindLabel 同句）；安全开拦
+        // 息提醒 msgRemindLabel 同句）；开关关拦
         // 截一字不变。
-        if (d.code != null && !d.isPickupCode
-                && FeatureFlags.safetyMaster) {
-            FileLog.i("Voice arrival skip vcode pkg="
-                    + d.pkg);
-            return;
-        }
         // v1245: 验证码播报开关（carve-out，不走分
-        // 级）：关着不念专档句；安全开已在上面拦下
-        // （安全优先），走到这里安全必为关。
+        // 级）：关着不念专档句。
         if (d.code != null && !d.isPickupCode
                 && !FeatureFlags.readVcode) {
             FileLog.i("Voice arrival skip vcode-off pkg="
@@ -28357,7 +28489,7 @@ public class BubbleWindow {
         // v1188: 验证码专档——非消息类应用的验证
         // 码通知（银行 App 推送带码等）走这里，消
         // 息类在 msgRemindLabel 同句收口。走到这
-        // 里安全必为关（安全开已在上面整条拦下）：
+        // 里开关必为开：
         // 不再落普通三档组词（应用档/标题档组不
         // 出码、完整档会把原文全文念出来），直接
         // 念专档句，同一条通知只出这一句；下游闸
@@ -30811,6 +30943,18 @@ public class BubbleWindow {
      * 即撤的即时性就靠这一跳，不等下一轮。 */
     public void onTodoChanged() {
         if (lightPanelAdded && !lightPanelRecallMode) {
+            rebuildLightPanelRows();
+        }
+    }
+
+    /** v1367: 推荐卡队变了（补批新卡到了 / 备选写
+     * 回 / 主推换位 / 卡撤了）就重刷面板——面板开
+     * 着当场换，不等下次开面板（10:03 换一首三下
+     * 没换的根因：队变了没人告诉面板）。 */
+    public void onRecoChanged() {
+        if (lightPanelAdded && !lightPanelRecallMode) {
+            relayPanelLine(
+                    "RecoCard panel refresh reco-changed");
             rebuildLightPanelRows();
         }
     }
@@ -37491,8 +37635,9 @@ public class BubbleWindow {
             // 通知播报：造一条普通通知走 speak-
             // Arrival 全链（码类门/详细程度三档/
             // 组词原样）。验证码播报无独立通道、
-            // 与本项同链（安全开时在组词前整条
-            // 拦、安全关时同等待遇）。
+            // 与本项同链（验证码播报开关关时在组
+            // 词前整条拦、开时同等待遇；v1358 安
+            // 全开关取消）。
             NotifData d = new NotifData(
                     "voice-test-arrival",
                     "com.chenan.flymebobo",
@@ -40400,17 +40545,17 @@ public class BubbleWindow {
                             data.cabinet = extractCabinet(
                                     data.title, data.fullText());
                         }
-                    } else {
-                        // v1096: 验证码 AI 兜底（隐秘开
-                        // 关 aiVcodeFallback，默认关）——
-                        // 本地没提出、且红线谓词判像验证
-                        // 码类，才托 NS 送当前 AI 通道提
-                        // 取一次；同 key 只问一次，结果经
-                        // onVcodeAiResult 回填（与本地码
-                        // 同一下游）。AI 总开关关时不问，
-                        // 通道不可用由 NS 侧静默跳过。
-                        maybeAskAiVcode(data);
                     }
+                }
+                // v1358: 验证码走标准核验管线（wei
+                // 2026-12-23：验证码以后和其他一样，
+                // 开了 AI 就本地识别、交由 AI 校验）——
+                // 本地提没提出来都问 AI 核验一次（发
+                // 完整原文 + 本地结果；同 key 只问一
+                // 次；红线谓词与 AI 总开关门在
+                // maybeAskAiVcode 里）。
+                if (FeatureFlags.code) {
+                    maybeAskAiVcode(data);
                 }
                 boolean freshLight = true;
                 if (data.key != null) {

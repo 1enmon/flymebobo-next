@@ -368,40 +368,13 @@ public class FeatureFlags {
     public static volatile boolean aiClsScene = true;
     // v1151: 安全区两级显形（wei 定，取代 v1096
     // 的点版本号 7 次隐秘解锁——暗门整套取消）。
-    // v1153: wei 改定，九项逐项开关全部撤掉、叠
-    // 成一个安全开关（覆盖 v1151 逐项设计）：
-    // safetyMaster = 安全开关，默认开。开 = 防
-    // 护状态：九类敏感能力（原九项清单范围）整
-    // 体锁定——功能页对应开关不显形、消费点不
-    // 放行；关 = 先过强制 10 秒风险告知（总闸定
-    // 稿文案）、确认后九类能力整体开放（功能页
-    // 全显形可用，各功能自己的日常开关照常管自
-    // 己）；关→开恢复防护不弹、无摩擦。九项的
-    // 消费点门控自此只读这一个开关（原逐项键
-    // secAiOut / secVcodeAi / secVcodeSpeak /
-    // secCallerId / secDataVia / secContacts /
-    // secLocation / secUsage / secCfgKeys 全部
-    // 退役：字段、set/load 分支、UI 行一并摘除，
-    // load 里仅为存量承接判定只读一次）。
-    // v1184: wei 定版——只把「AI 素材外送」一
-    // 类拿出安全开关：借道与自带 Key 两条 AI
-    // 腿的 safety 拦点摘除，摘要/打标/心语等
-    // AI 生成不再读本开关（AI 总开关照旧管）。
-    // 其余八类（验证码兜底/播报、黄页、通讯录
-    // 与通话记录、位置采样、使用采样、配置共
-    // 享带钥匙、数据走主设备）门控一字未动；
-    // 落盘值与承接推导不变。
-    public static volatile boolean safetyMaster =
-            true;
-    // v1153: 存量承接标记——v1151 时代九项逐项
-    // 全开的用户，升级后 safetyMaster 初值承接
-    // 为关（已开放，不夺已有），本标记置 true 供
-    // 安全区灰字注明状态来源；用户亲手拨过安全
-    // 开关后由 UI 侧清 prefs 标记、本字段不再置。
-    public static volatile boolean
-            safetyOpenInherited = false;
-    private static boolean safetyInheritLogged =
-            false;
+    // v1358（wei 2026-12-23「取消我的里面的的安
+    // 全开关」）：安全开关整件取消——本字段、承接
+    // 标记、load 初值推导与三处静态助手（已落盘
+    // 判定 / 九项承接判定 / 有效值口径）一并摘
+    // 除；原来读它的门控改读 AI 总开关（AI 开 =
+    // 默认全部给予）或验证码播报开关（播报类），
+    // 见各消费点 v1358 注释。
     // v1096: 验证码 AI 兜底（默认关）——本地提码
     // 没提出、且红线谓词判像验证码类时，才把文本
     // 送当前所选 AI 通道提取一次；提出后与本地码
@@ -506,8 +479,9 @@ public class FeatureFlags {
             false;
     // v1156: 语音播报委托主设备的启用态（数据走
     // 主设备·语音腿）——与 aiTts 四值同路：App
-    // 进程的 CfgShare 按「本机是从设备 + 安全关」
-    // 算好、经 SettingsStore.syncCfgShareMirror
+    // 进程的 CfgShare 按「本机是从设备 + AI 开」
+    // （v1358 安全开关取消）算好、经 Settings-
+    // Store.syncCfgShareMirror
     // 同步进镜像、load 时读。VoiceAnnouncer 只
     // 凭它决定播报先走委托腿；链路在不在、主设
     // 备应不应答由 App 进程接单时实时判，委托不
@@ -1986,10 +1960,6 @@ public class FeatureFlags {
             aiVcodeFallback = enabled;
             FileLog.i("Light aiVcodeFallback -> "
                     + (enabled ? "on" : "off"));
-        } else if ("safetyMaster".equals(key)) {
-            safetyMaster = enabled;
-            FileLog.i("Light safetyMaster -> "
-                    + (enabled ? "on" : "off"));
         } else if ("aiTodayLine".equals(key)) {
             aiTodayLine = enabled;
             FileLog.i("Light aiTodayLine -> "
@@ -2593,43 +2563,10 @@ public class FeatureFlags {
                     "verdictEvBt", prefs, true);
             verdictQuorum2of4 = fileOrPrefsBool(
                     "verdictQuorum2of4", prefs, true);
-            // v1153: 安全开关初值（覆盖 v1151 的逐
-            // 项 load）——存量承接按不夺已有：①
-            // safetyMaster 已落盘（用户亲手拨过或导
-            // 入恢复过）→ 以落盘值为准；② 未落盘且
-            // v1151 九项逐项的有效值全开（两验证码
-            // 项的有效值带 v1096 点版本号解锁承接、
-            // 与 v1151 load 同口径）→ 承接为关（已
-            // 开放），safetyOpenInherited 置 true
-            // 供安全区灰字注明来源；③ 其余 → 默认
-            // 开（防护）。九项旧键自此只读不写、键
-            // 本身退役。
-            // v1155: 初值计算收进 safetyMaster-
-            // Effective / safetyLegacyAllNineOpen
-            // 两个静态助手（全树唯一口径——各进
-            // 程 load 与 CfgShare / MorningReceiver
-            // / MemoryFacts / UsageFacts 的直读点
-            // 同走这一处，不再各读各的裸 prefs，
-            // 杜绝门控值分叉）。
-            boolean masterStored =
-                    safetyMasterStored(prefs);
-            if (masterStored) {
-                safetyMaster = fileOrPrefsBool(
-                        "safetyMaster", prefs, true);
-                safetyOpenInherited = false;
-            } else {
-                boolean allNineOpen =
-                        safetyLegacyAllNineOpen(prefs);
-                safetyMaster = !allNineOpen;
-                safetyOpenInherited = allNineOpen;
-                if (allNineOpen
-                        && !safetyInheritLogged) {
-                    safetyInheritLogged = true;
-                    FileLog.i("Light safetyMaster init"
-                            + "=off (inherited: v1151"
-                            + " all nine items open)");
-                }
-            }
+            // v1358: 安全开关已取消（wei 2026-12-23），
+            // 本处初值推导整段摘除；九项旧键自此只读
+            // 不写、键本身退役（存量落盘值无人消费、
+            // 自然失效）。
             aiVcodeFallback = fileOrPrefsBool(
                     "aiVcodeFallback", prefs, false);
             voiceVcodeSpeak = fileOrPrefsBool(
@@ -2922,70 +2859,6 @@ public class FeatureFlags {
             return v;
         }
         return prefs.getBoolean(key, def);
-    }
-
-    /** v1155: safetyMaster 是否已落盘（镜像文件
-     *  或 prefs 任一有键）——落盘值永远优先于承
-     *  接推导（用户亲手拨过/导入恢复过）。 */
-    public static boolean safetyMasterStored(
-            SharedPreferences prefs) {
-        return SettingsStore.fileFeature(
-                        "safetyMaster") != null
-                || (prefs != null && prefs.contains(
-                        "safetyMaster"));
-    }
-
-    /** v1155: v1151 九项逐项有效值是否全开（承接
-     *  推导的输入；两验证码项带 v1096 解锁兜底，
-     *  与 v1153 load 原口径一字不动）。 */
-    public static boolean safetyLegacyAllNineOpen(
-            SharedPreferences prefs) {
-        if (prefs == null) {
-            return false;
-        }
-        boolean legacyVcodeUnlock = fileOrPrefsBool(
-                "vcodeSecretUnlocked", prefs, false);
-        return fileOrPrefsBool("secAiOut", prefs,
-                        false)
-                && fileOrPrefsBool("secVcodeAi",
-                        prefs, legacyVcodeUnlock)
-                && fileOrPrefsBool("secVcodeSpeak",
-                        prefs, legacyVcodeUnlock)
-                && fileOrPrefsBool("secCallerId",
-                        prefs, false)
-                && fileOrPrefsBool("secDataVia",
-                        prefs, false)
-                && fileOrPrefsBool("secContacts",
-                        prefs, false)
-                && fileOrPrefsBool("secLocation",
-                        prefs, false)
-                && fileOrPrefsBool("secUsage",
-                        prefs, false)
-                && fileOrPrefsBool("secCfgKeys",
-                        prefs, false);
-    }
-
-    /** v1155: 安全开关有效值——全树唯一口径。安
-     *  全区（MainActivity 物化后读 prefs）、各进
-     *  程 FeatureFlags.safetyMaster（load 同此计
-     *  算）、CfgShare / MorningReceiver /
-     *  MemoryFacts / UsageFacts 的直读点都收敛
-     *  到这里：已落盘 → 落盘值；未落盘 → 九项全
-     *  开承接为关（开放）、其余默认开（防护）。
-     *  prefs 可为 null（只剩镜像/默认兜底）。 */
-    public static boolean safetyMasterEffective(
-            SharedPreferences prefs) {
-        if (safetyMasterStored(prefs)) {
-            Boolean v = SettingsStore.fileFeature(
-                    "safetyMaster");
-            if (v != null) {
-                return v.booleanValue();
-            }
-            return prefs != null
-                    && prefs.getBoolean(
-                            "safetyMaster", true);
-        }
-        return !safetyLegacyAllNineOpen(prefs);
     }
 
     /** v1059: 带播种的读法——文件与 prefs 两处都没有该键

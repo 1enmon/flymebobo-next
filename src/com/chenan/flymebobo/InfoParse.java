@@ -1723,6 +1723,55 @@ public class InfoParse {
 
     // ---------- v714: AI 补卡可信度门 ----------
 
+    /** v1358: 已知的信息卡种类（批量核对与校对
+     * 两路共用：AI 判的种类只有是已知种类，才拿
+     * 来纠正本地卡）。 */
+    public static boolean isKnownInfoKind(String kind) {
+        return "train".equals(kind) || "flight".equals(kind)
+                || "courier".equals(kind) || "movie".equals(kind)
+                || "show".equals(kind) || "bus".equals(kind)
+                || "ticket".equals(kind) || "meeting".equals(kind)
+                || "bill".equals(kind);
+    }
+
+    /** v1358: 卡种类纠正后 id/fp 跟着换前缀——本地
+     * 卡 id 形如 kind:…、fp 形如 kind|…，AI 卡 id
+     * 形如 ai:kind:…、fp 形如 ai|kind|…；前缀对不
+     * 上（手工卡等）只改种类、不动 id/fp。调用方
+     * 负责在 lightInfoCards / lightInfoKeyToId 里
+     * 重 key（旧 id 摘掉、新 id 挂上）。 */
+    public static void rekeyInfoCardKind(Card card,
+            String newKind) {
+        if (card == null || newKind == null
+                || newKind.isEmpty()) {
+            return;
+        }
+        String oldKind = card.kind;
+        card.kind = newKind;
+        if (card.id != null) {
+            if (oldKind != null
+                    && card.id.startsWith(oldKind + ":")) {
+                card.id = newKind
+                        + card.id.substring(oldKind.length());
+            } else if (oldKind != null && card.id.startsWith(
+                    "ai:" + oldKind + ":")) {
+                card.id = "ai:" + newKind + card.id.substring(
+                        3 + oldKind.length());
+            }
+        }
+        if (card.fp != null) {
+            if (oldKind != null
+                    && card.fp.startsWith(oldKind + "|")) {
+                card.fp = newKind
+                        + card.fp.substring(oldKind.length());
+            } else if (oldKind != null && card.fp.startsWith(
+                    "ai|" + oldKind + "|")) {
+                card.fp = "ai|" + newKind + card.fp.substring(
+                        3 + oldKind.length());
+            }
+        }
+    }
+
     /** AI 认出的种类要在原文里找到对应种类的硬
      * 证据才放行出卡：快递要有单号或明确的物流状
      * 态、火车票要有车次、机票要有航班号、账单要

@@ -23,8 +23,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *   .ttsViaPrimary 向主设备要合成成品，PCM 落盘
  *   /sdcard/flymebobo/primary_tts/ 后以 ACTION_
  *   REPLY（id/ok/path/bytes/ms/leg/why）回给
- *   SystemUI 播放。委托门（从设备＋安全关）在
- *   CfgShare.dataViaPrimary 收口，本类接单时再
+ *   SystemUI 播放。委托门（从设备＋AI 开；v1358
+ *   安全开关取消）在 CfgShare.dataViaPrimary 收
+ *   口，本类接单时再
  *   验一次，不合直接回 via-off、不发请求。
  * - 主设备侧：CfgShare.serve 的 tts 服务先走
  *   本类的 captureBorrow——向本机 SystemUI 的

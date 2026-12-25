@@ -163,6 +163,9 @@ public class XposedEntry extends XposedModule {
     // v620: Aicy 借道（同 QQ 套路：onCreate 钩子 + 立即初始化）。
     private static volatile boolean aicyInitialized = false;
     private static ClassLoader aicyClassLoader;
+    // v1364: 微信记账钩子整件撤掉（v1363 勾账单/聊天
+    // 记录那条线 wei 2026-12-24 18:55 叫停；记账只
+    // 走通知，不再进微信进程）。
     // v955: 瘦身派发线（同套路）。
     private static volatile boolean sceneInitialized = false;
     private static ClassLoader sceneClassLoader;
@@ -1252,6 +1255,10 @@ public class XposedEntry extends XposedModule {
         // AI 确认后即留/即撤的即时性就靠这一跳）。
         filter.addAction(
                 MorningReceiver.ACTION_TODO_CHANGED);
+        // v1367: 推荐卡队变了就重刷面板（补批新卡到了
+        // 当场换，不等下次开面板）。
+        filter.addAction(
+                MorningReceiver.ACTION_RECO_CHANGED);
         filter.addAction(MorningReceiver.ACTION_NUDGE);
         // v1141: 下班提前提醒（只闪不语音）。
         filter.addAction(MorningReceiver.ACTION_WORKOFF);
@@ -2896,6 +2903,16 @@ public class XposedEntry extends XposedModule {
                     BubbleWindow bw = BubbleWindow.getInstance();
                     if (bw != null) {
                         bw.onTodoChanged();
+                    }
+                    return;
+                }
+                // v1367: 推荐卡队变了——重刷面板（补批新
+                // 卡到了当场换，不等下次开面板）。
+                if (MorningReceiver.ACTION_RECO_CHANGED
+                        .equals(intent.getAction())) {
+                    BubbleWindow bw = BubbleWindow.getInstance();
+                    if (bw != null) {
+                        bw.onRecoChanged();
                     }
                     return;
                 }

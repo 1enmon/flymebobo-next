@@ -8681,11 +8681,12 @@ public class VoiceAnnouncer {
             // 偷念前半句）。v1096: 隐秘开关「验证码
             // 播报」开时本红线整条让位。v1155: wei
             // 改定——功能行开关整行摘除，启停直接跟
-            // 安全开关：安全关（开放）= 让位、验证码
-            // 与普通通知完全同等待遇走全管线；安全
-            // 开（防护）= 红线照旧整条丢弃。
+            // 安全开关。v1358: 安全开关取消，启停只
+            // 跟验证码播报开关：开 = 让位、验证码与
+            // 普通通知完全同等待遇走全管线；关 = 红
+            // 线照旧整条丢弃。
             if (chunks != null
-                    && FeatureFlags.safetyMaster) {
+                    && !FeatureFlags.readVcode) {
                 // 分片时验证码红线只丢命中的那一片，
                 // 不整条早报陪葬。
                 java.util.List<String> kept =
@@ -8703,12 +8704,12 @@ public class VoiceAnnouncer {
                 chunks = kept;
             }
             if (chunks == null
-                    && FeatureFlags.safetyMaster
+                    && !FeatureFlags.readVcode
                     && containsVcode(clean)) {
                 log("Voice drop vcode node="
                         + nodeName(node));
                 reportTestBlock("没出声：文案被验"
-                        + "证码红线拦下（安全开关开）");
+                        + "证码红线拦下（验证码播报关）");
                 return;
             }
             Context ac = appCtx;
@@ -8998,13 +8999,15 @@ public class VoiceAnnouncer {
                 // 码，形式上仍过一遍）。v1096: 同
                 // speak()，隐秘开关开时让位。v1155:
                 // 同 speak() 改读安全开关（见上）。
-                if (FeatureFlags.safetyMaster
+                // v1358: 同 speak() 改读验证码播报
+                // 开关（见上）。
+                if (!FeatureFlags.readVcode
                         && containsVcode(text)) {
                     log("Voice drop vcode node="
                             + nodeName(NODE_ARRIVAL));
                     reportTestBlock("没出声：文案被"
-                            + "验证码红线拦下（安全开"
-                            + "关开）");
+                            + "验证码红线拦下（验证码播"
+                            + "报关）");
                     return;
                 }
                 long now = System.currentTimeMillis();
@@ -10538,7 +10541,7 @@ public class VoiceAnnouncer {
                             .parseVoiceSpeaker(
                                     FeatureFlags
                                             .voiceSpeaker)
-                    + " -> system tts (no down;"
+                    + " (no down; next leg ownkey;"
                     + " retry next speak)");
             log("Tts src=none why=no-token"
                     + ownKeyWhySuffix());
@@ -10554,7 +10557,7 @@ public class VoiceAnnouncer {
                     + " speaker="
                     + (tr.first401 == null ? ""
                             : tr.first401.speaker)
-                    + " -> system tts (no down)");
+                    + " (no down; next leg ownkey)");
             return 0;
         }
         if (tr.failKind == 3) {
@@ -10594,6 +10597,16 @@ public class VoiceAnnouncer {
                 == AicyDirectTts.ST_PLAYED_PARTIAL) {
             lastPlayedMs = r.audioBytes * 1000L
                     / (AicyDirectTts.SAMPLE_RATE * 2L);
+            // v1362: 面板停播打断（detail=
+            // panel-stop）不是真失败——不记
+            // TTS-LEDGER fail、不标 down、不回
+            // 落；这条就此结束。
+            if ("panel-stop".equals(r.detail)) {
+                log("Voice direct panel-stop node="
+                        + nodeName(it.node)
+                        + " (no down, no fail, no fallback)");
+                return 2;
+            }
             log("Voice direct partial node="
                     + nodeName(it.node) + " (" + r
                     + ") (no fallback, avoid double)");
@@ -10613,7 +10626,7 @@ public class VoiceAnnouncer {
             // 到底回了什么一眼见分晓。
             log("Voice direct no-audio node="
                     + nodeName(it.node) + " (" + r
-                    + ") -> system tts (no down)"
+                    + ") (no down; next leg ownkey)"
                     + (r.rawHead == null
                             || r.rawHead.isEmpty()
                             ? "" : " raw=" + r.rawHead));
@@ -10623,14 +10636,15 @@ public class VoiceAnnouncer {
             return 0;
         }
         // 真请求失败（网络错 / 其他 HTTP 错）：拉
-        // 黑 10 分钟，期间直走系统 TTS；新证到达
-        // 会立即解黑（见接收器）。
+        // 黑 10 分钟，期间借道腿不用、播报走自
+        // 带 Key（自带 Key 不通才落系统）；新证
+        // 到达会立即解黑（见接收器）。
         TOKEN.noteRealFailure(
                 System.currentTimeMillis());
         log("Voice direct fail node="
                 + nodeName(it.node) + " (" + r
-                + ") -> system tts (direct down"
-                + " 10m: real failure)"
+                + ") (direct down 10m: real failure;"
+                + " next leg ownkey)"
                 + (r.rawHead == null
                         || r.rawHead.isEmpty()
                         ? "" : " raw=" + r.rawHead));
@@ -10956,9 +10970,10 @@ public class VoiceAnnouncer {
     // 本腿只发单、等回执、播回传的 PCM：合成动作
     // 在 App 进程的 PrimaryTts 里经 CfgShare 委托
     // 主设备（主设备用它的借道/自带 Key 腿合成）。
-    // 委托开关状态（从设备 + 安全关）由 App 进程
-    // 算好、经 SettingsStore 镜像递来（Feature-
-    // Flags.ttsViaPrimary），本腿不猜。回执带回
+    // 委托开关状态（从设备 + AI 开；v1358 安全开
+    // 关取消）由 App 进程算好、经 SettingsStore
+    // 镜像递来（FeatureFlags.ttsViaPrimary），本
+    // 腿不猜。回执带回
     // 往返字节数与耗时，如实打 Tts src=primary。
     // ------------------------------------------------------------------
 

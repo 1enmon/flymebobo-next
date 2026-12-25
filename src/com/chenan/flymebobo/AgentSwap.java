@@ -447,18 +447,138 @@ public class AgentSwap {
     // 换供血钩子（自探针 ProbeEntry.installSwap2 移植）：
     // 原生客户端的 chatStream / chat 按 caller 分叉，
     // close 时退休分身，路由解析只观察不改写。
+    // v1360：客户类与 chatStream 方法按形状找，不按
+    // 混淆名找——Aicy 每版都改名（13.0.82 请求 d7.i、
+    // 13.0.87 请求 d7.j、13.0.97 客户类 j→k 且请求
+    // d7.j），写死名字每版都失效；直取名拿到的类没
+    // 有候选方法时不直接退，走 continuation 兜底再找。
     // ------------------------------------------------------------------
+
+    // v1360：chatStream 候选方法，按 (a) d7.i 快路 →
+    // (b) 形状（1 参、返回含 flow、参数是非 JDK 类）
+    // → (c) 参数带 caller 枚举的顺序找；都没有返回
+    // null。纯逻辑，供 Test1360 直接验。
+    static Method pickChatStreamMethod(Class<?> client) {
+        if (client == null) {
+            return null;
+        }
+        Method anyStreamM = null;
+        for (Method m : client.getDeclaredMethods()) {
+            Class<?>[] p = m.getParameterTypes();
+            if (p.length == 1
+                    && m.getReturnType() != void.class
+                    && !m.getReturnType().isPrimitive()
+                    && p[0].getName().equals("d7.i")) {
+                if (m.getReturnType().getName()
+                        .contains("flow")) {
+                    return m;
+                } else if (anyStreamM == null) {
+                    anyStreamM = m;
+                }
+            }
+        }
+        if (anyStreamM != null) {
+            return anyStreamM;
+        }
+        for (Method m : client.getDeclaredMethods()) {
+            Class<?>[] p = m.getParameterTypes();
+            if (p.length == 1
+                    && m.getReturnType() != void.class
+                    && !m.getReturnType().isPrimitive()
+                    && m.getReturnType().getName()
+                            .toLowerCase(java.util.Locale.ROOT)
+                            .contains("flow")
+                    && !p[0].isPrimitive()
+                    && !p[0].getName().startsWith("java.")) {
+                return m;
+            }
+        }
+        for (Method m : client.getDeclaredMethods()) {
+            Class<?>[] p = m.getParameterTypes();
+            if (p.length == 1
+                    && m.getReturnType() != void.class
+                    && !m.getReturnType().isPrimitive()
+                    && !p[0].isPrimitive()
+                    && SwapCore.hasCallerEnum(p[0])) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    // v1360：0 参 void close 方法；没有返回 null。
+    static Method findCloseMethod(Class<?> client) {
+        if (client == null) {
+            return null;
+        }
+        for (Method m : client.getDeclaredMethods()) {
+            if (m.getParameterTypes().length == 0
+                    && m.getReturnType() == void.class
+                    && "close".equals(m.getName())) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    // v1360：MISS 诊断用的方法表——每个声明方法的
+    // 「名(参数类型)返回类型」，分号隔开。纯逻辑，
+    // 供 Test1360 直接验。
+    static String describeClientMethods(Class<?> client) {
+        if (client == null) {
+            return "null";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Method m : client.getDeclaredMethods()) {
+            if (sb.length() > 0) {
+                sb.append("; ");
+            }
+            sb.append(m.getName()).append("(");
+            Class<?>[] p = m.getParameterTypes();
+            for (int i = 0; i < p.length; i++) {
+                if (i > 0) {
+                    sb.append(",");
+                }
+                sb.append(p[i].getName());
+            }
+            sb.append(")").append(m.getReturnType().getName());
+        }
+        return sb.toString();
+    }
+
+    // v1360：本机 Aicy（com.meizu.voiceassistant）的
+    // 版本「versionName/versionCode」，拿不到返回
+    // "unknown"。只供 MISS 诊断行用。
+    private String aicyVersionString() {
+        try {
+            android.content.pm.PackageInfo pi = app
+                    .getPackageManager()
+                    .getPackageInfo(
+                            "com.meizu.voiceassistant", 0);
+            if (pi != null) {
+                return pi.versionName + "/" + pi.versionCode;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "unknown";
+    }
 
     private void installSwap2() {
         try {
             Class<?> client = null;
             String via = null;
+            Method chatStreamM = null;
+            Throwable directErr = null;
             try {
                 client = Class.forName(
                         "com.flyme.agentos.llm.impl.openai.j",
                         false, cl);
                 via = "direct name";
+                chatStreamM = pickChatStreamMethod(client);
             } catch (Throwable t) {
+                directErr = t;
+            }
+            if (chatStreamM == null) {
                 String[] contNames = {
                         "com.flyme.agentos.llm.impl.openai"
                                 + ".OpenAiCompatibleClient"
@@ -477,68 +597,38 @@ public class AgentSwap {
                                 "this$0");
                         client = f0.getType();
                         via = cn + " this$0";
-                        break;
+                        chatStreamM =
+                                pickChatStreamMethod(client);
+                        if (chatStreamM != null) {
+                            break;
+                        }
                     } catch (Throwable ignored) {
                     }
                 }
+            }
+            if (chatStreamM == null) {
                 if (client == null) {
                     SwapLog.i("SWAP2 MISS"
                             + " OpenAiCompatibleClient"
-                            + " (direct name failed: " + t
+                            + " (direct name failed: " + directErr
                             + "; continuation this$0 routes"
                             + " all failed)");
-                    return;
+                } else {
+                    SwapLog.i("SWAP2 MISS chatStream method on "
+                            + client.getName()
+                            + " (no 1-arg request method returning"
+                            + " an object; methods: "
+                            + describeClientMethods(client)
+                            + "; aicy=" + aicyVersionString()
+                            + ")");
                 }
+                return;
             }
             Class<?> contCls = Class.forName(
                     "kotlin.coroutines.Continuation",
                     false, cl);
-            Method chatStreamM = null;
             Method chatM = null;
-            Method closeM = null;
-            Method anyStreamM = null;
-            for (Method m : client.getDeclaredMethods()) {
-                Class<?>[] p = m.getParameterTypes();
-                if (p.length == 1
-                        && m.getReturnType() != void.class
-                        && !m.getReturnType().isPrimitive()
-                        && p[0].getName().equals("d7.i")) {
-                    if (m.getReturnType().getName()
-                            .contains("flow")) {
-                        chatStreamM = m;
-                    } else if (anyStreamM == null) {
-                        anyStreamM = m;
-                    }
-                }
-                if (p.length == 0
-                        && m.getReturnType() == void.class
-                        && "close".equals(m.getName())) {
-                    closeM = m;
-                }
-            }
-            if (chatStreamM == null) {
-                chatStreamM = anyStreamM;
-            }
-            if (chatStreamM == null) {
-                for (Method m : client.getDeclaredMethods()) {
-                    Class<?>[] p = m.getParameterTypes();
-                    if (p.length == 1
-                            && m.getReturnType() != void.class
-                            && !m.getReturnType().isPrimitive()
-                            && !p[0].isPrimitive()
-                            && SwapCore.hasCallerEnum(p[0])) {
-                        chatStreamM = m;
-                        break;
-                    }
-                }
-            }
-            if (chatStreamM == null) {
-                SwapLog.i("SWAP2 MISS chatStream method on "
-                        + client.getName()
-                        + " (no 1-arg request method returning"
-                        + " an object)");
-                return;
-            }
+            Method closeM = findCloseMethod(client);
             Class<?> reqCls =
                     chatStreamM.getParameterTypes()[0];
             for (Method m : client.getDeclaredMethods()) {

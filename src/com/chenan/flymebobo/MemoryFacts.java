@@ -84,9 +84,11 @@ public class MemoryFacts {
 
     /** v1151: 安全区「使用情况·日历·音乐采样」
      * 门（预览定稿）。v1153: 逐项撤掉、只读安全
-     * 开关——安全开（防护）时，记忆本这三路采样
-     * （写入与读出）整体停；信息卡沉淀（本 App
-     * 自有数据）不归此门、照常。 */
+     * 开关。v1358（wei 2026-12-23：安全开关取消，
+     * AI 总开关开了默认全部给予）：门改读 AI 总开
+     * 关——AI 关时，记忆本这三路采样（写入与读出）
+     * 整体停；信息卡沉淀（本 App 自有数据）不归
+     * 此门、照常。 */
     private static boolean secUsageBlocked(Context ctx) {
         try {
             if (ctx == null) {
@@ -98,8 +100,11 @@ public class MemoryFacts {
                             Context.MODE_PRIVATE);
             // v1155: 收敛到全树唯一口径（承接推
             // 导同源，见 FeatureFlags）。
-            return FeatureFlags
-                    .safetyMasterEffective(f);
+            // v1358（wei 2026-12-23：安全开关取消，
+            // AI 总开关开了默认全部给予）：门改读
+            // AI 总开关——AI 关时使用情况·日历·音
+            // 乐采样整件停。
+            return !FeatureFlags.aiEnabled;
         } catch (Throwable t) {
             return false;
         }
@@ -199,8 +204,8 @@ public class MemoryFacts {
     }
 
     /** v1329: 播放记录原样读出（{日期，歌名，歌手}，
-     * 供风格归纳用；安全开关拦着时返回空，与
-     * musicFactsText 同门）。 */
+     * 供风格归纳用；AI 总开关关着时返回空，与
+     * musicFactsText 同门；v1358 安全开关取消）。 */
     public static List<String[]> playedSongs(
             Context ctx) {
         List<String[]> out = new ArrayList<>();
