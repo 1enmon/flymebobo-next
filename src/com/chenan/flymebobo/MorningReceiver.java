@@ -7601,25 +7601,19 @@ public class MorningReceiver extends BroadcastReceiver {
                         + " act=dismiss");
                 return;
             }
-            // v1329: 「不感兴趣」——风格踩一脚（下次
-            // 同风格推荐变少）。
-            // v1367: 不感兴趣也实时换下一首（预览规则
-            // ④）：先记负反馈，再走与换一首同一条前进
-            // 路（备选里取 / 备选走完补批）；卡不撤、
-            // 面板不空着（10:03 那次点了不喜欢卡直
-            // 接撤了，补批随后因卡没了被跳过）。没风
-            // 格的卡照旧撤卡（面板只在 style 非空时
-            // 显示不感兴趣，正常点不到这里）。
+            // v1368: 「不感兴趣」就是撤卡（wei
+            // 2026-12-26 09:02 定，推翻 v1367「不喜欢
+            // 走前进路」）：卡直接撤掉，不记负反馈、
+            // 不切歌；正在补的那批直接作废（清在途记
+            // 录，补批到了也不再推新卡——作废口在
+            // NotificationService.refillVoid）。负反馈
+            // 挪到换一首（见下面 next 分支）。
             if ("dislike".equals(act)) {
-                if (!c.style.isEmpty()) {
-                    StyleReco.noteFeedback(ctx, c.style,
-                            false);
-                } else {
-                    RecoCard.remove(ctx, c.id);
-                    FileLog.i("RecoCard answer id=" + c.id
-                            + " act=dislike style=" + c.style);
-                    return;
-                }
+                RecoCard.remove(ctx, c.id);
+                MediaPlay.clearRefillInflight(ctx, c.id);
+                FileLog.i("RecoCard answer id=" + c.id
+                        + " act=dislike remove");
+                return;
             }
             // v1350: 「换一首/换一部」——先从这张卡同批
             // 多备的 5 首/5 部里取下一首（wei 2026-12-20
@@ -7632,8 +7626,15 @@ public class MorningReceiver extends BroadcastReceiver {
             // 失（v1329 那路
             // nextPick 回空、卡直接没了，是这次修的
             // 根因；StyleReco.nextPick 不再走这条路）。
-            if ("next".equals(act) || "dislike".equals(act)) {
+            if ("next".equals(act)) {
                 if (!c.style.isEmpty()) {
+                    // v1368: 换一首才是负反馈（wei
+                    // 2026-12-26 09:02 定）——点换一首
+                    // 就是这首不喜欢，先记一次负反馈
+                    // （跟原来点不感兴趣记的那种一样，
+                    // 同风格下次少推），再切下一首。
+                    StyleReco.noteFeedback(ctx, c.style,
+                            false);
                     String kind = "video".equals(c.kind)
                             ? StyleReco.KIND_DRAMA
                             : StyleReco.KIND_SONG;
@@ -7664,9 +7665,7 @@ public class MorningReceiver extends BroadcastReceiver {
                                         peek.kind,
                                         peek.name)) {
                             FileLog.i("RecoCard answer id=" + c.id
-                                    + ("dislike".equals(act)
-                                    ? " act=dislike dup-skip same-text spare="
-                                    : " act=next dup-skip same-text spare=")
+                                    + " act=next dup-skip same-text spare="
                                     + next);
                             return;
                         }
@@ -7715,9 +7714,7 @@ public class MorningReceiver extends BroadcastReceiver {
                                     nc.pkg, null);
                         }
                         FileLog.i("RecoCard answer id="
-                                + c.id + ("dislike".equals(act)
-                                    ? " act=dislike spare="
-                                    : " act=next spare=")
+                                + c.id + " act=next spare="
                                 + next + " left=" + take.left);
                     } else {
                         // v1356: 补批那路点按不再去重——
@@ -7742,18 +7739,14 @@ public class MorningReceiver extends BroadcastReceiver {
                                 ctx, c.id)) {
                             FileLog.i("RecoCard answer id="
                                     + c.id
-                                    + ("dislike".equals(act)
-                                    ? " act=dislike refill-inflight"
-                                    : " act=next refill-inflight"));
+                                    + " act=next refill-inflight");
                             return;
                         }
                         MediaPlay.markRefillInflight(ctx,
                                 c.id);
                         sendMediaRecoRefill(ctx, c);
                         FileLog.i("RecoCard answer id="
-                                + c.id + ("dislike".equals(act)
-                                    ? " act=dislike refill"
-                                    : " act=next refill"));
+                                + c.id + " act=next refill");
                     }
                 } else {
                     // v1351: 风格空的卡点换——不撤卡（卡
@@ -7761,9 +7754,7 @@ public class MorningReceiver extends BroadcastReceiver {
                     // style 非空时显示换一首/换一部，正常
                     // 点不到这里。
                     FileLog.i("RecoCard answer id=" + c.id
-                            + ("dislike".equals(act)
-                                    ? " act=dislike no-style"
-                                    : " act=next no-style"));
+                            + " act=next no-style");
                 }
                 return;
             }

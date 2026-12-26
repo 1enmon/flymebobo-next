@@ -16727,18 +16727,19 @@ public class BubbleWindow {
         // 补批回来的同 id 老卡被 peek 拦住、面板上再
         // 也看不见（2026-12-20 05:49 日志：
         // recoSuppressed=reco-test-drama-…、peek=null）。
-        // v1367: 不感兴趣也一样不抑制——它现在走与换
-        // 一首同一条前进路（备选里取 / 备选走完补批），
-        // 补批也可能把同 id 老卡带话留回来。
-        if (!"next".equals(act) && !"dislike".equals(act)) {
+        // v1368: 不感兴趣也抑制——点不感兴趣就是撤
+        // 卡（wei 2026-12-26 09:02 定），卡撤了面
+        // 板上不再出现这张卡。
+        if (!"next".equals(act)) {
             recoSuppressed = c.id;
             recoCache = null;
             recoAt = 0;
         }
-        // v1367: 换一首/换一部/不感兴趣——旧卡快照留
-        // 着等补批结果（按钮显示「正在换…」，见
-        // buildRecoCard）；其它动作清掉快照。
-        if ("next".equals(act) || "dislike".equals(act)) {
+        // v1368: 只有换一首/换一部——旧卡快照留着
+        // 等补批结果（按钮显示「正在换…」，见
+        // buildRecoCard）；不感兴趣撤卡、清掉快照；
+        // 其它动作也清掉快照。
+        if ("next".equals(act)) {
             recoSwapPendingId = c.id;
             recoSwapPendingName = c.name;
             recoSwapPendingText = c.text;
@@ -17099,9 +17100,11 @@ public class BubbleWindow {
         final boolean isStyle = c.style != null
                 && !c.style.isEmpty()
                 && (isSong || isVideo);
-        // v1367: 正在换——点换后补批在路上时，旧卡留
+        // v1368: 正在换——点换后补批在路上时，旧卡留
         // 着，换一首/换一部按钮显示「正在换…」且不
-        // 可点（不感兴趣也一样）；放照常可用。
+        // 可点；不感兴趣保持可点（预览演示：趁「正
+        // 在换…」时点不感兴趣，正在补的那批直接作
+        // 废）；放照常可用。
         final boolean swapping = RecoCard.swapPending(
                 recoSwapPendingId, recoSwapPendingName,
                 recoSwapPendingText, recoSwapPendingAt,
@@ -17126,8 +17129,6 @@ public class BubbleWindow {
             if (swapping) {
                 if ("next".equals(act)) {
                     label = "正在换…";
-                    disabled = true;
-                } else if ("dislike".equals(act)) {
                     disabled = true;
                 }
             }

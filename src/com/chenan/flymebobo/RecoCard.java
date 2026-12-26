@@ -456,6 +456,22 @@ public final class RecoCard {
      * 日志）；失败不删旧镜像（旧镜像 seq 仍比过
      * 期 prefs 新，留着比删了强）。全程
      * try/catch，绝不影响 prefs 写。 */
+    /** v1368: 队改写锁——offer/remove/setDirectUri/
+     * setDirectId/setSparesById/swapMainById 全是
+     * 「读队→改→存 prefs→bumpSeq→镜像快照」的读
+     * 改写序列，补链接的异步回调（NS 线程）与点按
+     * 的 handler 线程会交错：2026-12-26 08:57 真机，
+     * 简单爱的查 ID 回调在 remove 之后才把读到的旧
+     * 队存回 prefs，刚撤掉的卡被复活、镜像一直停
+     * 在旧队首，面板刷新发了也换不了卡（最后一次
+     * 刷新没落到屏上）。六处改队全程持同一把锁，
+     * 读改写不再交错；读队（peek/findById/面板收
+     * 集）不持锁，读到的 prefs 快照本身是一致的。
+     * 锁只管本进程——改队只发生在 App 进程（面板
+     * SystemUI 进程只读队，pruneAndMaybePersist
+     * 也有 isAppProcess 守卫）。 */
+    private static final Object QUEUE_LOCK = new Object();
+
     private static final java.util.concurrent.ExecutorService
             MIRROR_WRITER =
             java.util.concurrent.Executors
@@ -608,36 +624,38 @@ public final class RecoCard {
             return;
         }
         try {
-            // v1325: 进队时间戳——5 分钟自动取消的
-            // 时钟从进队这一刻开始算（不是露出来）。
-            c.ts = System.currentTimeMillis();
-            JSONArray a = queue(ctx);
-            JSONArray kept = new JSONArray();
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.optJSONObject(i);
-                if (o == null) continue;
-                if (c.id.equals(o.optString("id", ""))) {
-                    continue;
+            synchronized (QUEUE_LOCK) {
+                // v1325: 进队时间戳——5 分钟自动取消的
+                // 时钟从进队这一刻开始算（不是露出来）。
+                c.ts = System.currentTimeMillis();
+                JSONArray a = queue(ctx);
+                JSONArray kept = new JSONArray();
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.optJSONObject(i);
+                    if (o == null) continue;
+                    if (c.id.equals(o.optString("id", ""))) {
+                        continue;
+                    }
+                    kept.put(o);
                 }
-                kept.put(o);
-            }
-            while (kept.length() >= MAX_QUEUE) {
-                JSONObject drop = kept.optJSONObject(0);
-                JSONArray next = new JSONArray();
-                for (int i = 1; i < kept.length(); i++) {
-                    next.put(kept.optJSONObject(i));
+                while (kept.length() >= MAX_QUEUE) {
+                    JSONObject drop = kept.optJSONObject(0);
+                    JSONArray next = new JSONArray();
+                    for (int i = 1; i < kept.length(); i++) {
+                        next.put(kept.optJSONObject(i));
+                    }
+                    kept = next;
+                    FileLog.i("RecoCard queue full drop id="
+                            + (drop == null ? ""
+                                    : drop.optString("id", "")));
                 }
-                kept = next;
-                FileLog.i("RecoCard queue full drop id="
-                        + (drop == null ? ""
-                                : drop.optString("id", "")));
+                kept.put(cardJson(c));
+                saveQueue(ctx, kept);
+                bumpSeq(ctx);
+                notifyPanelChanged(ctx);
+                FileLog.i("RecoCard offer kind=" + c.kind
+                        + " name=" + c.name + " id=" + c.id);
             }
-            kept.put(cardJson(c));
-            saveQueue(ctx, kept);
-            bumpSeq(ctx);
-            notifyPanelChanged(ctx);
-            FileLog.i("RecoCard offer kind=" + c.kind
-                    + " name=" + c.name + " id=" + c.id);
         } catch (Throwable t) {
             FileLog.i("RecoCard offer fail " + t);
         }
@@ -657,37 +675,39 @@ public final class RecoCard {
             return;
         }
         try {
-            String nn = normalizeName(name);
-            JSONArray a = queue(ctx);
-            boolean changed = false;
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.optJSONObject(i);
-                if (o == null) continue;
-                if (kind != null && !kind.isEmpty()
-                        && !kind.equals(
-                                o.optString("kind", ""))) {
-                    continue;
+            synchronized (QUEUE_LOCK) {
+                String nn = normalizeName(name);
+                JSONArray a = queue(ctx);
+                boolean changed = false;
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.optJSONObject(i);
+                    if (o == null) continue;
+                    if (kind != null && !kind.isEmpty()
+                            && !kind.equals(
+                                    o.optString("kind", ""))) {
+                        continue;
+                    }
+                    String on = normalizeName(
+                            o.optString("name", ""));
+                    if (on.isEmpty()) continue;
+                    if (!on.contains(nn) && !nn.contains(on)) {
+                        continue;
+                    }
+                    if (pkg != null && !pkg.isEmpty()
+                            && !pkg.equals(
+                                    o.optString("pkg", ""))) {
+                        continue;
+                    }
+                    o.put("directUri", uri);
+                    changed = true;
                 }
-                String on = normalizeName(
-                        o.optString("name", ""));
-                if (on.isEmpty()) continue;
-                if (!on.contains(nn) && !nn.contains(on)) {
-                    continue;
+                if (changed) {
+                    saveQueue(ctx, a);
+                    bumpSeq(ctx);
+                    FileLog.i("RecoCard directUri set kind="
+                            + kind + " name=" + name
+                            + " pkg=" + pkg);
                 }
-                if (pkg != null && !pkg.isEmpty()
-                        && !pkg.equals(
-                                o.optString("pkg", ""))) {
-                    continue;
-                }
-                o.put("directUri", uri);
-                changed = true;
-            }
-            if (changed) {
-                saveQueue(ctx, a);
-                bumpSeq(ctx);
-                FileLog.i("RecoCard directUri set kind="
-                        + kind + " name=" + name
-                        + " pkg=" + pkg);
             }
         } catch (Throwable ignored) {
         }
@@ -705,39 +725,41 @@ public final class RecoCard {
             return;
         }
         try {
-            String nn = normalizeName(name);
-            JSONArray a = queue(ctx);
-            boolean changed = false;
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.optJSONObject(i);
-                if (o == null) continue;
-                if (kind != null && !kind.isEmpty()
-                        && !kind.equals(
-                                o.optString("kind", ""))) {
-                    continue;
+            synchronized (QUEUE_LOCK) {
+                String nn = normalizeName(name);
+                JSONArray a = queue(ctx);
+                boolean changed = false;
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.optJSONObject(i);
+                    if (o == null) continue;
+                    if (kind != null && !kind.isEmpty()
+                            && !kind.equals(
+                                    o.optString("kind", ""))) {
+                        continue;
+                    }
+                    String on = normalizeName(
+                            o.optString("name", ""));
+                    if (on.isEmpty()) continue;
+                    if (!on.contains(nn) && !nn.contains(on)) {
+                        continue;
+                    }
+                    if (pkg != null && !pkg.isEmpty()
+                            && !pkg.equals(
+                                    o.optString("pkg", ""))) {
+                        continue;
+                    }
+                    o.put("directId", id);
+                    o.put("directIdKind",
+                            idKind == null ? "" : idKind);
+                    changed = true;
                 }
-                String on = normalizeName(
-                        o.optString("name", ""));
-                if (on.isEmpty()) continue;
-                if (!on.contains(nn) && !nn.contains(on)) {
-                    continue;
+                if (changed) {
+                    saveQueue(ctx, a);
+                    bumpSeq(ctx);
+                    FileLog.i("RecoCard directId set kind="
+                            + kind + " name=" + name
+                            + " pkg=" + pkg + " id=" + id);
                 }
-                if (pkg != null && !pkg.isEmpty()
-                        && !pkg.equals(
-                                o.optString("pkg", ""))) {
-                    continue;
-                }
-                o.put("directId", id);
-                o.put("directIdKind",
-                        idKind == null ? "" : idKind);
-                changed = true;
-            }
-            if (changed) {
-                saveQueue(ctx, a);
-                bumpSeq(ctx);
-                FileLog.i("RecoCard directId set kind="
-                        + kind + " name=" + name
-                        + " pkg=" + pkg + " id=" + id);
             }
         } catch (Throwable ignored) {
         }
@@ -769,25 +791,27 @@ public final class RecoCard {
         if (ctx == null || cardId == null
                 || cardId.isEmpty()) return;
         try {
-            JSONArray a = queue(ctx);
-            boolean changed = false;
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.optJSONObject(i);
-                if (o == null) continue;
-                if (!cardId.equals(o.optString("id", ""))) {
-                    continue;
+            synchronized (QUEUE_LOCK) {
+                JSONArray a = queue(ctx);
+                boolean changed = false;
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.optJSONObject(i);
+                    if (o == null) continue;
+                    if (!cardId.equals(o.optString("id", ""))) {
+                        continue;
+                    }
+                    o.put("spares", sparesEncoded == null
+                            ? "" : sparesEncoded);
+                    changed = true;
                 }
-                o.put("spares", sparesEncoded == null
-                        ? "" : sparesEncoded);
-                changed = true;
-            }
-            if (changed) {
-                saveQueue(ctx, a);
-                bumpSeq(ctx);
-                notifyPanelChanged(ctx);
-                FileLog.i("RecoCard spares set id=" + cardId
-                        + " count=" + MediaPlay.decodeSpares(
-                                sparesEncoded).spares.size());
+                if (changed) {
+                    saveQueue(ctx, a);
+                    bumpSeq(ctx);
+                    notifyPanelChanged(ctx);
+                    FileLog.i("RecoCard spares set id=" + cardId
+                            + " count=" + MediaPlay.decodeSpares(
+                                    sparesEncoded).spares.size());
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -806,36 +830,38 @@ public final class RecoCard {
             return;
         }
         try {
-            JSONArray a = queue(ctx);
-            boolean changed = false;
-            String old = "";
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.optJSONObject(i);
-                if (o == null) continue;
-                if (!cardId.equals(o.optString("id", ""))) {
-                    continue;
+            synchronized (QUEUE_LOCK) {
+                JSONArray a = queue(ctx);
+                boolean changed = false;
+                String old = "";
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.optJSONObject(i);
+                    if (o == null) continue;
+                    if (!cardId.equals(o.optString("id", ""))) {
+                        continue;
+                    }
+                    old = o.optString("name", "");
+                    o.put("name", newName);
+                    o.put("keyword", newName);
+                    o.put("text", newText == null ? "" : newText);
+                    o.put("directUri",
+                            directUri == null ? "" : directUri);
+                    o.put("directId",
+                            directId == null ? "" : directId);
+                    o.put("directIdKind",
+                            directIdKind == null
+                                    ? "" : directIdKind);
+                    o.put("spares", sparesEncoded == null
+                            ? "" : sparesEncoded);
+                    changed = true;
                 }
-                old = o.optString("name", "");
-                o.put("name", newName);
-                o.put("keyword", newName);
-                o.put("text", newText == null ? "" : newText);
-                o.put("directUri",
-                        directUri == null ? "" : directUri);
-                o.put("directId",
-                        directId == null ? "" : directId);
-                o.put("directIdKind",
-                        directIdKind == null
-                                ? "" : directIdKind);
-                o.put("spares", sparesEncoded == null
-                        ? "" : sparesEncoded);
-                changed = true;
-            }
-            if (changed) {
-                saveQueue(ctx, a);
-                bumpSeq(ctx);
-                notifyPanelChanged(ctx);
-                FileLog.i("RecoCard main swap id=" + cardId
-                        + " old=" + old + " new=" + newName);
+                if (changed) {
+                    saveQueue(ctx, a);
+                    bumpSeq(ctx);
+                    notifyPanelChanged(ctx);
+                    FileLog.i("RecoCard main swap id=" + cardId
+                            + " old=" + old + " new=" + newName);
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -1032,21 +1058,23 @@ public final class RecoCard {
     public static void remove(Context ctx, String id) {
         if (ctx == null || id == null) return;
         try {
-            JSONArray a = queue(ctx);
-            JSONArray kept = new JSONArray();
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.optJSONObject(i);
-                if (o == null) continue;
-                if (id.equals(o.optString("id", ""))) {
-                    continue;
+            synchronized (QUEUE_LOCK) {
+                JSONArray a = queue(ctx);
+                JSONArray kept = new JSONArray();
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.optJSONObject(i);
+                    if (o == null) continue;
+                    if (id.equals(o.optString("id", ""))) {
+                        continue;
+                    }
+                    kept.put(o);
                 }
-                kept.put(o);
-            }
-            if (kept.length() != a.length()) {
-                saveQueue(ctx, kept);
-                bumpSeq(ctx);
-                notifyPanelChanged(ctx);
-                FileLog.i("RecoCard remove id=" + id);
+                if (kept.length() != a.length()) {
+                    saveQueue(ctx, kept);
+                    bumpSeq(ctx);
+                    notifyPanelChanged(ctx);
+                    FileLog.i("RecoCard remove id=" + id);
+                }
             }
         } catch (Throwable ignored) {
         }

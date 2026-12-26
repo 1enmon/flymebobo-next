@@ -11933,6 +11933,25 @@ aiFastOverride.remove();
      * 链接账，点卡就能播；ID 不再预先缓存（v1347：
      * 播对了才缓存——点卡发链接时武装，会话报出同
      * 一首才写进缓存）。 */
+    /** v1368: 补批作废门——源卡已不在队（点了不感兴
+     * 趣 / 不要 / 放了 / 过期），这批就直接作废，不
+     * 再推新卡、也不把老卡留回来。源卡还在队才放
+     * 行（照旧上新卡撤老卡）。诊断路 refill==null
+     * 不受影响。 */
+    private static boolean refillVoid(Context ctx,
+            Refill refill) {
+        if (refill == null || refill.id == null
+                || refill.id.isEmpty()) {
+            return false;
+        }
+        if (RecoCard.findById(ctx, refill.id) == null) {
+            FileLog.i("MediaPlay refill void id="
+                    + refill.id);
+            return true;
+        }
+        return false;
+    }
+
     private void finishMediaPlayRecoCard(Context ctx,
             String kind, String title, String pkg,
             String testTag, TplRes tr,
@@ -11940,6 +11959,7 @@ aiFastOverride.remove();
             String midKind, String idSrc,
             String sparesEncoded, String style,
             Refill refill) {
+        if (refillVoid(ctx, refill)) return;
         String uri = composeAndSaveMediaPlay(ctx, kind,
                 title, pkg, testTag, tr, mid, id, midKind);
         if (uri == null) {
@@ -12062,6 +12082,7 @@ aiFastOverride.remove();
             String testTag, String failNote,
             String sparesEncoded, String style,
             Refill refill) {
+        if (refillVoid(ctx, refill)) return;
         boolean video = MediaPlay.KIND_VIDEO.equals(kind);
         RecoCard.Card c = new RecoCard.Card();
         c.kind = kind;
@@ -12317,6 +12338,7 @@ aiFastOverride.remove();
      * 老卡原样留回面板（文案不动），只记日志。 */
     private void reofferRefillUnchanged(Refill refill,
             String kind) {
+        if (refillVoid(this, refill)) return;
         try {
             RecoCard.Card c = new RecoCard.Card();
             c.id = refill.id;
@@ -12348,6 +12370,7 @@ aiFastOverride.remove();
      * 用（老卡的直放链接还在）。 */
     private void reofferRefillNoMore(Context ctx,
             Refill refill, String kind) {
+        if (refillVoid(ctx, refill)) return;
         try {
             RecoCard.Card c = new RecoCard.Card();
             c.id = refill.id;
