@@ -872,6 +872,9 @@ public class MainActivity extends Activity {
     private TextView wxLocalMorningSub1264;
     private TextView wxLocalMorningBadge1264;
     private View wxLocalMorningClear1264;
+    // v1370: 后台定位行（副文案＋右侧动作）。
+    private TextView wxBgLocSub1370;
+    private TextView wxBgLocAction1370;
     // v1266: 关于弹窗版本行连点计数（点 7 下进
     // 隐藏开关——双源对比；3000ms 内连点才计，
     // 隔久了重计）。
@@ -3436,6 +3439,9 @@ public class MainActivity extends Activity {
         // 本/源/时间都可能在别的页变了：AI 推荐开关、
         // 选源、睡点/起床学习值）。
         refreshWxLocalSub1264();
+        // v1370: 回前台刷新后台定位行（去系统设置
+        // 改完权限回来即变）。
+        refreshWxBgLocRow1370();
         scheduleLiveVerdictRefresh();
         // v1125: 从皮肤页回来刷新入口行款名。
         if (commonSkinState != null) {
@@ -23590,6 +23596,51 @@ public class MainActivity extends Activity {
         row.addView(wxLocalBtn1264("报今天", "today"));
         row.addView(wxLocalBtn1264("报明天", "tomorrow"));
         col.addView(row);
+        // ---- v1370: 后台定位行（预览 hou-tai-
+        // ding-wei-shen-qing-yu-lan 改后）：天气
+        // 预报行正下方。未开启：副文案＋「去开
+        // 启 ›」入口，点行弹说明框；已开启：副
+        // 文案＋绿色「✓ 已开启」，点行不再弹说
+        // 明。状态读系统实际权限，回前台时刷
+        // 新（refreshWxBgLocRow1370）。 ----
+        LinearLayout bgRow = new LinearLayout(this);
+        bgRow.setOrientation(LinearLayout.HORIZONTAL);
+        bgRow.setGravity(Gravity.CENTER_VERTICAL);
+        bgRow.setPadding(0, dp(9), 0, dp(9));
+        LinearLayout bgTexts = new LinearLayout(this);
+        bgTexts.setOrientation(LinearLayout.VERTICAL);
+        bgTexts.setLayoutParams(
+                new LinearLayout.LayoutParams(0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f));
+        TextView bgT = new TextView(this);
+        bgT.setText("后台定位");
+        bgT.setTextSize(14.5f);
+        bgT.setTextColor(L_INK);
+        bgTexts.addView(bgT);
+        TextView bgS = new TextView(this);
+        bgS.setTextSize(12);
+        bgS.setTextColor(L_SUB);
+        bgTexts.addView(bgS);
+        wxBgLocSub1370 = bgS;
+        bgRow.addView(bgTexts);
+        TextView bgAction = new TextView(this);
+        bgAction.setTextSize(14);
+        bgAction.setTypeface(bgAction.getTypeface(),
+                android.graphics.Typeface.BOLD);
+        bgRow.addView(bgAction);
+        wxBgLocAction1370 = bgAction;
+        bgRow.setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        if (!MorningReceiver.hasBgLocPerm(
+                                MainActivity.this)) {
+                            showBgLocDialog1370();
+                        }
+                    }
+                });
+        col.addView(bgRow);
         // ---- 早上播报时间子行（照睡点行样式：点行
         // 弹 24 小时制时间选择器；手动设过才现「清
         // 除」；时间通用的，本地版与 AI 版共用） ----
@@ -23654,6 +23705,7 @@ public class MainActivity extends Activity {
         col.addView(mrow);
         col.addView(voiceTestFbView("wxlocal"));
         refreshWxLocalSub1264();
+        refreshWxBgLocRow1370();
         refreshWxLocalLinkage1264();
         return col;
     }
@@ -23872,6 +23924,112 @@ public class MainActivity extends Activity {
                         src == 1 ? View.VISIBLE
                                 : View.GONE);
             }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1370: 刷新后台定位行——状态读系统实际
+     * 权限（MorningReceiver.hasBgLocPerm），不
+     * 写死默认值；回前台时刷（去系统设置改完
+     * 回来即变）。 */
+    private void refreshWxBgLocRow1370() {
+        try {
+            if (wxBgLocSub1370 == null
+                    || wxBgLocAction1370 == null) {
+                return;
+            }
+            boolean on = MorningReceiver.hasBgLocPerm(
+                    this);
+            if (on) {
+                wxBgLocSub1370.setText("已开启：后台可定位，天气跟人走");
+                wxBgLocAction1370.setText("✓ 已开启");
+                wxBgLocAction1370.setTextColor(
+                        Color.rgb(29, 158, 108));
+            } else {
+                wxBgLocSub1370.setText("未开启：后台拿不到定位，天气只能回落设置城市");
+                wxBgLocAction1370.setText("去开启 ›");
+                wxBgLocAction1370.setTextColor(
+                        Color.rgb(43, 125, 233));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1370: 后台定位说明框（预览 hou-tai-ding-
+     * wei-shen-qing-yu-lan 改后）：只在未开启时
+     * 弹；「去系统设置」跳系统设置应用详情页
+     * （复用 XinyuEnhActivity 的
+     * ACTION_APPLICATION_DETAILS_SETTINGS 跳
+     * 法，详情页里再点「权限 › 位置信息」选
+     * 「始终允许」）；「暂不」只关框。不用
+     * requestPermissions 要后台权限（Android
+     * 11 起弹框里没有「始终允许」档）。 */
+    private void showBgLocDialog1370() {
+        try {
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            box.setPadding(dp(6), dp(4), dp(6), dp(4));
+            TextView p1 = new TextView(this);
+            p1.setText("天气在后台拉取，但系统只给了前台定位权限，后台拿不到点，天气位置只能回落设置城市。");
+            p1.setTextSize(14.5f);
+            p1.setTextColor(L_SUB);
+            box.addView(p1);
+            TextView p2 = new TextView(this);
+            p2.setText("去系统设置里，把轻气泡的位置权限改成「始终允许」，后台就能定位，天气跟人走。");
+            p2.setTextSize(14.5f);
+            p2.setTextColor(L_SUB);
+            p2.setPadding(0, dp(8), 0, 0);
+            box.addView(p2);
+            TextView note = new TextView(this);
+            note.setText("Android 11 起，系统弹框里没有「始终允许」这一档，必须去设置里改。");
+            note.setTextSize(13);
+            note.setTextColor(Color.rgb(124, 90, 20));
+            note.setPadding(dp(12), dp(10), dp(12),
+                    dp(10));
+            note.setBackground(rounded(
+                    Color.rgb(253, 243, 224), dp(12)));
+            LinearLayout.LayoutParams nlp =
+                    new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams
+                                    .MATCH_PARENT,
+                            ViewGroup.LayoutParams
+                                    .WRAP_CONTENT);
+            nlp.topMargin = dp(12);
+            note.setLayoutParams(nlp);
+            box.addView(note);
+            new android.app.AlertDialog
+                    .Builder(MainActivity.this)
+                    .setTitle("开启后台定位")
+                    .setView(box)
+                    .setNegativeButton("暂不", null)
+                    .setPositiveButton("去系统设置",
+                            new android.content
+                                    .DialogInterface
+                                    .OnClickListener() {
+                                @Override
+                                public void onClick(
+                                        android.content
+                                                .DialogInterface d,
+                                        int w) {
+                                    try {
+                                        android.content.Intent
+                                                it =
+                                                new android.content
+                                                        .Intent(
+                                                        android.provider
+                                                                .Settings
+                                                                .ACTION_APPLICATION_DETAILS_SETTINGS);
+                                        it.setData(android.net
+                                                .Uri.parse(
+                                                        "package:"
+                                                                + getPackageName()));
+                                        startActivity(it);
+                                    } catch (Throwable
+                                            ignored) {
+                                    }
+                                }
+                            })
+                    .show();
         } catch (Throwable ignored) {
         }
     }

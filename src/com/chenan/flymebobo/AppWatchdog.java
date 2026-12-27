@@ -114,6 +114,9 @@ public final class AppWatchdog {
                 @Override
                 public void run() {
                     boolean reported = false;
+                    // v1369: 本轮空闲已记过（心跳恢复
+                    // 即清掉，下轮空闲可再记）。
+                    boolean idleReported = false;
                     long lastReportAt = 0;
                     boolean rebindTried = false;
                     boolean restartTried = false;
@@ -141,42 +144,69 @@ public final class AppWatchdog {
                                 // v989(P4): 卡死标记文件
                                 // 同步删（幂等，文件不在
                                 // 时 delete 返回 false）。
+                                // v1369: 本轮空闲记录清
+                                // 掉（下轮空闲可再记）。
                                 seenSeq = beatSeq;
                                 reported = false;
+                                idleReported = false;
                                 lastReportAt = 0;
                                 rebindTried = false;
                                 restartTried = false;
                                 clearBlockMarker();
                             }
                             if (blockedMs > 5000) {
-                                if (!reported
-                                        || now - lastReportAt
-                                                >= REREPORT_MS) {
-                                    // v986: 首次报告 + 卡
-                                    // 死期间每 15 秒重复
-                                    // 报告（旧版只报一次
-                                    // 就永久沉默）。
-                                    reported = true;
-                                    lastReportAt = now;
-                                    reportBlocked(mainThread,
-                                            blockedMs);
-                                    // v989(P4): 卡死标记与
-                                    // 报告同节奏刷新（≤1 次
-                                    // /15 秒），供 SystemUI
-                                    // 侧兜底判据读。
-                                    writeBlockMarker(blockedMs);
-                                }
-                                if (!rebindTried
-                                        && blockedMs
-                                                >= ESCALATE_REBIND_MS) {
-                                    rebindTried = true;
-                                    tryRebind(blockedMs);
-                                }
-                                if (!restartTried
-                                        && blockedMs
-                                                >= ESCALATE_RESTART_MS) {
-                                    restartTried = true;
-                                    tryRestart(blockedMs);
+                                // v1369: 先看栈顶再定性
+                                // 能不能报——栈顶是空闲
+                                // 等待就不报卡住，只记一
+                                // 次空闲；不写卡死标记、
+                                // 不升级自救。
+                                StackTraceElement[] stack =
+                                        mainThread
+                                                .getStackTrace();
+                                boolean idle =
+                                        isIdleStack(stack);
+                                if (idle) {
+                                    if (!idleReported) {
+                                        idleReported = true;
+                                        writeReport("WATCHDOG "
+                                                + "main idle gap "
+                                                + (blockedMs
+                                                        / 1000)
+                                                + "s (nativePollOnce, "
+                                                + "not blocked)");
+                                    }
+                                } else {
+                                    if (!reported
+                                            || now - lastReportAt
+                                                    >= REREPORT_MS) {
+                                        // v986: 首次报告 + 卡
+                                        // 死期间每 15 秒重复
+                                        // 报告（旧版只报一次
+                                        // 就永久沉默）。
+                                        reported = true;
+                                        lastReportAt = now;
+                                        reportBlocked(mainThread,
+                                                blockedMs,
+                                                stack);
+                                        // v989(P4): 卡死标记与
+                                        // 报告同节奏刷新（≤1 次
+                                        // /15 秒），供 SystemUI
+                                        // 侧兜底判据读。
+                                        writeBlockMarker(
+                                                blockedMs);
+                                    }
+                                    if (!rebindTried
+                                            && blockedMs
+                                                    >= ESCALATE_REBIND_MS) {
+                                        rebindTried = true;
+                                        tryRebind(blockedMs);
+                                    }
+                                    if (!restartTried
+                                            && blockedMs
+                                                    >= ESCALATE_RESTART_MS) {
+                                        restartTried = true;
+                                        tryRestart(blockedMs);
+                                    }
                                 }
                             }
                         } catch (InterruptedException ie) {
@@ -335,11 +365,33 @@ public final class AppWatchdog {
                 android.os.Process.myPid());
     }
 
+    /** v1369: 空闲等待判定——主线程栈顶是
+     * MessageQueue.nativePollOnce 时，主线程只是
+     * 在消息循环里空闲等着，不是卡死（12-24 两次
+     * “卡住”误报与 124 条里 95 条空闲栈同款）。
+     * 栈用一次采样：判定与报告共用同一份，避免两
+     * 次采样各说各话。 */
+    static boolean isIdleStack(StackTraceElement[] els) {
+        try {
+            if (els == null || els.length == 0) {
+                return false;
+            }
+            StackTraceElement top = els[0];
+            return "android.os.MessageQueue".equals(
+                    top.getClassName())
+                    && "nativePollOnce".equals(
+                            top.getMethodName());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /** v923: 卡死报告落自有通道——自有锁直写 watchdog
      * .log 两路（私有 + 专属外部），不经过 FileLog；
-     * 写完再往 FileLog 补一行指针（best-effort）。 */
+     * 写完再往 FileLog 补一行指针（best-effort）。
+     * v1369: 栈由调用方一次采样传入。 */
     private static void reportBlocked(Thread mainThread,
-            long blockedMs) {
+            long blockedMs, StackTraceElement[] stack) {
         String text;
         try {
             String ts = new java.text.SimpleDateFormat(
@@ -348,7 +400,7 @@ public final class AppWatchdog {
                     .format(new java.util.Date());
             text = ts + " WATCHDOG main blocked "
                     + (blockedMs / 1000) + "s\n"
-                    + stackOf(mainThread) + "\n";
+                    + stackOf(mainThread, stack) + "\n";
         } catch (Throwable ignored) {
             return;
         }
@@ -416,10 +468,9 @@ public final class AppWatchdog {
 
     /** 主线程堆栈转成与 Log.getStackTraceString
      * 相近的文本（类名.方法(文件:行)）。 */
-    private static String stackOf(Thread thread) {
+    private static String stackOf(Thread thread,
+            StackTraceElement[] els) {
         try {
-            StackTraceElement[] els =
-                    thread.getStackTrace();
             StringBuilder sb = new StringBuilder();
             sb.append("main thread stack (state=")
                     .append(thread.getState())

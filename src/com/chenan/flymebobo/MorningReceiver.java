@@ -3319,6 +3319,16 @@ public class MorningReceiver extends BroadcastReceiver {
                 rememberPlace(ctx, t);
                 return t;
             }
+            // v1369: 拿不到新点（退避中 / 刚超时 / 其
+            // 他失败），先用上次记住的精确地点；它也
+            // 没有才退设置城市。
+            WeatherTarget remembered =
+                    rememberedAutoTarget(ctx);
+            if (remembered != null) {
+                FileLog.i("Weather target remembered auto "
+                        + "place label=" + remembered.label);
+                return remembered;
+            }
             FileLog.i("Morning weather auto unavailable,"
                     + " fallback city");
         } else {
@@ -3350,11 +3360,87 @@ public class MorningReceiver extends BroadcastReceiver {
     private static void rememberPlace(Context ctx,
             WeatherTarget t) {
         try {
-            prefs(ctx).edit()
+            SharedPreferences.Editor e = prefs(ctx).edit()
                     .putString("lastPlace", t.label)
-                    .putString("lastPlaceSrc", t.src)
+                    .putString("lastPlaceSrc", t.src);
+            if ("auto".equals(t.src) && t.ok) {
+                // v1369: 上次成功的自动定位地点单独记一
+                // 份（label + 坐标）——拿不到新点时先
+                // 用它；lastPlace 会被城市回落覆盖，不
+                // 能当精确地点的账。
+                e.putString("lastAutoPlace", t.label)
+                        .putLong("lastAutoLat",
+                                Double.doubleToLongBits(
+                                        t.lat))
+                        .putLong("lastAutoLon",
+                                Double.doubleToLongBits(
+                                        t.lon));
+            }
+            e.apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1369: 60 分钟定位退避——一次单次定位等满超
+     * 时后，60 分钟内不再发起定位（不再白等 30 秒）。
+     * 只有等满超时的失败才进退避（无权限 / 无
+     * LocationManager / 注册不上单次更新不进）。 */
+    private static final long LOC_BACKOFF_MS =
+            60L * 60L * 1000L;
+
+    /** v1369: 上次单次定位等满超时的时刻（毫秒）。
+     * 0 = 从没超时过。 */
+    private static long lastLocTimeoutAt(Context ctx) {
+        try {
+            return prefs(ctx)
+                    .getLong("lastLocTimeoutAt", 0);
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static void noteLocTimeout(Context ctx) {
+        try {
+            prefs(ctx).edit()
+                    .putLong("lastLocTimeoutAt",
+                            System.currentTimeMillis())
                     .apply();
         } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1369: 上次成功的自动定位地点（label + 坐标）。
+     * 只在 auto 成功时记，城市回落不碰它；拿不到新
+     * 点时先用它，天气能到街道级。 */
+    private static WeatherTarget rememberedAutoTarget(
+            Context ctx) {
+        try {
+            SharedPreferences p = prefs(ctx);
+            String label = p.getString("lastAutoPlace",
+                    "");
+            if (label == null || label.trim().isEmpty()
+                    || !p.contains("lastAutoLat")
+                    || !p.contains("lastAutoLon")) {
+                return null;
+            }
+            double lat = Double.longBitsToDouble(
+                    p.getLong("lastAutoLat", 0));
+            double lon = Double.longBitsToDouble(
+                    p.getLong("lastAutoLon", 0));
+            if ((lat == 0 && lon == 0)
+                    || Math.abs(lat) > 90
+                    || Math.abs(lon) > 180) {
+                return null;
+            }
+            WeatherTarget t = new WeatherTarget();
+            t.label = label.trim();
+            t.lat = lat;
+            t.lon = lon;
+            t.src = "auto";
+            t.ok = true;
+            return t;
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
@@ -3362,10 +3448,10 @@ public class MorningReceiver extends BroadcastReceiver {
      * （resolveAutoPlace 落日志用）。 */
     private static volatile String lastAutoFail = "";
 
-    /** v1135: 定位权限门——精确或粗任一授权即算
-     * 有（用户只授粗权限时各采集点走粗值兜底，
-     * 功能照常，不报错）。 */
-    static boolean hasLocPerm(Context ctx) {
+    /** v1370: 前台定位权限——精确或粗任一授权
+     * 即算有（用户只授粗权限时各采集点走粗值
+     * 兜底，功能照常，不报错）。 */
+    static boolean hasFgLocPerm(Context ctx) {
         try {
             return ctx.checkSelfPermission(
                     android.Manifest.permission
@@ -3378,6 +3464,80 @@ public class MorningReceiver extends BroadcastReceiver {
                             == android.content.pm
                                     .PackageManager
                                     .PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** v1370: 后台定位权限——API 29+ 才有这档，
+     * 须单独授权（Android 11 起只能去设置里
+     * 改成「始终允许」）；29 以下没有这档权
+     * 限、也不限后台，不查恒 true。 */
+    static boolean hasBgLocPerm(Context ctx) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT < 29) {
+                return true;
+            }
+            return ctx.checkSelfPermission(
+                    android.Manifest.permission
+                            .ACCESS_BACKGROUND_LOCATION)
+                    == android.content.pm.PackageManager
+                            .PERMISSION_GRANTED;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** v1370: 本进程是否在前台——取数口判断后
+     * 台定位权限用。读不到进程表时按后台算
+     * （宁严勿松）。 */
+    static boolean isAppForeground(Context ctx) {
+        try {
+            android.app.ActivityManager am =
+                    (android.app.ActivityManager)
+                            ctx.getSystemService(
+                                    Context.ACTIVITY_SERVICE);
+            if (am == null) {
+                return false;
+            }
+            java.util.List<android.app.ActivityManager
+                    .RunningAppProcessInfo> list =
+                    am.getRunningAppProcesses();
+            if (list == null) {
+                return false;
+            }
+            int pid = android.os.Process.myPid();
+            for (android.app.ActivityManager
+                    .RunningAppProcessInfo p : list) {
+                if (p.pid == pid) {
+                    return p.importance
+                            == android.app.ActivityManager
+                                    .RunningAppProcessInfo
+                                    .IMPORTANCE_FOREGROUND;
+                }
+            }
+            return false;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** v1135: 定位权限门——精确或粗任一授权即算
+     * 有（用户只授粗权限时各采集点走粗值兜底，
+     * 功能照常，不报错）。
+     * v1370: 后台取数（API 29+）须另有后台定位
+     * 权限才算有——只有前台定位权限时，系统在
+     * 后台不给定位；App 在前台时前台定位权限
+     * 照常够用。29 以下没有这档权限、不查。 */
+    static boolean hasLocPerm(Context ctx) {
+        try {
+            if (!hasFgLocPerm(ctx)) {
+                return false;
+            }
+            if (isAppForeground(ctx)) {
+                return true;
+            }
+            return hasBgLocPerm(ctx);
         } catch (Throwable t) {
             return false;
         }
@@ -3398,14 +3558,45 @@ public class MorningReceiver extends BroadcastReceiver {
     private static AutoPlace resolveAutoPlace(
             Context ctx) {
         try {
+            // v1369: 60 分钟退避——上次单次定位等满超
+            // 时不到 60 分钟，不再发起定位（不再白等
+            // 30 秒），直接走回落。
+            long lastTimeout = lastLocTimeoutAt(ctx);
+            if (lastTimeout > 0
+                    && System.currentTimeMillis()
+                            - lastTimeout < LOC_BACKOFF_MS) {
+                FileLog.i("Weather auto backoff: last "
+                        + "timeout "
+                        + ((System.currentTimeMillis()
+                                - lastTimeout) / 60000L)
+                        + "m ago, skip fix");
+                return null;
+            }
             if (!hasLocPerm(ctx)) {
-                FileLog.i("Weather auto leg fail: no "
-                        + "location permission");
+                // v1370: 后台无权限单独一行，别和
+                // 没权限/超时混——只在有前台权限、
+                // 在后台、又没后台权限时记这行。
+                if (hasFgLocPerm(ctx)
+                        && !isAppForeground(ctx)
+                        && !hasBgLocPerm(ctx)) {
+                    FileLog.i("Weather auto leg fail: no background location permission");
+                } else {
+                    FileLog.i("Weather auto leg fail: no "
+                            + "location permission");
+                }
                 return null;
             }
             android.location.Location loc =
                     freshLocation(ctx);
             if (loc == null) {
+                // v1369: 只有等满超时的失败才进退避
+                // （无权限 / 无 LocationManager / 注
+                // 册不上单次更新不进）。
+                if (lastAutoFail != null
+                        && lastAutoFail.contains(
+                                "single update timeout")) {
+                    noteLocTimeout(ctx);
+                }
                 FileLog.i("Weather auto leg fail: "
                         + lastAutoFail);
                 return null;
