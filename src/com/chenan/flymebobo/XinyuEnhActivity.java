@@ -3101,9 +3101,16 @@ public class XinyuEnhActivity extends Activity {
             for (MemCard1247 c : cards) {
                 if (matchesQuery1247(c)) visible.add(c);
             }
-            if (visible.isEmpty()) continue;
+            // v1372: 食组没记忆条目、但有学到的点单时间时，组也要出来（只放点单时间卡）。
+            if (visible.isEmpty()
+                    && !("食".equals(cat)
+                            && hasFoodOrderRows1372())) {
+                continue;
+            }
             addGroupSection1318(cat, cards, visible);
-            shown += visible.size();
+            shown += visible.size()
+                    + ("食".equals(cat) && hasFoodOrderRows1372()
+                            ? 1 : 0);
         }
         if (shown == 0 && entries.isEmpty()) {
             LinearLayout e = entryShell1247();
@@ -3160,6 +3167,90 @@ public class XinyuEnhActivity extends Activity {
         }
     }
 
+    /** v1372: 记忆本·食组里有没有点单时间行——三餐里至少一餐有样本。 */
+    private boolean hasFoodOrderRows1372() {
+        android.content.SharedPreferences p =
+                getSharedPreferences("flymebobo_places",
+                        MODE_PRIVATE);
+        return p.getInt("orderLunchSamples", 0) > 0
+                || p.getInt("orderDinnerSamples", 0) > 0
+                || p.getInt("orderSnackSamples", 0) > 0;
+    }
+
+    /** v1372: 记忆本·食组里的「点单时间（自动学习）」卡——三餐各一行
+     * （午/晚/夜宵），读 flymebobo_places 的 order* 键，样式照组内
+     * 现有行。删除＝删两键＋清历史该餐样本＋拦截防学回
+     * （MorningReceiver.clearFoodOrderTime），删完重新学。 */
+    private View foodOrderCard1372() {
+        final android.content.SharedPreferences p =
+                getSharedPreferences("flymebobo_places",
+                        MODE_PRIVATE);
+        LinearLayout card = entryShell1247();
+        TextView title = new TextView(this);
+        title.setText("点单时间（自动学习）");
+        title.setTextSize(16.5f);
+        title.setTextColor(INK);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        card.addView(title);
+        TextView sub = new TextView(this);
+        sub.setText("美团下单时间自己记的，到点推美食就按这个点；删了重新学。");
+        sub.setTextSize(13.5f);
+        sub.setTextColor(DETAIL);
+        sub.setPadding(0, dp(5), 0, 0);
+        card.addView(sub);
+        String[][] meals = {
+                {"午餐", "lunch", "orderLunchUsualMin",
+                        "orderLunchSamples"},
+                {"晚餐", "dinner", "orderDinnerUsualMin",
+                        "orderDinnerSamples"},
+                {"夜宵", "snack", "orderSnackUsualMin",
+                        "orderSnackSamples"},
+        };
+        for (int i = 0; i < meals.length; i++) {
+            final String kind = meals[i][1];
+            int usual = p.getInt(meals[i][2], -1);
+            int n = p.getInt(meals[i][3], 0);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(9), 0, dp(9));
+            TextView t = new TextView(this);
+            if (usual >= 0 && n >= 3) {
+                t.setText(meals[i][0] + "  "
+                        + MorningReceiver.hhmm(usual)
+                        + " 左右 · 已学 " + n + " 次");
+            } else if (n > 0) {
+                t.setText(meals[i][0] + "  还在学 · 再点 "
+                        + (3 - n) + " 次就定点");
+            } else {
+                t.setText(meals[i][0] + "  还没点过");
+            }
+            t.setTextSize(14);
+            t.setTextColor(INK);
+            row.addView(t, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (n > 0) {
+                TextView del = new TextView(this);
+                del.setText("删除");
+                del.setTextSize(13);
+                del.setTextColor(SUB);
+                del.setPadding(dp(10), dp(4), 0, dp(4));
+                del.setOnClickListener(
+                        new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        MorningReceiver.clearFoodOrderTime(
+                                XinyuEnhActivity.this, kind);
+                        render();
+                    }
+                });
+                row.addView(del);
+            }
+            card.addView(row);
+        }
+        return card;
+    }
+
     /** v1318: 分组区块（预览改后）：标题行带计数，
      * 点标题折叠/展开该组；卡片挂进组容器里。「+ 登记
      * 常去地」仍在行组下面（在组容器里）。折叠态只记
@@ -3187,7 +3278,10 @@ public class XinyuEnhActivity extends Activity {
         head.addView(h, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView n = new TextView(this);
-        n.setText(cards.size() + " 条");
+        // v1372: 食组的点单时间卡也算一条。
+        int foodN1372 = "食".equals(cat)
+                && hasFoodOrderRows1372() ? 1 : 0;
+        n.setText((cards.size() + foodN1372) + " 条");
         n.setTextSize(12);
         n.setTextColor(SUB);
         head.addView(n);
@@ -3206,6 +3300,9 @@ public class XinyuEnhActivity extends Activity {
             View cv = addEntryCard1247(c, false);
             box.removeView(cv);
             body.addView(cv);
+        }
+        if ("食".equals(cat) && hasFoodOrderRows1372()) {
+            body.addView(foodOrderCard1372());
         }
         if ("行".equals(cat)) {
             body.addView(addFreqPlaceRow1247());

@@ -7949,6 +7949,45 @@ public class MorningReceiver extends BroadcastReceiver {
                 }
                 return;
             }
+            // v1372: 「换一家」——美食卡（kind=shop，scene=meal）从轮换队里
+            // 取下一家（排除当前卡）；没得换就留着老卡，不静默消失。
+            // 新卡先上队、老卡再撤（同 v1351 换一首口径）；新卡那家排队尾。
+            if ("foodnext".equals(act)) {
+                String nextShop = foodOrderPickShop(ctx,
+                        dateOfMs(System.currentTimeMillis()),
+                        c.name);
+                if (nextShop == null
+                        || nextShop.isEmpty()) {
+                    FileLog.i("FoodOrder answer id=" + c.id
+                            + " act=foodnext none");
+                    return;
+                }
+                RecoCard.Card peek = RecoCard.peek(ctx);
+                if (peek != null
+                        && nextShop.equals(peek.name)) {
+                    FileLog.i("FoodOrder answer id=" + c.id
+                            + " act=foodnext dup-skip shop="
+                            + nextShop);
+                    return;
+                }
+                RecoCard.Card nc = new RecoCard.Card();
+                nc.scene = c.scene;
+                nc.kind = c.kind;
+                nc.name = nextShop;
+                nc.keyword = nextShop;
+                nc.pkg = c.pkg;
+                nc.text = "换一家：「" + nextShop
+                        + "」，要不要打开看看？";
+                nc.createdAt = System.currentTimeMillis();
+                nc.id = "reco-" + c.scene + "-"
+                        + nc.createdAt;
+                RecoCard.offer(ctx, nc);
+                RecoCard.remove(ctx, c.id);
+                foodRotatePush(ctx, nextShop);
+                FileLog.i("FoodOrder answer id=" + c.id
+                        + " act=foodnext shop=" + nextShop);
+                return;
+            }
             if ("play".equals(act)) {
                 RecoCard.remove(ctx, c.id);
                 // v1290: 面板侧已走搜歌深链时这里只记账，
@@ -10356,9 +10395,37 @@ testTag, false, "没测成：异常 " + t);
         if (r == null || !r.fire) {
             return false;
         }
-        return sendScenePrep(ctx, places, "restock",
-                r.material, r.matKind, r.basis,
-                r.dedupKey, null, r.recoName, r.recoApp);
+        // v1373: 美食类补货提醒也要过时间门（预览规矩 3）——
+        // 旧补货提醒路 2026-12-30 19:46、21:24 两次推了同一家
+        // 冒大仙，以后没到点拦下；非美食补货（日用品等）不走
+        // 这道门，原样。拦下不消费触发（evalNewTrigger 只读
+        // 去重、sendScenePrep 之前 return），到点那餐还能推。
+        long now = System.currentTimeMillis();
+        String foodKind = foodRestockMealKind(ctx, r, now);
+        boolean sent;
+        if (foodKind == null) {
+            sent = sendScenePrep(ctx, places, "restock",
+                    r.material, r.matKind, r.basis,
+                    r.dedupKey, null, r.recoName, r.recoApp);
+        } else {
+            if (!foodMealWindowOpen(ctx, places, now,
+                    foodKind)) {
+                FileLog.i("FoodOrder skip trigger=scene"
+                        + " scene=restock why=time-gate"
+                        + " meal=" + foodKind);
+                return false;
+            }
+            sent = sendScenePrep(ctx, places, "restock",
+                    r.material, r.matKind, r.basis,
+                    r.dedupKey, null, r.recoName, r.recoApp);
+            if (sent) {
+                // v1373: 美食补货推了算一次该餐推荐（一天一餐
+                // 只推一次，与 scMeal 共用 sceneMeal*Date）。
+                bumpMealCount(places, dateOfMs(now),
+                        foodKind);
+            }
+        }
+        return sent;
     }
 
     private static boolean scGoWork(Context ctx,
@@ -10688,6 +10755,7 @@ testTag, false, "没测成：异常 " + t);
             sitLongTick(ctx, places, now);
             consumeFeedback(ctx, places);
             scanLedgers(ctx, places);
+            scanFoodOrderTimes(ctx, places);
             updateTravelMode(ctx, places);
             sleepLedgerTick(ctx, places);
             if (inCallNow(ctx)) {
@@ -11811,6 +11879,19 @@ testTag, false, "没测成：异常 " + t);
         }
         long now = System.currentTimeMillis();
         String today = dateOfMs(now);
+        // v1373: 美食推荐归场景心语管——场景心语开关关了不推
+        // （生成侧 aiCls_scene 同门）；单独的总开关已撤
+        // （预览：单独页面整页拿掉）。一天只记一行。
+        if (!XinyuCls.aiOn(ctx, XinyuCls.SCENE)) {
+            if (!today.equals(places.getString(
+                    "foodSceneOffLogDate", ""))) {
+                places.edit().putString("foodSceneOffLogDate",
+                        today).apply();
+                FileLog.i("FoodOrder skip trigger=scene"
+                        + " scene=meal why=scene-off");
+            }
+            return false;
+        }
         boolean atWork = places.getInt("workState", 0) == 1
                 && today.equals(places.getString(
                         "workVisitedDate", ""));
@@ -11826,17 +11907,18 @@ testTag, false, "没测成：异常 " + t);
         int mealN = today.equals(places.getString(
                 "sceneMealDate", ""))
                 ? places.getInt("sceneMealCount", 0) : 0;
-        // 午饭：在公司沿用学习饭点窗；在家（v1226
-        // 新增，点外卖主场景）有学习点用学习点、
-        // 没有用固定窗 11:20-12:40。
-        int lunch = places.getInt("mealLunchUsualMin", -1);
-        int lunchN = places.getInt("mealLunchSamples", 0);
-        boolean lunchUsual = lunch >= 0 && lunchN >= 3;
-        boolean lunchWin = lunchUsual
-                ? (nowMin >= lunch - 20
-                        && nowMin <= lunch + 40)
-                : (atHome && nowMin >= 680
-                        && nowMin <= 760);
+        // v1373: 午/晚/夜宵三餐只按订单时间走（单侧窗，到点就推）；
+        // 没定点不推，不回落固定窗／外出段学得点（预览规矩 2）。
+        int ol = places.getInt("orderLunchUsualMin", -1);
+        int olN = places.getInt("orderLunchSamples", 0);
+        int lunchOrderUsual = -1;
+        int lunchTrigger = -1;
+        boolean lunchWin = false;
+        if (ol >= 0 && olN >= 3) {
+            lunchOrderUsual = ol;
+            lunchTrigger = foodTriggerMin(ol);
+            lunchWin = foodInOrderWindow(nowMin, ol, false);
+        }
         if (lunchWin
                 && !today.equals(places.getString(
                         "sceneMealLunchDate", ""))) {
@@ -11855,81 +11937,63 @@ testTag, false, "没测成：异常 " + t);
                         + " scene=meal why=care-cap");
                 return false;
             }
-            String mat;
-            String poiState = "home";
-            // v1329: 地图美食推荐——公司饭点时按他
-            // 的口味从附近店里挑一家（没匹配到不
-            // 硬推，卡也不挂）。
-            String poiPickName = null;
-            String poiPickLine = "";
-            if (atWork) {
-                double[] work = parsePlaceKeyStr(
-                        places.getString("workKey", ""));
-                String[] poi = poiAround(ctx, places,
-                        "lunch", work, "050000");
-                poiState = poi[1];
-                mat = "到他平常吃午饭的点了（通常 "
-                        + hhmm(lunch)
-                        + "），他还在工位上没出去吃。"
-                        + (poi[0].isEmpty() ? ""
-                                : "公司" + poi[0]);
-                String[] pick = mealPoiPick(ctx, poi[0]);
-                if (pick != null) {
-                    poiPickLine = pick[0];
-                    poiPickName = pick[1];
-                }
+            // v1372: 到点触发时选店一次（单点选择，供心语话与卡共用）。
+            String lunchShop = foodOrderPickShop(ctx, today,
+                    null);
+            String lunchRec = "";
+            if (lunchShop != null) {
+                lunchRec = "他记忆本里记着：常点："
+                        + lunchShop
+                        + "。可以顺口推荐一句，问他今天还点"
+                        + "不点常点那家；不代下单，口味价格"
+                        + "素材没给不许编。";
             } else {
-                mat = "到午饭点了，他在家。";
+                FileLog.i("FoodOrder meal=lunch"
+                        + " no-shop voice-only");
             }
-            String rec = mealRecMaterial(ctx, places,
-                    today);
+            // v1373: 只按订单时间推（到点就推），地图挑店
+            // 那路随旧固定窗一起撤了。
+            String mat = "到他平常点外卖的点了（通常 "
+                    + hhmm(lunchOrderUsual)
+                    + "），"
+                    + (atWork ? "他还在工位上没出去吃。"
+                            : "他在家。");
+            String rec = lunchRec;
             boolean sent = sendScenePrep(ctx, places, "meal",
-                    mat + rec + poiPickLine, "meal/poi",
+                    mat + rec, "meal/poi",
                     "meal=lunch usual="
-                            + (lunchUsual ? hhmm(lunch)
-                                    : "fixed")
-                            + " samples=" + lunchN + " poi="
-                            + poiState + " rec="
+                            + (lunchTrigger >= 0
+                                    ? "order"
+                                            + hhmm(lunchTrigger)
+                                    : "order-none")
+                            + " samples="
+                            + places.getInt(
+                                    "orderLunchSamples", 0)
+                            + " poi=home rec="
                             + (rec.isEmpty() ? "none" : "yes")
                             + " pick="
-                            + (poiPickName == null
-                                    ? "none" : poiPickName),
-                    null, null, poiPickName,
-                    poiPickName == null ? null
-                            : RecoCard.PKG_AMAP);
+                            + (lunchShop == null
+                                    ? "none" : lunchShop),
+                    null, null,
+                    lunchShop,
+                    lunchShop == null ? null
+                            : RecoCard.PKG_MEITUAN);
             if (sent) {
                 bumpMealCount(places, today, "lunch");
-                if (!rec.isEmpty()) {
-                    places.edit().putString(
-                            "mealRecLastDate", today)
-                            .apply();
-                }
             }
             return sent;
         }
-        if (atWork && !lunchUsual) {
-            if (nowMin >= 660 && nowMin <= 840
-                    && !today.equals(places.getString(
-                            "mealNoUsualLogDate", ""))) {
-                places.edit().putString("mealNoUsualLogDate",
-                        today).apply();
-                FileLog.i("Xinyu skip trigger=scene"
-                        + " scene=meal why=no-usual samples="
-                        + lunchN);
-            }
+        // 晚饭：只按订单时间走（同午饭口径）。
+        int od = places.getInt("orderDinnerUsualMin", -1);
+        int odN = places.getInt("orderDinnerSamples", 0);
+        int dinnerOrderUsual = -1;
+        int dinnerTrigger = -1;
+        boolean dinnerWin = false;
+        if (od >= 0 && odN >= 3) {
+            dinnerOrderUsual = od;
+            dinnerTrigger = foodTriggerMin(od);
+            dinnerWin = foodInOrderWindow(nowMin, od, true);
         }
-        // 晚饭：在公司沿用学习饭点窗；在家固定窗
-        // 17:40-19:20（有学习点用学习点）。
-        int dinner = places.getInt("mealDinnerUsualMin",
-                -1);
-        int dinnerN = places.getInt("mealDinnerSamples",
-                0);
-        boolean dinnerUsual = dinner >= 0 && dinnerN >= 3;
-        boolean dinnerWin = dinnerUsual
-                ? (nowMin >= dinner - 20
-                        && nowMin <= dinner + 45)
-                : (atHome && nowMin >= 1060
-                        && nowMin <= 1160);
         if (dinnerWin
                 && !today.equals(places.getString(
                         "sceneMealDinnerDate", ""))) {
@@ -11945,53 +12009,117 @@ testTag, false, "没测成：异常 " + t);
                         + " scene=meal why=care-cap");
                 return false;
             }
-            String mat;
-            String poiState = "home";
-            // v1329: 地图美食推荐（同午饭口径）。
-            String poiPickName = null;
-            String poiPickLine = "";
-            if (atWork) {
-                double[] work = parsePlaceKeyStr(
-                        places.getString("workKey", ""));
-                String[] poi = poiAround(ctx, places,
-                        "dinner", work, "050000");
-                poiState = poi[1];
-                mat = "到他平常吃晚饭的点了（通常 "
-                        + hhmm(dinner)
-                        + "），他还钉在工位上。"
-                        + (poi[0].isEmpty() ? ""
-                                : "公司" + poi[0]);
-                String[] pick = mealPoiPick(ctx, poi[0]);
-                if (pick != null) {
-                    poiPickLine = pick[0];
-                    poiPickName = pick[1];
-                }
+            // v1372: 到点触发时选店一次（单点选择，供心语话与卡共用）。
+            String dinnerShop = foodOrderPickShop(ctx, today,
+                    null);
+            String dinnerRec = "";
+            if (dinnerShop != null) {
+                dinnerRec = "他记忆本里记着：常点："
+                        + dinnerShop
+                        + "。可以顺口推荐一句，问他今天还点"
+                        + "不点常点那家；不代下单，口味价格"
+                        + "素材没给不许编。";
             } else {
-                mat = "到晚饭点了，他在家。";
+                FileLog.i("FoodOrder meal=dinner"
+                        + " no-shop voice-only");
             }
-            String rec = mealRecMaterial(ctx, places,
-                    today);
+            // v1373: 只按订单时间推（到点就推），地图挑店
+            // 那路随旧固定窗一起撤了。
+            String mat = "到他平常点外卖的点了（通常 "
+                    + hhmm(dinnerOrderUsual)
+                    + "），"
+                    + (atWork ? "他还钉在工位上。"
+                            : "他在家。");
+            String rec = dinnerRec;
             boolean sent = sendScenePrep(ctx, places, "meal",
-                    mat + rec + poiPickLine, "meal/poi",
+                    mat + rec, "meal/poi",
                     "meal=dinner usual="
-                            + (dinnerUsual ? hhmm(dinner)
-                                    : "fixed")
-                            + " samples=" + dinnerN + " poi="
-                            + poiState + " rec="
+                            + (dinnerTrigger >= 0
+                                    ? "order"
+                                            + hhmm(dinnerTrigger)
+                                    : "order-none")
+                            + " samples="
+                            + places.getInt(
+                                    "orderDinnerSamples", 0)
+                            + " poi=home rec="
                             + (rec.isEmpty() ? "none" : "yes")
                             + " pick="
-                            + (poiPickName == null
-                                    ? "none" : poiPickName),
-                    null, null, poiPickName,
-                    poiPickName == null ? null
-                            : RecoCard.PKG_AMAP);
+                            + (dinnerShop == null
+                                    ? "none" : dinnerShop),
+                    null, null,
+                    dinnerShop,
+                    dinnerShop == null ? null
+                            : RecoCard.PKG_MEITUAN);
             if (sent) {
                 bumpMealCount(places, today, "dinner");
-                if (!rec.isEmpty()) {
-                    places.edit().putString(
-                            "mealRecLastDate", today)
-                            .apply();
-                }
+            }
+            return sent;
+        }
+        // v1373: 夜宵——只有该餐攒够 3 次才推；没有旧固定窗可回落。
+        int snack = places.getInt("orderSnackUsualMin",
+                -1);
+        int snackN = places.getInt("orderSnackSamples",
+                0);
+        boolean snackUsual = snack >= 0 && snackN >= 3;
+        int snackTrigger = snackUsual
+                ? foodTriggerMin(snack) : -1;
+        boolean snackWin = snackUsual
+                && nowMin >= snackTrigger
+                && nowMin <= snackTrigger + 40;
+        if (snackWin
+                && !today.equals(places.getString(
+                        "sceneMealSnackDate", ""))) {
+            if (orderedTakeoutSnack(today, now)) {
+                FileLog.i("Xinyu skip trigger=scene"
+                        + " scene=meal why=already-ate meal"
+                        + "=snack");
+                places.edit().putString(
+                        "sceneMealSnackDate", today)
+                        .apply();
+                return false;
+            }
+            if (careN + mealN >= 3) {
+                FileLog.i("Xinyu skip trigger=scene"
+                        + " scene=meal why=care-cap");
+                return false;
+            }
+            String snackShop = foodOrderPickShop(ctx,
+                    today, null);
+            String snackRec = "";
+            if (snackShop != null) {
+                snackRec = "他记忆本里记着：常点："
+                        + snackShop
+                        + "。可以顺口推荐一句，问他今天还点"
+                        + "不点常点那家；不代下单，口味价格"
+                        + "素材没给不许编。";
+            } else {
+                FileLog.i("FoodOrder meal=snack"
+                        + " no-shop voice-only");
+            }
+            boolean sent = sendScenePrep(ctx, places,
+                    "meal",
+                    "到他平常点夜宵的点了（通常 "
+                            + hhmm(snack)
+                            + "），"
+                            + (atWork
+                                    ? "他还在工位上没出去吃。"
+                                    : "他在家。")
+                            + snackRec,
+                    "meal/poi",
+                    "meal=snack usual=order"
+                            + hhmm(snackTrigger)
+                            + " samples=" + snackN
+                            + " poi=home rec="
+                            + (snackRec.isEmpty()
+                                    ? "none" : "yes")
+                            + " pick="
+                            + (snackShop == null
+                                    ? "none" : snackShop),
+                    null, null, snackShop,
+                    snackShop == null ? null
+                            : RecoCard.PKG_MEITUAN);
+            if (sent) {
+                bumpMealCount(places, today, "snack");
             }
             return sent;
         }
@@ -12063,60 +12191,6 @@ testTag, false, "没测成：异常 " + t);
      * 返回空（素材保持普通吃饭关心）；推荐冷却
      * 2 天（不天天念）；多条按日期轮换。推荐句由
      * 心语 AI 按素材生成，不代下单。 */
-    private static String mealRecMaterial(Context ctx,
-            SharedPreferences places, String today) {
-        try {
-            String last = places.getString(
-                    "mealRecLastDate", "");
-            if (!last.isEmpty()) {
-                long lastMs = new SimpleDateFormat(
-                        "yyyy-MM-dd", Locale.US)
-                        .parse(last).getTime();
-                long todayMs = new SimpleDateFormat(
-                        "yyyy-MM-dd", Locale.US)
-                        .parse(today).getTime();
-                if (todayMs - lastMs < 2L * 86400000L) {
-                    return "";
-                }
-            }
-            org.json.JSONObject mem = AiMemory.load(ctx);
-            org.json.JSONArray habits =
-                    mem == null ? null
-                            : mem.optJSONArray("habits");
-            if (habits == null) {
-                return "";
-            }
-            java.util.ArrayList<String> shops =
-                    new java.util.ArrayList<>();
-            for (int i = 0; i < habits.length(); i++) {
-                org.json.JSONObject h =
-                        habits.optJSONObject(i);
-                if (h == null) {
-                    continue;
-                }
-                String text = h.optString("text", "");
-                if (!text.contains("常点")) {
-                    continue;
-                }
-                if (XinyuEnh.isTentative(ctx, "habits",
-                        text)) {
-                    continue;
-                }
-                shops.add(text);
-            }
-            if (shops.isEmpty()) {
-                return "";
-            }
-            String pick = shops.get(Math.abs(
-                    today.hashCode()) % shops.size());
-            return "他记忆本里记着：" + pick
-                    + "。可以顺口推荐一句，问他今天还点"
-                    + "不点常点那家；不代下单，口味价格"
-                    + "素材没给不许编。";
-        } catch (Throwable t) {
-            return "";
-        }
-    }
 
     /** v1226：当天已点外卖证据——今日通知流水里
      * 美团/饿了么的订单进程通知（促销不算）。午餐
@@ -12192,7 +12266,9 @@ testTag, false, "没测成：异常 " + t);
         ed.putInt("sceneMealCount", mealN + 1);
         ed.putString("lunch".equals(which)
                 ? "sceneMealLunchDate"
-                : "sceneMealDinnerDate", today);
+                : ("dinner".equals(which)
+                        ? "sceneMealDinnerDate"
+                        : "sceneMealSnackDate"), today);
         ed.apply();
     }
 
@@ -13857,6 +13933,617 @@ testTag, false, "没测成：异常 " + t);
             FileLog.i("Meal segment fail " + t);
         }
     }
+
+    // ---------- v1372: 外卖点单时间 ----------
+    // v1373: 四个开关 helper 已撤——单独页面整页拿掉，开关不单列：
+    // 推不推归场景心语（XinyuCls.SCENE），学时间常开，到点就推，
+    // 换着推常开。
+
+    /** v1372: 分钟→分餐。午 10:00–14:00，晚 16:00–
+     * 21:00，夜宵 21:00–次日 01:00（21:00 整点归晚餐）。
+     * 其它时间不学。 */
+    static String foodMealKind(int min) {
+        if (min >= 600 && min <= 840) return "lunch";
+        if (min >= 960 && min <= 1260) return "dinner";
+        if (min > 1260 || min < 60) return "snack";
+        return null;
+    }
+
+    /** v1372: 中位数（与 recordMealSegment 同口径：
+     * 排序后取 size/2）。 */
+    static int foodMedian(java.util.List<Integer> v) {
+        if (v == null || v.isEmpty()) return -1;
+        java.util.Collections.sort(v);
+        return v.get(v.size() / 2);
+    }
+
+    /** v1372: 历史里某日某餐已有首单没有。 */
+    static boolean foodOrderHas(String json, String date,
+            String kind) {
+        try {
+            org.json.JSONArray arr = jarr(json);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o =
+                        arr.optJSONObject(i);
+                if (o != null && date.equals(
+                        o.optString("d"))
+                        && kind.equals(o.optString("k"))) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** v1372: 点单历史加一条（{d,k,m}；同日同餐只留
+     * 首单；14 天窗外清掉，与 recordMealSegment 同
+     * 口径）。返回新 JSON。 */
+    static String foodOrderAddHistory(String json,
+            String date, String kind, int min, long nowMs) {
+        try {
+            org.json.JSONArray arr = jarr(json);
+            if (foodOrderHas(json, date, kind)) {
+                return arr.toString();
+            }
+            org.json.JSONObject o =
+                    new org.json.JSONObject();
+            o.put("d", date);
+            o.put("k", kind);
+            o.put("m", min);
+            arr.put(o);
+            long cutoff = nowMs - 14L * 86400000L;
+            org.json.JSONArray kept =
+                    new org.json.JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject e =
+                        arr.optJSONObject(i);
+                if (e == null) continue;
+                long dayMs = dayStartMsOf(
+                        e.optString("d"));
+                if (dayMs > 0
+                        && dayMs < cutoff - 86400000L) {
+                    continue;
+                }
+                kept.put(e);
+            }
+            return kept.toString();
+        } catch (Throwable t) {
+            return json == null ? "[]" : json;
+        }
+    }
+
+    /** v1372: 从历史里算某餐的中位点与样本数。
+     * 返回 {usualMin, samples}。 */
+    static int[] foodOrderUsual(String json, String kind) {
+        java.util.List<Integer> mins =
+                new java.util.ArrayList<>();
+        try {
+            org.json.JSONArray arr = jarr(json);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o =
+                        arr.optJSONObject(i);
+                if (o != null
+                        && kind.equals(o.optString("k"))) {
+                    mins.add(o.optInt("m", 0));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return new int[]{foodMedian(mins), mins.size()};
+    }
+
+    /** v1373: 到点推的触发分钟——到点就推，触发分钟就是
+     * 学到的点（提前 30 分钟档已撤）。 */
+    static int foodTriggerMin(int usual) {
+        return usual;
+    }
+
+    /** v1373: 单侧窗口 [trigger, trigger+span]（午/
+     * 夜宵 40 分钟、晚饭 45 分钟）。 */
+    static boolean foodInOrderWindow(int nowMin, int usual,
+            boolean dinner) {
+        if (usual < 0) return false;
+        int t = foodTriggerMin(usual);
+        return nowMin >= t
+                && nowMin <= t + (dinner ? 45 : 40);
+    }
+
+    /** v1373: 补货提醒是不是美食类。是返回现在对应的
+     * 那一餐（lunch/dinner/snack），不是返回 null。
+     * 认两路：推荐渠道是外卖平台（美团外卖／美团／
+     * 饿了么），或推荐的店／品名在常点池里。 */
+    static String foodRestockMealKind(Context ctx,
+            TrigResult r, long now) {
+        if (r == null) return null;
+        boolean food = false;
+        String app = r.recoApp;
+        if (RecoCard.PKG_WAIMAI.equals(app)
+                || RecoCard.PKG_MEITUAN.equals(app)
+                || "me.ele".equals(app)) {
+            food = true;
+        }
+        if (!food) {
+            food = foodRestockNameHit(ctx, r.dedupKey)
+                    || foodRestockNameHit(ctx, r.recoName);
+        }
+        if (!food) return null;
+        return foodMealKind(minutesOfDayMs(now));
+    }
+
+    /** v1373: 品名／店键是不是常点池里的外卖店（任一
+     * 方向包含就算——菜名也可能藏在店名里）。 */
+    static boolean foodRestockNameHit(Context ctx,
+            String key) {
+        if (key == null || key.isEmpty()) return false;
+        try {
+            for (String s : foodOrderShops(ctx)) {
+                if (!s.isEmpty()
+                        && (key.contains(s)
+                                || s.contains(key))) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** v1373: 当前那一餐的推窗开没开——该餐已定点
+     * （样本 ≥3）、现在在 [trigger, trigger+40/45]
+     * 内、今天这餐还没推过、今天这餐还没点过。
+     * 任一不满足都拦下（过点不补）。 */
+    static boolean foodMealWindowOpen(Context ctx,
+            SharedPreferences places, long now,
+            String kind) {
+        if (kind == null) return false;
+        int nowMin = minutesOfDayMs(now);
+        String today = dateOfMs(now);
+        int usual;
+        int samples;
+        boolean dinner;
+        String dateKey;
+        if ("lunch".equals(kind)) {
+            usual = places.getInt("orderLunchUsualMin",
+                    -1);
+            samples = places.getInt("orderLunchSamples",
+                    0);
+            dinner = false;
+            dateKey = "sceneMealLunchDate";
+        } else if ("dinner".equals(kind)) {
+            usual = places.getInt("orderDinnerUsualMin",
+                    -1);
+            samples = places.getInt("orderDinnerSamples",
+                    0);
+            dinner = true;
+            dateKey = "sceneMealDinnerDate";
+        } else if ("snack".equals(kind)) {
+            usual = places.getInt("orderSnackUsualMin",
+                    -1);
+            samples = places.getInt("orderSnackSamples",
+                    0);
+            dinner = false;
+            dateKey = "sceneMealSnackDate";
+        } else {
+            return false;
+        }
+        if (usual < 0 || samples < 3) return false;
+        if (!foodInOrderWindow(nowMin, usual, dinner)) {
+            return false;
+        }
+        if (today.equals(places.getString(dateKey, ""))) {
+            return false;
+        }
+        if ("lunch".equals(kind)) {
+            if (orderedTakeoutToday(today, true)) {
+                return false;
+            }
+        } else if ("dinner".equals(kind)) {
+            if (orderedTakeoutToday(today, false)) {
+                return false;
+            }
+        } else {
+            if (orderedTakeoutSnack(today, now)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static final String FOOD_ROTATE_PATH =
+            SettingsStore.DIR_PUBLIC
+                    + "/flymebobo_food_rotate.txt";
+    static final int FOOD_ROTATE_MAX = 32;
+
+    /** v1372: 轮换队读盘（每行一家，先推的在前）。 */
+    static java.util.List<String> foodRotateRead() {
+        java.util.List<String> q =
+                new java.util.ArrayList<>();
+        try {
+            String all = SettingsStore.readTextRobust(
+                    FOOD_ROTATE_PATH);
+            if (all == null) return q;
+            for (String line : all.split("\n")) {
+                String s = line.trim();
+                if (!s.isEmpty() && !q.contains(s)) {
+                    q.add(s);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return q;
+    }
+
+    static void foodRotateWrite(Context ctx,
+            java.util.List<String> q) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < q.size(); i++) {
+                if (i > 0) sb.append('\n');
+                sb.append(q.get(i));
+            }
+            if (!SettingsStore.writeTextRobust(ctx,
+                    new java.io.File(FOOD_ROTATE_PATH),
+                    sb.toString())) {
+                FileLog.i("FoodOrder rotate write fail");
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1372: 推过/点过的店排队尾（队里已有先摘掉
+     * 再追加，超 32 条丢最旧的）。 */
+    static void foodRotatePush(Context ctx, String name) {
+        if (name == null || name.trim().isEmpty()) return;
+        try {
+            java.util.List<String> q = foodRotateRead();
+            q.remove(name.trim());
+            q.add(name.trim());
+            while (q.size() > FOOD_ROTATE_MAX) {
+                q.remove(0);
+            }
+            foodRotateWrite(ctx, q);
+            FileLog.i("FoodOrder rotate push shop="
+                    + name.trim() + " queue=" + q.size());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1372: 轮换取下一家——队里没推过的优先；都推过
+     * 一轮了从头换（当前卡那家除外）；只剩当前卡那
+     * 一家返回 null（没得换，老卡留着）。 */
+    static String foodRotateNext(
+            java.util.List<String> pool,
+            java.util.List<String> queue, String exclude) {
+        if (pool == null || pool.isEmpty()) return null;
+        for (String s : pool) {
+            if (s.equals(exclude)) continue;
+            if (!queue.contains(s)) return s;
+        }
+        for (String s : pool) {
+            if (!s.equals(exclude)) return s;
+        }
+        return null;
+    }
+
+    /** v1372: 候选池——记忆本 habits 里已转正的「常点」
+     * 条目，取 bare 名、去「（已出现…）」尾巴、去重。 */
+    static java.util.List<String> foodOrderShops(
+            Context ctx) {
+        java.util.List<String> shops =
+                new java.util.ArrayList<>();
+        try {
+            org.json.JSONObject mem = AiMemory.load(ctx);
+            org.json.JSONArray habits = mem == null ? null
+                    : mem.optJSONArray("habits");
+            if (habits == null) return shops;
+            for (int i = 0; i < habits.length(); i++) {
+                org.json.JSONObject h =
+                        habits.optJSONObject(i);
+                if (h == null) continue;
+                String text = h.optString("text", "");
+                if (!text.contains("常点")) continue;
+                if (XinyuEnh.isTentative(ctx, "habits",
+                        text)) {
+                    continue;
+                }
+                String bare =
+                        XinyuEnh.habitBareName(text);
+                int cut = bare.indexOf("（已出现");
+                if (cut >= 0) {
+                    bare = bare.substring(0, cut).trim();
+                }
+                int dot = bare.indexOf(" · ");
+                if (dot >= 0) {
+                    bare = bare.substring(dot + 3).trim();
+                }
+                if (bare.isEmpty()
+                        || shops.contains(bare)) {
+                    continue;
+                }
+                shops.add(bare);
+            }
+        } catch (Throwable ignored) {
+        }
+        return shops;
+    }
+
+    /** v1372: 按轮换选一家（供心语话与卡共用，单点选择）。
+     * v1373: 换着推常开，走轮换队（单独开关已撤）。空池返回 null。 */
+    static String foodOrderPickShop(Context ctx,
+            String today, String exclude) {
+        try {
+            java.util.List<String> pool =
+                    foodOrderShops(ctx);
+            if (pool.isEmpty()) return null;
+            java.util.List<String> q = foodRotateRead();
+            String next = foodRotateNext(pool, q, exclude);
+            if (next == null) return null;
+            boolean fresh = true;
+            for (String s : pool) {
+                if (!s.equals(exclude)
+                        && !q.contains(s)) {
+                    fresh = false;
+                    break;
+                }
+            }
+            if (fresh) {
+                q.clear();
+                foodRotateWrite(ctx, q);
+                FileLog.i("FoodOrder rotate fresh round");
+            }
+            return next;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** v1372: 外卖点单时间学习——扫最近 7 天流水，
+     * 美团下单/付款通知按 getPostTime() 记点。自有水
+     * 位线 foodOrderWatermark（初值 now-7d，与账本口
+     * 径同）；每小时最多扫一轮。只记时间，不记店名、
+     * 不记金额；被 xinyuBlocked 拦住的那餐不重学。 */
+    static void scanFoodOrderTimes(Context ctx,
+            SharedPreferences places) {
+        try {
+            // v1373: 学时间常开（单独开关已撤），每小时最多扫一轮。
+            long now = System.currentTimeMillis();
+            if (now - places.getLong("foodOrderScanAt", 0)
+                    < 3600000L) {
+                return;
+            }
+            places.edit().putLong("foodOrderScanAt", now)
+                    .apply();
+            long wm = places.getLong("foodOrderWatermark",
+                    0);
+            if (wm == 0) {
+                wm = now - 7L * 86400000L;
+            }
+            String hist = places.getString(
+                    "foodOrderHistory", "[]");
+            long maxTs = wm;
+            int added = 0;
+            java.util.List<String> pool =
+                    foodOrderShops(ctx);
+            for (int back = 6; back >= 0; back--) {
+                String date = dateOfMs(now
+                        - back * 86400000L);
+                String all = SettingsStore.readTextRobust(
+                        SettingsStore.DIR_PUBLIC
+                                + "/journal-" + date
+                                + ".txt");
+                if (all == null) continue;
+                for (String line : all.split("\n")) {
+                    if (line.isEmpty()) continue;
+                    String[] p = line.split("\u0001", -1);
+                    if (p.length < 6) continue;
+                    long ts;
+                    try {
+                        ts = Long.parseLong(p[0]);
+                    } catch (Throwable t) {
+                        continue;
+                    }
+                    if (ts <= wm || ts > now) continue;
+                    maxTs = Math.max(maxTs, ts);
+                    if (!isMeituanTakeout(p[1],
+                            p[3] + " " + p[4])) {
+                        continue;
+                    }
+                    int min = minutesOfDayMs(ts);
+                    String kind = foodMealKind(min);
+                    if (kind == null) continue;
+                    // 夜宵 00:00–01:00 归前一日。
+                    String day = dateOfMs(ts);
+                    if ("snack".equals(kind) && min < 60) {
+                        day = dateOfMs(ts - 86400000L);
+                    }
+                    String blockKey = "lunch".equals(kind)
+                            ? "orderLunch"
+                            : "dinner".equals(kind)
+                                    ? "orderDinner"
+                                    : "orderSnack";
+                    if (xinyuBlocked(places, "routine",
+                            blockKey)) {
+                        continue;
+                    }
+                    if (foodOrderHas(hist, day, kind)) {
+                        continue;
+                    }
+                    hist = foodOrderAddHistory(hist, day,
+                            kind, min, now);
+                    added++;
+                    // 点过的店：流水里能认出店名才排
+                    // 队尾（美团付款通知多半无店名，
+                    // 认不出不记）。
+                    String both = p[3] + " " + p[4];
+                    for (String shop : pool) {
+                        if (!shop.isEmpty()
+                                && both.contains(shop)) {
+                            foodRotatePush(ctx, shop);
+                            FileLog.i("FoodOrder ordered"
+                                    + " shop=" + shop
+                                    + " meal=" + kind);
+                            break;
+                        }
+                    }
+                    int[] us = foodOrderUsual(hist, kind);
+                    int usual = us[0];
+                    int samples = us[1];
+                    String usualKey = "lunch".equals(kind)
+                            ? "orderLunchUsualMin"
+                            : "dinner".equals(kind)
+                                    ? "orderDinnerUsualMin"
+                                    : "orderSnackUsualMin";
+                    String samplesKey = "lunch".equals(kind)
+                            ? "orderLunchSamples"
+                            : "dinner".equals(kind)
+                                    ? "orderDinnerSamples"
+                                    : "orderSnackSamples";
+                    int old = places.getInt(usualKey, -1);
+                    SharedPreferences.Editor ed =
+                            places.edit();
+                    ed.putString("foodOrderHistory", hist);
+                    ed.putInt(usualKey, usual);
+                    ed.putInt(samplesKey, samples);
+                    ed.apply();
+                    if (old >= 0 && usual >= 0
+                            && Math.abs(usual - old) >= 20) {
+                        xinyuCorrect(places, "routine",
+                                "lunch".equals(kind)
+                                        ? "午餐点单时间"
+                                        : "dinner".equals(kind)
+                                                ? "晚餐点单时间"
+                                                : "夜宵点单时间",
+                                hhmm(old), hhmm(usual),
+                                "new-evidence-drift");
+                    }
+                    FileLog.i("FoodOrder learn meal=" + kind
+                            + " min=" + hhmm(min)
+                            + " usual="
+                            + (usual >= 0 ? hhmm(usual)
+                                    : "-")
+                            + " samples=" + samples);
+                }
+            }
+            places.edit().putLong("foodOrderWatermark",
+                    maxTs).apply();
+            if (added > 0) {
+                FileLog.i("FoodOrder scan new=" + added);
+            }
+        } catch (Throwable t) {
+            FileLog.i("FoodOrder scan fail " + t);
+        }
+    }
+
+    /** v1372: 记忆本里删掉一餐的点单时间——删两键＋
+     * 清历史里该餐样本＋拦截防学回。 */
+    public static void clearFoodOrderTime(Context ctx,
+            String kind) {
+        try {
+            SharedPreferences places =
+                    ctx.getSharedPreferences(
+                            "flymebobo_places",
+                            Context.MODE_PRIVATE);
+            String usualKey = "lunch".equals(kind)
+                    ? "orderLunchUsualMin"
+                    : "dinner".equals(kind)
+                            ? "orderDinnerUsualMin"
+                            : "orderSnackUsualMin";
+            String samplesKey = "lunch".equals(kind)
+                    ? "orderLunchSamples"
+                    : "dinner".equals(kind)
+                            ? "orderDinnerSamples"
+                            : "orderSnackSamples";
+            String blockKey = "lunch".equals(kind)
+                    ? "orderLunch"
+                    : "dinner".equals(kind)
+                            ? "orderDinner" : "orderSnack";
+            org.json.JSONArray arr = jarr(places.getString(
+                    "foodOrderHistory", "[]"));
+            org.json.JSONArray kept =
+                    new org.json.JSONArray();
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o =
+                        arr.optJSONObject(i);
+                if (o == null) continue;
+                if (kind.equals(o.optString("k"))) continue;
+                kept.put(o);
+            }
+            places.edit()
+                    .putString("foodOrderHistory",
+                            kept.toString())
+                    .remove(usualKey).remove(samplesKey)
+                    .apply();
+            xinyuBlock(ctx, "routine", blockKey);
+            FileLog.i("FoodOrder clear meal=" + kind);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** v1372: 一天某时段流水里有没有美团/饿了么的订
+     * 单进程通知（促销不算；与 orderedTakeoutToday
+     * 同词表）。 */
+    private static boolean takeoutOrderIn(String date,
+            int fromMin, int toMin) {
+        try {
+            String all = SettingsStore.readTextRobust(
+                    SettingsStore.DIR_PUBLIC + "/journal-"
+                            + date + ".txt");
+            if (all == null) return false;
+            String[] orderWords = {"已接单", "骑手",
+                    "取餐", "已送达", "订单已", "正在配送",
+                    "商家已接单"};
+            String[] promoWords = {"优惠", "红包",
+                    "满减", "立减", "券"};
+            for (String line : all.split("\n")) {
+                if (line.isEmpty()) continue;
+                String[] p = line.split("\u0001", -1);
+                if (p.length < 5) continue;
+                if (!"com.sankuai.meituan".equals(p[1])
+                        && !"me.ele".equals(p[1])) {
+                    continue;
+                }
+                long ts;
+                try {
+                    ts = Long.parseLong(p[0]);
+                } catch (Throwable t) {
+                    continue;
+                }
+                int min = minutesOfDayMs(ts);
+                if (min < fromMin || min > toMin) continue;
+                String hay = p[3] + " " + p[4];
+                boolean promo = false;
+                for (String w : promoWords) {
+                    if (hay.contains(w)) {
+                        promo = true;
+                        break;
+                    }
+                }
+                if (promo) continue;
+                for (String w : orderWords) {
+                    if (hay.contains(w)) return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** v1372: 今天这顿夜宵已点过——夜宵窗 21:00–次日
+     * 01:00，跨两天流水（21:00 后查今天，00:00–01:00
+     * 查昨天 21:00 后＋今天 00:00–01:00）。 */
+    private static boolean orderedTakeoutSnack(
+            String today, long nowMs) {
+        int min = minutesOfDayMs(nowMs);
+        if (min >= 1260) {
+            return takeoutOrderIn(today, 1260, 1440);
+        }
+        String yesterday = dateOfMs(
+                nowMs - 86400000L);
+        return takeoutOrderIn(yesterday, 1260, 1440)
+                || takeoutOrderIn(today, 0, 60);
+    }
+
 
     static long dayStartMsOf(String dateStr) {
         try {

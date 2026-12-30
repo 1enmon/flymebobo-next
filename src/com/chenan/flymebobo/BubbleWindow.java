@@ -16730,7 +16730,7 @@ public class BubbleWindow {
         // v1368: 不感兴趣也抑制——点不感兴趣就是撤
         // 卡（wei 2026-12-26 09:02 定），卡撤了面
         // 板上不再出现这张卡。
-        if (!"next".equals(act)) {
+        if (!"next".equals(act) && !"foodnext".equals(act)) {
             recoSuppressed = c.id;
             recoCache = null;
             recoAt = 0;
@@ -16739,7 +16739,7 @@ public class BubbleWindow {
         // 等补批结果（按钮显示「正在换…」，见
         // buildRecoCard）；不感兴趣撤卡、清掉快照；
         // 其它动作也清掉快照。
-        if ("next".equals(act)) {
+        if ("next".equals(act) || "foodnext".equals(act)) {
             recoSwapPendingId = c.id;
             recoSwapPendingName = c.name;
             recoSwapPendingText = c.text;
@@ -17100,6 +17100,9 @@ public class BubbleWindow {
         final boolean isStyle = c.style != null
                 && !c.style.isEmpty()
                 && (isSong || isVideo);
+        // v1372: 美食店卡（scene=meal，kind=shop）两个按钮——「去看看」「换一家」。
+        final boolean isFood = "shop".equals(c.kind)
+                && "meal".equals(c.scene);
         // v1368: 正在换——点换后补批在路上时，旧卡留
         // 着，换一首/换一部按钮显示「正在换…」且不
         // 可点；不感兴趣保持可点（预览演示：趁「正
@@ -17115,6 +17118,9 @@ public class BubbleWindow {
                                 isSong ? "放" : "打开"},
                         {"next", isSong ? "换一首" : "换一部"},
                         {"dislike", "不感兴趣"}}
+                : isFood
+                ? new String[][]{{"open", "去看看"},
+                        {"foodnext", "换一家"}}
                 : new String[][]{{isSong ? "play" : "open",
                 isSong ? "放" : (isNavi ? "导航"
                         : (isApp || isVideo
@@ -17127,7 +17133,8 @@ public class BubbleWindow {
             String label = btns[i][1];
             boolean disabled = false;
             if (swapping) {
-                if ("next".equals(act)) {
+                if ("next".equals(act)
+                        || "foodnext".equals(act)) {
                     label = "正在换…";
                     disabled = true;
                 }
@@ -28466,7 +28473,167 @@ public class BubbleWindow {
      * 码整条不念；取件码只报「到了」、不念码本身）
      * + 打码状态下只报应用名、不念正文。最终文本进
      * VoiceAnnouncer 还要再过一道文本红线兜底。 */
+    // ============================================================
+    // v1371: 到货播报按通知 key 去重（wei 2026-12-28 23:12
+    // 点头「按预览修一版，10 分钟窗」，预览
+    // dao-huo-bo-bao-qu-zhong-yu-lan）：同一 key 10 分
+    // 钟内再投，到货播报不念，只记一行
+    // Voice drop dup-arrival；每次投递都刷新时间戳，
+    // 窗口跟着往后滑（滑动窗）；新 key 照常念，超窗
+    // 照常念。码类（d.code != null：验证码专档句、
+    // 取件码句）与诊断通道测试 key（voice-test- 前
+    // 缀）不进这个去重。状态落盘
+    // flymebobo_arrival_dup.txt（key \t 上次投递毫
+    // 秒），带 10 分钟时限，读写时清过期行、超 64
+    // 条丢最旧的；重启后从盘重载（SystemUI 重启
+    // 当正常事件）。不动：摘要 v1306 指纹加 5 分钟
+    // 窗、30 秒同文去重、队列合并、各道门、各开关
+    // ——都在下游原样。
+    // ============================================================
+    private static final long ARRIVAL_DUP_WINDOW_MS =
+            600_000L;
+    private static final String ARRIVAL_DUP_PATH =
+            "/sdcard/flymebobo/flymebobo_arrival_dup.txt";
+    private static final int ARRIVAL_DUP_MAX = 64;
+    private static final Object ARRIVAL_DUP_LOCK =
+            new Object();
+
+    /** v1371: 在账内容里找 key 的上次投递时刻（毫
+     *  秒）；没有、行坏了、已出窗，一律返回 -1。
+     *  纯逻辑，Test1371 镜像同一套判定。 */
+    static long arrivalDupLast(String content, String key,
+            long nowMs) {
+        if (content == null || content.isEmpty()
+                || key == null || key.isEmpty()) {
+            return -1L;
+        }
+        String ek;
+        try {
+            ek = MediaPlay.urlEnc(key.trim());
+        } catch (Throwable ignored) {
+            return -1L;
+        }
+        for (String ln : content.split("\n", -1)) {
+            if (ln == null || ln.isEmpty()) continue;
+            String[] p = ln.split("\t", -1);
+            if (p.length < 2) continue;
+            if (!ek.equals(p[0])) continue;
+            long ts;
+            try {
+                ts = Long.parseLong(p[1].trim());
+            } catch (Throwable ignored) {
+                continue;
+            }
+            if (nowMs - ts > ARRIVAL_DUP_WINDOW_MS) {
+                return -1L;
+            }
+            return ts;
+        }
+        return -1L;
+    }
+
+    /** v1371: 把 key 的投递时刻刷新为 nowMs（旧行丢
+     *  掉、过期行清掉、超 64 条丢最旧的），返回新账
+     *  内容。纯逻辑，Test1371 镜像同一套判定。 */
+    static String arrivalDupAdd(String content, String key,
+            long nowMs) {
+        java.util.ArrayList<String> kept =
+                new java.util.ArrayList<String>();
+        String ek;
+        try {
+            ek = MediaPlay.urlEnc(key.trim());
+        } catch (Throwable ignored) {
+            return content == null ? "" : content;
+        }
+        try {
+            if (content != null && !content.isEmpty()) {
+                for (String ln : content.split("\n", -1)) {
+                    if (ln == null || ln.isEmpty()) continue;
+                    String[] p = ln.split("\t", -1);
+                    if (p.length < 2) continue;
+                    if (ek.equals(p[0])) continue;
+                    long ts;
+                    try {
+                        ts = Long.parseLong(p[1].trim());
+                    } catch (Throwable ignored) {
+                        continue;
+                    }
+                    if (nowMs - ts > ARRIVAL_DUP_WINDOW_MS) {
+                        continue;
+                    }
+                    kept.add(ln);
+                }
+            }
+            while (kept.size() >= ARRIVAL_DUP_MAX) {
+                kept.remove(0);
+            }
+            kept.add(ek + "\t" + nowMs);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < kept.size(); i++) {
+                if (i > 0) sb.append('\n');
+                sb.append(kept.get(i));
+            }
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return content == null ? "" : content;
+        }
+    }
+
+    /** v1371: 到货播报去重判定（纯逻辑）：返回要记
+     *  的 drop 日志 ageMs（毫秒），不拦返回 -1。
+     *  调用方已排除码类与诊断测试 key；调用方无
+     *  论拦不拦都要调 arrivalDupAdd 刷新时间戳
+     *  （滑动窗）。 */
+    static long arrivalDupAge(String content, String key,
+            long nowMs) {
+        long last = arrivalDupLast(content, key, nowMs);
+        if (last < 0) return -1L;
+        long age = nowMs - last;
+        return age < ARRIVAL_DUP_WINDOW_MS ? age : -1L;
+    }
+
     private void speakArrival(NotifData d) {
+        // v1371: 到货播报按通知 key 去重（10 分钟滑动
+        // 窗）：同一 key 最近一次投递在 10 分钟内再
+        // 投，不念，只记一行 Voice drop dup-arrival；
+        // 每次投递都刷新时间戳（拦不拦都刷新，窗口
+        // 跟着往后滑）。码类（d.code != null）与诊
+        // 断通道测试 key（voice-test- 前缀）不进这
+        // 个去重。状态落盘，写失败只记日志、不拦播
+        // 报。
+        if (d.code == null && d.key != null
+                && !d.key.startsWith("voice-test-")) {
+            long nowMs = System.currentTimeMillis();
+            synchronized (ARRIVAL_DUP_LOCK) {
+                String content = null;
+                try {
+                    content = SettingsStore.readTextRobust(
+                            ARRIVAL_DUP_PATH);
+                } catch (Throwable ignored) {
+                }
+                long age = arrivalDupAge(content, d.key,
+                        nowMs);
+                try {
+                    String next = arrivalDupAdd(content,
+                            d.key, nowMs);
+                    boolean ok = SettingsStore
+                            .writeTextRobust(app,
+                                    new java.io.File(
+                                            ARRIVAL_DUP_PATH),
+                                    next);
+                    if (!ok) {
+                        FileLog.i("Voice arrival dup write fail key="
+                                + d.key);
+                    }
+                } catch (Throwable ignored) {
+                }
+                if (age >= 0) {
+                    FileLog.i("Voice drop dup-arrival key="
+                            + d.key + " ageMs=" + age);
+                    return;
+                }
+            }
+        }
         // v1096: 隐秘开关「验证码播报」开时，验证
         // 码通知不再单独拦截——与普通通知完全同
         // 等待遇走下面各档组词（wei 定「开了就跟

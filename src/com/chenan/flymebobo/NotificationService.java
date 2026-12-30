@@ -6599,16 +6599,25 @@ c.pkg = RecoCard.videoAppPkg(this);
 // v1329: 附近美食推荐卡——只有附近推荐才走
 // 地图（wei 2026-12-19 04:59 定）；没挑到
 // 店（recoName 为空）不挂卡。
+// v1372: 点单时间推来的店（recoApp=美团）走
+// 店卡（kind=shop，美团内搜这家），不走导航。
 if (recoName == null || recoName.isEmpty()) {
 FileLog.i("RecoCard skip meal:"
 + " no food pick");
 return null;
 }
+if (PKG_MEITUAN.equals(recoApp)) {
+c.kind = "shop";
+c.name = recoName;
+c.keyword = recoName;
+c.pkg = PKG_MEITUAN;
+} else {
 c.kind = "navi";
 c.name = recoName;
 c.keyword = recoName;
 c.pkg = recoApp != null && !recoApp.isEmpty()
 ? recoApp : RecoCard.PKG_AMAP;
+}
 } else if ("restock".equals(scene)) {
 c.kind = "item";
 String name = recoName != null
@@ -6671,6 +6680,11 @@ try {
 } catch (Throwable ignored) {
 }
 RecoCard.offer(this, c);
+// v1372: 推过的美食店排队尾（轮换队；只记美团店卡）。
+if ("meal".equals(scene) && "shop".equals(c.kind)
+        && PKG_MEITUAN.equals(c.pkg)) {
+    MorningReceiver.foodRotatePush(this, c.name);
+}
 // v1337: 推荐歌/剧卡建成即触发直放管线（后台问 AI
 // 要 ID、合成直放链接、记进链接账；点「放」之前
 // 没跑完就走现有搜索/续队列，不等它）。只歌/视频
